@@ -168,6 +168,8 @@ const RENDER_ARTIFACT_SPEC: DatabaseSchemaSpec = {
     { type: "table", name: "render_artifacts" },
     { type: "table", name: "render_artifact_id_aliases" },
     { type: "table", name: "render_artifact_download_receipts" },
+    { type: "table", name: "render_deliveries" },
+    { type: "table", name: "render_cover_jobs" },
     { type: "index", name: "idx_render_artifacts_file_path_unique" },
     { type: "index", name: "idx_render_artifacts_pipeline_updated" },
     { type: "index", name: "idx_render_artifacts_group" },
@@ -187,6 +189,8 @@ const RENDER_ARTIFACT_SPEC: DatabaseSchemaSpec = {
       "pipeline",
       "role",
       "group_id",
+      "source_key",
+      "delivery_root_id",
       "title",
       "file_path",
       "size_bytes",
@@ -213,6 +217,8 @@ const RENDER_ARTIFACT_SPEC: DatabaseSchemaSpec = {
       "download_kind",
       "downloaded_at",
     ],
+    render_deliveries: ["delivery_id", "pipeline", "source_key", "cover_path", "cover_artifact_id", "created_at", "updated_at"],
+    render_cover_jobs: ["delivery_id", "artifact_id", "status", "attempts", "lease_token", "lease_expires_at", "created_at", "updated_at"],
   },
 };
 
@@ -611,6 +617,7 @@ function videoWorkerSpec(): DatabaseSchemaSpec {
         "remix_source_key",
         "source_identity_json",
         "contamination_manifest_path",
+        "delivery_root_id",
       ],
       direct_upload_tickets: ["jti", "scope", "expires_at", "claimed_at", "file_bytes"],
       remix_source_catalog: [

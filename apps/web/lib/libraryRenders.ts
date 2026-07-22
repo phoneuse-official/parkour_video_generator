@@ -5,6 +5,7 @@ import { syncRemixArtifactsFromWorker } from "@/lib/remixArtifactSync";
 import {
   getRenderArtifact,
   getRenderArtifactDownloadSummaries,
+  getRenderDelivery,
   getRenderArtifactStats,
   listRenderArtifactAliases,
   listRenderArtifactAliasesByGroup,
@@ -175,9 +176,13 @@ async function artifactToLibraryRender(
   const attachmentHref = attachmentPathname === pathname
     ? href
     : await signedDownloadUrl(attachmentPathname, downloadOrigin());
-  const coverUrl = artifact.coverPath
+  const deliveryId = artifact.deliveryRootId ?? preferredRemixMembership?.groupId ?? (
+    artifact.pipeline === "exclusive" && artifact.batchId ? artifact.batchId : artifact.groupId
+  );
+  const delivery = getRenderDelivery(deliveryId);
+  const coverUrl = delivery?.coverPath
     ? await signedDownloadUrl(
-        `/api/library/file/cover/${encodeURIComponent(artifact.id)}`,
+        `/api/library/file/delivery-cover/${encodeURIComponent(deliveryId)}`,
         downloadOrigin(),
       )
     : null;
@@ -192,9 +197,7 @@ async function artifactToLibraryRender(
     ),
     // A top-up run rejoins the delivery it was filling out; everything else is
     // its own hand-over.
-    deliveryBatchId: artifact.deliveryRootId ?? preferredRemixMembership?.groupId ?? (
-      artifact.pipeline === "exclusive" && artifact.batchId ? artifact.batchId : artifact.groupId
-    ),
+    deliveryBatchId: deliveryId,
     deliveryRootId: artifact.deliveryRootId,
     groupTitle: preferredRemixMembership?.groupTitle ?? artifactGroupTitle(artifact),
     sourceKey: artifact.sourceKey,

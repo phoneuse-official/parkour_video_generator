@@ -13,6 +13,7 @@
  */
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { randomUUID } from "node:crypto";
 
 import { loadEnvFiles } from "@/lib/_node/loadEnv";
 
@@ -28,7 +29,7 @@ async function main() {
   await loadEnvFiles(webRoot);
 
   const {
-    listPendingRenderCoverJobs,
+    claimRenderCoverJob,
     completeRenderCoverJob,
     failRenderCoverJob,
     getRenderCoverJobStats,
@@ -42,11 +43,16 @@ async function main() {
   }
 
   const { extractArtifactPoster, probeArtifactMedia } = await import("@/lib/renderArtifactPoster");
-  const jobs = listPendingRenderCoverJobs(numericFlag("--limit", 5));
+  const limit = numericFlag("--limit", 5);
   let done = 0;
   const failures: string[] = [];
 
-  for (const job of jobs) {
+  let claimed = 0;
+  while (claimed < limit) {
+    const leaseToken = randomUUID();
+    const job = claimRenderCoverJob(leaseToken);
+    if (!job) break;
+    claimed += 1;
     try {
       const artifact = getRenderArtifact(job.artifactId);
       if (!artifact) throw new Error(`artifact ${job.artifactId} is gone`);
@@ -56,28 +62,26 @@ async function main() {
         ? await probeArtifactMedia(artifact.filePath)
         : { durationSec: artifact.durationSec };
       const coverPath = await extractArtifactPoster({
-        artifactId: artifact.id,
+        artifactId: job.deliveryId,
         filePath: artifact.filePath,
         durationSec: probe.durationSec,
       });
-      upsertRenderArtifact({
-        ...artifact,
-        coverPath,
-        durationSec: probe.durationSec ?? artifact.durationSec,
-      });
-      completeRenderCoverJob(job.deliveryId);
+      if (probe.durationSec !== undefined && probe.durationSec !== artifact.durationSec) {
+        upsertRenderArtifact({ ...artifact, durationSec: probe.durationSec });
+      }
+      completeRenderCoverJob({ deliveryId: job.deliveryId, leaseToken, coverPath, artifactId: artifact.id });
       done += 1;
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       // Never throws onward: one unreadable file must not stop the tick, and
       // the job stays pending until it runs out of attempts.
-      failRenderCoverJob(job.deliveryId, message);
+      failRenderCoverJob(job.deliveryId, leaseToken, message);
       failures.push(`${job.deliveryId}: ${message}`);
     }
   }
 
   console.log(JSON.stringify({
-    claimed: jobs.length,
+    claimed,
     covered: done,
     failed: failures.length,
     firstFailures: failures.slice(0, 5),

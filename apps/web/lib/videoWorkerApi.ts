@@ -83,6 +83,7 @@ type VideoJob = {
   scriptInputMode?: "topic" | "script" | "reference" | "remix";
   hardAdId?: string | null;
   parentJobId?: string;
+  deliveryRootId?: string;
   variantIndex?: number;
   createdAt: string;
   updatedAt: string;

@@ -187,6 +187,7 @@ def init_db() -> None:
             ("remix_source_key", "TEXT"),
             ("source_identity_json", "TEXT"),
             ("contamination_manifest_path", "TEXT"),
+            ("delivery_root_id", "TEXT"),
         ]:
             if name not in columns:
                 conn.execute(f"ALTER TABLE jobs ADD COLUMN {name} {ddl}")
@@ -704,6 +705,7 @@ def row_to_job(row: sqlite3.Row) -> dict[str, Any]:
             if "contamination_manifest_path" in row.keys()
             else None
         ),
+        "deliveryRootId": row["delivery_root_id"] if "delivery_root_id" in row.keys() else None,
     }
 
 
@@ -738,8 +740,8 @@ JOB_INSERT_SQL = """
       original_path, work_dir, final_path, error_message, credits_refunded,
       project_mode, video_style_id, script_input_mode, product_name, product_summary, product_url,
       target_audience, cta_text, editor_state_json, hard_ad_id, parent_job_id, variant_index,
-      remix_source_key, source_identity_json, contamination_manifest_path
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      remix_source_key, source_identity_json, contamination_manifest_path, delivery_root_id
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 """
 
 
@@ -758,6 +760,7 @@ def _job_insert_params(payload: dict[str, Any]) -> tuple[Any, ...]:
         payload.get("editor_state_json"), payload.get("hard_ad_id"), payload.get("parent_job_id"),
         payload.get("variant_index"), payload.get("remix_source_key"), payload.get("source_identity_json"),
         payload.get("contamination_manifest_path"),
+        payload.get("delivery_root_id"),
     )
 
 
@@ -783,7 +786,7 @@ def update_job(job_id: str, patch: dict[str, Any]) -> None:
 	                script_input_mode = ?, product_name = ?, product_summary = ?, product_url = ?, target_audience = ?, cta_text = ?, editor_state_json = ?,
 	                hard_ad_id = ?, parent_job_id = ?, variant_index = ?, fix_state_json = ?,
 	                resume_attempts = ?, remix_source_key = ?, source_identity_json = ?,
-                    contamination_manifest_path = ?
+                    contamination_manifest_path = ?, delivery_root_id = ?
             WHERE id = ?
             """,
             (
@@ -820,6 +823,7 @@ def update_job(job_id: str, patch: dict[str, Any]) -> None:
                 next_row.get("remix_source_key"),
                 next_row.get("source_identity_json"),
                 next_row.get("contamination_manifest_path"),
+                next_row.get("delivery_root_id"),
                 job_id,
             ),
         )

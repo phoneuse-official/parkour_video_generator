@@ -23,6 +23,7 @@ from app.main import (  # noqa: E402
     _validated_hard_ad_id,
     _variant_selected_character_ids,
     create_batch_variants,
+    create_jobs,
 )
 
 
@@ -154,6 +155,45 @@ class JobCreationTests(unittest.TestCase):
         self.assertEqual(first["variant_index"], 1)
         self.assertEqual(second["variant_index"], 2)
         self.assertNotEqual(first["poster_seed"], second["poster_seed"])
+
+    def test_create_jobs_assigns_one_server_owned_delivery_per_source(self) -> None:
+        request = JobCreateRequest(
+            sourceVideos=[
+                {"id": "source_a", "title": "A", "sourceRef": "/uploads/a.mp4", "selected": True},
+                {"id": "source_b", "title": "B", "sourceRef": "/uploads/b.mp4", "selected": True},
+            ],
+            selectedCharacterIds=["stewie_clean", "peter_clean"],
+            subtitleTemplateId="signal-yellow",
+            subtitlePosition="bottom",
+            variantCount=3,
+            scriptInputMode="remix",
+        )
+        inserted: list[dict[str, object]] = []
+        with (
+            mock.patch("app.main._validated_character_ids", side_effect=lambda value: value),
+            mock.patch("app.main.create_jobs_with_debits", side_effect=lambda rows: inserted.extend(rows)),
+            mock.patch("app.main.trigger_queue"),
+            mock.patch("app.main.list_jobs", return_value=[]),
+            mock.patch("app.main.get_user", return_value={}),
+            mock.patch("app.main.list_transactions", return_value=[]),
+        ):
+            create_jobs(request)
+
+        self.assertEqual(len(inserted), 6)
+        roots_a = {
+            row["delivery_root_id"]
+            for row in inserted
+            if str(row["source_video_id"]).startswith("source_a_")
+        }
+        roots_b = {
+            row["delivery_root_id"]
+            for row in inserted
+            if str(row["source_video_id"]).startswith("source_b_")
+        }
+        self.assertEqual(len(roots_a), 1)
+        self.assertEqual(len(roots_b), 1)
+        self.assertNotEqual(roots_a, roots_b)
+        self.assertTrue(str(next(iter(roots_a))).startswith("remix:job_"))
 
     def test_balanced_variants_rotate_visual_settings(self) -> None:
         request = JobCreateRequest(
@@ -521,6 +561,7 @@ class JobCreationTests(unittest.TestCase):
                 "remix_source_key": "instagram:REEL123",
                 "source_identity_json": identity,
                 "contamination_manifest_path": str(work_dir / "creator_contamination_manifest.json"),
+                "delivery_root_id": "remix:job_original_delivery",
             }
             inserted: list[dict[str, object]] = []
             request = BatchVariantsRequest(
@@ -560,6 +601,7 @@ class JobCreationTests(unittest.TestCase):
         self.assertEqual(len(inserted), 1)
         self.assertEqual(inserted[0]["remix_source_key"], "instagram:REEL123")
         self.assertEqual(inserted[0]["source_identity_json"], identity)
+        self.assertEqual(inserted[0]["delivery_root_id"], "remix:job_original_delivery")
         self.assertEqual(
             inserted[0]["contamination_manifest_path"],
             str(work_dir / "creator_contamination_manifest.json"),

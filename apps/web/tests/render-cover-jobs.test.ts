@@ -7,6 +7,9 @@ import { after, before, describe, it } from "node:test";
 let store: typeof import("@/lib/renderArtifactStore");
 const previousDbPath = process.env.RENDER_ARTIFACT_DB_PATH;
 
+const enqueue = (deliveryId: string, artifactId: string, sourceKey = "instagram:XYZ") =>
+  store.enqueueRenderCoverJob({ deliveryId, artifactId, pipeline: "remix", sourceKey });
+
 before(async () => {
   const dir = mkdtempSync(path.join(tmpdir(), "pf-cover-jobs-"));
   process.env.RENDER_ARTIFACT_DB_PATH = path.join(dir, "artifacts.sqlite");
@@ -14,58 +17,55 @@ before(async () => {
 });
 
 after(() => {
+  store.closeRenderArtifactStoreForTests();
   if (previousDbPath === undefined) delete process.env.RENDER_ARTIFACT_DB_PATH;
   else process.env.RENDER_ARTIFACT_DB_PATH = previousDbPath;
 });
 
-describe("Render cover jobs", () => {
-  it("queues one cover per delivery however many videos it indexes", () => {
-    // The 70 variants of a batch must not queue 70 extractions.
-    for (let index = 0; index < 70; index += 1) {
-      store.enqueueRenderCoverJob("remix:job_batch", `remix-version:v${index}`);
+describe("Render delivery cover jobs", () => {
+  it("queues one cover per delivery and rejects a mismatched source", () => {
+    for (let index = 0; index < 70; index += 1) enqueue("remix:job_batch", `v${index}`);
+    const jobs = store.listRenderCoverJobs().filter((job) => job.deliveryId === "remix:job_batch");
+    assert.equal(jobs.length, 1);
+    assert.equal(jobs[0].artifactId, "v69");
+    assert.throws(() => enqueue("remix:job_batch", "wrong", "instagram:OTHER"), /source identity/);
+  });
+
+  it("claims atomically and a lost lease cannot complete another worker's job", () => {
+    const first = store.claimRenderCoverJob("worker-a");
+    assert.equal(first?.deliveryId, "remix:job_batch");
+    assert.equal(store.claimRenderCoverJob("worker-b"), null);
+    assert.throws(() => store.completeRenderCoverJob({
+      deliveryId: first!.deliveryId, leaseToken: "worker-b", coverPath: "/tmp/no.jpg", artifactId: first!.artifactId,
+    }), /lease was lost/);
+    store.failRenderCoverJob(first!.deliveryId, "worker-a", "transient");
+    assert.equal(store.listRenderCoverJobs()[0].status, "pending");
+  });
+
+  it("retries through the bounded attempt budget", () => {
+    let current = store.listRenderCoverJobs()[0];
+    while (current.status !== "failed") {
+      const leaseToken = `worker-${current.attempts + 1}`;
+      const job = store.claimRenderCoverJob(leaseToken);
+      assert.ok(job);
+      store.failRenderCoverJob(job.deliveryId, leaseToken, `failure ${job.attempts}`);
+      current = store.listRenderCoverJobs()[0];
     }
-    const pending = store.listPendingRenderCoverJobs(100)
-      .filter((job) => job.deliveryId === "remix:job_batch");
-    assert.equal(pending.length, 1);
-    // The first artifact seen represents the delivery; later ones do not
-    // overwrite it, so the cover stays stable across a batch filling in.
-    assert.equal(pending[0].artifactId, "remix-version:v0");
+    assert.equal(current.attempts, store.RENDER_COVER_JOB_MAX_ATTEMPTS);
+    assert.equal(store.claimRenderCoverJob("worker-after"), null);
   });
 
-  it("separate deliveries each get their own job", () => {
-    store.enqueueRenderCoverJob("remix:job_other", "remix-version:o1");
-    const ids = store.listPendingRenderCoverJobs(100).map((job) => job.deliveryId);
-    assert.ok(ids.includes("remix:job_batch"));
-    assert.ok(ids.includes("remix:job_other"));
-  });
-
-  it("ignores an empty delivery or artifact id rather than storing junk", () => {
-    const before = store.listPendingRenderCoverJobs(100).length;
-    store.enqueueRenderCoverJob("", "remix-version:x");
-    store.enqueueRenderCoverJob("remix:job_x", "  ");
-    assert.equal(store.listPendingRenderCoverJobs(100).length, before);
-  });
-
-  it("retries a failure and only gives up once attempts run out", () => {
-    store.enqueueRenderCoverJob("remix:job_flaky", "remix-version:f1");
-    for (let attempt = 1; attempt < store.RENDER_COVER_JOB_MAX_ATTEMPTS; attempt += 1) {
-      store.failRenderCoverJob("remix:job_flaky", `attempt ${attempt} failed`);
-      const still = store.listPendingRenderCoverJobs(100)
-        .find((job) => job.deliveryId === "remix:job_flaky");
-      assert.ok(still, `job should still be pending after ${attempt} attempt(s)`);
-      assert.equal(still.attempts, attempt);
-    }
-    store.failRenderCoverJob("remix:job_flaky", "final failure");
-    const gone = store.listPendingRenderCoverJobs(100)
-      .find((job) => job.deliveryId === "remix:job_flaky");
-    assert.equal(gone, undefined);
-    assert.equal(store.getRenderCoverJobStats().failed, 1);
-  });
-
-  it("a completed delivery stops being claimed", () => {
-    store.completeRenderCoverJob("remix:job_other");
-    const ids = store.listPendingRenderCoverJobs(100).map((job) => job.deliveryId);
-    assert.ok(!ids.includes("remix:job_other"));
-    assert.ok(store.getRenderCoverJobStats().done >= 1);
+  it("a different artifact can revive a failed delivery job", () => {
+    enqueue("remix:job_batch", "replacement");
+    const job = store.claimRenderCoverJob("worker-replacement");
+    assert.equal(job?.artifactId, "replacement");
+    store.completeRenderCoverJob({
+      deliveryId: job!.deliveryId,
+      leaseToken: "worker-replacement",
+      coverPath: "/covers/remix_job_batch.jpg",
+      artifactId: job!.artifactId,
+    });
+    assert.equal(store.getRenderDelivery("remix:job_batch")?.coverPath, "/covers/remix_job_batch.jpg");
+    assert.equal(store.listRenderCoverJobs()[0].status, "done");
   });
 });

@@ -87,7 +87,7 @@ export function RemixBatchVariantDialog({
             <div className="flex items-start justify-between gap-4 border-b border-white/[0.07] px-4 py-4 [.light_&]:border-[#DDE3EA] sm:px-5">
               <div className="min-w-0">
                 <Dialog.Title className="text-base font-semibold tracking-[-0.01em]">
-                  {t("Create variants")}
+                  {t("Top up this batch")}
                 </Dialog.Title>
                 <Dialog.Description className="mt-1 line-clamp-2 break-words text-xs leading-5 text-[#8993A1] [.light_&]:text-[#687383]">
                   {batchVariantDraft.title}
@@ -98,7 +98,7 @@ export function RemixBatchVariantDialog({
                   data-spatial-control
                   type="button"
                   disabled={busy === "batch"}
-                  aria-label={t("Close create variants")}
+                  aria-label={t("Close batch top-up")}
                   className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-[10px] border border-white/[0.09] text-[#A4ADB8] transition hover:bg-white/[0.05] hover:text-white disabled:opacity-50 motion-reduce:transition-none [.light_&]:border-[#DDE3EA] [.light_&]:text-[#667085] [.light_&]:hover:bg-[#F6F7F9] [.light_&]:hover:text-[#18212B] lg:h-9 lg:w-9"
                 >
                   <X className="h-4 w-4" />
@@ -277,7 +277,7 @@ export function RemixBatchVariantDialog({
                 className="inline-flex h-11 items-center gap-2 rounded-[10px] bg-[#6375F5] px-4 text-sm font-semibold text-white transition hover:bg-[#7383F7] disabled:cursor-not-allowed disabled:bg-[#252B35] disabled:text-[#707A87] [.light_&]:bg-[#4B5FDD] [.light_&]:disabled:bg-[#E8ECF0] [.light_&]:disabled:text-[#7C8795] sm:h-10"
               >
                 <Send className="h-4 w-4" />
-                {busy === "batch" ? t("Queueing...") : t("Create variants")}
+                {busy === "batch" ? t("Queueing...") : t("Top up this batch")}
               </button>
             </div>
           </form>
