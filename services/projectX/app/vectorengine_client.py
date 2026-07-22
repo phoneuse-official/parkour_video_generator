@@ -13,6 +13,11 @@ from typing import Any
 import cv2
 
 from .config import VECTORENGINE_API_KEY_FILE, VECTORENGINE_BASE_URL, VECTORENGINE_VISION_MODEL, load_secret
+from .url_safety import PublicUrlError, download_public_bytes
+
+
+MAX_GENERATED_VIDEO_BYTES = 250_000_000
+MAX_GENERATED_IMAGE_BYTES = 50_000_000
 
 
 class VectorEngineError(RuntimeError):
@@ -286,10 +291,13 @@ def extract_video_bytes(payload: dict[str, Any]) -> tuple[bytes | None, str]:
             raise VectorEngineError("VectorEngine video payload contained invalid base64.") from exc
     video_url = extract_video_url(payload)
     if video_url:
-        request = urllib.request.Request(video_url, headers={"User-Agent": "Mozilla/5.0 ProjectX/1.0"})
         try:
-            with urllib.request.urlopen(request, timeout=180) as response:
-                return response.read(), video_url
+            return download_public_bytes(
+                video_url,
+                timeout=180,
+                max_bytes=MAX_GENERATED_VIDEO_BYTES,
+                content_type_prefixes=("video/", "application/octet-stream"),
+            ), video_url
         except urllib.error.HTTPError as exc:
             body = exc.read().decode("utf-8", errors="replace")
             raise VectorEngineError(f"VectorEngine video download failed HTTP {exc.code}: {body[:300]}") from exc
@@ -297,6 +305,8 @@ def extract_video_bytes(payload: dict[str, Any]) -> tuple[bytes | None, str]:
             raise VectorEngineError(f"VectorEngine video download failed: {exc.reason}") from exc
         except (TimeoutError, socket.timeout) as exc:
             raise VectorEngineError("VectorEngine video download timed out.") from exc
+        except PublicUrlError as exc:
+            raise VectorEngineError(f"VectorEngine video download was rejected: {exc}") from exc
     return None, ""
 
 
@@ -313,10 +323,13 @@ def extract_image_bytes(payload: dict[str, Any]) -> tuple[bytes | None, str]:
         except ValueError as exc:
             raise VectorEngineError("VectorEngine image payload contained invalid base64.") from exc
     if image_url:
-        request = urllib.request.Request(image_url, headers={"User-Agent": "Mozilla/5.0 ProjectX/1.0"})
         try:
-            with urllib.request.urlopen(request, timeout=45) as response:
-                return response.read(), image_url
+            return download_public_bytes(
+                image_url,
+                timeout=45,
+                max_bytes=MAX_GENERATED_IMAGE_BYTES,
+                content_type_prefixes=("image/", "application/octet-stream"),
+            ), image_url
         except urllib.error.HTTPError as exc:
             body = exc.read().decode("utf-8", errors="replace")
             raise VectorEngineError(f"VectorEngine image download failed HTTP {exc.code}: {body[:300]}") from exc
@@ -324,6 +337,8 @@ def extract_image_bytes(payload: dict[str, Any]) -> tuple[bytes | None, str]:
             raise VectorEngineError(f"VectorEngine image download failed: {exc.reason}") from exc
         except (TimeoutError, socket.timeout) as exc:
             raise VectorEngineError("VectorEngine image download timed out.") from exc
+        except PublicUrlError as exc:
+            raise VectorEngineError(f"VectorEngine image download was rejected: {exc}") from exc
     return None, ""
 
 
@@ -346,9 +361,12 @@ def image_generation_chat(*, model: str, prompt: str, temperature: float = 0.2, 
     if url_match:
         url = url_match.group(0)
         try:
-            request = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 ProjectX/1.0"})
-            with urllib.request.urlopen(request, timeout=timeout) as response:
-                return response.read(), url
+            return download_public_bytes(
+                url,
+                timeout=timeout,
+                max_bytes=MAX_GENERATED_IMAGE_BYTES,
+                content_type_prefixes=("image/", "application/octet-stream"),
+            ), url
         except Exception as exc:
             raise VectorEngineError(f"VectorEngine image URL download failed: {exc}") from exc
     raise VectorEngineError("VectorEngine image model returned no image data.")
@@ -389,9 +407,12 @@ def image_generation_from_reference_chat(
     if url_match:
         url = url_match.group(0)
         try:
-            request = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 ProjectX/1.0"})
-            with urllib.request.urlopen(request, timeout=timeout) as response:
-                return response.read(), url
+            return download_public_bytes(
+                url,
+                timeout=timeout,
+                max_bytes=MAX_GENERATED_IMAGE_BYTES,
+                content_type_prefixes=("image/", "application/octet-stream"),
+            ), url
         except Exception as exc:
             raise VectorEngineError(f"VectorEngine reference image URL download failed: {exc}") from exc
     raise VectorEngineError("VectorEngine reference image model returned no image data.")

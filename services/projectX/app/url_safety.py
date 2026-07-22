@@ -4,6 +4,7 @@ import ipaddress
 import socket
 import urllib.parse
 import urllib.request
+from collections.abc import Iterable
 
 
 class PublicUrlError(ValueError):
@@ -58,3 +59,45 @@ def open_public_url(request: urllib.request.Request, *, timeout: int):
     response = opener.open(request, timeout=timeout)
     validate_public_http_url(str(response.geturl() or request.full_url))
     return response
+
+
+def download_public_bytes(
+    url: str,
+    *,
+    timeout: int,
+    max_bytes: int,
+    content_type_prefixes: Iterable[str] = (),
+) -> bytes:
+    """Download an untrusted URL after public-host checks, with a hard streaming cap."""
+    if max_bytes <= 0:
+        raise ValueError("max_bytes must be positive")
+    safe_url = validate_public_http_url(url)
+    request = urllib.request.Request(safe_url, headers={"User-Agent": "Mozilla/5.0 ProjectX/1.0"})
+    with open_public_url(request, timeout=timeout) as response:
+        final_url = str(response.geturl() or safe_url)
+        validate_public_http_url(final_url)
+        raw_length = str(response.headers.get("Content-Length") or "").strip()
+        if raw_length:
+            try:
+                declared_length = int(raw_length)
+            except ValueError:
+                declared_length = None
+            if declared_length is not None and declared_length > max_bytes:
+                raise PublicUrlError("Remote download is larger than the configured limit.")
+        content_type = str(response.headers.get("Content-Type") or "").split(";", 1)[0].strip().lower()
+        prefixes = tuple(str(prefix).lower() for prefix in content_type_prefixes)
+        if prefixes and content_type and not any(content_type.startswith(prefix) for prefix in prefixes):
+            raise PublicUrlError(f"Remote download returned an unexpected content type: {content_type}.")
+        chunks: list[bytes] = []
+        total = 0
+        while True:
+            chunk = response.read(min(1024 * 1024, max_bytes - total + 1))
+            if not chunk:
+                break
+            total += len(chunk)
+            if total > max_bytes:
+                raise PublicUrlError("Remote download exceeded the configured limit.")
+            chunks.append(chunk)
+        if total == 0:
+            raise PublicUrlError("Remote download returned an empty body.")
+        return b"".join(chunks)

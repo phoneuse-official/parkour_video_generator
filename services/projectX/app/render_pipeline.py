@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import hashlib
 import logging
 import math
 import os
@@ -30,6 +31,28 @@ log = logging.getLogger("projectX.render")
 from .media_plan import _safe_media_asset_path, build_media_plan
 from .neural_virality import neural_scoring_enabled, score_video_neural_virality
 from .sfx import SfxError, mix_sfx_with_dialogue
+
+
+def _checkpoint_fingerprint(payload: Any) -> str:
+    encoded = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"), default=str).encode("utf-8")
+    return hashlib.sha256(encoded).hexdigest()
+
+
+def _write_checkpoint(path: Path, payload: dict[str, Any]) -> None:
+    temporary = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+    temporary.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+    os.replace(temporary, path)
+
+
+def _read_checkpoint(path: Path, fingerprint: str, required_path_key: str) -> dict[str, Any] | None:
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+        artifact = Path(str(payload.get(required_path_key) or ""))
+        if payload.get("fingerprint") != fingerprint or not artifact.is_file() or artifact.stat().st_size <= 0:
+            return None
+        return payload
+    except (OSError, ValueError, TypeError, json.JSONDecodeError):
+        return None
 
 
 def _normalize_tts_text(text: str) -> str:
@@ -1144,6 +1167,7 @@ def render_mvp_video(
     character_id: str = "peter",
     sound_effects_enabled: bool = True,
     progress_callback: Any = None,
+    resume_key: str | None = None,
 ) -> dict[str, Any]:
     log.info(
         "render_mvp_video: scenes=%d assets=%d overrides=%d referenceAudioMode=%s soundEffects=%s",
@@ -1162,7 +1186,8 @@ def render_mvp_video(
         ad_brief=ad_brief,
         scene_media_overrides=scene_media_overrides,
     )
-    render_id = f"render_{uuid.uuid4().hex[:8]}"
+    safe_resume_key = re.sub(r"[^a-zA-Z0-9_-]+", "-", str(resume_key or "")).strip("-")[:80]
+    render_id = f"render_{safe_resume_key}" if safe_resume_key else f"render_{uuid.uuid4().hex[:8]}"
     work_dir = RENDERS_DIR / render_id
     work_dir.mkdir(parents=True, exist_ok=True)
     PLANS_DIR.mkdir(parents=True, exist_ok=True)
@@ -1184,6 +1209,23 @@ def render_mvp_video(
     )
     reference_source_path = _reference_source_path(plan)
     has_reference_source_audio = reference_source_path is not None
+    render_fingerprint = _checkpoint_fingerprint({
+        "plan": plan,
+        "backgroundIndex": background_index,
+        "assets": assets or [],
+        "adBrief": ad_brief,
+        "sceneMedia": scene_media_overrides or [],
+        "ttsSettings": tts_settings,
+        "subtitleTemplateId": subtitle_template_id,
+        "subtitlePosition": subtitle_position,
+        "referenceAudioMode": reference_audio_mode,
+        "characterId": character_id,
+        "soundEffectsEnabled": sound_effects_enabled,
+    })
+    result_checkpoint_path = work_dir / "render_result_checkpoint.json"
+    completed = _read_checkpoint(result_checkpoint_path, render_fingerprint, "outputPath")
+    if completed and isinstance(completed.get("result"), dict):
+        return dict(completed["result"])
 
     segment_wavs: list[Path] = []
     scene_voice_meta: list[dict[str, Any]] = []
@@ -1211,7 +1253,23 @@ def render_mvp_video(
             scene_audio_mode in {"paced", "reference_tts"}
             or (not scene_audio_mode and reference_audio_mode == "paced")
         )
-        if use_original_reference:
+        audio_fingerprint = _checkpoint_fingerprint({
+            "scene": scene,
+            "voiceId": voice_id,
+            "ttsMultiplier": scene_tts_multiplier,
+            "audioMode": scene_audio_mode,
+            "referenceAudioMode": reference_audio_mode,
+            "referenceSource": str(reference_source_path or ""),
+            "softAdMode": soft_ad_mode,
+            "fishTemperature": fish_temperature,
+            "fishVolume": fish_volume,
+        })
+        audio_checkpoint_path = work_dir / f"scene_{scene['index']:02d}_audio_checkpoint.json"
+        audio_checkpoint = _read_checkpoint(audio_checkpoint_path, audio_fingerprint, "wavPath")
+        if audio_checkpoint:
+            wav_path = Path(str(audio_checkpoint["wavPath"]))
+            voice_meta = dict(audio_checkpoint.get("voiceMeta") or {})
+        elif use_original_reference:
             _, wav_path, voice_meta = _extract_reference_scene_audio(
                 source_video=reference_source_path,
                 scene=scene,
@@ -1289,6 +1347,13 @@ def render_mvp_video(
             _shift_following_scenes(audio_plan["scenes"], scene_pos, float(scene["end"]) - old_end)
         scene_voice_meta.append({"index": scene["index"], "speaker": scene["speaker"], **voice_meta})
         previous_end = float(scene["end"])
+        if not audio_checkpoint:
+            _write_checkpoint(audio_checkpoint_path, {
+                "fingerprint": audio_fingerprint,
+                "wavPath": str(wav_path),
+                "voiceMeta": voice_meta,
+                "completedAt": time.time(),
+            })
 
     concat_file = work_dir / "audio_concat.txt"
     _write_concat_file(segment_wavs, concat_file)
@@ -1432,6 +1497,16 @@ def render_mvp_video(
         scene_label = "bg"
         active_placement = ""
         media = media_scene_map.get(scene["index"])
+        visual_fingerprint = _checkpoint_fingerprint({
+            "scene": scene,
+            "media": media,
+            "background": str(background_path),
+            "characterId": character_id,
+            "stewieLayout": stewie_layout,
+            "peterLayout": peter_layout,
+        })
+        visual_checkpoint_path = work_dir / f"scene_{scene['index']:02d}_visual_checkpoint.json"
+        visual_checkpoint = _read_checkpoint(visual_checkpoint_path, visual_fingerprint, "outputPath")
         # Compute B-roll timing using beat matching + duration intelligence
         broll_duration = scene_duration
         broll_offset = 0.0
@@ -1597,7 +1672,13 @@ def render_mvp_video(
             "yuv420p",
             str(scene_output),
         ]
-        _run(scene_command, cwd=work_dir)
+        if not visual_checkpoint:
+            _run(scene_command, cwd=work_dir)
+            _write_checkpoint(visual_checkpoint_path, {
+                "fingerprint": visual_fingerprint,
+                "outputPath": str(scene_output),
+                "completedAt": time.time(),
+            })
         scene_video_paths.append(scene_output)
         previous_visual_end = float(scene["end"])
 
@@ -1678,7 +1759,7 @@ def render_mvp_video(
         except Exception as exc:
             log.warning("neural virality scoring failed for %s: %s", render_id, exc)
             neural_virality = _failed_neural_report(render_id, output_path, exc)
-    return {
+    result = {
         "renderId": render_id,
         "outputPath": str(output_path),
         "audioPlanPath": str(plan_path),
@@ -1695,3 +1776,10 @@ def render_mvp_video(
             "peter": peter_layout,
         },
     }
+    _write_checkpoint(result_checkpoint_path, {
+        "fingerprint": render_fingerprint,
+        "outputPath": str(output_path),
+        "result": result,
+        "completedAt": time.time(),
+    })
+    return result

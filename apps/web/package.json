@@ -42,6 +42,7 @@
     "sharp": "0.34.5",
     "sonner": "^2.0.7",
     "tailwind-merge": "^3.5.0",
+    "undici": "^7.28.0",
     "wreq-js": "^2.3.1",
     "zustand": "^5.0.12"
   },

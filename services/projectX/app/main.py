@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import json
+import fcntl
+import hashlib
 import logging
 import math
 import os
@@ -98,6 +100,9 @@ from .script_critic import annotate_plan_with_viral_metadata, parse_director_scr
 from .viral_intelligence import build_viral_strategy_prompt
 from .visual_director import VisualDirectorError, run_visual_director
 from .neural_virality import score_video_neural_virality
+
+
+JOB_LEASE_SECONDS = 15 * 60
 
 SCRIPT_EXAMPLES_DIR = RUNTIME_DIR / "script_examples"
 AUTO_SOURCE_JOBS_DIR = RUNTIME_DIR / "auto_source_jobs"
@@ -1110,8 +1115,15 @@ def _job_path(job_id: str) -> Path:
     return RENDER_JOBS_DIR / f"{job_id}.json"
 
 
+def _atomic_write_json(path: Path, payload: dict[str, Any]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_name(f".{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
+    temporary.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+    os.replace(temporary, path)
+
+
 def _write_job(job_id: str, payload: dict[str, Any]) -> None:
-    _job_path(job_id).write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+    _atomic_write_json(_job_path(job_id), payload)
 
 
 def _read_job(job_id: str) -> dict[str, Any] | None:
@@ -1135,8 +1147,36 @@ def _auto_source_job_path(job_id: str) -> Path:
     return AUTO_SOURCE_JOBS_DIR / f"{job_id}.json"
 
 
+def _auto_source_checkpoint_path(job_id: str) -> Path:
+    return AUTO_SOURCE_JOBS_DIR / "checkpoints" / f"{job_id}.json"
+
+
+def _auto_source_request_fingerprint(payload: dict[str, Any]) -> str:
+    encoded = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"), default=str).encode("utf-8")
+    return hashlib.sha256(encoded).hexdigest()
+
+
+def _read_auto_source_checkpoint(job_id: str, request_payload: dict[str, Any]) -> dict[str, Any] | None:
+    try:
+        payload = json.loads(_auto_source_checkpoint_path(job_id).read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None
+    if payload.get("fingerprint") != _auto_source_request_fingerprint(request_payload):
+        return None
+    state = payload.get("state")
+    return dict(state) if isinstance(state, dict) else None
+
+
+def _write_auto_source_checkpoint(job_id: str, request_payload: dict[str, Any], state: dict[str, Any]) -> None:
+    _atomic_write_json(_auto_source_checkpoint_path(job_id), {
+        "fingerprint": _auto_source_request_fingerprint(request_payload),
+        "state": state,
+        "updatedAt": time.time(),
+    })
+
+
 def _write_auto_source_job(job_id: str, payload: dict[str, Any]) -> None:
-    _auto_source_job_path(job_id).write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+    _atomic_write_json(_auto_source_job_path(job_id), payload)
 
 
 def _read_auto_source_job(job_id: str) -> dict[str, Any] | None:
@@ -1154,6 +1194,47 @@ def _recent_auto_source_jobs(limit: int = 5) -> list[dict[str, Any]]:
         except json.JSONDecodeError:
             continue
     return jobs
+
+
+def _claim_queued_job(
+    *,
+    jobs_dir: Path,
+    pattern: str,
+    worker_id: str,
+    newest_first: bool = False,
+) -> dict[str, Any] | None:
+    """Claim exactly one JSON job while holding a cross-process filesystem lock."""
+    jobs_dir.mkdir(parents=True, exist_ok=True)
+    lock_path = jobs_dir / ".queue-claim.lock"
+    with lock_path.open("a+b") as lock_file:
+        fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX)
+        try:
+            paths = sorted(jobs_dir.glob(pattern), key=lambda item: item.stat().st_mtime, reverse=newest_first)
+            for path in paths:
+                try:
+                    payload = json.loads(path.read_text(encoding="utf-8"))
+                except (OSError, json.JSONDecodeError):
+                    continue
+                if str(payload.get("status") or "") != "queued":
+                    continue
+                payload["status"] = "running"
+                payload["workerId"] = worker_id
+                payload["updatedAt"] = time.time()
+                payload["leaseExpiresAt"] = time.time() + JOB_LEASE_SECONDS
+                _atomic_write_json(path, payload)
+                return payload
+            return None
+        finally:
+            fcntl.flock(lock_file.fileno(), fcntl.LOCK_UN)
+
+
+def _job_lease_expired(payload: dict[str, Any], now: float) -> bool:
+    try:
+        explicit = payload.get("leaseExpiresAt")
+        expires_at = float(explicit) if explicit is not None else float(payload.get("updatedAt") or 0) + JOB_LEASE_SECONDS
+    except (TypeError, ValueError):
+        return True
+    return expires_at <= now
 
 
 def _weak_render_guard(request: RenderRequest) -> str:
@@ -1188,27 +1269,24 @@ def _weak_render_guard(request: RenderRequest) -> str:
 def _render_job_worker() -> None:
     while True:
         try:
-            job_paths = sorted(RENDER_JOBS_DIR.glob("render_job_*.json"), key=lambda item: item.stat().st_mtime)
-            next_job: dict[str, Any] | None = None
-            for path in job_paths:
-                payload = json.loads(path.read_text(encoding="utf-8"))
-                if str(payload.get("status") or "") == "queued":
-                    next_job = payload
-                    break
+            worker_id = f"render-{os.getpid()}-{threading.get_ident()}"
+            next_job = _claim_queued_job(
+                jobs_dir=RENDER_JOBS_DIR,
+                pattern="render_job_*.json",
+                worker_id=worker_id,
+            )
             if next_job is None:
                 time.sleep(1.0)
                 continue
             job_id = str(next_job["id"])
             log.info("render/jobs worker picked %s", job_id)
-            next_job["status"] = "running"
-            next_job["updatedAt"] = time.time()
-            _write_job(job_id, next_job)
 
             def _on_scene_progress(scene_pos: int, total: int, _job_id: str = job_id) -> None:
                 try:
                     job = _read_job(_job_id) or {}
                     job["sceneProgress"] = {"current": scene_pos + 1, "total": total}
                     job["updatedAt"] = time.time()
+                    job["leaseExpiresAt"] = time.time() + JOB_LEASE_SECONDS
                     _write_job(_job_id, job)
                 except Exception:
                     pass
@@ -1237,6 +1315,7 @@ def _render_job_worker() -> None:
                     tts_settings=request_payload.ttsSettings,
                     sound_effects_enabled=request_payload.soundEffectsEnabled,
                     progress_callback=_on_scene_progress,
+                    resume_key=job_id,
                 )
                 next_job["status"] = "completed"
                 next_job["result"] = {
@@ -1297,21 +1376,17 @@ def _render_job_worker() -> None:
 def _auto_source_job_worker() -> None:
     while True:
         try:
-            job_paths = sorted(AUTO_SOURCE_JOBS_DIR.glob("auto_source_job_*.json"), key=lambda item: item.stat().st_mtime, reverse=True)
-            next_job: dict[str, Any] | None = None
-            for path in job_paths:
-                payload = json.loads(path.read_text(encoding="utf-8"))
-                if str(payload.get("status") or "") == "queued":
-                    next_job = payload
-                    break
+            worker_id = f"auto-source-{os.getpid()}-{threading.get_ident()}-{uuid.uuid4().hex[:8]}"
+            next_job = _claim_queued_job(
+                jobs_dir=AUTO_SOURCE_JOBS_DIR,
+                pattern="auto_source_job_*.json",
+                worker_id=worker_id,
+                newest_first=True,
+            )
             if next_job is None:
                 time.sleep(1.0)
                 continue
             job_id = str(next_job["id"])
-            worker_id = f"{os.getpid()}-{threading.get_ident()}-{uuid.uuid4().hex[:8]}"
-            current_job = _read_auto_source_job(job_id) or {}
-            if str(current_job.get("status") or "") != "queued":
-                continue
             request_payload = AutoAssetRequest(**dict(next_job.get("request") or {}))
             topic = request_payload.topic.strip()
             scenes = list((request_payload.plan or {}).get("scenes") or [])
@@ -1327,8 +1402,6 @@ def _auto_source_job_worker() -> None:
                 if product_context:
                     topic = f"{topic} {product_context}".strip()
 
-            next_job["status"] = "running"
-            next_job["workerId"] = worker_id
             next_job["query"] = topic
             next_job["updatedAt"] = time.time()
             next_job["progress"] = {
@@ -1345,10 +1418,6 @@ def _auto_source_job_worker() -> None:
                 "total": len(scenes),
             }]
             _write_auto_source_job(job_id, next_job)
-            claimed_job = _read_auto_source_job(job_id) or {}
-            if claimed_job.get("workerId") != worker_id or str(claimed_job.get("status") or "") != "running":
-                log.info("auto-source/jobs worker skipped %s because another worker claimed it", job_id)
-                continue
             log.info("auto-source/jobs worker picked %s scenes=%d", job_id, len(scenes))
 
             def _on_progress(progress: dict[str, Any], _job_id: str = job_id) -> None:
@@ -1373,6 +1442,7 @@ def _auto_source_job_worker() -> None:
                         events.append(event)
                     job["events"] = events[-200:]
                     job["updatedAt"] = time.time()
+                    job["leaseExpiresAt"] = time.time() + JOB_LEASE_SECONDS
                     _write_auto_source_job(_job_id, job)
                 except Exception:
                     pass
@@ -1385,6 +1455,8 @@ def _auto_source_job_worker() -> None:
                         project_mode=request_payload.projectMode,
                         ad_brief=dict(request_payload.adBrief or {}),
                     )
+                serialized_request = request_payload.model_dump()
+                resume_state = _read_auto_source_checkpoint(job_id, serialized_request)
                 result = run_visual_director(
                     topic=topic,
                     plan=director_plan,
@@ -1396,6 +1468,8 @@ def _auto_source_job_worker() -> None:
                     max_imports=max(1, min(int(request_payload.autoImportCount or 3), 20)),
                     production_context=_auto_asset_production_context(request_payload),
                     progress_callback=_on_progress,
+                    resume_state=resume_state,
+                    checkpoint_callback=lambda state: _write_auto_source_checkpoint(job_id, serialized_request, state),
                 )
                 result = _normalize_visual_director_result(result)
                 next_job["status"] = "completed"
@@ -1494,22 +1568,26 @@ def startup() -> None:
     RENDER_JOBS_DIR.mkdir(parents=True, exist_ok=True)
     AUTO_SOURCE_JOBS_DIR.mkdir(parents=True, exist_ok=True)
     TASKS_DIR.mkdir(parents=True, exist_ok=True)
-    # On startup, reset any jobs stuck in "running" state (orphaned from a previous process)
+    # Requeue only expired leases. Another replica may still own a live running job.
     for path in RENDER_JOBS_DIR.glob("render_job_*.json"):
         try:
             payload = json.loads(path.read_text(encoding="utf-8"))
-            if str(payload.get("status") or "") == "running":
+            if str(payload.get("status") or "") == "running" and _job_lease_expired(payload, now):
                 payload["status"] = "queued"
+                payload.pop("workerId", None)
+                payload.pop("leaseExpiresAt", None)
                 payload["updatedAt"] = time.time()
-                path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+                _atomic_write_json(path, payload)
         except Exception:
             pass
     start_render_worker()
     for path in AUTO_SOURCE_JOBS_DIR.glob("auto_source_job_*.json"):
         try:
             payload = json.loads(path.read_text(encoding="utf-8"))
-            if str(payload.get("status") or "") == "running":
+            if str(payload.get("status") or "") == "running" and _job_lease_expired(payload, now):
                 payload["status"] = "queued"
+                payload.pop("workerId", None)
+                payload.pop("leaseExpiresAt", None)
                 payload["progress"] = {
                     "stage": "queued",
                     "message": "Auto-source job was interrupted by restart and has been queued to continue.",
@@ -1517,7 +1595,7 @@ def startup() -> None:
                     "total": int(((payload.get("progress") or {}).get("total") or 0)),
                 }
                 payload["updatedAt"] = now
-                path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+                _atomic_write_json(path, payload)
         except Exception:
             pass
     start_auto_source_worker()

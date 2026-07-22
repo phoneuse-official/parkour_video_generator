@@ -3833,20 +3833,23 @@ def run_visual_director(
     max_imports: int | None = None,
     production_context: dict[str, Any] | None = None,
     progress_callback: Callable[[dict[str, Any]], None] | None = None,
+    resume_state: dict[str, Any] | None = None,
+    checkpoint_callback: Callable[[dict[str, Any]], None] | None = None,
 ) -> dict[str, Any]:
     scenes = list((plan or {}).get("scenes") or [])
     if not scenes:
         return {"sceneDecisions": [], "importedAssets": [], "reportPath": ""}
 
     uploaded_assets = list(uploaded_assets or [])
-    directives = _plan_directives(
-        topic=topic,
-        plan=plan,
-        project_mode=project_mode,
-        scene_engine_mode=scene_engine_mode,
-        search_mode=search_mode,
-        uploaded_assets=uploaded_assets,
-        production_context=production_context,
+    restored_directives = list((resume_state or {}).get("directives") or [])
+    directives = restored_directives if len(restored_directives) == len(scenes) else _plan_directives(
+            topic=topic,
+            plan=plan,
+            project_mode=project_mode,
+            scene_engine_mode=scene_engine_mode,
+            search_mode=search_mode,
+            uploaded_assets=uploaded_assets,
+            production_context=production_context,
     )
     for directive in directives:
         if isinstance(directive, dict):
@@ -3860,12 +3863,31 @@ def run_visual_director(
         )
         for index, directive in enumerate(directives)
     ]
-    imported_assets: list[dict[str, Any]] = []
-    scene_decisions: list[dict[str, Any]] = []
-    search_leads: list[dict[str, Any]] = []
-    used_asset_ids: set[str] = set()
+    imported_assets = [dict(item) for item in list((resume_state or {}).get("importedAssets") or []) if isinstance(item, dict)]
+    restored_decisions = [dict(item) for item in list((resume_state or {}).get("sceneDecisions") or []) if isinstance(item, dict)]
+    scene_decisions = [
+        item for item in restored_decisions
+        if isinstance(item.get("sceneIndex"), int) and 0 <= int(item["sceneIndex"]) < len(scenes)
+    ]
+    search_leads = [dict(item) for item in list((resume_state or {}).get("searchLeads") or []) if isinstance(item, dict)]
+    used_asset_ids = {
+        str(item.get("assetId") or item.get("id") or "")
+        for item in imported_assets
+        if str(item.get("assetId") or item.get("id") or "")
+    }
     accepted_host_counts: dict[str, int] = {}
     previous_scene_host = ""
+
+    def save_scene_checkpoint() -> None:
+        if not checkpoint_callback:
+            return
+        checkpoint_callback({
+            "directives": directives,
+            "sceneDecisions": scene_decisions,
+            "importedAssets": imported_assets,
+            "searchLeads": search_leads,
+        })
+
     max_imports = int(max_imports or 0)
     active_scene_indices: set[int] | None = None
     if max_imports > 0 and len(scenes) > max_imports:
@@ -3988,6 +4010,19 @@ def run_visual_director(
             pass
 
     for scene_index, scene in enumerate(scenes):
+        if any(int(item.get("sceneIndex", -1)) == scene_index for item in scene_decisions):
+            if progress_callback:
+                try:
+                    progress_callback({
+                        "stage": "scene_resumed",
+                        "message": f"Reused completed scene {scene_index + 1} of {len(scenes)}.",
+                        "current": scene_index + 1,
+                        "total": len(scenes),
+                        "sceneIndex": scene_index,
+                    })
+                except Exception:
+                    pass
+            continue
         if progress_callback:
             try:
                 progress_callback({
@@ -4057,6 +4092,7 @@ def run_visual_director(
                 decision["judge"] = "Intentional clean beat with no overlay."
                 decision["cleanBeat"] = True
             scene_decisions.append(decision)
+            save_scene_checkpoint()
             log.info(
                 "visual_director scene_done: index=%d status=%s asset=%s judge=%r",
                 scene_index,
@@ -4077,6 +4113,7 @@ def run_visual_director(
                 decision["cleanBeat"] = True
                 decision["budgetDeferred"] = True
             scene_decisions.append(decision)
+            save_scene_checkpoint()
             log.info("visual_director scene_skip_budget: index=%d status=%s", scene_index, decision["status"])
             continue
 
@@ -4548,6 +4585,7 @@ def run_visual_director(
             decision["selectedLabel"] = str(picked_asset.get("filename") or "")
 
         scene_decisions.append(decision)
+        save_scene_checkpoint()
         log.info(
             "visual_director scene_done: index=%d status=%s asset=%s judge=%r",
             scene_index,
@@ -4942,7 +4980,7 @@ def run_visual_director(
         len(imported_assets),
         qa_summary.get("score"),
     )
-    return {
+    result = {
         "sceneDecisions": scene_decisions,
         "importedAssets": imported_assets,
         "reportPath": str(report_path),
@@ -4951,3 +4989,5 @@ def run_visual_director(
         "sceneEngineMode": scene_engine_mode,
         "productionContext": production_context or {},
     }
+    save_scene_checkpoint()
+    return result
