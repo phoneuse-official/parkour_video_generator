@@ -72,6 +72,13 @@ function publishingVisionModel(): string {
   return process.env.PUBLISHING_ASSETS_VISION_MODEL?.trim() || publishingTextModel();
 }
 
+/** Image-edit ceiling. The relay needs 80-131s for a 1024px edit, so the
+ * historical 100s default produced random timeouts. */
+function avatarImageTimeoutMs(): number {
+  const parsed = Number(process.env.PUBLISHING_AVATAR_IMAGE_TIMEOUT_MS ?? 240_000);
+  return Number.isFinite(parsed) && parsed >= 30_000 ? parsed : 240_000;
+}
+
 function publishingImageModel(): string {
   return process.env.PUBLISHING_ASSETS_IMAGE_MODEL?.trim() ||
     process.env.OPENAI_IMAGE_EDIT_MODEL?.trim() ||
@@ -953,6 +960,7 @@ async function createReferenceGuidedAvatarFile(input: {
   let successfulPrompt = "";
   let successfulAttempt = 0;
   let appliedCorrection = "";
+  let lastTransportError: Error | null = null;
   const maxAttempts = (() => {
     const parsed = Number(process.env.PUBLISHING_AVATAR_MAX_ATTEMPTS ?? 4);
     return Number.isInteger(parsed) ? Math.max(1, Math.min(10, parsed)) : 4;
@@ -964,19 +972,35 @@ async function createReferenceGuidedAvatarFile(input: {
         ? `AUTOMATED RELEASE-GATE CORRECTION FROM THE PREVIOUS CANDIDATE: ${correction}`
         : "",
     ].filter(Boolean).join("\n");
-    const candidate = await generateImageWithOpenAIReferences({
-      prompt,
-      model: publishingImageModel(),
-      images: [{
-        bytes: referenceBytes,
-        mimeType: imageMimeType(input.reference),
-        filename: path.basename(input.reference.assetPath),
-      }],
-      size: "1024x1024",
-      quality: "medium",
-      timeoutMs: 100_000,
-      requireImages: true,
-    });
+    // Measured relay latency for a 1024px image edit is 80-131s, so the old
+    // 100s ceiling timed out at random and surfaced as a bogus "release gate"
+    // rejection. Give it real headroom, and treat a transport failure as a
+    // retryable attempt instead of aborting the whole bundle.
+    let candidate: Buffer;
+    try {
+      candidate = await generateImageWithOpenAIReferences({
+        prompt,
+        model: publishingImageModel(),
+        images: [{
+          bytes: referenceBytes,
+          mimeType: imageMimeType(input.reference),
+          filename: path.basename(input.reference.assetPath),
+        }],
+        size: "1024x1024",
+        quality: "medium",
+        timeoutMs: avatarImageTimeoutMs(),
+        requireImages: true,
+      });
+    } catch (generationError) {
+      lastTransportError = generationError instanceof Error
+        ? generationError
+        : new Error(String(generationError));
+      console.warn(
+        `[publishingAssets] avatar image attempt ${attempt + 1}/${maxAttempts} failed: ${lastTransportError.message.slice(0, 160)}`,
+      );
+      if (attempt + 1 >= maxAttempts) throw lastTransportError;
+      continue;
+    }
     const normalized = await sharp(candidate)
       .rotate()
       .resize(1024, 1024, { fit: "cover", position: "centre" })
@@ -1567,7 +1591,9 @@ async function executeReservedProfileBundles(input: {
           error: {
             index: bundle.batchOrdinal,
             code: "avatar_generation_failed",
-            message: "Avatar generation did not pass the reference and brand release gate. Retry in a new batch.",
+            // Never mask the cause: this used to report a release-gate
+            // rejection for timeouts, relay errors and disk faults alike.
+            message: `Avatar generation failed: ${message.slice(0, 220)}`,
           },
         };
       }
