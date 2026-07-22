@@ -1169,6 +1169,10 @@ export const ZH_DICT: Record<string, string> = {
   "No final videos match these filters.": "没有正式成片符合当前筛选条件。",
   "Load more": "加载更多",
   "Load all": "加载全部",
+  "Delivered": "已下载",
+  "Fully downloaded groups": "整组已下载完毕",
+  "No groups are fully downloaded yet.": "还没有整组下载完成的内容。",
+  "Everything here has been downloaded — switch to Delivered to review it.": "这里的内容都已下载完毕 —— 切到「已下载」查看。",
   "Download all (.txt)": "下载全部 (.txt)",
   "Provider health is cached. Secret values are never rendered.": "服务健康状态会缓存；密钥内容绝不会显示。",
   "Provider health is read from the VPS and cached. Secret values are never rendered.":

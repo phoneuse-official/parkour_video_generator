@@ -117,7 +117,7 @@ export function RenderList() {
   const [queryInput, setQueryInput] = useState("");
   const [query, setQuery] = useState("");
   const [gate, setGate] = useState("all");
-  const [view, setView] = useState<"active" | "archive">("active");
+  const [view, setView] = useState<"active" | "delivered" | "archive">("active");
   const [bestOnly, setBestOnly] = useState(false);
   const [renders, setRenders] = useState<LibraryRender[]>([]);
   const [summary, setSummary] = useState<LibrarySummary>(EMPTY_SUMMARY);
@@ -151,7 +151,9 @@ export function RenderList() {
       let pageCursor = reset ? null : nextCursor ?? null;
       let first = true;
       for (let page = 0; page < 200; page += 1) {
-        const params = new URLSearchParams({ pipeline, limit: "100", view });
+        // "delivered" is a client-side slice of the active set: the server has no
+        // notion of "the delivery person already took this group".
+        const params = new URLSearchParams({ pipeline, limit: "100", view: view === "archive" ? "archive" : "active" });
         if (query) params.set("query", query);
         if (gate !== "all") params.set("gate", gate);
         if (pageCursor) params.set("cursor", pageCursor);
@@ -200,7 +202,22 @@ export function RenderList() {
     () => bestOnly ? renders.filter((render) => bestIds.has(render.id)) : renders,
     [bestIds, bestOnly, renders],
   );
-  const groups = useMemo(() => buildGroups(visibleRenders), [visibleRenders]);
+  const allGroups = useMemo(() => buildGroups(visibleRenders), [visibleRenders]);
+  const isFullyDownloaded = (group: RenderGroup) => {
+    const total = group.groupDownload.total || group.renders.length;
+    return total > 0 && group.groupDownload.downloaded >= total;
+  };
+  const deliveredCount = useMemo(
+    () => allGroups.filter(isFullyDownloaded).length,
+    [allGroups],
+  );
+  // Whoever is handing videos to the client only wants what is still
+  // outstanding — a fully downloaded group moves to the Delivered tab
+  // instead of padding the working list (operator request).
+  const groups = useMemo(() => {
+    if (view === "archive") return allGroups;
+    return allGroups.filter((group) => isFullyDownloaded(group) === (view === "delivered"));
+  }, [allGroups, view]);
 
   function toggleBest(id: string) {
     setBestIds((current) => {
@@ -310,7 +327,17 @@ export function RenderList() {
         </div>
         <button
           type="button"
-          onClick={() => setView((current) => current === "active" ? "archive" : "active")}
+          onClick={() => setView((current) => current === "delivered" ? "active" : "delivered")}
+          data-spatial-surface="content"
+          className={`rounded-[16px] border p-4 text-left ${view === "delivered" ? "border-[#667CF3]/55 bg-[#667CF3]/10" : "border-border"}`}
+        >
+          <p className="text-xs font-medium text-muted-foreground">{t("Delivered")}</p>
+          <p className="mt-2 text-2xl font-semibold tabular-nums text-green-300 [.light_&]:text-[#167A53]">{deliveredCount}</p>
+          <p className="mt-1 text-[11px] text-muted-foreground">{t("Fully downloaded groups")}</p>
+        </button>
+        <button
+          type="button"
+          onClick={() => setView((current) => current === "archive" ? "active" : "archive")}
           data-spatial-surface="content"
           className={`rounded-[16px] border p-4 text-left ${view === "archive" ? "border-[#667CF3]/55 bg-[#667CF3]/10" : "border-border"}`}
         >
@@ -468,7 +495,11 @@ export function RenderList() {
               </section>
             );
           })}
-          {visibleRenders.length === 0 && <div data-spatial-inset className="rounded-[18px] border border-dashed border-border p-12 text-center text-sm text-muted-foreground">{t("No final videos match these filters.")}</div>}
+          {groups.length === 0 && <div data-spatial-inset className="rounded-[18px] border border-dashed border-border p-12 text-center text-sm text-muted-foreground">{view === "delivered"
+            ? t("No groups are fully downloaded yet.")
+            : view === "active" && deliveredCount > 0 && visibleRenders.length > 0
+              ? t("Everything here has been downloaded — switch to Delivered to review it.")
+              : t("No final videos match these filters.")}</div>}
         </div>
       )}
 
