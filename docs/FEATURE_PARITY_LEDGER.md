@@ -14,8 +14,6 @@ ParkourForge should preserve powerful capabilities from both source repos. This 
 | Social transform | `lib/socialTransform.ts`, `app/api/social/transform/route.ts` | `apps/web/lib/socialTransform.ts`, `apps/web/app/api/social/transform/route.ts` | Restored | Manual and discovery transform route restored. |
 | Viral rewrite | `lib/viralRewrite.ts` | `apps/web/lib/viralRewrite.ts` | Restored | Source post to script variants restored. |
 | History API | `app/api/history/route.ts`, `lib/history.ts` | `apps/web/app/api/history/route.ts`, `apps/web/lib/history.ts` | Restored | History route restored. |
-| Google Drive upload | `app/api/drive/upload/route.ts`, `lib/googleDrive.ts` | `apps/web/app/api/drive/upload/route.ts`, `apps/web/lib/googleDrive.ts` | Restored | Export workflow restored with `googleapis`. |
-| iPhone publishing queue | `app/api/publishing/iphone/route.ts`, `lib/iphonePublishing.ts` | `apps/web/app/api/publishing/iphone/route.ts`, `apps/web/lib/iphonePublishing.ts` | Restored | Drive/Sheets-backed local posting queue restored. |
 | Performance analysis | `app/discovery/performance/page.tsx`, `scripts/analyze-performance.ts` | `apps/web/app/(dashboard)/discovery/performance/page.tsx`, `apps/web/scripts/analyze-performance.ts` | Restored | Dashboard page and analysis script restored. |
 | Auto-produce and operator scripts | `scripts/*` | `apps/web/scripts/*` | Restored | All source scripts copied; root aliases added for common commands. |
 | Production worker script | `scripts/production-worker.ts` | `apps/web/scripts/production-worker.ts` | Restored | Required for Daily100 batches. |

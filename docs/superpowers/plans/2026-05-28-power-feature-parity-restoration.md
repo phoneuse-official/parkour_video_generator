@@ -6,7 +6,7 @@
 
 **Architecture:** Treat `parkourforge` as the unified product, not a simplified rewrite. Port feature engines from `minicraft_parkour` into `apps/web` with compatibility routes preserved. Restore `Auto-Minecraft1` as two first-class backend engines: `services/video-worker` for codex-video Remix/source-video workflows and `services/studio-worker` for ProjectX Studio workflows. UI work should wrap the restored engines rather than replacing them.
 
-**Tech Stack:** Next.js 16, React 19, TypeScript, Remotion 4, Python FastAPI, SQLite/local JSON stores, FFmpeg, Apify, Brave Search, X API, OpenAI/Anthropic/Fish/ElevenLabs, Google Drive, local Playwright/unittest verification.
+**Tech Stack:** Next.js 16, React 19, TypeScript, Remotion 4, Python FastAPI, SQLite/local JSON stores, FFmpeg, Apify, Brave Search, X API, OpenAI/Anthropic/Fish/ElevenLabs, local Playwright/unittest verification.
 
 ---
 
@@ -23,8 +23,8 @@ Do not remove source-repo capabilities unless the plan marks them as intentional
 - Create `docs/FEATURE_PARITY_LEDGER.md`: source-to-target feature inventory with status.
 - Restore under `apps/web/lib/discovery/providers/`: `linkedinProvider.ts`, `redditProvider.ts`, `webProvider.ts`, `xProvider.ts`.
 - Restore under `apps/web/lib/discovery/`: `scoring.ts`, `sourcePreflight.ts`, and full `scan.ts` provider orchestration.
-- Restore under `apps/web/lib/`: `apify.ts`, `socialExtract.ts`, `viralRewrite.ts`, `scriptQuality.ts`, `productionQueue.ts`, `productionJobs.ts`, `googleDrive.ts`, `iphonePublishing.ts`, plus any missing `_node/*` helpers.
-- Restore routes under `apps/web/app/api/`: `linkedin/extract`, `linkedin/transform`, `history`, `drive/upload`, `production/daily100`, `publishing/iphone`.
+- Restore under `apps/web/lib/`: `apify.ts`, `socialExtract.ts`, `viralRewrite.ts`, `scriptQuality.ts`, `productionQueue.ts`, `productionJobs.ts`, plus any missing `_node/*` helpers.
+- Restore routes under `apps/web/app/api/`: `linkedin/extract`, `linkedin/transform`, `history`, `production/daily100`.
 - Restore pages under `apps/web/app/(dashboard)/`: a `production` page for Daily100 and a richer `discovery/performance` page or dashboard tab.
 - Restore scripts under `apps/web/scripts/`: `discovery-scan.ts`, `production-worker.ts`, `analyze-performance.ts`, `build-company-script-plans.ts`, reference-analysis scripts, and scraper utilities that still apply.
 - Preserve and extend `services/video-worker/app/*`: source intake, job queue, retry/stop/delete/download, fix UI, character upload, media library, page capture, editor state, quality loop, remote worker APIs, Windows worker handoff, and batch variants.
@@ -59,8 +59,6 @@ ParkourForge should preserve powerful capabilities from both source repos. This 
 | Social transform | `lib/socialTransform.ts`, `app/api/social/transform/route.ts` | `apps/web/lib/socialTransform.ts`, `apps/web/app/api/social/transform/route.ts` | Partial | Confirm parity and manual/discovery modes. |
 | Viral rewrite | `lib/viralRewrite.ts` | `apps/web/lib/viralRewrite.ts` | Missing | Required for source post to script variants. |
 | History API | `app/api/history/route.ts`, `lib/history.ts` | `apps/web/app/api/history/route.ts`, `apps/web/lib/history.ts` | Partial | Library exists; route missing. |
-| Google Drive upload | `app/api/drive/upload/route.ts`, `lib/googleDrive.ts` | `apps/web/app/api/drive/upload/route.ts`, `apps/web/lib/googleDrive.ts` | Missing | Restore export workflow. |
-| iPhone publishing queue | `app/api/publishing/iphone/route.ts`, `lib/iphonePublishing.ts` | `apps/web/app/api/publishing/iphone/route.ts`, `apps/web/lib/iphonePublishing.ts` | Missing | Restore if local posting pipeline remains useful. |
 | Performance analysis | `app/discovery/performance/page.tsx`, `scripts/analyze-performance.ts` | `apps/web/app/(dashboard)/discovery/performance/page.tsx`, `apps/web/scripts/analyze-performance.ts` | Missing | Needed for feedback loop. |
 | Auto-produce script | `scripts/auto-produce.ts` | `apps/web/scripts/auto-produce.ts` | Partial | Current target is dry-run only. |
 | Production worker script | `scripts/production-worker.ts` | `apps/web/scripts/production-worker.ts` | Missing | Required for Daily100 batches. |
@@ -338,14 +336,10 @@ git add apps/web/app/'(dashboard)'/production apps/web/components/layout/sidebar
 git commit -m "feat: add daily100 production console"
 ```
 
-## Task 6: Restore History, Drive Upload, Publishing, and Performance
+## Task 6: Restore History and Performance
 
 **Files:**
 - Create: `apps/web/app/api/history/route.ts`
-- Create: `apps/web/app/api/drive/upload/route.ts`
-- Create: `apps/web/app/api/publishing/iphone/route.ts`
-- Create: `apps/web/lib/googleDrive.ts`
-- Create: `apps/web/lib/iphonePublishing.ts`
 - Create: `apps/web/lib/scriptQuality.ts`
 - Create: `apps/web/app/(dashboard)/discovery/performance/page.tsx`
 - Create: `apps/web/scripts/analyze-performance.ts`
@@ -353,12 +347,8 @@ git commit -m "feat: add daily100 production console"
 - [ ] **Step 1: Copy routes and libraries**
 
 ```bash
-mkdir -p apps/web/app/api/history apps/web/app/api/drive/upload apps/web/app/api/publishing/iphone apps/web/app/'(dashboard)'/discovery/performance
+mkdir -p apps/web/app/api/history apps/web/app/'(dashboard)'/discovery/performance
 cp ../minicraft_parkour/app/api/history/route.ts apps/web/app/api/history/route.ts
-cp ../minicraft_parkour/app/api/drive/upload/route.ts apps/web/app/api/drive/upload/route.ts
-cp ../minicraft_parkour/app/api/publishing/iphone/route.ts apps/web/app/api/publishing/iphone/route.ts
-cp ../minicraft_parkour/lib/googleDrive.ts apps/web/lib/googleDrive.ts
-cp ../minicraft_parkour/lib/iphonePublishing.ts apps/web/lib/iphonePublishing.ts
 cp ../minicraft_parkour/lib/scriptQuality.ts apps/web/lib/scriptQuality.ts
 cp ../minicraft_parkour/app/discovery/performance/page.tsx apps/web/app/'(dashboard)'/discovery/performance/page.tsx
 cp ../minicraft_parkour/scripts/analyze-performance.ts apps/web/scripts/analyze-performance.ts
@@ -368,11 +358,7 @@ cp ../minicraft_parkour/scripts/analyze-performance.ts apps/web/scripts/analyze-
 
 Expose performance from the Discovery page as a tab or link. Do not hide it as an unreachable route.
 
-- [ ] **Step 3: Add package dependencies if needed**
-
-If `googleDrive.ts` imports Google APIs, add the same dependency from `minicraft_parkour/package.json` to `apps/web/package.json`.
-
-- [ ] **Step 4: Verify**
+- [ ] **Step 3: Verify**
 
 ```bash
 pnpm typecheck
@@ -381,7 +367,7 @@ pnpm build
 
 Expected: both pass.
 
-- [ ] **Step 5: Commit**
+- [ ] **Step 4: Commit**
 
 ```bash
 git add apps/web/app/api/history apps/web/app/api/drive apps/web/app/api/publishing apps/web/app/'(dashboard)'/discovery/performance apps/web/lib apps/web/scripts/analyze-performance.ts apps/web/package.json pnpm-lock.yaml

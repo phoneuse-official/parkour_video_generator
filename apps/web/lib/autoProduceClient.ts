@@ -14,11 +14,6 @@ import {
   growthTitleFromSource,
   selectGrowthTopic,
 } from "@/config/growthContent";
-import {
-  uploadRenderedVideoToDrive,
-  type DriveUploadOutcome,
-} from "@/lib/googleDrive";
-import { enqueueReadyRenderedVideos } from "@/lib/iphonePublishing";
 import { formatSopComplianceNotes } from "@/lib/sopComplianceNotes";
 import { gradeSourceQuality } from "@/lib/sourceQuality";
 import { sourceMediaToSocialMedia } from "@/lib/sourceMedia";
@@ -83,7 +78,6 @@ type RenderDonePayload = {
   keyword?: string;
 };
 
-const DRIVE_DISABLED_REASON = "Google Drive upload disabled. Set GOOGLE_DRIVE_UPLOAD_ENABLED=true to enable it.";
 const JSON_FETCH_TIMEOUT_MS = Number(process.env.AUTO_PRODUCE_JSON_FETCH_TIMEOUT_MS ?? 120 * 1000);
 const SOURCE_SCAN_TIMEOUT_MS = Number(process.env.AUTO_PRODUCE_SOURCE_SCAN_TIMEOUT_MS ?? 180 * 1000);
 const QUEUE_FETCH_TIMEOUT_MS = Number(process.env.AUTO_PRODUCE_QUEUE_FETCH_TIMEOUT_MS ?? 30 * 1000);
@@ -226,11 +220,6 @@ export type AutoProduceResult = {
     failureKind?: RenderFailureKind;
     failureReason?: RenderFailureReason;
   }>;
-  driveUploads: {
-    uploadedCount: number;
-    failedCount: number;
-    disabled: boolean;
-  };
   considered: number;
   rendered: Array<{
     candidateId: string;
@@ -242,12 +231,6 @@ export type AutoProduceResult = {
     title?: string;
     caption?: string;
     dmTemplate?: string;
-    driveUploadStatus?: "disabled" | "uploaded" | "failed";
-    driveFileId?: string;
-    driveWebViewLink?: string;
-    driveFolderId?: string;
-    driveUploadedAt?: string;
-    driveUploadError?: string;
     publishScore?: number;
     readyToPost?: boolean;
     publishNotes?: string[];
@@ -339,9 +322,6 @@ export type AutoProduceProgress = {
     | "script"
     | "generate"
     | "render"
-    | "uploading"
-    | "uploaded"
-    | "upload_failed"
     | "retrying"
     | "skip"
     | "rendered"
@@ -391,18 +371,6 @@ async function fetchWithRetry(
     }
   }
   throw lastError instanceof Error ? lastError : new Error(String(lastError));
-}
-
-function truthy(value: string | undefined): boolean {
-  return /^(1|true|yes|on)$/i.test(value?.trim() ?? "");
-}
-
-function isDriveUploadEnabled(): boolean {
-  return truthy(process.env.GOOGLE_DRIVE_UPLOAD_ENABLED);
-}
-
-function disabledDriveUpload(reason = DRIVE_DISABLED_REASON): DriveUploadOutcome {
-  return { status: "disabled", reason };
 }
 
 async function jsonFetch<T>(
@@ -724,23 +692,6 @@ function candidateToPost(entry: QueueEntryDto) {
       autoProduce: true,
       sourceMedia: entry.candidate.media ?? [],
     },
-  };
-}
-
-function driveMetadataFromUpload(upload: DriveUploadOutcome) {
-  if (upload.status === "uploaded") {
-    return {
-      driveUploadStatus: upload.status,
-      driveFileId: upload.driveFileId,
-      driveWebViewLink: upload.driveWebViewLink,
-      driveFolderId: upload.driveFolderId,
-      driveUploadedAt: upload.driveUploadedAt,
-      driveUploadError: undefined,
-    };
-  }
-  return {
-    driveUploadStatus: upload.status,
-    driveUploadError: upload.reason,
   };
 }
 
@@ -1381,11 +1332,6 @@ export async function runAutoProduce(options: AutoProduceOptions): Promise<AutoP
     preparedButNotRenderedCount: 0,
     stageEvents: [],
     renderRetries: [],
-    driveUploads: {
-      uploadedCount: 0,
-      failedCount: 0,
-      disabled: false,
-    },
     considered: 0,
     rendered: [],
     skipped: [],
@@ -2109,67 +2055,7 @@ export async function runAutoProduce(options: AutoProduceOptions): Promise<AutoP
     }
 
     try {
-      const renderedAt = new Date().toISOString();
-      const localRenderPath = getGeneratedRenderPath(
-        options.companyId,
-        renderedVariantId,
-        renderScope,
-      );
       const resolvedKeyword = lastRenderPayload.keyword ?? variant.keyword;
-      const driveUpload = !isSmokeRender && isDriveUploadEnabled()
-        ? await (async () => {
-            await emit({
-              stage: "uploading",
-              candidateId: entry.candidate.id,
-              title: entry.candidate.title,
-              variantId: renderedVariantId,
-              index: result.rendered.length + 1,
-              total: maxRenders,
-              message: `Uploading ${renderedVariantId} to Google Drive`,
-            });
-            return uploadRenderedVideoToDrive({
-              companyId: options.companyId,
-              variantId: renderedVariantId,
-              filePath: localRenderPath,
-              sourceUrl: entry.candidate.url,
-              title: variant.title,
-              keyword: resolvedKeyword,
-              caption: variant.caption,
-              dmTemplate: variant.dmTemplate,
-              createdAt: renderedAt,
-            });
-          })()
-        : disabledDriveUpload(
-            isSmokeRender
-              ? "Smoke render: Google Drive upload skipped."
-              : undefined,
-          );
-      const driveMetadata = driveMetadataFromUpload(driveUpload);
-      if (driveUpload.status === "uploaded") {
-        result.driveUploads.uploadedCount += 1;
-        await emit({
-          stage: "uploaded",
-          candidateId: entry.candidate.id,
-          title: entry.candidate.title,
-          variantId: renderedVariantId,
-          index: result.rendered.length + 1,
-          total: maxRenders,
-          message: `Uploaded ${renderedVariantId} to Google Drive`,
-        });
-      } else if (driveUpload.status === "disabled") {
-        result.driveUploads.disabled = true;
-      } else {
-        result.driveUploads.failedCount += 1;
-        await emit({
-          stage: "upload_failed",
-          candidateId: entry.candidate.id,
-          title: entry.candidate.title,
-          variantId: renderedVariantId,
-          index: result.rendered.length + 1,
-          total: maxRenders,
-          message: `Google Drive upload failed: ${driveUpload.reason}`,
-        });
-      }
 
       const publishability = scoreRenderedPublishability(entry, variant, options.companyId);
       const renderWarnings = lastRenderPayload.warnings ?? [];
@@ -2342,24 +2228,8 @@ export async function runAutoProduce(options: AutoProduceOptions): Promise<AutoP
             characterPreset: visualStyle?.characterPreset,
             voiceVariation: visualStyle?.voiceVariation,
             brollStyle: visualStyle?.brollStyle,
-            publishingQueuedStatus:
-              readyToPost && driveUpload.status === "uploaded" ? "requested" : "not_applicable",
-            ...driveMetadata,
+            publishingQueuedStatus: "not_applicable",
           }),
-        });
-      }
-
-      const publishingQueuedStatus: "not_applicable" | "requested" | "failed" =
-        readyToPost && driveUpload.status === "uploaded" ? "requested" : "not_applicable";
-      if (readyToPost && driveUpload.status === "uploaded") {
-        void enqueueReadyRenderedVideos({
-          companyId: options.companyId,
-          limit: 15,
-        }).catch((error) => {
-          console.warn(
-            "[autoProduce] iPhone publishing enqueue failed:",
-            error instanceof Error ? error.message : String(error),
-          );
         });
       }
 
@@ -2414,8 +2284,7 @@ export async function runAutoProduce(options: AutoProduceOptions): Promise<AutoP
         characterPreset: visualStyle?.characterPreset,
         voiceVariation: visualStyle?.voiceVariation,
         brollStyle: visualStyle?.brollStyle,
-        publishingQueuedStatus,
-        ...driveMetadata,
+        publishingQueuedStatus: "not_applicable",
       });
       result.remainingRenders = Math.max(0, maxRenders - result.rendered.length);
       await emit({

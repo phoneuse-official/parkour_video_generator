@@ -302,39 +302,6 @@ test("deployment markers do not gate Vercel when the VPS local audit mode is dis
   assert.equal(response.status, 204);
 });
 
-test("deployment gate blocks legacy iPhone GET setup/claim before proxy or Drive side effects", async (t) => {
-  const lockDir = await mkdtemp(path.join(os.tmpdir(), "parkourforge-iphone-get-gate-"));
-  await writeFile(path.join(lockDir, "write-gate"), "active\n", "utf8");
-  t.after(() => rm(lockDir, { recursive: true, force: true }));
-  const originalLocalAudit = process.env.PARKOURFORGE_OPERATOR_AUDIT_LOCAL;
-  const originalLockDir = process.env.PARKOURFORGE_DEPLOY_LOCK_DIR;
-  const originalFetch = globalThis.fetch;
-  t.after(() => {
-    if (originalLocalAudit === undefined) delete process.env.PARKOURFORGE_OPERATOR_AUDIT_LOCAL;
-    else process.env.PARKOURFORGE_OPERATOR_AUDIT_LOCAL = originalLocalAudit;
-    if (originalLockDir === undefined) delete process.env.PARKOURFORGE_DEPLOY_LOCK_DIR;
-    else process.env.PARKOURFORGE_DEPLOY_LOCK_DIR = originalLockDir;
-    globalThis.fetch = originalFetch;
-  });
-  process.env.PARKOURFORGE_OPERATOR_AUDIT_LOCAL = "1";
-  process.env.PARKOURFORGE_DEPLOY_LOCK_DIR = lockDir;
-  let fetches = 0;
-  globalThis.fetch = (async () => {
-    fetches += 1;
-    throw new Error("must not proxy or call an external API");
-  }) as typeof fetch;
-  const iphone = await import("../app/api/publishing/iphone/route");
-
-  for (const action of ["setup", "claim", "tasks"]) {
-    const response = await iphone.GET(
-      new Request(`http://127.0.0.1/api/publishing/iphone?action=${action}`) as never,
-    );
-    assert.equal(response.status, 503, action);
-    assert.equal((await response.json()).code, "VPS_DEPLOYMENT_WRITE_GATE");
-  }
-  assert.equal(fetches, 0);
-});
-
 test("operator audit stays safe for proxy imports by avoiding a static node:fs import", async () => {
   for (const relative of ["../lib/operatorAuditRemote.ts", "../lib/deploymentWriteGate.ts"]) {
     const source = await readFile(path.resolve(import.meta.dirname, relative), "utf8");

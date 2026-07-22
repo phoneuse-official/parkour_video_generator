@@ -477,10 +477,7 @@ async function runDaily100Job(jobId: string, baseUrl: string): Promise<void> {
             appendEvent(
               {
                 ...current,
-                bottleneckStage:
-                  event.stage === "uploading" || event.stage === "uploaded" || event.stage === "upload_failed"
-                    ? "upload"
-                    : event.stage,
+                bottleneckStage: event.stage,
                 preparedQueueCount:
                   event.stage === "render" || event.stage === "generate"
                     ? Math.max(0, targetRenders - current.producedCount + job.producedCount)

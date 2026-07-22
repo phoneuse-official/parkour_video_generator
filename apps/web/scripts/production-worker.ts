@@ -1288,7 +1288,6 @@ async function patchRenderedDecision(params: {
   publishScore: number;
   publishNotes: string[];
   growthQa?: GrowthProductionQaDecision | null;
-  driveMetadata?: Record<string, unknown>;
   publishingQueuedStatus: "not_applicable" | "requested" | "failed";
 }): Promise<boolean> {
   try {
@@ -1339,7 +1338,6 @@ async function patchRenderedDecision(params: {
         voiceVariation: params.generatePayload.visualStyle?.voiceVariation ?? params.generatePayload.qualityReport?.creativeDiversity?.voiceVariation,
         brollStyle: params.generatePayload.visualStyle?.brollStyle ?? params.generatePayload.qualityReport?.creativeDiversity?.brollStyle,
         publishingQueuedStatus: params.publishingQueuedStatus,
-        ...(params.driveMetadata ?? {}),
       }),
     });
     return true;
@@ -1529,7 +1527,6 @@ async function handleUpload(task: ProductionTask<WorkerPayloads["upload"]>): Pro
     ...publishGate.reasons,
     ...(growthQa?.notes ?? []),
   ];
-  const resolvedKeyword = renderPayload.keyword ?? variant.keyword;
   const additionalReadyCondition = job.productionMode === "growth"
     ? growthQa?.status === "pass" && growthQa.readyToPost === true && variant.viralCandidate === true
     : renderQuality === "final" && gateNotes.length === 0 && variant.viralCandidate === true;
@@ -1679,82 +1676,14 @@ async function handleUpload(task: ProductionTask<WorkerPayloads["upload"]>): Pro
     publishingQueuedStatus: "not_applicable",
   });
 
-  let driveMetadata: Record<string, unknown> = {};
-  let publishingQueuedStatus: "not_applicable" | "requested" | "failed" = "not_applicable";
-  try {
-    const driveResult = await jsonFetch<{
-      upload?: {
-        status: "disabled" | "uploaded" | "failed";
-        driveFileId?: string;
-        driveWebViewLink?: string;
-        driveFolderId?: string;
-        driveUploadedAt?: string;
-        reason?: string;
-      };
-    }>("/api/drive/upload", {
-      method: "POST",
-      body: JSON.stringify({
-        companyId: job.companyId,
-        variantId,
-        candidateId: entry.candidate.id,
-        sourceUrl: entry.candidate.url,
-        title: variant.title,
-        keyword: resolvedKeyword,
-        caption: variant.caption,
-        dmTemplate: variant.dmTemplate,
-      }),
-    });
-    const upload = driveResult.upload;
-    if (upload?.status === "uploaded") {
-      driveMetadata = {
-        driveUploadStatus: "uploaded",
-        driveFileId: upload.driveFileId,
-        driveWebViewLink: upload.driveWebViewLink,
-        driveFolderId: upload.driveFolderId,
-        driveUploadedAt: upload.driveUploadedAt,
-      };
-      if (readyToPost) {
-        await jsonFetch("/api/publishing/iphone", {
-          method: "POST",
-          body: JSON.stringify({ action: "enqueue", companyId: job.companyId, limit: 15 }),
-        });
-        publishingQueuedStatus = "requested";
-      }
-    } else {
-      driveMetadata = {
-        driveUploadStatus: upload?.status ?? "failed",
-        driveUploadError: upload?.reason ?? "Drive upload did not return a result.",
-      };
-    }
-  } catch (error) {
-    driveMetadata = {
-      driveUploadStatus: "failed",
-      driveUploadError: error instanceof Error ? error.message : String(error),
-    };
-  }
-
-  await patchRenderedDecision({
-    jobId: task.jobId,
-    job,
-    entry,
-    variant,
-    variantId,
-    generatePayload,
-    renderPayload,
-    readyToPost,
-    publishScore,
-    publishNotes,
-    growthQa,
-    driveMetadata,
-    publishingQueuedStatus,
-  });
+  const publishingQueuedStatus = "not_applicable" as const;
   markVideoProduced(task.jobId, {
     readyToPost,
     viralCandidate: variant.viralCandidate === true,
     variantId,
   });
   appendProductionEvent(task.jobId, {
-    stage: publishingQueuedStatus === "requested" ? "uploaded" : "upload",
+    stage: "upload",
     candidateId: entry.candidate.id,
     title: entry.candidate.title,
     message: `${variantId} finished. readyToPost=${readyToPost}.${sopNotes[0] ? ` ${sopNotes[0]}` : ""}`,

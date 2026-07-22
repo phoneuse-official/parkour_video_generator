@@ -2,7 +2,7 @@ import {
   ACTIVE_PRODUCTION_COMPANY_CONFIGS,
   type CompanyId,
 } from "@/config/brand";
-import type { PublishingPlatform } from "@/lib/iphonePublishing";
+import type { PublishingPlatform } from "@/lib/publishingStore";
 
 export type AccountLane = {
   companyId: CompanyId;

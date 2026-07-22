@@ -92,17 +92,6 @@ export type QueueStatus =
   | "rejected"
   | "expired";
 
-export type DriveUploadStatus = "disabled" | "uploaded" | "failed";
-
-export type RenderedDriveMetadata = {
-  driveUploadStatus?: DriveUploadStatus;
-  driveFileId?: string;
-  driveWebViewLink?: string;
-  driveFolderId?: string;
-  driveUploadedAt?: string;
-  driveUploadError?: string;
-};
-
 export type RenderedPublishMetadata = {
   publishScore?: number;
   readyToPost?: boolean;
@@ -233,8 +222,7 @@ export type QueueEntry = {
           caption?: string;
           dmTemplate?: string;
           renderedAt: string;
-        } & RenderedDriveMetadata &
-          RenderedPublishMetadata &
+        } & RenderedPublishMetadata &
           RenderedQualityMetadata &
           RenderedScriptMetadata
       >
@@ -260,12 +248,6 @@ export type QueueEntryDto = Omit<QueueEntry, "candidate" | "renderedFiles" | "re
         caption?: string;
         dmTemplate?: string;
         renderedAt?: string;
-        driveUploadStatus?: DriveUploadStatus;
-        driveFileId?: string;
-        driveWebViewLink?: string;
-        driveFolderId?: string;
-        driveUploadedAt?: string;
-        driveUploadError?: string;
         renderFps?: number | null;
         renderWarnings?: Array<{
           code: string;

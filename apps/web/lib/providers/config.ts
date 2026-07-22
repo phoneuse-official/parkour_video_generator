@@ -16,11 +16,6 @@ export const providerConfigs: ProviderConfig[] = [
   { name: "SerpAPI", keys: ["SERPAPI_API_KEY"] },
   { name: "Giphy", keys: ["GIPHY_API_KEY"] },
   { name: "Klipy", keys: ["KLIPY_API_KEY"] },
-  {
-    name: "Drive",
-    keys: ["GOOGLE_DRIVE_CLIENT_EMAIL", "GOOGLE_DRIVE_PRIVATE_KEY"],
-    keyMode: "all",
-  },
 ];
 
 export function hasProviderKey(

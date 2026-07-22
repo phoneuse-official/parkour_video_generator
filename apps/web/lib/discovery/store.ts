@@ -36,7 +36,6 @@ import type {
   ProviderSeenState,
   QueueEntry,
   QueueStatus,
-  RenderedDriveMetadata,
   RenderedPublishMetadata,
   RenderedQualityMetadata,
   RenderedScriptMetadata,
@@ -346,8 +345,7 @@ export async function markDecision(params: {
     title?: string;
     caption?: string;
     dmTemplate?: string;
-  } & RenderedDriveMetadata &
-    RenderedPublishMetadata &
+  } & RenderedPublishMetadata &
     RenderedQualityMetadata &
     RenderedScriptMetadata;
 }) {
@@ -388,47 +386,6 @@ export async function markDecision(params: {
       },
     };
   }
-
-  await writeQueueAtomic(entries);
-}
-
-export async function updateRenderedDriveMetadata(params: {
-  candidateId?: string;
-  companyId: CompanyId;
-  renderedVariantId: string;
-  driveMetadata: RenderedDriveMetadata;
-}) {
-  const entries = await readQueue();
-  const entry = entries.find((item) => {
-    if (params.candidateId) {
-      return item.candidate.id === params.candidateId;
-    }
-    return Boolean(
-      item.renderedFiles?.[params.companyId]?.[params.renderedVariantId] ||
-        item.renderedMetadata?.[params.companyId]?.[params.renderedVariantId],
-    );
-  });
-
-  if (!entry) {
-    throw new Error(`Rendered variant ${params.renderedVariantId} was not found.`);
-  }
-
-  const existing = entry.renderedMetadata?.[params.companyId]?.[params.renderedVariantId];
-  if (!existing) {
-    throw new Error(`Rendered metadata for ${params.renderedVariantId} was not found.`);
-  }
-
-  entry.renderedMetadata = {
-    ...(entry.renderedMetadata ?? {}),
-    [params.companyId]: {
-      ...(entry.renderedMetadata?.[params.companyId] ?? {}),
-      [params.renderedVariantId]: {
-        ...existing,
-        ...params.driveMetadata,
-      },
-    },
-  };
-  entry.updatedAt = new Date().toISOString();
 
   await writeQueueAtomic(entries);
 }
@@ -474,12 +431,6 @@ export function queueEntryToDto(entry: QueueEntry): DiscoveryQueueResponse["entr
         caption: metadata?.caption,
         dmTemplate: metadata?.dmTemplate,
         renderedAt: metadata?.renderedAt,
-        driveUploadStatus: metadata?.driveUploadStatus,
-        driveFileId: metadata?.driveFileId,
-        driveWebViewLink: metadata?.driveWebViewLink,
-        driveFolderId: metadata?.driveFolderId,
-        driveUploadedAt: metadata?.driveUploadedAt,
-        driveUploadError: metadata?.driveUploadError,
         // Legacy queue QA is an execution cache and can drift from the
         // authoritative artifact registry. Ideas reads QA through the
         // artifact-projection endpoint instead of exposing these stale fields.

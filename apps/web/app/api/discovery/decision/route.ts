@@ -149,12 +149,6 @@ async function patch(req: Request) {
     renderedTitle?: unknown;
     renderedCaption?: unknown;
     renderedDmTemplate?: unknown;
-    driveUploadStatus?: unknown;
-    driveFileId?: unknown;
-    driveWebViewLink?: unknown;
-    driveFolderId?: unknown;
-    driveUploadedAt?: unknown;
-    driveUploadError?: unknown;
     publishScore?: unknown;
     readyToPost?: unknown;
     publishNotes?: unknown;
@@ -245,28 +239,6 @@ async function patch(req: Request) {
                 dmTemplate:
                   typeof body.renderedDmTemplate === "string"
                     ? body.renderedDmTemplate
-                    : undefined,
-                driveUploadStatus:
-                  body.driveUploadStatus === "disabled" ||
-                  body.driveUploadStatus === "uploaded" ||
-                  body.driveUploadStatus === "failed"
-                    ? body.driveUploadStatus
-                    : undefined,
-                driveFileId:
-                  typeof body.driveFileId === "string" ? body.driveFileId : undefined,
-                driveWebViewLink:
-                  typeof body.driveWebViewLink === "string"
-                    ? body.driveWebViewLink
-                    : undefined,
-                driveFolderId:
-                  typeof body.driveFolderId === "string" ? body.driveFolderId : undefined,
-                driveUploadedAt:
-                  typeof body.driveUploadedAt === "string"
-                    ? body.driveUploadedAt
-                    : undefined,
-                driveUploadError:
-                  typeof body.driveUploadError === "string"
-                    ? body.driveUploadError
                     : undefined,
                 publishScore:
                   typeof body.publishScore === "number" ? body.publishScore : undefined,

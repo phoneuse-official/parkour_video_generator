@@ -43,7 +43,7 @@ Keep direct debug/engine links available inside Settings or advanced job detail 
 This UX plan can be started before the full feature-parity restoration is complete, but the first executable slice must be honest about unavailable engines:
 
 - Shell-safe now: Command Center, Create source-mode selection, unified project model, Settings diagnostics, Library reading draft projects.
-- Requires restored engines from `2026-05-28-power-feature-parity-restoration.md`: real Daily100, real social URL extraction, real ProjectX rendering, Drive upload, iPhone publishing, and production worker execution.
+- Requires restored engines from `2026-05-28-power-feature-parity-restoration.md`: real Daily100, real social URL extraction, real ProjectX rendering, and production worker execution.
 - If an engine is not restored yet, the UI must show a setup/offline state and must not pretend the action ran.
 
 The first UX implementation must wire one real data flow: `Create -> draft Project -> Library`. This prevents the unified `Project` model from becoming unused decoration.
