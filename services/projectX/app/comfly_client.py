@@ -291,7 +291,7 @@ def extract_video_bytes(payload: dict[str, Any]) -> tuple[bytes | None, str]:
                 video_url,
                 timeout=180,
                 max_bytes=MAX_GENERATED_VIDEO_BYTES,
-                content_type_prefixes=("video/", "application/octet-stream"),
+                content_type_prefixes=("video/", "application/octet-stream", "binary/octet-stream"),
             ), video_url
         except urllib.error.HTTPError as exc:
             body = exc.read().decode("utf-8", errors="replace")
@@ -323,7 +323,7 @@ def extract_image_bytes(payload: dict[str, Any]) -> tuple[bytes | None, str]:
                 image_url,
                 timeout=45,
                 max_bytes=MAX_GENERATED_IMAGE_BYTES,
-                content_type_prefixes=("image/", "application/octet-stream"),
+                content_type_prefixes=("image/", "application/octet-stream", "binary/octet-stream"),
             ), image_url
         except urllib.error.HTTPError as exc:
             body = exc.read().decode("utf-8", errors="replace")

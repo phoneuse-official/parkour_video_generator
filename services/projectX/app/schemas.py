@@ -2,55 +2,52 @@ from __future__ import annotations
 
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
 class BoundaryModel(BaseModel):
-    model_config = ConfigDict(extra="allow", strict=True)
+    model_config = ConfigDict(extra="allow", coerce_numbers_to_str=True)
 
 
 class PlanScene(BoundaryModel):
-    line: str = Field(min_length=1, max_length=20_000)
-    speaker: str = Field(default="", max_length=80)
-    purpose: str = Field(default="", max_length=200)
+    line: str | None = Field(default=None, max_length=20_000)
+    speaker: str | None = Field(default=None, max_length=80)
+    purpose: str | None = Field(default=None, max_length=200)
     start: float | int | None = Field(default=None, ge=0)
     end: float | int | None = Field(default=None, ge=0)
-    duration: float | int | None = Field(default=None, gt=0, le=120)
-    sourceSegments: list[dict[str, Any]] = Field(default_factory=list, max_length=100)
-
-    @model_validator(mode="after")
-    def validate_timeline(self) -> "PlanScene":
-        if self.start is not None and self.end is not None and float(self.end) <= float(self.start):
-            raise ValueError("scene end must be greater than scene start")
-        return self
+    duration: float | int | None = Field(default=None, ge=0)
+    sourceSegments: list[dict[str, Any]] | None = Field(default=None, max_length=100)
 
 
 class RenderPlan(BoundaryModel):
-    scenes: list[PlanScene] = Field(min_length=1, max_length=500)
-    topic: str = Field(default="", max_length=20_000)
-    bridge: dict[str, Any] = Field(default_factory=dict)
-    reference: dict[str, Any] = Field(default_factory=dict)
+    scenes: list[PlanScene] = Field(default_factory=list, max_length=500)
+    topic: str | None = Field(default=None, max_length=20_000)
+    bridge: dict[str, Any] | None = None
+    reference: dict[str, Any] | None = None
 
 
 class MediaAsset(BoundaryModel):
-    id: str = Field(default="", max_length=300)
-    filename: str = Field(default="", max_length=500)
-    mediaType: str = Field(default="", max_length=200)
-    url: str = Field(default="", max_length=20_000)
-    path: str = Field(default="", max_length=20_000)
-    previewImageUrl: str = Field(default="", max_length=20_000)
+    id: str | int | None = None
+    filename: str | None = Field(default=None, max_length=500)
+    mediaType: str | None = Field(default=None, max_length=200)
+    url: str | None = Field(default=None, max_length=20_000)
+    path: str | None = Field(default=None, max_length=20_000)
+    previewImageUrl: str | None = Field(default=None, max_length=20_000)
 
 
 class SceneMedia(BoundaryModel):
-    sceneIndex: int = Field(ge=0, le=499)
-    assetId: str = Field(default="", max_length=300)
-    placement: str = Field(default="", max_length=100)
-    path: str = Field(default="", max_length=20_000)
-    mediaType: str = Field(default="", max_length=200)
+    sceneIndex: int | None = Field(default=None, ge=0, le=499)
+    assetId: str | int | None = None
+    placement: str | None = Field(default=None, max_length=100)
+    path: str | None = Field(default=None, max_length=20_000)
+    mediaType: str | None = Field(default=None, max_length=200)
 
 
 def _validated_plan(value: Any) -> dict[str, Any]:
-    return RenderPlan.model_validate(value).model_dump(exclude_none=True)
+    if not isinstance(value, dict):
+        raise ValueError("plan must be an object")
+    RenderPlan.model_validate(value)
+    return value
 
 
 def _validated_assets(value: Any) -> list[dict[str, Any]]:
@@ -58,7 +55,11 @@ def _validated_assets(value: Any) -> list[dict[str, Any]]:
         raise ValueError("assets must be a list")
     if len(value) > 2_000:
         raise ValueError("assets exceeds the maximum of 2000 items")
-    return [MediaAsset.model_validate(item).model_dump(exclude_none=True) for item in value]
+    for item in value:
+        if not isinstance(item, dict):
+            raise ValueError("each asset must be an object")
+        MediaAsset.model_validate(item)
+    return value
 
 
 def _validated_scene_media(value: Any) -> list[dict[str, Any]]:
@@ -66,7 +67,11 @@ def _validated_scene_media(value: Any) -> list[dict[str, Any]]:
         raise ValueError("sceneMedia must be a list")
     if len(value) > 500:
         raise ValueError("sceneMedia exceeds the maximum of 500 items")
-    return [SceneMedia.model_validate(item).model_dump(exclude_none=True) for item in value]
+    for item in value:
+        if not isinstance(item, dict):
+            raise ValueError("each sceneMedia item must be an object")
+        SceneMedia.model_validate(item)
+    return value
 
 
 class AdBrief(BaseModel):

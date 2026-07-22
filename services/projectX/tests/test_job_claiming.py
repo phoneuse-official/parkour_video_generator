@@ -59,6 +59,27 @@ class JobClaimingTests(unittest.TestCase):
             winners = [result for result in results if result is not None]
             self.assertEqual(len(winners), 1)
 
+    def test_polling_worker_reclaims_an_expired_running_job(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            jobs_dir = Path(tmp_dir)
+            path = jobs_dir / "render_job_one.json"
+            path.write_text(json.dumps({
+                "id": "render_job_one",
+                "status": "running",
+                "workerId": "dead-worker",
+                "leaseExpiresAt": 1,
+            }), encoding="utf-8")
+
+            claimed = main._claim_queued_job(
+                jobs_dir=jobs_dir,
+                pattern="render_job_*.json",
+                worker_id="replacement-worker",
+            )
+
+            self.assertIsNotNone(claimed)
+            self.assertEqual(claimed["workerId"], "replacement-worker")
+            self.assertIn("reclaimedAt", claimed)
+
     def test_atomic_write_never_leaves_the_temporary_file(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             path = Path(tmp_dir) / "job.json"

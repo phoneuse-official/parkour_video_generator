@@ -1209,18 +1209,23 @@ def _claim_queued_job(
     with lock_path.open("a+b") as lock_file:
         fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX)
         try:
+            now = time.time()
             paths = sorted(jobs_dir.glob(pattern), key=lambda item: item.stat().st_mtime, reverse=newest_first)
             for path in paths:
                 try:
                     payload = json.loads(path.read_text(encoding="utf-8"))
                 except (OSError, json.JSONDecodeError):
                     continue
-                if str(payload.get("status") or "") != "queued":
+                status = str(payload.get("status") or "")
+                reclaiming_expired = status == "running" and _job_lease_expired(payload, now)
+                if status != "queued" and not reclaiming_expired:
                     continue
                 payload["status"] = "running"
                 payload["workerId"] = worker_id
-                payload["updatedAt"] = time.time()
-                payload["leaseExpiresAt"] = time.time() + JOB_LEASE_SECONDS
+                payload["updatedAt"] = now
+                payload["leaseExpiresAt"] = now + JOB_LEASE_SECONDS
+                if reclaiming_expired:
+                    payload["reclaimedAt"] = now
                 _atomic_write_json(path, payload)
                 return payload
             return None

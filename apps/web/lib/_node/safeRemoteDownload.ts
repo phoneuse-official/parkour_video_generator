@@ -7,7 +7,7 @@ const DEFAULT_TIMEOUT_MS = 120_000;
 
 export class UnsafeRemoteDownloadError extends Error {}
 
-type LookupAddress = { address: string; family: number };
+export type LookupAddress = { address: string; family: number };
 type ValidatedRemoteUrl = { url: URL; addresses: readonly LookupAddress[] };
 
 export type SafeRemoteDownloadOptions = {
@@ -29,7 +29,7 @@ function isPublicIpv4(address: string): boolean {
   if (a === 169 && b === 254) return false;
   if (a === 172 && b >= 16 && b <= 31) return false;
   if (a === 192 && b === 168) return false;
-  if (a === 192 && b === 0) return false;
+  if (a === 192 && b === 0 && (c === 0 || c === 2)) return false;
   if (a === 192 && b === 88 && c === 99) return false;
   if (a === 198 && (b === 18 || b === 19)) return false;
   if (a === 198 && b === 51 && c === 100) return false;
@@ -65,7 +65,9 @@ function isPublicIpv6(address: string): boolean {
   if ((top16 & 0xfe00) === 0xfc00) return false; // unique-local fc00::/7
   if ((top16 & 0xffc0) === 0xfe80) return false; // link-local fe80::/10
   if ((top16 & 0xff00) === 0xff00) return false; // multicast
+  if (groups[0] === 0x2001 && groups[1] === 0) return false; // Teredo can tunnel private IPv4
   if (groups[0] === 0x2001 && groups[1] === 0x0db8) return false; // documentation
+  if (groups[0] === 0x2002) return false; // 6to4 can tunnel private IPv4
   if (groups.slice(0, 5).every((group) => group === 0) && groups[5] === 0xffff) {
     const ipv4 = [groups[6] >> 8, groups[6] & 0xff, groups[7] >> 8, groups[7] & 0xff].join(".");
     return isPublicIpv4(ipv4);
@@ -82,7 +84,15 @@ async function defaultResolveHost(hostname: string): Promise<readonly LookupAddr
   return lookup(hostname, { all: true, verbatim: true });
 }
 
-async function validateUrl(value: string, options: SafeRemoteDownloadOptions): Promise<ValidatedRemoteUrl> {
+function normalizedHostname(hostname: string): string {
+  return hostname.replace(/^\[|\]$/g, "").toLowerCase();
+}
+
+async function validateUrl(
+  value: string,
+  options: SafeRemoteDownloadOptions,
+  enforceAllowedHostname: boolean,
+): Promise<ValidatedRemoteUrl> {
   let url: URL;
   try {
     url = new URL(value);
@@ -95,15 +105,61 @@ async function validateUrl(value: string, options: SafeRemoteDownloadOptions): P
   if (url.username || url.password) {
     throw new UnsafeRemoteDownloadError("Remote download URL must not contain credentials.");
   }
-  const allowed = options.allowedHostnames?.map((host) => host.toLowerCase());
-  if (allowed?.length && !allowed.includes(url.hostname.toLowerCase())) {
+  const hostname = normalizedHostname(url.hostname);
+  const allowed = options.allowedHostnames?.map(normalizedHostname);
+  if (enforceAllowedHostname && allowed?.length && !allowed.includes(hostname)) {
     throw new UnsafeRemoteDownloadError("Remote download host is not allowed.");
   }
-  const addresses = await (options.resolveHost ?? defaultResolveHost)(url.hostname);
+  let addresses: readonly LookupAddress[];
+  const literalFamily = isIP(hostname);
+  try {
+    addresses = literalFamily
+      ? [{ address: hostname, family: literalFamily }]
+      : await (options.resolveHost ?? defaultResolveHost)(hostname);
+  } catch (error) {
+    throw new UnsafeRemoteDownloadError("Remote download host could not be resolved.", { cause: error });
+  }
   if (!addresses.length || addresses.some(({ address }) => !isPublicIpAddress(address))) {
     throw new UnsafeRemoteDownloadError("Remote download host must resolve only to public addresses.");
   }
   return { url, addresses };
+}
+
+export async function fetchWithPinnedAddresses(
+  url: URL,
+  addresses: readonly LookupAddress[],
+  timeoutMs: number,
+): Promise<{ response: Response; close: () => Promise<void> }> {
+  let lastError: unknown;
+  const deadline = Date.now() + timeoutMs;
+  for (const selected of addresses) {
+    const remainingMs = deadline - Date.now();
+    if (remainingMs <= 0) break;
+    const dispatcher = new Agent({
+      connect: {
+        autoSelectFamily: false,
+        timeout: Math.min(10_000, remainingMs),
+        lookup(_hostname, _lookupOptions, callback) {
+          callback(null, selected.address, selected.family === 6 ? 6 : 4);
+        },
+      },
+    });
+    try {
+      const response = await undiciFetch(url, {
+        dispatcher,
+        redirect: "manual",
+        signal: AbortSignal.timeout(remainingMs),
+      });
+      return {
+        response: response as unknown as Response,
+        close: async () => { await dispatcher.close(); },
+      };
+    } catch (error) {
+      lastError = error;
+      await dispatcher.close();
+    }
+  }
+  throw lastError ?? new UnsafeRemoteDownloadError("Remote download host has no usable addresses.");
 }
 
 async function fetchValidated(
@@ -115,28 +171,7 @@ async function fetchValidated(
     const response = await options.fetchImpl(target.url, { redirect: "manual", signal: AbortSignal.timeout(timeoutMs) });
     return { response, close: async () => undefined };
   }
-  const selected = target.addresses[0];
-  const dispatcher = new Agent({
-    connect: {
-      lookup(_hostname, _lookupOptions, callback) {
-        callback(null, selected.address, selected.family === 6 ? 6 : 4);
-      },
-    },
-  });
-  try {
-    const response = await undiciFetch(target.url, {
-      dispatcher,
-      redirect: "manual",
-      signal: AbortSignal.timeout(timeoutMs),
-    });
-    return {
-      response: response as unknown as Response,
-      close: async () => { await dispatcher.close(); },
-    };
-  } catch (error) {
-    await dispatcher.close();
-    throw error;
-  }
+  return fetchWithPinnedAddresses(target.url, target.addresses, timeoutMs);
 }
 
 async function readBodyWithLimit(response: Response, maxBytes: number): Promise<Buffer> {
@@ -163,7 +198,7 @@ async function readBodyWithLimit(response: Response, maxBytes: number): Promise<
     reader.releaseLock();
   }
   if (!total) throw new UnsafeRemoteDownloadError("Remote download returned an empty body.");
-  return Buffer.concat(chunks.map((chunk) => Buffer.from(chunk)), total);
+  return Buffer.concat(chunks, total);
 }
 
 export async function downloadPublicBytes(value: string, options: SafeRemoteDownloadOptions): Promise<Buffer> {
@@ -172,7 +207,7 @@ export async function downloadPublicBytes(value: string, options: SafeRemoteDown
   }
   const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   const maxRedirects = options.maxRedirects ?? DEFAULT_MAX_REDIRECTS;
-  let target = await validateUrl(value, options);
+  let target = await validateUrl(value, options, true);
   for (let redirect = 0; redirect <= maxRedirects; redirect += 1) {
     const { response, close } = await fetchValidated(target, options, timeoutMs);
     try {
@@ -180,13 +215,13 @@ export async function downloadPublicBytes(value: string, options: SafeRemoteDown
         const location = response.headers.get("location");
         if (!location) throw new UnsafeRemoteDownloadError("Remote download redirected without a location.");
         if (redirect === maxRedirects) throw new UnsafeRemoteDownloadError("Remote download redirected too many times.");
-        target = await validateUrl(new URL(location, target.url).toString(), options);
+        target = await validateUrl(new URL(location, target.url).toString(), options, false);
         continue;
       }
       if (!response.ok) throw new UnsafeRemoteDownloadError(`Remote download failed (HTTP ${response.status}).`);
       const contentType = (response.headers.get("content-type") ?? "").split(";")[0].trim().toLowerCase();
       const prefixes = options.allowedContentTypePrefixes ?? [];
-      if (prefixes.length && !prefixes.some((prefix) => contentType.startsWith(prefix))) {
+      if (prefixes.length && contentType && !prefixes.some((prefix) => contentType.startsWith(prefix))) {
         throw new UnsafeRemoteDownloadError(`Remote download returned an unexpected content type: ${contentType || "unknown"}.`);
       }
       return await readBodyWithLimit(response, options.maxBytes);

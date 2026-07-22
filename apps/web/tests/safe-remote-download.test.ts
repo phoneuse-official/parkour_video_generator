@@ -1,15 +1,20 @@
 import assert from "node:assert/strict";
+import { createServer } from "node:http";
 import test from "node:test";
 
-import { downloadPublicBytes, isPublicIpAddress, UnsafeRemoteDownloadError } from "@/lib/_node/safeRemoteDownload";
+import { downloadPublicBytes, fetchWithPinnedAddresses, isPublicIpAddress, UnsafeRemoteDownloadError } from "@/lib/_node/safeRemoteDownload";
 import { authorizedGeminiDownloadUrl } from "@/lib/_node/videoGenClient";
 
 const publicResolver = async () => [{ address: "93.184.216.34", family: 4 }];
 
 test("rejects private and special IP ranges", () => {
-  for (const address of ["127.0.0.1", "10.0.0.1", "169.254.169.254", "192.168.1.2", "::1", "fc00::1", "fe80::1"]) {
+  for (const address of [
+    "127.0.0.1", "10.0.0.1", "169.254.169.254", "192.168.1.2", "192.0.0.4", "192.0.2.4",
+    "::1", "fc00::1", "fe80::1", "2001:0000::1", "2002:0a00:0001::1",
+  ]) {
     assert.equal(isPublicIpAddress(address), false, address);
   }
+  assert.equal(isPublicIpAddress("192.0.1.4"), true);
   assert.equal(isPublicIpAddress("93.184.216.34"), true);
   assert.equal(isPublicIpAddress("2606:4700:4700::1111"), true);
 });
@@ -74,6 +79,50 @@ test("downloads a valid bounded video response", async () => {
     fetchImpl: async () => new Response(new Uint8Array([1, 2, 3]), { headers: { "content-type": "video/mp4", "content-length": "3" } }),
   });
   assert.deepEqual([...bytes], [1, 2, 3]);
+});
+
+test("allows a bounded response with no Content-Type header", async () => {
+  const bytes = await downloadPublicBytes("https://cdn.example/video.mp4", {
+    maxBytes: 10,
+    resolveHost: publicResolver,
+    allowedContentTypePrefixes: ["video/", "application/octet-stream"],
+    fetchImpl: async () => new Response(new Uint8Array([1, 2, 3])),
+  });
+  assert.deepEqual([...bytes], [1, 2, 3]);
+});
+
+test("real pinned transport falls back from an unreachable IPv6 address to IPv4", async () => {
+  const server = createServer((_request, response) => {
+    response.writeHead(200, { "content-type": "video/mp4" });
+    response.end("real-transport");
+  });
+  await new Promise<void>((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", resolve);
+  });
+  try {
+    const address = server.address();
+    assert.ok(address && typeof address !== "string");
+    const transport = await fetchWithPinnedAddresses(
+      new URL(`http://transport.example:${address.port}/video.mp4`),
+      [{ address: "::1", family: 6 }, { address: "127.0.0.1", family: 4 }],
+      5_000,
+    );
+    try {
+      assert.equal(await transport.response.text(), "real-transport");
+    } finally {
+      await transport.close();
+    }
+  } finally {
+    await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+  }
+});
+
+test("IPv6 literal URLs fail as an unsafe URL instead of leaking a DNS error", async () => {
+  await assert.rejects(
+    downloadPublicBytes("http://[::1]/secret", { maxBytes: 10 }),
+    UnsafeRemoteDownloadError,
+  );
 });
 
 test("never appends the Gemini API key to a provider-returned foreign host", () => {

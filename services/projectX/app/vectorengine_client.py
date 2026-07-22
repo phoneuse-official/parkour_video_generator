@@ -296,7 +296,7 @@ def extract_video_bytes(payload: dict[str, Any]) -> tuple[bytes | None, str]:
                 video_url,
                 timeout=180,
                 max_bytes=MAX_GENERATED_VIDEO_BYTES,
-                content_type_prefixes=("video/", "application/octet-stream"),
+                content_type_prefixes=("video/", "application/octet-stream", "binary/octet-stream"),
             ), video_url
         except urllib.error.HTTPError as exc:
             body = exc.read().decode("utf-8", errors="replace")
@@ -328,7 +328,7 @@ def extract_image_bytes(payload: dict[str, Any]) -> tuple[bytes | None, str]:
                 image_url,
                 timeout=45,
                 max_bytes=MAX_GENERATED_IMAGE_BYTES,
-                content_type_prefixes=("image/", "application/octet-stream"),
+                content_type_prefixes=("image/", "application/octet-stream", "binary/octet-stream"),
             ), image_url
         except urllib.error.HTTPError as exc:
             body = exc.read().decode("utf-8", errors="replace")
@@ -365,7 +365,7 @@ def image_generation_chat(*, model: str, prompt: str, temperature: float = 0.2, 
                 url,
                 timeout=timeout,
                 max_bytes=MAX_GENERATED_IMAGE_BYTES,
-                content_type_prefixes=("image/", "application/octet-stream"),
+                content_type_prefixes=("image/", "application/octet-stream", "binary/octet-stream"),
             ), url
         except Exception as exc:
             raise VectorEngineError(f"VectorEngine image URL download failed: {exc}") from exc
@@ -411,7 +411,7 @@ def image_generation_from_reference_chat(
                 url,
                 timeout=timeout,
                 max_bytes=MAX_GENERATED_IMAGE_BYTES,
-                content_type_prefixes=("image/", "application/octet-stream"),
+                content_type_prefixes=("image/", "application/octet-stream", "binary/octet-stream"),
             ), url
         except Exception as exc:
             raise VectorEngineError(f"VectorEngine reference image URL download failed: {exc}") from exc

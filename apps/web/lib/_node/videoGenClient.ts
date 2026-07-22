@@ -34,7 +34,7 @@ async function downloadGeneratedVideo(url: string, allowedHostnames?: readonly s
     maxBytes: MAX_GENERATED_VIDEO_BYTES,
     timeoutMs: 180_000,
     allowedHostnames,
-    allowedContentTypePrefixes: ["video/", "application/octet-stream"],
+    allowedContentTypePrefixes: ["video/", "application/octet-stream", "binary/octet-stream"],
   });
 }
 
