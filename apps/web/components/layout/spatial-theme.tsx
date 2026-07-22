@@ -18,7 +18,7 @@ export function SpatialTheme() {
           --color-secondary: rgb(255 255 255 / 0.055);
           --color-secondary-foreground: #e8ecf2;
           --color-muted: rgb(255 255 255 / 0.06);
-          --color-muted-foreground: #9aa4b2;
+          --color-muted-foreground: #b5beca;
           --color-accent: #667cf3;
           --color-accent-foreground: #ffffff;
           --color-destructive: #e66a73;
@@ -29,8 +29,9 @@ export function SpatialTheme() {
           --color-success: #35b982;
           --color-warning: #c9962d;
           --color-info: #667cf3;
-          -webkit-font-smoothing: antialiased;
+          -webkit-font-smoothing: auto;
           text-rendering: optimizeLegibility;
+          font-weight: 450;
         }
 
         .light [data-spatial-shell] {
@@ -83,6 +84,37 @@ export function SpatialTheme() {
           color: var(--color-foreground);
         }
 
+        [data-spatial-shell] .text-xs {
+          font-size: 0.8125rem !important;
+          line-height: 1.25rem !important;
+        }
+
+        [data-spatial-shell] .text-sm {
+          font-size: 0.9375rem !important;
+          line-height: 1.45rem !important;
+        }
+
+        [data-spatial-shell] :is([class~="text-[10px]"], [class~="text-[11px]"]) {
+          font-size: 0.75rem !important;
+          line-height: 1.1rem !important;
+        }
+
+        [data-spatial-shell] :is(
+          [class~="text-[#8993A1]"],
+          [class~="text-[#929CAA]"],
+          [class~="text-[#A4ADB8]"]
+        ) {
+          color: #b8c1cd !important;
+        }
+
+        .light [data-spatial-shell] :is(
+          [class~="text-[#8993A1]"],
+          [class~="text-[#929CAA]"],
+          [class~="text-[#A4ADB8]"]
+        ) {
+          color: #526071 !important;
+        }
+
         [data-spatial-page-header] h1 {
           letter-spacing: -0.025em;
         }
@@ -93,7 +125,7 @@ export function SpatialTheme() {
           z-index: 0;
           overflow: hidden;
           pointer-events: none;
-          background: #090d13;
+          background: #0c121a;
         }
 
         .light .spatial-backdrop {
@@ -105,8 +137,8 @@ export function SpatialTheme() {
         }
 
         [data-spatial-surface="glass"] {
-          border-color: rgba(255, 255, 255, 0.12) !important;
-          background: rgba(20, 26, 35, 0.46) !important;
+          border-color: rgba(255, 255, 255, 0.15) !important;
+          background: rgba(22, 29, 39, 0.58) !important;
           box-shadow: 0 10px 28px rgba(0, 0, 0, 0.14) !important;
           -webkit-backdrop-filter: blur(22px) saturate(118%);
           backdrop-filter: blur(22px) saturate(118%);
@@ -172,8 +204,8 @@ export function SpatialTheme() {
         }
 
         [data-spatial-surface="content"] {
-          border-color: rgba(255, 255, 255, 0.11) !important;
-          background: rgba(16, 22, 30, 0.38) !important;
+          border-color: rgba(255, 255, 255, 0.14) !important;
+          background: rgba(18, 25, 34, 0.54) !important;
           box-shadow: 0 8px 24px rgba(0, 0, 0, 0.09) !important;
           -webkit-backdrop-filter: blur(22px) saturate(116%);
           backdrop-filter: blur(22px) saturate(116%);

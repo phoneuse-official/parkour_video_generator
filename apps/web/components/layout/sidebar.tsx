@@ -57,7 +57,7 @@ const navItems = [
   },
 ];
 
-const MORE_PATHS = ["/discovery", "/production", "/publishing-assets", "/settings"];
+const MORE_PATHS = ["/discovery", "/publishing-assets", "/settings"];
 
 export function Sidebar() {
   const { user, sidebarCollapsed, setSidebarCollapsed, setActiveTab } = useAppStore();

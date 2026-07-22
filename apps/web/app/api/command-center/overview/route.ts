@@ -709,7 +709,7 @@ async function buildExclusiveLane(): Promise<WorkloadLane> {
   return {
     id: "exclusive",
     label: "Exclusive / Create",
-    href: "/create",
+    href: "/create?mode=exclusive",
     status: runningRuns.length > 0 ? "running" : queuedRuns.length > 0 ? "queued" : "idle",
     progress: percent(completed, total),
     total,
@@ -748,7 +748,7 @@ function buildRemixLane(jobs: WorkerJob[], queueSummary: {
   return {
     id: "remix",
     label: "Remix",
-    href: "/create",
+    href: "/jobs#remix-jobs",
     status: queueSummary.processing > 0 ? "running" : queueSummary.queued > 0 ? "queued" : "idle",
     progress: percent(completed + processingProgress, total),
     total,
@@ -785,7 +785,7 @@ function buildProductionLane(
   return {
     id: "production",
     label: "Production / Daily100",
-    href: "/production",
+    href: "/create?mode=production",
     status: runningReservations > 0
       ? "running"
       : activeJobs.length > 0 || queuedReservations > 0
@@ -865,7 +865,7 @@ export async function GET(request: Request) {
   const emptyExclusiveLane: WorkloadLane = {
     id: "exclusive",
     label: "Exclusive client batches",
-    href: "/production",
+    href: "/create?mode=exclusive",
     status: "review",
     progress: 0,
     total: 0,

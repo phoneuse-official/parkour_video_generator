@@ -40,7 +40,7 @@ export function RenderCard({
       ? "/create?mode=remix"
       : render.pipeline === "exclusive"
         ? `/create?mode=exclusive&client=${render.clientId ?? "dapital"}`
-        : "/production";
+        : "/create?mode=production";
   const returnLabel =
     render.pipeline === "remix"
       ? "Open Remix"

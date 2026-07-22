@@ -385,9 +385,7 @@ describe("frontend UX boundaries", () => {
       "apps/web/app/(dashboard)/command-center/command-center-dashboard.tsx",
       "apps/web/app/(dashboard)/create/page.tsx",
       "apps/web/app/(dashboard)/discovery/page.tsx",
-      "apps/web/app/(dashboard)/production/page.tsx",
       "apps/web/app/(dashboard)/projects/page.tsx",
-      "apps/web/app/(dashboard)/remix/page.tsx",
       "apps/web/app/(dashboard)/settings/page.tsx",
       "apps/web/app/(dashboard)/studio/page.tsx",
     ];
@@ -396,6 +394,15 @@ describe("frontend UX boundaries", () => {
       const source = repoFile(destination);
       assert.match(source, /data-spatial-page/);
     }
+
+    assert.match(
+      repoFile("apps/web/app/(dashboard)/production/page.tsx"),
+      /redirect\("\/create\?mode=production"\)/,
+    );
+    assert.match(
+      repoFile("apps/web/app/(dashboard)/remix/page.tsx"),
+      /redirect\("\/jobs#remix-jobs"\)/,
+    );
 
     const pageSurfaces = [
       repoFile("apps/web/app/(dashboard)/command-center/command-center-dashboard.tsx"),

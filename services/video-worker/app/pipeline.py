@@ -672,7 +672,15 @@ def job_was_paused(job_id: str, error: Exception | str) -> bool:
     if "stopped by user" in str(error).lower():
         return True
     row = get_job_row(job_id)
-    return bool(row is not None and str(row["status"] or "").upper() == "PAUSED")
+    if row is None:
+        return False
+    try:
+        status = row["status"]
+    except (KeyError, IndexError, TypeError):
+        # Some tests and legacy callers provide a deliberately narrow job
+        # projection. A missing status cannot prove that the job was paused.
+        return False
+    return str(status or "").upper() == "PAUSED"
 
 
 def mark_job_paused(job_id: str) -> None:

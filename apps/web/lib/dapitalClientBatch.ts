@@ -232,6 +232,15 @@ function invalidRunManifest(runPath: string, reason: string): never {
   throw new Error(`Exclusive batch run manifest at ${runPath} is malformed: ${reason}.`);
 }
 
+class StaleExclusiveBatchRunError extends Error {
+  constructor(runPath: string) {
+    super(
+      `Exclusive batch run manifest at ${runPath} is incompatible with the current server-owned client workbook.`,
+    );
+    this.name = "StaleExclusiveBatchRunError";
+  }
+}
+
 function assertRunKeys(
   value: Record<string, unknown>,
   required: readonly string[],
@@ -576,7 +585,7 @@ function parseServerBoundBatchParams(
     invalidRunManifest(runPath, "params render concurrency is not server-owned");
   }
   if (value.xlsxPath !== defaults.xlsxPath || !path.isAbsolute(defaults.xlsxPath)) {
-    invalidRunManifest(runPath, "params workbook is not the current server-owned client workbook");
+    throw new StaleExclusiveBatchRunError(runPath);
   }
   if (value.outputDir !== defaults.outputDir || !path.isAbsolute(defaults.outputDir)) {
     invalidRunManifest(runPath, "params output directory is not the current server-owned client output directory");
@@ -2008,11 +2017,27 @@ export async function listClientBatchRuns(clientId: ExclusiveBatchClientId): Pro
     throw error;
   });
   const pattern = storedBatchRunPattern(clientId);
-  const storedRuns = await Promise.all(
+  const storedRunResults = await Promise.allSettled(
     entries
       .filter((entry) => pattern.test(entry))
       .map((entry) => readClientBatchRun(clientId, entry)),
   );
+  const storedRuns: DapitalBatchRun[] = [];
+  for (const result of storedRunResults) {
+    if (result.status === "fulfilled") {
+      storedRuns.push(result.value);
+      continue;
+    }
+    // A server-owned workbook can legitimately move between releases. Keep
+    // strict validation for direct reads and every other malformed manifest,
+    // but do not let one incompatible historical receipt disable today's
+    // client controls and all otherwise valid run history.
+    if (result.reason instanceof StaleExclusiveBatchRunError) {
+      console.warn(result.reason.message);
+      continue;
+    }
+    throw result.reason;
+  }
   const cliRuns = await listActiveCliClientBatchRuns(clientId);
   const storedSelectionPaths = new Set(storedRuns.flatMap((run) =>
     run?.paths.selectionPath ? [path.resolve(run.paths.selectionPath)] : []));

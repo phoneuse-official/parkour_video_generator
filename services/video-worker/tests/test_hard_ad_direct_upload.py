@@ -60,6 +60,10 @@ def _env():
         {
             "HARD_AD_UPLOAD_TICKET_SECRET": SECRET,
             "HARD_AD_UPLOAD_ALLOWED_ORIGINS": APP_ORIGIN,
+            # These tests exercise ticket and streaming behavior, not the
+            # production VPS reserve policy. Keep them independent of the
+            # developer machine's current free disk space.
+            "HARD_AD_UPLOAD_MIN_FREE_DISK_BYTES": "0",
             "NEXT_PUBLIC_VIDEO_WORKER_PUBLIC_BASE": VPS_ORIGIN,
         },
     )

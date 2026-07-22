@@ -1,9 +1,10 @@
 "use client";
 
 import { use, useEffect, useState, type KeyboardEvent } from "react";
-import { Clapperboard, FileText, MonitorPlay, Upload } from "lucide-react";
+import { Clapperboard, FileText, Gauge, MonitorPlay, Upload } from "lucide-react";
 import { ExclusiveClientPanel } from "@/components/create/exclusive-client-panel";
 import { RemixVideoPanel } from "@/components/create/remix-video-panel";
+import { ProductionDashboard } from "@/components/production/production-dashboard";
 import { useT } from "@/lib/i18n";
 import { normalizeSourceMedia, type SourceMediaItem } from "@/lib/sourceMedia";
 import {
@@ -12,9 +13,9 @@ import {
   type ScriptSeedType,
 } from "@/components/create/script-intake-panel";
 
-type CreateTab = "script" | "remix" | "exclusive";
+type CreateTab = "script" | "remix" | "exclusive" | "production";
 
-const CREATE_TABS: CreateTab[] = ["remix", "script", "exclusive"];
+const CREATE_TABS: CreateTab[] = ["remix", "script", "exclusive", "production"];
 
 type CreatePageProps = {
   searchParams: Promise<Record<string, string | string[] | undefined>>;
@@ -33,7 +34,7 @@ function resolveInitialCreateTab(
     Boolean(firstSearchParam(searchParams.text));
   if (hasScriptSeed && mode !== "remix") return "script";
   if (mode === "dapital") return "exclusive";
-  if (mode === "script" || mode === "remix" || mode === "exclusive") {
+  if (mode === "script" || mode === "remix" || mode === "exclusive" || mode === "production") {
     return mode;
   }
   return "script";
@@ -58,7 +59,7 @@ export default function CreatePage({ searchParams }: CreatePageProps) {
   useEffect(() => {
     const params = new URL(window.location.href).searchParams;
     const mode = params.get("mode");
-    if (mode === "script" || mode === "remix" || mode === "exclusive") {
+    if (mode === "script" || mode === "remix" || mode === "exclusive" || mode === "production") {
       setActiveTab(mode);
     }
     if (mode === "dapital") {
@@ -159,6 +160,8 @@ export default function CreatePage({ searchParams }: CreatePageProps) {
                       ? t(
                           "Batch production lanes for exclusive clients, driven by brand playbooks.",
                         )
+                      : activeTab === "production"
+                        ? t("Run recurring and high-volume production batches.")
                       : t(
                           "Collect the source first. Studio handles script variants, previews, and MP4 export.",
                         )}
@@ -169,14 +172,14 @@ export default function CreatePage({ searchParams }: CreatePageProps) {
               role="tablist"
               aria-label={t("Video generation mode")}
               data-spatial-segment
-              className="relative grid h-[54px] w-full min-w-0 grid-cols-3 rounded-[20px] border border-white/[0.1] p-1 xl:w-auto xl:min-w-[34rem]"
+              className="relative grid h-[54px] w-full min-w-0 grid-cols-4 rounded-[20px] border border-white/[0.1] p-1 xl:w-auto xl:min-w-[43rem]"
             >
               <span
                 data-spatial-segment-indicator
                 aria-hidden="true"
                 className="pointer-events-none absolute bottom-1 left-1 top-1 rounded-[16px] transition-transform duration-[260ms] ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none"
                 style={{
-                  width: "calc((100% - 0.5rem) / 3)",
+                  width: "calc((100% - 0.5rem) / 4)",
                   transform: `translateX(${activeTabIndex * 100}%)`,
                 }}
               />
@@ -241,6 +244,25 @@ export default function CreatePage({ searchParams }: CreatePageProps) {
                 <span className="sm:hidden">{t("Batch")}</span>
                 <span className="hidden sm:inline">{t("Client Batch")}</span>
               </button>
+              <button
+                id="create-mode-tab-production"
+                type="button"
+                role="tab"
+                aria-selected={activeTab === "production"}
+                aria-controls="create-mode-panel"
+                tabIndex={activeTab === "production" ? 0 : -1}
+                onClick={() => setActiveTab("production")}
+                onKeyDown={(event) => handleTabKeyDown(event, "production")}
+                className={`relative z-10 inline-flex h-11 items-center justify-center gap-2 rounded-[13px] px-3 text-sm font-medium transition-colors ${
+                  activeTab === "production"
+                    ? "text-[#F3F5F7] [.light_&]:text-[#202630]"
+                    : "text-[#AEB7C4] hover:text-[#D9DEE5] [.light_&]:text-[#5E6978] [.light_&]:hover:text-[#202630]"
+                }`}
+              >
+                <Gauge className="h-4 w-4" />
+                <span className="sm:hidden">{t("Production")}</span>
+                <span className="hidden sm:inline">{t("Production / Daily100")}</span>
+              </button>
             </div>
           </div>
         </header>
@@ -262,8 +284,10 @@ export default function CreatePage({ searchParams }: CreatePageProps) {
               />
             ) : activeTab === "remix" ? (
               <RemixVideoPanel view="create" />
-            ) : (
+            ) : activeTab === "exclusive" ? (
               <ExclusiveClientPanel />
+            ) : (
+              <ProductionDashboard />
             )}
           </div>
         </section>

@@ -21,7 +21,7 @@ type WorkloadLane = {
 const laneHrefs: Record<WorkloadLane["id"], string> = {
   remix: "/jobs#remix-jobs",
   exclusive: "/create?mode=exclusive",
-  production: "/production",
+  production: "/create?mode=production",
 };
 
 const fallbackLanes: WorkloadLane[] = [

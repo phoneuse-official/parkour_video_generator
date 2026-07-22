@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { mkdtemp, mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, before, describe, it } from "node:test";
@@ -802,6 +802,39 @@ describe("exclusive client auto-resume selection", () => {
     assert.equal(evidenceComplete.status, "completed");
     assert.equal(evidenceComplete.outputs.length, first.params.limit);
     assert.ok(evidenceComplete.outputs.every((output) => output.publishAuthority.readyToPost));
+  });
+
+  it("keeps current client controls available when one historical run uses an old workbook", async () => {
+    const batchRoot = path.join(generatedDir, "history", "exclusive-client-batches", "dapital");
+    const entries = await readdir(batchRoot);
+    let selectedRunId = "";
+    for (const entry of entries) {
+      try {
+        await batchModule.readClientBatchRun("dapital", entry);
+        selectedRunId = entry;
+        break;
+      } catch {
+        // Pick the first currently readable receipt; malformed receipts are
+        // covered separately and must continue to fail closed.
+      }
+    }
+    assert.ok(selectedRunId, "the fixture should have at least one readable run receipt");
+
+    const manifestPath = path.join(batchRoot, selectedRunId, "run.json");
+    const original = await readFile(manifestPath, "utf8");
+    const stale = JSON.parse(original) as { params: { xlsxPath: string } };
+    stale.params.xlsxPath = path.join(generatedDir, "retired-dapital-workbook.json");
+    await writeFile(manifestPath, JSON.stringify(stale, null, 2));
+    try {
+      await assert.rejects(
+        batchModule.readClientBatchRun("dapital", selectedRunId),
+        /incompatible with the current server-owned client workbook/i,
+      );
+      const runs = await batchModule.listClientBatchRuns("dapital");
+      assert.equal(runs.some((run) => run.runId === selectedRunId), false);
+    } finally {
+      await writeFile(manifestPath, original);
+    }
   });
 
   it("treats a validated ready repair as consuming its original workbook variant", async () => {

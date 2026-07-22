@@ -58,6 +58,8 @@ export const ZH_DICT: Record<string, string> = {
     "把源视频制作成带全新背景、角色和字幕的混剪变体。",
   "Batch production lanes for exclusive clients, driven by brand playbooks.":
     "由品牌规则驱动的专属客户批量生产通道。",
+  "Run recurring and high-volume production batches.":
+    "运行周期性和大批量生产任务。",
   "Video generation mode": "视频生成模式",
   Remix: "混剪",
   "Script or URL": "脚本或网址",

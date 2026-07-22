@@ -11,7 +11,7 @@ const destinations = [
     icon: Compass,
   },
   {
-    href: "/production",
+    href: "/create?mode=production",
     label: "Automation",
     description: "Run recurring and high-volume production batches.",
     icon: Gauge,

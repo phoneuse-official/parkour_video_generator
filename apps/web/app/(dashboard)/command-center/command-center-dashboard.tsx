@@ -361,7 +361,7 @@ function normalizeWorkload(overview: Overview): Workload {
     {
       id: "remix",
       label: "Remix",
-      href: "/create",
+      href: "/jobs#remix-jobs",
       status:
         overview.queueSummary.processing > 0
           ? "running"
@@ -394,7 +394,7 @@ function normalizeWorkload(overview: Overview): Workload {
     {
       id: "production",
       label: "Production / Daily100",
-      href: "/production",
+      href: "/create?mode=production",
       status: overview.activeProductionJobs.length > 0 || (providedProduction?.running ?? 0) > 0
         ? "running"
         : overview.health.productionWorkers.count > 0

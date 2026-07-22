@@ -59,7 +59,7 @@ const PIPELINE_META: Record<LibraryPipeline, { label: string; body: string; href
   production: {
     label: "Production / Daily100",
     body: "Non-ad growth renders with authoritative QA and publish status.",
-    href: "/production",
+    href: "/create?mode=production",
   },
 };
 

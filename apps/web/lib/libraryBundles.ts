@@ -260,15 +260,6 @@ function csv(manifest: LibraryBundleManifest): Buffer {
   return Buffer.from(rows.map((row) => row.map(quote).join(",")).join("\n") + "\n", "utf8");
 }
 
-async function* fileChunks(filePath: string): AsyncGenerator<Uint8Array> {
-  const stream = createReadStream(filePath);
-  try {
-    for await (const chunk of stream) yield Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
-  } finally {
-    stream.destroy();
-  }
-}
-
 type TarSegment =
   | { kind: "buffer"; length: number; buffer: () => Buffer }
   | { kind: "file"; length: number; path: string };
