@@ -131,6 +131,10 @@ export function RenderList() {
   const [reconciling, setReconciling] = useState(false);
   const [groupExpansion, setGroupExpansion] = useState<Record<string, boolean>>({});
   const receiptRefreshTimers = useRef<number[]>([]);
+  // Every filter change starts a new load. The previous cursor walk can still
+  // be mid-flight and would merge its rows into the new list — that is how
+  // selecting Remix ended up showing the whole library.
+  const loadGeneration = useRef(0);
 
   useEffect(() => setBestIds(readBestIds()), []);
   useEffect(() => () => clearReceiptRefreshTimers(), []);
@@ -140,6 +144,8 @@ export function RenderList() {
   }, [queryInput]);
 
   async function load(reset: boolean, nextCursor?: string | null, preserveSelection = false) {
+    const generation = ++loadGeneration.current;
+    const isCurrent = () => loadGeneration.current === generation;
     if (!preserveSelection) {
       if (reset) setLoading(true);
       else setLoadingMore(true);
@@ -157,7 +163,9 @@ export function RenderList() {
         if (query) params.set("query", query);
         if (gate !== "all") params.set("gate", gate);
         if (pageCursor) params.set("cursor", pageCursor);
+        if (!isCurrent()) return;
         const response = await fetch(`/api/library/renders?${params.toString()}`, { cache: "no-store" });
+        if (!isCurrent()) return;
         const payload = await response.json().catch(() => null) as {
           renders?: LibraryRender[];
           summary?: LibrarySummary;
@@ -179,12 +187,12 @@ export function RenderList() {
         pageCursor = payload.nextCursor;
       }
     } catch (reason) {
-      if (!preserveSelection) {
+      if (!preserveSelection && isCurrent()) {
         setError(reason instanceof Error ? reason.message : "Library failed to load.");
         if (reset) setRenders([]);
       }
     } finally {
-      if (!preserveSelection) {
+      if (!preserveSelection && isCurrent()) {
         setLoading(false);
         setLoadingMore(false);
       }
