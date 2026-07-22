@@ -42,6 +42,10 @@ export const GENERATED_ACCOUNT_AVATARS_DIR = path.join(
   /*turbopackIgnore: true*/ GENERATED_DIR,
   "account-avatars",
 );
+export const GENERATED_COVERS_DIR = path.join(
+  /*turbopackIgnore: true*/ GENERATED_DIR,
+  "covers",
+);
 export const GENERATED_HISTORY_DIR = path.join(
   /*turbopackIgnore: true*/ GENERATED_DIR,
   "history",

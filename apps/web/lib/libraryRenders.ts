@@ -54,6 +54,7 @@ export type LibraryRender = {
   availability: "available" | "missing";
   missingSince?: string;
   coverUrl?: string | null;
+  durationSec?: number;
   batchId?: string;
   supersededBy?: string;
 };
@@ -170,6 +171,12 @@ async function artifactToLibraryRender(
   const attachmentHref = attachmentPathname === pathname
     ? href
     : await signedDownloadUrl(attachmentPathname, downloadOrigin());
+  const coverUrl = artifact.coverPath
+    ? await signedDownloadUrl(
+        `/api/library/file/cover/${encodeURIComponent(artifact.id)}`,
+        downloadOrigin(),
+      )
+    : null;
   return {
     id: artifact.id,
     title: artifact.title,
@@ -203,6 +210,8 @@ async function artifactToLibraryRender(
     gate: artifact.qaStatus,
     gateScore: artifact.gateScore,
     readyToPost: artifact.readyToPost,
+    coverUrl,
+    durationSec: artifact.durationSec,
     availability: artifact.availability,
     missingSince: artifact.missingSince,
     batchId: artifact.batchId,
