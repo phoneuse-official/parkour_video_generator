@@ -2,12 +2,13 @@
  * Poster frames and durations for Library artifacts.
  *
  * The Library shows one card per deliverable batch, and a card without a frame
- * of the video on it is just a grey box — so every artifact gets a still and a
- * duration captured once, at index time, and read from the store thereafter.
+ * of the video on it is just a grey box. A background worker therefore creates
+ * one representative still per delivery; indexing only queues that work and
+ * never runs ffmpeg on the request path.
  *
- * Posters are content-addressed by artifact id under GENERATED_COVERS_DIR and
- * are pure derived data: deleting the directory costs one re-extraction, never
- * a deliverable.
+ * Posters are addressed by their owner id under GENERATED_COVERS_DIR (a
+ * delivery id for Library covers) and are pure derived data: deleting the
+ * directory costs one re-extraction, never a deliverable.
  */
 import { execFile } from "node:child_process";
 import { mkdir, rename, rm, stat } from "node:fs/promises";

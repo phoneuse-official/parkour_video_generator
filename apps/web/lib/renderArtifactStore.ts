@@ -31,6 +31,8 @@ export type RenderArtifact = {
   groupId: string;
   /** Original source identity, shared by every lineage re-cut from it. */
   sourceKey?: string;
+  /** The hand-over this belongs to; top-ups inherit the original's id. */
+  deliveryRootId?: string;
   title: string;
   filePath: string;
   href?: string;
@@ -368,6 +370,12 @@ const ROLLBACK_COMPATIBLE_ARTIFACT_COLUMNS: Array<[string, string]> = [
   // group id, so without this the Library shows one reel as two unrelated
   // batches. Nullable: pre-existing rows and non-remix pipelines have none.
   ["source_key", "TEXT"],
+  // The delivery this artifact belongs to. A top-up, repair or re-run that
+  // fills out an existing hand-over inherits the original delivery's id, so it
+  // lands back on the same Library card; a genuinely new delivery gets its own
+  // even when it re-cuts the same source reel. Nullable: rows without one fall
+  // back to their own batch id, which is the common case.
+  ["delivery_root_id", "TEXT"],
 ];
 
 function ensureRollbackCompatibleExtensions(database: SqliteDatabase): void {
@@ -415,6 +423,49 @@ function ensureRollbackCompatibleExtensions(database: SqliteDatabase): void {
         ON render_artifact_download_receipts(artifact_id, downloaded_at DESC);
       CREATE INDEX IF NOT EXISTS idx_render_artifacts_availability
         ON render_artifacts(availability, pipeline, updated_at DESC, id DESC);
+
+      CREATE TABLE IF NOT EXISTS render_deliveries (
+        delivery_id TEXT PRIMARY KEY,
+        pipeline TEXT NOT NULL,
+        source_key TEXT,
+        cover_path TEXT,
+        cover_artifact_id TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        CHECK(length(trim(delivery_id)) BETWEEN 1 AND 200)
+      );
+
+      CREATE TABLE IF NOT EXISTS render_cover_jobs (
+        delivery_id TEXT PRIMARY KEY REFERENCES render_deliveries(delivery_id) ON DELETE CASCADE,
+        artifact_id TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'pending'
+          CHECK(status IN ('pending', 'running', 'done', 'failed')),
+        attempts INTEGER NOT NULL DEFAULT 0,
+        last_error TEXT,
+        lease_token TEXT,
+        lease_expires_at TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_render_cover_jobs_pending
+        ON render_cover_jobs(status, lease_expires_at, attempts, created_at);
+
+      -- Historical top-ups confirmed by the operator. Idempotent on hosts
+      -- where the one-off migration already ran, and reproducible on restore.
+      UPDATE render_artifacts SET delivery_root_id='remix:job_3af9aa7f'
+        WHERE group_id='remix:job_8004bb99' AND COALESCE(delivery_root_id, group_id) IN (group_id, 'remix:job_3af9aa7f');
+      UPDATE render_artifacts SET delivery_root_id='remix:job_8e69ab44'
+        WHERE group_id='remix:job_d390c741' AND COALESCE(delivery_root_id, group_id) IN (group_id, 'remix:job_8e69ab44');
+      UPDATE render_artifacts SET delivery_root_id='remix:job_c7682abd'
+        WHERE group_id='remix:job_bb2c6c0b' AND COALESCE(delivery_root_id, group_id) IN (group_id, 'remix:job_c7682abd');
+
+      INSERT OR IGNORE INTO render_deliveries (
+        delivery_id, pipeline, source_key, cover_path, cover_artifact_id, created_at, updated_at
+      )
+      SELECT COALESCE(NULLIF(delivery_root_id, ''), group_id), pipeline, source_key,
+        cover_path, CASE WHEN cover_path IS NULL THEN NULL ELSE id END, created_at, updated_at
+      FROM render_artifacts
+      ORDER BY CASE WHEN cover_path IS NULL THEN 1 ELSE 0 END, updated_at DESC;
     `);
     database.exec("COMMIT;");
   } catch (error) {
@@ -461,6 +512,9 @@ function rowToArtifact(row: Record<string, unknown>): RenderArtifact {
     batchId: typeof row.batch_id === "string" ? row.batch_id : undefined,
     groupId: String(row.group_id),
     sourceKey: typeof row.source_key === "string" && row.source_key ? row.source_key : undefined,
+    deliveryRootId: typeof row.delivery_root_id === "string" && row.delivery_root_id
+      ? row.delivery_root_id
+      : undefined,
     title: String(row.title),
     filePath: String(row.file_path),
     href: typeof row.href === "string" ? row.href : undefined,
@@ -565,7 +619,7 @@ function artifactValues(input: MaterializedRenderArtifactInput, now: string): un
   return [
     input.id, input.variantId, input.companyId ?? null, input.pipeline, input.role,
     input.sourceId ?? null, input.parentArtifactId ?? null, input.batchId ?? null,
-    input.groupId, input.sourceKey ?? null, input.title, input.filePath, input.href ?? null, input.coverPath ?? null,
+    input.groupId, input.sourceKey ?? null, input.deliveryRootId ?? null, input.title, input.filePath, input.href ?? null, input.coverPath ?? null,
     input.sizeBytes, input.durationSec ?? null, input.qaStatus, input.gateScore ?? null,
     input.gateDecision ?? null, JSON.stringify(input.gateIssues), input.gateReportPath ?? null,
     input.readyToPost ? 1 : 0, input.availability, input.missingSince ?? null, input.missingObservations,
@@ -578,7 +632,8 @@ const ARTIFACT_UPDATE_ASSIGNMENTS = `
   variant_id=excluded.variant_id, company_id=excluded.company_id,
   pipeline=excluded.pipeline, role=excluded.role, source_id=excluded.source_id,
   parent_artifact_id=excluded.parent_artifact_id, batch_id=excluded.batch_id,
-  group_id=excluded.group_id, source_key=excluded.source_key, title=excluded.title, file_path=excluded.file_path,
+  group_id=excluded.group_id, source_key=excluded.source_key,
+  delivery_root_id=excluded.delivery_root_id, title=excluded.title, file_path=excluded.file_path,
   href=excluded.href, cover_path=excluded.cover_path, size_bytes=excluded.size_bytes,
   duration_sec=excluded.duration_sec, qa_status=excluded.qa_status,
   gate_score=excluded.gate_score, gate_decision=excluded.gate_decision,
@@ -600,6 +655,7 @@ const ARTIFACT_CHANGED_PREDICATE = `
   render_artifacts.batch_id IS NOT excluded.batch_id OR
   render_artifacts.group_id IS NOT excluded.group_id OR
   render_artifacts.source_key IS NOT excluded.source_key OR
+  render_artifacts.delivery_root_id IS NOT excluded.delivery_root_id OR
   render_artifacts.title IS NOT excluded.title OR
   render_artifacts.file_path IS NOT excluded.file_path OR
   render_artifacts.href IS NOT excluded.href OR
@@ -623,12 +679,12 @@ const ARTIFACT_CHANGED_PREDICATE = `
 const ARTIFACT_INSERT_PREFIX = `
     INSERT INTO render_artifacts (
       id, variant_id, company_id, pipeline, role, source_id, parent_artifact_id,
-      batch_id, group_id, source_key, title, file_path, href, cover_path, size_bytes,
+      batch_id, group_id, source_key, delivery_root_id, title, file_path, href, cover_path, size_bytes,
       duration_sec, qa_status, gate_score, gate_decision, gate_issues_json,
       gate_report_path, ready_to_post, availability, missing_since, missing_observations,
       repair_round, superseded_by,
       metadata_json, created_at, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 `;
 
 function directArtifact(id: string): RenderArtifact | null {
@@ -1486,6 +1542,8 @@ export function getRenderArtifactStoreHealth(): RenderArtifactStoreHealth {
     "render_artifacts",
     "render_artifact_id_aliases",
     "render_artifact_download_receipts",
+    "render_deliveries",
+    "render_cover_jobs",
     "idx_render_artifacts_file_path_unique",
     "idx_render_artifacts_company_variant",
     "idx_render_artifact_alias_source",
@@ -1497,7 +1555,7 @@ export function getRenderArtifactStoreHealth(): RenderArtifactStoreHealth {
   ];
   const presentSchemaObjects = new Set(database.prepare(`
     SELECT name FROM sqlite_master
-    WHERE name IN (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    WHERE name IN (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `).all(...expectedSchemaObjects).map((row) => String(row.name)));
   const missingSchemaObjects = expectedSchemaObjects.filter((name) => !presentSchemaObjects.has(name));
   const aliasColumns = new Set(database.prepare(
@@ -1547,4 +1605,149 @@ export function markArtifactSuperseded(id: string, supersededBy: string): Render
 export function closeRenderArtifactStoreForTests(): void {
   singleton?.close();
   singleton = null;
+}
+
+export type RenderCoverJob = {
+  deliveryId: string;
+  artifactId: string;
+  status: "pending" | "running" | "done" | "failed";
+  attempts: number;
+  lastError?: string;
+};
+
+export type RenderDelivery = {
+  deliveryId: string;
+  pipeline: ArtifactPipeline;
+  sourceKey?: string;
+  coverPath?: string;
+  coverArtifactId?: string;
+};
+
+/** Give up after this many failed extractions so one bad file cannot spin. */
+export const RENDER_COVER_JOB_MAX_ATTEMPTS = 4;
+
+/**
+ * Register that a delivery needs a cover. Idempotent on the delivery id, so
+ * indexing the 70th variant of a batch is a no-op rather than a 70th job.
+ *
+ * This runs inside the artifact index path and must stay a single cheap write:
+ * extraction itself is deliberately somebody else's problem (the background
+ * processor), because ffmpeg in the request path is what made the Library API
+ * take a minute during a bulk backfill.
+ */
+export function enqueueRenderCoverJob(params: {
+  deliveryId: string;
+  artifactId: string;
+  pipeline: ArtifactPipeline;
+  sourceKey?: string;
+}): void {
+  const { deliveryId, artifactId, pipeline, sourceKey } = params;
+  if (!deliveryId.trim() || !artifactId.trim()) return;
+  const existingDelivery = getRenderDelivery(deliveryId);
+  if (existingDelivery && (existingDelivery.pipeline !== pipeline ||
+      (existingDelivery.sourceKey && sourceKey && existingDelivery.sourceKey !== sourceKey))) {
+    throw new Error(`Delivery ${deliveryId} does not match the artifact source identity.`);
+  }
+  const now = new Date().toISOString();
+  db().prepare(`
+    INSERT INTO render_deliveries (delivery_id, pipeline, source_key, created_at, updated_at)
+    VALUES (?, ?, ?, ?, ?)
+    ON CONFLICT(delivery_id) DO UPDATE SET
+      source_key = COALESCE(render_deliveries.source_key, excluded.source_key),
+      updated_at = excluded.updated_at
+  `).run(deliveryId, pipeline, sourceKey ?? null, now, now);
+  const delivery = getRenderDelivery(deliveryId);
+  if (!delivery) throw new Error(`Delivery ${deliveryId} could not be registered.`);
+  if (delivery.coverPath) return;
+  db().prepare(`
+    INSERT INTO render_cover_jobs (delivery_id, artifact_id, status, attempts, created_at, updated_at)
+    VALUES (?, ?, 'pending', 0, ?, ?)
+    ON CONFLICT(delivery_id) DO UPDATE SET
+      artifact_id = CASE WHEN render_cover_jobs.status IN ('pending', 'failed') THEN excluded.artifact_id ELSE render_cover_jobs.artifact_id END,
+      status = CASE WHEN render_cover_jobs.status = 'failed' AND render_cover_jobs.artifact_id <> excluded.artifact_id THEN 'pending' ELSE render_cover_jobs.status END,
+      attempts = CASE WHEN render_cover_jobs.status = 'failed' AND render_cover_jobs.artifact_id <> excluded.artifact_id THEN 0 ELSE render_cover_jobs.attempts END,
+      last_error = CASE WHEN render_cover_jobs.status = 'failed' AND render_cover_jobs.artifact_id <> excluded.artifact_id THEN NULL ELSE render_cover_jobs.last_error END,
+      updated_at = excluded.updated_at
+  `).run(deliveryId, artifactId, now, now);
+}
+
+function rowToCoverJob(row: Record<string, unknown>): RenderCoverJob {
+  return {
+    deliveryId: String(row.delivery_id),
+    artifactId: String(row.artifact_id),
+    status: String(row.status) as RenderCoverJob["status"],
+    attempts: Number(row.attempts ?? 0),
+    lastError: typeof row.last_error === "string" ? row.last_error : undefined,
+  };
+}
+
+export function claimRenderCoverJob(leaseToken: string, leaseMs = 120_000): RenderCoverJob | null {
+  if (!leaseToken.trim()) throw new Error("A cover worker lease token is required.");
+  const now = new Date();
+  const nowIso = now.toISOString();
+  const expires = new Date(now.getTime() + Math.max(30_000, leaseMs)).toISOString();
+  const row = db().prepare(`
+    UPDATE render_cover_jobs
+    SET status='running', attempts=attempts+1, lease_token=?, lease_expires_at=?, updated_at=?
+    WHERE delivery_id = (
+      SELECT delivery_id FROM render_cover_jobs
+      WHERE attempts < ? AND (
+        status='pending' OR (status='running' AND lease_expires_at <= ?)
+      )
+      ORDER BY attempts ASC, created_at ASC LIMIT 1
+    )
+    RETURNING delivery_id, artifact_id, status, attempts, last_error
+  `).get(leaseToken, expires, nowIso, RENDER_COVER_JOB_MAX_ATTEMPTS, nowIso);
+  return row ? rowToCoverJob(row) : null;
+}
+
+export function completeRenderCoverJob(params: { deliveryId: string; leaseToken: string; coverPath: string; artifactId: string }): void {
+  withRenderArtifactTransaction(() => {
+    const now = new Date().toISOString();
+    const changed = db().prepare(`UPDATE render_cover_jobs SET status='done', last_error=NULL, lease_token=NULL, lease_expires_at=NULL, updated_at=? WHERE delivery_id=? AND status='running' AND lease_token=?`).run(now, params.deliveryId, params.leaseToken);
+    if (Number((changed as { changes?: number }).changes ?? 0) !== 1) throw new Error(`Cover lease was lost for ${params.deliveryId}.`);
+    db().prepare(`UPDATE render_deliveries SET cover_path=?, cover_artifact_id=?, updated_at=? WHERE delivery_id=?`).run(params.coverPath, params.artifactId, now, params.deliveryId);
+  });
+}
+
+/**
+ * Record a failed attempt. The job stays pending so it retries, and only
+ * crosses into 'failed' once it is out of attempts — a transient unreadable
+ * file should not permanently cost the batch its cover.
+ */
+export function failRenderCoverJob(deliveryId: string, leaseToken: string, message: string): void {
+  db().prepare(`
+    UPDATE render_cover_jobs
+    SET last_error = ?,
+        status = CASE WHEN attempts >= ? THEN 'failed' ELSE 'pending' END,
+        lease_token=NULL, lease_expires_at=NULL,
+        updated_at = ?
+    WHERE delivery_id = ? AND status='running' AND lease_token=?
+  `).run(message.slice(0, 500), RENDER_COVER_JOB_MAX_ATTEMPTS, new Date().toISOString(), deliveryId, leaseToken);
+}
+
+export function getRenderDelivery(deliveryId: string): RenderDelivery | null {
+  const row = db().prepare(`SELECT delivery_id,pipeline,source_key,cover_path,cover_artifact_id FROM render_deliveries WHERE delivery_id=?`).get(deliveryId);
+  return row ? {
+    deliveryId: String(row.delivery_id), pipeline: String(row.pipeline) as ArtifactPipeline,
+    sourceKey: typeof row.source_key === "string" ? row.source_key : undefined,
+    coverPath: typeof row.cover_path === "string" ? row.cover_path : undefined,
+    coverArtifactId: typeof row.cover_artifact_id === "string" ? row.cover_artifact_id : undefined,
+  } : null;
+}
+
+export function getRenderCoverJobStats(): { pending: number; running: number; done: number; failed: number } {
+  const rows = db().prepare(
+    "SELECT status, COUNT(*) n FROM render_cover_jobs GROUP BY status",
+  ).all();
+  const stats = { pending: 0, running: 0, done: 0, failed: 0 };
+  for (const row of rows) {
+    const key = String(row.status) as keyof typeof stats;
+    if (key in stats) stats[key] = Number(row.n ?? 0);
+  }
+  return stats;
+}
+
+export function listRenderCoverJobs(): RenderCoverJob[] {
+  return db().prepare(`SELECT delivery_id,artifact_id,status,attempts,last_error FROM render_cover_jobs ORDER BY created_at`).all().map(rowToCoverJob);
 }

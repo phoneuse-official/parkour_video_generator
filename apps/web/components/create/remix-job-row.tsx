@@ -239,7 +239,7 @@ export function CompactRemixJobRow({
                   className="inline-flex h-11 items-center gap-1.5 rounded-[10px] px-2.5 text-xs font-semibold text-[#AAB5FF] hover:bg-[#6375F5]/8 disabled:cursor-not-allowed disabled:opacity-50 [.light_&]:text-[#4B5FDD] [.light_&]:hover:bg-[#4B5FDD]/8 lg:h-9"
                 >
                   <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
-                  {t("Create variants")}
+                  {t("Top up this batch")}
                 </button>
               )}
             </>
@@ -296,7 +296,7 @@ export function CompactRemixJobRow({
                     className="inline-flex h-11 cursor-pointer items-center gap-2 rounded-[10px] px-2.5 text-xs font-semibold outline-none hover:bg-white/[0.05] focus:bg-white/[0.05] data-[disabled]:pointer-events-none data-[disabled]:opacity-50 [.light_&]:hover:bg-[#F4F6F8] [.light_&]:focus:bg-[#F4F6F8] lg:h-10"
                   >
                     <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
-                    {t("Create variants")}
+                    {t("Top up this batch")}
                   </DropdownMenu.Item>
                 )}
                 {job.status === "COMPLETED" &&

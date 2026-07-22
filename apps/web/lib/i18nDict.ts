@@ -229,7 +229,7 @@ export const ZH_DICT: Record<string, string> = {
   // --- Remix panel: job rows ---
   Preview: "预览",
   Download: "下载",
-  "Create variants": "创建变体",
+  "Top up this batch": "补齐这一批",
   "More actions": "更多操作",
   "More actions for {title}": "{title} 的更多操作",
   Stop: "停止",
@@ -240,7 +240,7 @@ export const ZH_DICT: Record<string, string> = {
   "Show details": "显示详情",
 
   // --- Remix panel: dialogs ---
-  "Close create variants": "关闭创建变体",
+  "Close batch top-up": "关闭批次补齐",
   "Variant count": "变体数量",
   "Preview remix output": "预览混剪成片",
   "Close preview": "关闭预览",
@@ -344,7 +344,7 @@ export const ZH_DICT: Record<string, string> = {
   "Preparing signed preview...": "正在准备安全预览链接……",
   "The signed Remix download link could not be created.": "无法创建 Remix 安全下载链接。",
   'Clean intermediate/cache files for "{label}"?\n\nDownloadable MP4 files will be kept. Main remixes keep the minimum files needed for creating variants.':
-    "清理“{label}”的中间/缓存文件？\n\n可下载的 MP4 文件会保留。主混剪会保留创建变体所需的最少文件。",
+    "清理“{label}”的中间/缓存文件？\n\n可下载的 MP4 文件会保留。主混剪会保留补齐这一批所需的最少文件。",
   "Cleaned 1 job: {bytes} removed.": "已清理 1 个任务：释放 {bytes}。",
   "Cleaned {n} jobs: {bytes} removed.": "已清理 {n} 个任务：释放 {bytes}。",
   "No cache files needed cleanup for {label}.": "{label} 没有需要清理的缓存文件。",
@@ -433,7 +433,7 @@ export const ZH_DICT: Record<string, string> = {
     "重试暂停或失败的混剪前，请先启动或重启工作进程。",
   "Remix worker queue is very busy": "混剪工作进程队列很忙",
   "Many Remix worker jobs are active. Consider pausing lower-priority folders before starting more variants.":
-    "当前有大量混剪任务。继续创建变体前，建议暂停优先级较低的文件夹。",
+    "当前有大量混剪任务。继续补齐批次前，建议暂停优先级较低的文件夹。",
   "Failed Remix jobs need triage": "失败的混剪任务需要排查",
   "Some remix jobs failed. Review the first failure reason before bulk retrying.":
     "部分混剪任务失败。批量重试前，请先检查第一个失败原因。",

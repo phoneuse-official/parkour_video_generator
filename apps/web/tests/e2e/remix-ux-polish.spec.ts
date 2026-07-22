@@ -848,11 +848,11 @@ test("single-job action menu escapes clipping and the variant dialog keeps its f
   await expect(moreActions).toBeFocused();
 
   const createVariants = page.getByRole("button", {
-    name: /^Create variants$/,
+    name: /^Top up this batch$/,
   });
   await createVariants.click();
-  const dialog = page.getByRole("dialog", { name: /^Create variants$/ });
-  const submit = dialog.getByRole("button", { name: /^Create variants$/ });
+  const dialog = page.getByRole("dialog", { name: /^Top up this batch$/ });
+  const submit = dialog.getByRole("button", { name: /^Top up this batch$/ });
   const cancel = dialog.getByRole("button", { name: /^Cancel$/ });
   await expect(dialog).toBeVisible();
   await expect(submit).toBeVisible();

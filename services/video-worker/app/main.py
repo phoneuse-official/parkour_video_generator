@@ -3571,6 +3571,7 @@ def _queue_job_payload(
     variant_index: int = 1,
     variant_count: int = 1,
     validated_hard_ad_id: str | None = None,
+    delivery_root_id: str | None = None,
 ) -> dict[str, Any]:
     job_id = f"job_{uuid.uuid4().hex[:8]}"
     mode_label = "Soft Ad" if request.projectMode == "ad" else "Growth"
@@ -3644,6 +3645,7 @@ def _queue_job_payload(
         "variant_index": variant_index if variant_count > 1 else None,
         "remix_source_key": remix_source_key,
         "source_identity_json": source_identity_json,
+        "delivery_root_id": delivery_root_id or f"remix:{job_id}",
     }
 
 
@@ -3665,17 +3667,24 @@ def create_jobs(request: JobCreateRequest) -> dict[str, Any]:
     if len(selected_source_keys) != len(set(selected_source_keys)):
         raise HTTPException(status_code=400, detail="Each automatically discovered Reel can only be selected once.")
     hard_ad_id = _validated_hard_ad_id(request.hardAdId)
-    payloads = [
-        _queue_job_payload(
-            video,
-            request,
-            variant_index=variant_index,
-            variant_count=variant_count,
-            validated_hard_ad_id=hard_ad_id,
-        )
-        for video in selected_videos
-        for variant_index in range(1, variant_count + 1)
-    ]
+    payloads: list[dict[str, Any]] = []
+    for video in selected_videos:
+        delivery_payloads = [
+            _queue_job_payload(
+                video,
+                request,
+                variant_index=variant_index,
+                variant_count=variant_count,
+                validated_hard_ad_id=hard_ad_id,
+            )
+            for variant_index in range(1, variant_count + 1)
+        ]
+        # The server creates the delivery identity. Every variant from this
+        # one source/request shares it; a later request gets a new identity.
+        delivery_root_id = f"remix:{delivery_payloads[0]['id']}"
+        for payload in delivery_payloads:
+            payload["delivery_root_id"] = delivery_root_id
+        payloads.extend(delivery_payloads)
     try:
         create_jobs_with_debits(payloads)
     except InsufficientCreditsError as exc:
@@ -4192,6 +4201,11 @@ def create_batch_variants(job_id: str, request: BatchVariantsRequest) -> dict[st
                     if not full_remix_for_hard_ad_change and "contamination_manifest_path" in row.keys()
                     else None
                 ),
+                "delivery_root_id": (
+                    str(row["delivery_root_id"] or "")
+                    if "delivery_root_id" in row.keys()
+                    else f"remix:{job_id}"
+                ) or f"remix:{job_id}",
             }
         )
         created_ids.append(variant_id)

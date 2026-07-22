@@ -5,6 +5,7 @@ import { syncRemixArtifactsFromWorker } from "@/lib/remixArtifactSync";
 import {
   getRenderArtifact,
   getRenderArtifactDownloadSummaries,
+  getRenderDelivery,
   getRenderArtifactStats,
   listRenderArtifactAliases,
   listRenderArtifactAliasesByGroup,
@@ -34,6 +35,8 @@ export type LibraryRender = {
   groupId: string;
   /** Stable operator-facing unit downloaded as one delivery. */
   deliveryBatchId?: string;
+  /** The hand-over this belongs to; a top-up carries the original's id. */
+  deliveryRootId?: string;
   groupTitle: string;
   groupBatchLabel?: string;
   /** Shared across every lineage cut from the same original source. */
@@ -173,9 +176,13 @@ async function artifactToLibraryRender(
   const attachmentHref = attachmentPathname === pathname
     ? href
     : await signedDownloadUrl(attachmentPathname, downloadOrigin());
-  const coverUrl = artifact.coverPath
+  const deliveryId = artifact.deliveryRootId ?? preferredRemixMembership?.groupId ?? (
+    artifact.pipeline === "exclusive" && artifact.batchId ? artifact.batchId : artifact.groupId
+  );
+  const delivery = getRenderDelivery(deliveryId);
+  const coverUrl = delivery?.coverPath
     ? await signedDownloadUrl(
-        `/api/library/file/cover/${encodeURIComponent(artifact.id)}`,
+        `/api/library/file/delivery-cover/${encodeURIComponent(deliveryId)}`,
         downloadOrigin(),
       )
     : null;
@@ -188,9 +195,10 @@ async function artifactToLibraryRender(
     groupId: preferredRemixMembership?.groupId ?? (
       artifact.pipeline === "exclusive" && artifact.batchId ? artifact.batchId : artifact.groupId
     ),
-    deliveryBatchId: preferredRemixMembership?.groupId ?? (
-      artifact.pipeline === "exclusive" && artifact.batchId ? artifact.batchId : artifact.groupId
-    ),
+    // A top-up run rejoins the delivery it was filling out; everything else is
+    // its own hand-over.
+    deliveryBatchId: deliveryId,
+    deliveryRootId: artifact.deliveryRootId,
     groupTitle: preferredRemixMembership?.groupTitle ?? artifactGroupTitle(artifact),
     sourceKey: artifact.sourceKey,
     groupBatchLabel: artifact.pipeline === "exclusive" && artifact.batchId
