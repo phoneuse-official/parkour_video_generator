@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { after, before, describe, it } from "node:test";
@@ -692,6 +692,81 @@ describe("render artifact publish invariants", () => {
       ["production:path-hash"],
     );
     assert.deepEqual(store.listRenderArtifactsByVariant("cluely", "compatible%"), []);
+  });
+
+  it("archives missing bytes without deleting QA history and restores visibility safely", () => {
+    const filePath = path.join(root, "availability-proof.mp4");
+    writeFileSync(filePath, "video bytes");
+    store.upsertRenderArtifact({
+      id: "production:availability-proof",
+      variantId: "availability-proof",
+      pipeline: "production",
+      role: "render",
+      groupId: "availability",
+      title: "Availability proof",
+      filePath,
+      qaStatus: "pass",
+      gateScore: 92,
+      gateDecision: "pass",
+      readyToPost: true,
+      repairRound: 0,
+    });
+
+    const updatedAt = store.getRenderArtifact("production:availability-proof")!.updatedAt;
+    rmSync(filePath);
+    const firstMiss = store.reconcileRenderArtifactAvailability([
+      store.getRenderArtifact("production:availability-proof")!,
+    ]);
+    assert.equal(firstMiss.missing, 0);
+    assert.equal(firstMiss.pendingMissing, 1);
+    assert.equal(store.getRenderArtifact("production:availability-proof")?.availability, "available");
+    const missing = store.reconcileRenderArtifactAvailability([
+      store.getRenderArtifact("production:availability-proof")!,
+    ]);
+    assert.equal(missing.missing, 1);
+    assert.equal(store.getRenderArtifact("production:availability-proof")?.availability, "missing");
+    assert.equal(store.getRenderArtifact("production:availability-proof")?.qaStatus, "pass");
+    assert.equal(store.getRenderArtifact("production:availability-proof")?.readyToPost, false);
+    assert.equal(store.getRenderArtifact("production:availability-proof")?.updatedAt, updatedAt);
+    assert.deepEqual(store.listRenderArtifacts({ lifecycle: "active", groupId: "availability" }), []);
+    assert.equal(store.listRenderArtifacts({ lifecycle: "archive", groupId: "availability" }).length, 1);
+
+    writeFileSync(filePath, "restored bytes");
+    const restored = store.reconcileRenderArtifactAvailability([
+      store.getRenderArtifact("production:availability-proof")!,
+    ]);
+    assert.equal(restored.restored, 1);
+    assert.equal(store.getRenderArtifact("production:availability-proof")?.availability, "available");
+    assert.equal(store.getRenderArtifact("production:availability-proof")?.readyToPost, true);
+    assert.equal(store.getRenderArtifact("production:availability-proof")?.updatedAt, updatedAt);
+    assert.equal(store.listRenderArtifacts({ lifecycle: "active", groupId: "availability" }).length, 1);
+  });
+
+  it("follows final-path symlinks instead of archiving mounted render bytes", () => {
+    const targetPath = path.join(root, "mounted-target.mp4");
+    const linkPath = path.join(root, "mounted-link.mp4");
+    writeFileSync(targetPath, "mounted video bytes");
+    symlinkSync(targetPath, linkPath);
+    store.upsertRenderArtifact({
+      id: "production:mounted-link",
+      variantId: "mounted-link",
+      pipeline: "production",
+      role: "render",
+      groupId: "mounted",
+      title: "Mounted link",
+      filePath: linkPath,
+      qaStatus: "unscored",
+      readyToPost: false,
+      repairRound: 0,
+    });
+
+    assert.equal(store.probeRenderArtifactFile(store.getRenderArtifact("production:mounted-link")!).state, "available");
+    const result = store.reconcileRenderArtifactAvailability([
+      store.getRenderArtifact("production:mounted-link")!,
+    ]);
+    assert.equal(result.missing, 0);
+    assert.equal(result.pendingMissing, 0);
+    assert.equal(store.getRenderArtifact("production:mounted-link")?.availability, "available");
   });
 
   it("enforces migrated constraints and round-trips composite cursors", () => {

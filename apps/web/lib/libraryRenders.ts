@@ -9,6 +9,7 @@ import {
   listRenderArtifactAliases,
   listRenderArtifactAliasesByGroup,
   listRenderArtifacts,
+  probeRenderArtifactFiles,
   type ArtifactQaStatus,
   type RenderArtifact,
   type RenderArtifactAlias,
@@ -32,6 +33,7 @@ export type LibraryRender = {
   sourceLabel: string;
   groupId: string;
   groupTitle: string;
+  groupBatchLabel?: string;
   href: string;
   downloadHref: string;
   sizeBytes: number;
@@ -47,6 +49,8 @@ export type LibraryRender = {
   gate?: ArtifactQaStatus | null;
   gateScore?: number;
   readyToPost: boolean;
+  availability: "available" | "missing";
+  missingSince?: string;
   coverUrl?: string | null;
   batchId?: string;
   supersededBy?: string;
@@ -60,6 +64,9 @@ export type LibrarySummary = {
   fail: number;
   unscored: number;
   readyToPost: number;
+  missing: number;
+  superseded: number;
+  archived: number;
 };
 
 export type LibraryPage = {
@@ -88,7 +95,7 @@ function decodeLibraryCursor(value?: string): LibraryCursor | null {
   }
 }
 
-function encodeLibraryCursor(render: LibraryRender): string {
+function encodeLibraryCursor(render: Pick<LibraryRender, "updatedAt" | "id">): string {
   return `${render.updatedAt}|${encodeURIComponent(render.id)}`;
 }
 
@@ -124,7 +131,10 @@ function artifactGroupTitle(artifact: RenderArtifact): string {
       ? artifact.metadata.remixGroupTitle.trim()
       : artifact.groupId.replace(/^remix:/, "") || "Remix";
   }
-  if (artifact.pipeline === "exclusive") return `${companyLabel(artifact.companyId)} client batches`;
+  if (artifact.pipeline === "exclusive") {
+    if (!artifact.batchId) return `${companyLabel(artifact.companyId)} historical renders`;
+    return `${companyLabel(artifact.companyId)} client batches`;
+  }
   const mode = typeof artifact.metadata.productionMode === "string" ? artifact.metadata.productionMode : "production";
   return `${companyLabel(artifact.companyId)} ${mode}`;
 }
@@ -135,12 +145,17 @@ async function artifactToLibraryRender(
   downloadSummary?: RenderArtifactDownloadSummary,
 ): Promise<LibraryRender> {
   const remixAliases = artifact.pipeline === "remix" ? listRenderArtifactAliases(artifact.id) : [];
+  const metadataWorkerJobId = typeof artifact.metadata.workerJobId === "string"
+    ? artifact.metadata.workerJobId
+    : undefined;
+  const preferredRemixMembership = groupMembership ?? remixAliases.find((alias) =>
+    alias.aliasId === `remix:${metadataWorkerJobId}`) ?? remixAliases[0];
   const workerJobId = artifact.pipeline === "remix"
-    ? (groupMembership ? [groupMembership] : remixAliases)
+    ? (preferredRemixMembership ? [preferredRemixMembership] : remixAliases)
         .map((alias) => alias.aliasId)
         .find((aliasId) => aliasId.startsWith("remix:"))
         ?.slice("remix:".length) ??
-      (typeof artifact.metadata.workerJobId === "string" ? artifact.metadata.workerJobId : undefined)
+      metadataWorkerJobId
     : undefined;
   const pathname = workerJobId
     ? `/api/library/file/remix/${encodeURIComponent(workerJobId)}`
@@ -159,8 +174,13 @@ async function artifactToLibraryRender(
     engine: artifact.pipeline === "remix" ? "worker-ffmpeg" : "remotion",
     pipeline: artifact.pipeline,
     sourceLabel: artifact.pipeline === "remix" ? "Remix" : companyLabel(artifact.companyId),
-    groupId: groupMembership?.groupId ?? artifact.groupId,
-    groupTitle: groupMembership?.groupTitle ?? artifactGroupTitle(artifact),
+    groupId: preferredRemixMembership?.groupId ?? (
+      artifact.pipeline === "exclusive" && artifact.batchId ? artifact.batchId : artifact.groupId
+    ),
+    groupTitle: preferredRemixMembership?.groupTitle ?? artifactGroupTitle(artifact),
+    groupBatchLabel: artifact.pipeline === "exclusive" && artifact.batchId
+      ? artifact.batchId.split(":").filter(Boolean).slice(1).join(" · ") || artifact.batchId
+      : undefined,
     href,
     downloadHref: `${attachmentHref}&download=1`,
     sizeBytes: artifact.sizeBytes,
@@ -180,6 +200,8 @@ async function artifactToLibraryRender(
     gate: artifact.qaStatus,
     gateScore: artifact.gateScore,
     readyToPost: artifact.readyToPost,
+    availability: artifact.availability,
+    missingSince: artifact.missingSince,
     batchId: artifact.batchId,
     supersededBy: artifact.supersededBy,
   };
@@ -189,26 +211,34 @@ function listAllArtifactIdsForGroup(
   pipeline: LibraryPipeline,
   groupId: string,
 ): string[] {
-  const ids: string[] = [];
-  let before: string | undefined;
-  let beforeId: string | undefined;
-  while (true) {
-    const page = listRenderArtifacts({
-      pipeline,
-      groupId,
-      before,
-      beforeId,
-      limit: 500,
-      excludeSuperseded: true,
-    });
-    ids.push(...page.map((artifact) => artifact.id));
-    if (page.length < 500) break;
-    const last = page.at(-1);
-    if (!last || (last.updatedAt === before && last.id === beforeId)) break;
-    before = last.updatedAt;
-    beforeId = last.id;
-  }
-  return ids;
+  const collectIds = (options: { groupId?: string; batchId?: string | null }): string[] => {
+    const ids: string[] = [];
+    let before: string | undefined;
+    let beforeId: string | undefined;
+    while (true) {
+      const page = listRenderArtifacts({
+        pipeline,
+        ...options,
+        before,
+        beforeId,
+        limit: 500,
+        excludeSuperseded: true,
+        excludeMissing: true,
+      });
+      ids.push(...page.map((artifact) => artifact.id));
+      if (page.length < 500) break;
+      const last = page.at(-1);
+      if (!last || (last.updatedAt === before && last.id === beforeId)) break;
+      before = last.updatedAt;
+      beforeId = last.id;
+    }
+    return ids;
+  };
+  const ids = collectIds(pipeline === "exclusive" ? { batchId: groupId } : { groupId });
+  if (ids.length > 0 || pipeline !== "exclusive") return ids;
+  // Historical reconciler rows intentionally have no batch_id. Never widen a
+  // missing/unknown batch to every artifact for the client.
+  return collectIds({ batchId: null, groupId });
 }
 
 /** Resolves a whole Library group on the server so a paged client cannot
@@ -231,7 +261,8 @@ function listLibraryGroupRenderIdsFromAuthority(
     const aliasIds = Array.from(new Set(listRenderArtifactAliasesByGroup(groupId)
       .map((alias) => getRenderArtifact(alias.artifactId))
       .filter((artifact): artifact is RenderArtifact =>
-        artifact?.pipeline === "remix" && artifact.qaStatus !== "superseded")
+        artifact?.pipeline === "remix" && artifact.qaStatus !== "superseded" &&
+        artifact.availability === "available")
       .map((artifact) => artifact.id)));
     return aliasIds.length > 0 ? aliasIds : listAllArtifactIdsForGroup(pipeline, groupId);
   }
@@ -255,6 +286,7 @@ export async function buildLibraryPage(options: {
   before?: string;
   limit?: number;
   includeSuperseded?: boolean;
+  view?: "active" | "archive";
 } = {}): Promise<LibraryPage> {
   const pipeline = options.pipeline ?? "all";
   const cursor = decodeLibraryCursor(options.before);
@@ -267,19 +299,34 @@ export async function buildLibraryPage(options: {
       ? listRenderArtifactAliasesByGroup(aliasGroupId).map((alias) => [alias.artifactId, alias] as const)
       : [],
   );
-  const artifacts = listRenderArtifacts({
+  const view = options.view ?? "active";
+  const requestedLimit = Math.max(1, Math.min(100, options.limit ?? 36));
+  const fetchedArtifacts = listRenderArtifacts({
     pipeline: pipeline === "all" ? undefined : pipeline,
     groupId: aliasGroupId ? undefined : options.groupId,
     aliasGroupId,
     qaStatus: options.gate,
-    excludeSuperseded: !options.includeSuperseded,
+    lifecycle: options.includeSuperseded ? undefined : view,
     query: options.query,
     before: cursor?.updatedAt,
     beforeId: cursor?.id,
-    limit: 500,
+    limit: requestedLimit + 1,
   });
-  const downloadSummaries = getRenderArtifactDownloadSummaries(artifacts.map((artifact) => artifact.id));
-  const artifactRenders = await Promise.all(artifacts.map((artifact) =>
+  const hasMore = fetchedArtifacts.length > requestedLimit;
+  const artifacts = hasMore ? fetchedArtifacts.slice(0, requestedLimit) : fetchedArtifacts;
+  // GET is strictly read-only. A definitive miss hides only this response;
+  // persistence and consecutive-miss accounting belong to explicit reconcile.
+  const fileProbes = probeRenderArtifactFiles(artifacts);
+  const currentArtifacts = artifacts.filter((artifact) => {
+    if (options.includeSuperseded) return fileProbes.get(artifact.id)?.state !== "missing";
+    if (view === "archive") {
+      return artifact.availability === "missing" || artifact.qaStatus === "superseded";
+    }
+    return artifact.availability === "available" && artifact.qaStatus !== "superseded" &&
+      fileProbes.get(artifact.id)?.state !== "missing";
+  });
+  const downloadSummaries = getRenderArtifactDownloadSummaries(currentArtifacts.map((artifact) => artifact.id));
+  const artifactRenders = await Promise.all(currentArtifacts.map((artifact) =>
     artifactToLibraryRender(
       artifact,
       groupMembershipByArtifactId.get(artifact.id),
@@ -302,6 +349,9 @@ export async function buildLibraryPage(options: {
     unscored: (artifactStats.byQaStatus.unscored ?? 0) + (artifactStats.byQaStatus.generated ?? 0) +
       (artifactStats.byQaStatus.gate_running ?? 0),
     readyToPost: artifactStats.readyToPost,
+    missing: artifactStats.missing,
+    superseded: artifactStats.superseded,
+    archived: artifactStats.archived,
   };
   const filtered = allRows
     .filter((render) => isBeforeLibraryCursor(render, cursor))
@@ -310,7 +360,7 @@ export async function buildLibraryPage(options: {
     .filter((render) => !options.groupId || render.groupId === options.groupId)
     .filter((render) => !options.gate || render.gate === options.gate)
     .filter((render) => includesQuery(render, options.query?.trim() ?? ""));
-  const limit = Math.max(1, Math.min(100, options.limit ?? 36));
+  const limit = requestedLimit;
   const pageRenders = filtered.slice(0, limit);
   const groupDownloads = new Map<string, LibraryGroupDownloadSummary>();
   for (const render of pageRenders) {
@@ -338,8 +388,8 @@ export async function buildLibraryPage(options: {
   return {
     renders,
     summary,
-    nextCursor: filtered.length > limit && renders.length > 0
-      ? encodeLibraryCursor(renders.at(-1)!)
+    nextCursor: hasMore && artifacts.length > 0
+      ? encodeLibraryCursor(artifacts.at(-1)!)
       : null,
   };
 }

@@ -94,7 +94,7 @@ function emptySyncSummary(): RemixArtifactSyncSummary {
   };
 }
 
-async function remixAutoSyncEnabled(): Promise<boolean> {
+export async function remixAutoSyncEnabled(): Promise<boolean> {
   const configured = process.env.REMIX_ARTIFACT_AUTO_SYNC_ENABLED?.trim().toLowerCase();
   if (configured) return ["1", "true", "yes", "on"].includes(configured);
   const marker = await lstat(REMIX_AUTO_SYNC_MARKER).catch(() => null);
@@ -578,6 +578,50 @@ export async function syncRemixArtifactsFromWorker(
   } catch (error) {
     const summary = emptySyncSummary();
     summary.errors.push(`worker bootstrap: ${error instanceof Error ? error.message : String(error)}`);
+    return summary;
+  }
+}
+
+/** Push-triggered import for one completed job. Fetching Worker history here
+ * supplies the complete ancestor chain, so a variant-of-a-variant remains in
+ * its root group instead of being grouped under only its direct parent. */
+export async function syncRemixArtifactFromWorkerJob(
+  jobId: string,
+): Promise<RemixArtifactSyncSummary> {
+  const gateMarker = deploymentWriteGateMarker();
+  if (gateMarker) {
+    const summary = emptySyncSummary();
+    summary.errors.push(`deployment write gate active: ${gateMarker}`);
+    return summary;
+  }
+  if (!await remixAutoSyncEnabled()) return emptySyncSummary();
+  try {
+    const jobs = await fetchRemixWorkerJobs();
+    const byId = new Map(jobs.flatMap((job) => {
+      const id = stringValue(job.id);
+      return id ? [[id, job] as const] : [];
+    }));
+    const target = byId.get(jobId);
+    if (!target) {
+      const summary = emptySyncSummary();
+      summary.errors.push(`worker job not found: ${jobId}`);
+      return summary;
+    }
+    const lineage: RemixWorkerJob[] = [];
+    const seen = new Set<string>();
+    let current: RemixWorkerJob | undefined = target;
+    while (current) {
+      const currentId = stringValue(current.id);
+      if (!currentId || seen.has(currentId)) break;
+      seen.add(currentId);
+      lineage.push(current);
+      const parentId = parentJobId(current);
+      current = parentId ? byId.get(parentId) : undefined;
+    }
+    return await syncRemixArtifactsFromJobs(lineage.reverse());
+  } catch (error) {
+    const summary = emptySyncSummary();
+    summary.errors.push(`worker push sync: ${error instanceof Error ? error.message : String(error)}`);
     return summary;
   }
 }

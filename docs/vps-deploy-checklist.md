@@ -252,6 +252,24 @@ that predates Remix authority must restore the recorded pre-import
 `render-artifacts.sqlite`; switching source alone produces duplicate/mislabelled
 Library rows.
 
+Artifact availability is additive rollback-compatible state. Reconciliation
+must preserve `ready_to_post`, QA, and gate fields when a file disappears or
+returns. The current release also removes the two experimental availability
+validation triggers, because a source-only rollback could otherwise make old
+writers fail while updating an archived row. Before rolling back, verify that
+neither trigger remains:
+
+```bash
+sqlite3 /data/parkourforge/generated/history/render-artifacts.sqlite \
+  "SELECT name FROM sqlite_master WHERE type='trigger' AND name IN \
+  ('trg_render_artifacts_validate_availability_insert', \
+   'trg_render_artifacts_validate_availability_update');"
+```
+
+The command must print no rows. Do not recreate these triggers in a rollback
+release; the older application may leave the additive availability columns in
+place safely.
+
 ## Verification
 
 After every release, reboot, systemd change, Nginx change, or VPS environment

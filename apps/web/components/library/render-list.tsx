@@ -29,6 +29,9 @@ const EMPTY_SUMMARY: LibrarySummary = {
   fail: 0,
   unscored: 0,
   readyToPost: 0,
+  missing: 0,
+  superseded: 0,
+  archived: 0,
 };
 
 const PIPELINE_META: Record<LibraryPipeline, { label: string; body: string; href: string }> = {
@@ -54,6 +57,7 @@ type RenderGroup = {
   groupId: string;
   pipeline: LibraryPipeline;
   title: string;
+  batchLabel?: string;
   renders: LibraryRender[];
   latestAt: string;
   groupDownload: LibraryRender["groupDownload"];
@@ -83,12 +87,14 @@ function buildGroups(renders: LibraryRender[]): RenderGroup[] {
       if (render.groupDownload.total > group.groupDownload.total) {
         group.groupDownload = render.groupDownload;
       }
+      group.batchLabel ??= render.groupBatchLabel;
     } else {
       groups.set(id, {
         id,
         groupId: render.groupId,
         pipeline: render.pipeline,
         title: render.groupTitle,
+        batchLabel: render.groupBatchLabel,
         renders: [render],
         latestAt: render.updatedAt,
         groupDownload: render.groupDownload,
@@ -111,6 +117,7 @@ export function RenderList() {
   const [queryInput, setQueryInput] = useState("");
   const [query, setQuery] = useState("");
   const [gate, setGate] = useState("all");
+  const [view, setView] = useState<"active" | "archive">("active");
   const [bestOnly, setBestOnly] = useState(false);
   const [renders, setRenders] = useState<LibraryRender[]>([]);
   const [summary, setSummary] = useState<LibrarySummary>(EMPTY_SUMMARY);
@@ -121,6 +128,7 @@ export function RenderList() {
   const [bestIds, setBestIds] = useState<Set<string>>(new Set());
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [bundling, setBundling] = useState(false);
+  const [reconciling, setReconciling] = useState(false);
   const [groupExpansion, setGroupExpansion] = useState<Record<string, boolean>>({});
   const receiptRefreshTimers = useRef<number[]>([]);
 
@@ -143,7 +151,7 @@ export function RenderList() {
       let pageCursor = reset ? null : nextCursor ?? null;
       let first = true;
       for (let page = 0; page < 200; page += 1) {
-        const params = new URLSearchParams({ pipeline, limit: "100" });
+        const params = new URLSearchParams({ pipeline, limit: "100", view });
         if (query) params.set("query", query);
         if (gate !== "all") params.set("gate", gate);
         if (pageCursor) params.set("cursor", pageCursor);
@@ -186,7 +194,7 @@ export function RenderList() {
     void load(true);
     // load is intentionally keyed by the server-side filters only.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [pipeline, query, gate]);
+  }, [pipeline, query, gate, view]);
 
   const visibleRenders = useMemo(
     () => bestOnly ? renders.filter((render) => bestIds.has(render.id)) : renders,
@@ -249,11 +257,39 @@ export function RenderList() {
     }
   }
 
+  async function reconcileLibrary() {
+    setReconciling(true);
+    try {
+      const response = await fetch("/api/library/renders", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "reconcile" }),
+      });
+      const payload = await response.json().catch(() => null) as {
+        summary?: { indexed?: number; availability?: { missing?: number; restored?: number } };
+        error?: string;
+      } | null;
+      if (!response.ok || !payload?.summary) {
+        throw new Error(payload?.error || `Reconcile failed (HTTP ${response.status}).`);
+      }
+      toast.success(t("Reconcile complete: archived {missing} missing, restored {restored}, indexed {indexed}.", {
+        missing: payload.summary.availability?.missing ?? 0,
+        restored: payload.summary.availability?.restored ?? 0,
+        indexed: payload.summary.indexed ?? 0,
+      }));
+      await load(true);
+    } catch (reason) {
+      toast.error(reason instanceof Error ? reason.message : t("Reconcile failed."));
+    } finally {
+      setReconciling(false);
+    }
+  }
+
   return (
     <div className="grid min-w-0 gap-4">
-      <section className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+      <section className="grid gap-3 sm:grid-cols-2 lg:grid-cols-6">
         <div data-spatial-surface="content" className="rounded-[16px] border border-border p-4">
-          <p className="text-xs font-medium text-muted-foreground">{t("Final videos")}</p>
+          <p className="text-xs font-medium text-muted-foreground">{t("Available videos")}</p>
           <p className="mt-2 text-2xl font-semibold tabular-nums">{summary.total}</p>
         </div>
         <div data-spatial-surface="content" className="rounded-[16px] border border-border p-4">
@@ -272,6 +308,19 @@ export function RenderList() {
           <p className="text-xs font-medium text-muted-foreground">{t("Unscored")}</p>
           <p className="mt-2 text-2xl font-semibold tabular-nums">{summary.unscored}</p>
         </div>
+        <button
+          type="button"
+          onClick={() => setView((current) => current === "active" ? "archive" : "active")}
+          data-spatial-surface="content"
+          className={`rounded-[16px] border p-4 text-left ${view === "archive" ? "border-[#667CF3]/55 bg-[#667CF3]/10" : "border-border"}`}
+        >
+          <p className="text-xs font-medium text-muted-foreground">{t("Archived")}</p>
+          <p className="mt-2 text-2xl font-semibold tabular-nums">{summary.archived}</p>
+          <p className="mt-1 text-[11px] text-muted-foreground">{t("{missing} missing · {superseded} superseded", {
+            missing: summary.missing,
+            superseded: summary.superseded,
+          })}</p>
+        </button>
       </section>
 
       <section className="grid gap-3 md:grid-cols-3">
@@ -308,6 +357,10 @@ export function RenderList() {
         <button type="button" data-spatial-control data-spatial-button="glass" onClick={() => void load(true)} className="inline-flex h-10 items-center justify-center gap-2 px-3 text-xs font-medium">
           <RefreshCw className="h-4 w-4" /> {t("Refresh")}
         </button>
+        <button type="button" data-spatial-control data-spatial-button="glass" disabled={reconciling} onClick={() => void reconcileLibrary()} className="inline-flex h-10 items-center justify-center gap-2 px-3 text-xs font-medium disabled:opacity-50">
+          {reconciling ? <LoaderCircle className="h-4 w-4 animate-spin" /> : <RefreshCw className="h-4 w-4" />}
+          {t("Reconcile now")}
+        </button>
         <button type="button" data-spatial-control data-spatial-button="glass" disabled={selectedIds.size === 0 || bundling} onClick={() => void downloadBundle({ ids: [...selectedIds] }, "parkourforge-selected", selectedIds.size)} className="inline-flex h-10 items-center justify-center gap-2 border-green-500/35 px-3 text-xs font-medium text-green-300 disabled:opacity-40 [.light_&]:text-[#167A53]">
           {bundling ? <LoaderCircle className="h-4 w-4 animate-spin" /> : <Archive className="h-4 w-4" />}
           {t("Download selected ({n})", { n: selectedIds.size })}
@@ -325,7 +378,7 @@ export function RenderList() {
         <div className="grid gap-4">
           {groups.map((group) => {
             const passCount = group.renders.filter((render) => render.readyToPost).length;
-            const expanded = groupExpansion[group.id] ?? group.renders.length <= 6;
+            const expanded = groupExpansion[group.id] ?? group.renders.length === 1;
             const groupTotal = group.groupDownload.total || group.renders.length;
             const groupFullyDownloaded = groupTotal > 0 && group.groupDownload.downloaded >= groupTotal;
             const groupDownloadedAt = group.groupDownload.lastDownloadedAt
@@ -337,7 +390,9 @@ export function RenderList() {
                   <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-2">
                       <Layers3 className="h-4 w-4 text-[#9FACFF] [.light_&]:text-[#4E63C6]" />
-                      <h2 className="truncate text-sm font-semibold">{t(group.title)}</h2>
+                      <h2 className="truncate text-sm font-semibold">
+                        {t(group.title)}{group.batchLabel ? ` · ${group.batchLabel}` : ""}
+                      </h2>
                       <span className="rounded-full border border-border/70 bg-muted/60 px-2.5 py-1 text-[11px] text-muted-foreground">{t("{n} videos", { n: groupTotal })}</span>
                       {passCount > 0 && <span className="inline-flex items-center gap-1 rounded-full border border-green-500/20 bg-green-500/[0.08] px-2.5 py-1 text-[11px] font-medium text-green-300 [.light_&]:text-[#167A53]"><CheckCircle2 className="h-3 w-3" />{t("{n} publish-ready", { n: passCount })}</span>}
                       {group.groupDownload.downloaded > 0 && (
@@ -371,7 +426,7 @@ export function RenderList() {
                       {expanded ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}
                     </button>
                     <Link href={PIPELINE_META[group.pipeline].href} data-spatial-control data-spatial-button="glass" className="inline-flex h-9 items-center gap-2 px-3 text-xs font-medium"><Search className="h-3.5 w-3.5" />{t("Open workspace")}</Link>
-                    <button
+                    {view === "active" && <button
                       type="button"
                       disabled={bundling}
                       onClick={() => {
@@ -392,7 +447,7 @@ export function RenderList() {
                     >
                       <FolderDown className="h-3.5 w-3.5" />
                       {t(groupFullyDownloaded ? "Download group again" : "Download group")}
-                    </button>
+                    </button>}
                   </div>
                 </header>
                 {expanded && (

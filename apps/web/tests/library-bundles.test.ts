@@ -177,6 +177,55 @@ describe("Library bundle manifests", () => {
       render.groupDownload.total === 291 && render.groupDownload.downloaded === 0));
   });
 
+  it("groups Exclusive renders by batch instead of one client-wide bucket", async () => {
+    const batches = ["dapital:wave-one:1-2", "dapital:wave-two:3-4"];
+    for (const [index, batchId] of batches.entries()) {
+      const filePath = path.join(root, "renders", `exclusive-batch-${index}.mp4`);
+      await writeFile(filePath, `exclusive ${index}`);
+      store.upsertRenderArtifact({
+        id: `exclusive:dapital:batch-${index}`,
+        variantId: `xlsx-00${index + 1}-batch-proof`,
+        companyId: "dapital",
+        pipeline: "exclusive",
+        role: "render",
+        batchId,
+        groupId: "exclusive:dapital",
+        title: `Exclusive batch ${index}`,
+        filePath,
+        qaStatus: "unscored",
+        readyToPost: false,
+        repairRound: 0,
+      });
+    }
+
+    const page = await library.buildLibraryPage({ pipeline: "exclusive", limit: 100 });
+    const batchRows = page.renders.filter((render) => render.id.startsWith("exclusive:dapital:batch-"));
+    assert.deepEqual(batchRows.map((render) => render.groupId).sort(), batches);
+    assert.deepEqual(await library.listLibraryGroupRenderIds("exclusive", batches[0]!), [
+      "exclusive:dapital:batch-0",
+    ]);
+
+    const historicalPath = path.join(root, "renders", "exclusive-historical.mp4");
+    await writeFile(historicalPath, "historical exclusive");
+    store.upsertRenderArtifact({
+      id: "exclusive:dapital:historical-only",
+      variantId: "historical-only",
+      companyId: "dapital",
+      pipeline: "exclusive",
+      role: "render",
+      groupId: "exclusive:dapital",
+      title: "Historical only",
+      filePath: historicalPath,
+      qaStatus: "unscored",
+      readyToPost: false,
+      repairRound: 0,
+    });
+    assert.deepEqual(
+      await library.listLibraryGroupRenderIds("exclusive", "exclusive:dapital"),
+      ["exclusive:dapital:historical-only"],
+    );
+  });
+
   it("imports Remix into authority and survives worker-history removal for groups, bundles, and Range", async () => {
     const remixPath = path.join(root, "remix.mp4");
     const remixBytes = fakeMp4("remix");
@@ -197,13 +246,18 @@ describe("Library bundle manifests", () => {
     }) as typeof fetch;
     try {
       const readyBeforeRemixImport = store.getRenderArtifactStats().readyToPost;
+      const unscoredBeforeRemixImport = store.getRenderArtifactStats().byQaStatus.unscored ?? 0;
       const page = await library.buildLibraryPage({ limit: 100 });
       const remix = page.renders.find((render) => render.jobId === "remix-one");
       assert.ok(remix);
       assert.equal(remix?.gate, "unscored");
       assert.equal(remix?.readyToPost, false);
+      // A Library GET may import a newly completed Remix output once rollout is
+      // enabled, but its read-only file probe must not revoke unrelated ready
+      // inventory merely because another row is absent on this request.
       assert.equal(page.summary.readyToPost, readyBeforeRemixImport);
-      assert.equal(page.summary.unscored, 1);
+      assert.equal(page.summary.readyToPost, store.getRenderArtifactStats().readyToPost);
+      assert.equal(page.summary.unscored, unscoredBeforeRemixImport + 1);
       assert.equal(page.summary.byPipeline.remix, 1);
       const authority = store.getRenderArtifact("remix:remix-one");
       assert.equal(authority?.pipeline, "remix");
@@ -292,6 +346,10 @@ describe("Library bundle manifests", () => {
       readyToPost: false,
       repairRound: 0,
     });
+    await writeFile(
+      store.getRenderArtifact("production:after-superseded-window")!.filePath,
+      "active video",
+    );
     const sqliteModule = (process as unknown as {
       getBuiltinModule?: (id: string) => { DatabaseSync?: new (filename: string) => {
         exec: (sql: string) => void;
@@ -310,6 +368,53 @@ describe("Library bundle manifests", () => {
     const page = await library.buildLibraryPage({ pipeline: "production", groupId, limit: 36 });
     assert.deepEqual(page.renders.map((render) => render.id), ["production:after-superseded-window"]);
     assert.equal(page.nextCursor, null);
+  });
+
+  it("keeps Library GET availability checks read-only and honors includeSuperseded", async () => {
+    const groupId = "group:read-only-availability";
+    store.upsertRenderArtifact({
+      id: "production:read-only-missing",
+      variantId: "read-only-missing",
+      pipeline: "production",
+      role: "render",
+      groupId,
+      title: "Read-only missing",
+      filePath: path.join(root, "renders", "read-only-missing.mp4"),
+      qaStatus: "unscored",
+      readyToPost: false,
+      repairRound: 0,
+    });
+    const before = store.getRenderArtifact("production:read-only-missing")!;
+    const page = await library.buildLibraryPage({ pipeline: "production", groupId, limit: 36 });
+    const after = store.getRenderArtifact("production:read-only-missing")!;
+    assert.deepEqual(page.renders, []);
+    assert.equal(after.availability, "available");
+    assert.equal(after.missingObservations, 0);
+    assert.equal(after.updatedAt, before.updatedAt);
+
+    const supersededPath = path.join(root, "renders", "read-only-superseded.mp4");
+    await writeFile(supersededPath, "superseded bytes");
+    store.upsertRenderArtifact({
+      id: "production:read-only-superseded",
+      variantId: "read-only-superseded",
+      pipeline: "production",
+      role: "render",
+      groupId,
+      title: "Read-only superseded",
+      filePath: supersededPath,
+      qaStatus: "superseded",
+      readyToPost: false,
+      repairRound: 0,
+    });
+    const includingSuperseded = await library.buildLibraryPage({
+      pipeline: "production",
+      groupId,
+      includeSuperseded: true,
+      limit: 36,
+    });
+    assert.deepEqual(includingSuperseded.renders.map((render) => render.id), [
+      "production:read-only-superseded",
+    ]);
   });
   it("serves byte ranges of the bundle tar so interrupted downloads can resume", async () => {
     const manifest = await bundles.createLibraryBundle(

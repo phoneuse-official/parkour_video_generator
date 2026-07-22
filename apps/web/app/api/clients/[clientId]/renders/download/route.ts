@@ -109,10 +109,14 @@ async function closeLocalTarSource(source: OpenLocalTarSource): Promise<void> {
   await source.closePromise;
 }
 
-async function inspectLocalTarFile(sourcePath: string, archiveName: string): Promise<TarFile> {
+async function inspectLocalTarFile(sourcePath: string, archiveName: string): Promise<TarFile | null> {
   const validated = await lstat(sourcePath, { bigint: true });
   if (!validated.isFile() || validated.size <= ZERO_BYTES) {
-    throw new Error(`Ready render ${archiveName} must be a non-empty regular file.`);
+    // Availability follows mounted final-path symlinks, but this legacy tar
+    // endpoint intentionally opens only a regular inode. Treat a symlink (or
+    // reclaimed/empty row) as unavailable instead of turning the request into
+    // an uncaught 500.
+    return null;
   }
   if (validated.size > MAX_TAR_FILE_SIZE) {
     throw new Error(`Ready render ${archiveName} is too large for the ustar size header.`);
@@ -171,7 +175,8 @@ async function collectLocalRenderFiles(clientId: string, request: NextRequest): 
     const run = await readClientBatchRun(clientId, runId);
     for (const output of run.outputs) {
       if (!output.videoPath || !isExclusivePublishReady(output.publishAuthority)) continue;
-      files.push(await inspectLocalTarFile(output.videoPath, path.basename(output.videoPath)));
+      const file = await inspectLocalTarFile(output.videoPath, path.basename(output.videoPath));
+      if (file) files.push(file);
     }
     return files.sort((left, right) => left.archiveName.localeCompare(right.archiveName));
   }
@@ -180,7 +185,8 @@ async function collectLocalRenderFiles(clientId: string, request: NextRequest): 
   const artifacts = listReadyRenderArtifactsForCompany(clientId).slice(0, limit);
   for (const artifact of artifacts) {
     const sourcePath = path.resolve(artifact.filePath);
-    files.push(await inspectLocalTarFile(sourcePath, path.basename(sourcePath)));
+    const file = await inspectLocalTarFile(sourcePath, path.basename(sourcePath));
+    if (file) files.push(file);
   }
   return files.sort((left, right) => left.archiveName.localeCompare(right.archiveName));
 }
