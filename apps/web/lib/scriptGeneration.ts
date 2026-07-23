@@ -434,12 +434,12 @@ export function sourceFreeHookStyle(style: string): string {
 }
 
 const DAPITAL_SOURCE_FREE_HOOK_STYLES = [
-  "a noisy timeline scene where repeated opinions crowd out the original source, ending with a concrete personal realization",
-  "a translation scene where a claim loses context between languages, focused only on context loss and checking sources",
-  "a funny source-checking overload scene where too many confident posts make comparison difficult",
-  "a contrarian source-checking habit: repetition feels persuasive but does not replace checking the original",
-  "a status contrast between comparing source context and trusting the loudest post, ending with a concrete personal realization",
-  "a visual stress meme about noisy market conversations that ends with a clear personal observation",
+  "Stewie getting absolutely COOKED for parroting a hype post he never checked, Peter roasting him mid-scroll before landing the source-checking point",
+  "a translation scene where Stewie confidently repeats a mistranslated claim and Peter drags him for it, funny and crude, focused only on context loss and checking the original",
+  "a source-checking overload roast where Stewie drowns in confident posts, Peter clowns his goldfish memory, and the punch is checking before believing",
+  "a savage status roast: Stewie brags about a take, Peter exposes that he's just repeating the loudest voice in the group chat, and Stewie eats it",
+  "a crude callout that repetition feels convincing but Stewie still got played because he never opened the source, with Peter refusing to let it go",
+  "a filthy stress meme about a screaming group chat where Stewie folds and Peter lands one clear personal observation",
 ] as const;
 
 const DAPITAL_SOURCE_FREE_ANGLES = [
@@ -458,12 +458,12 @@ const DAPITAL_SOURCE_FREE_ANGLES = [
 ] as const;
 
 const CLUELY_SOURCE_FREE_HOOK_STYLES = [
-  "a specific high-pressure question where scattered notes make the speaker lose their train of thought",
-  "a funny panic scene where a prepared opening collapses and the speaker must regain composure",
-  "a status contrast between rambling under pressure and organizing a personal response calmly",
-  "an awkward silence scene where the speaker needs context without surrendering personal judgment",
-  "a contrarian callout that more notes do not automatically create a clearer response",
-  "a concrete meeting or interview scene where composure matters more than memorized wording",
+  "Stewie choking on a high-pressure question and folding like a lawn chair while Peter roasts him for it, crude and funny, before landing the composure point",
+  "a panic scene where Stewie's rehearsed opening completely falls apart, Peter clowns him mercilessly, and he has to claw back some dignity",
+  "a savage status roast: Stewie swears he's smooth under pressure, blows it live, and Peter drags him for talking a big game and choking",
+  "an awkward-silence scene where Stewie fumbles so hard Peter can't stop laughing, then shows how to keep your head",
+  "a crude callout that having a thousand notes didn't save Stewie from rambling like an idiot, with Peter refusing to let him live it down",
+  "a high-stakes meeting or interview where Stewie embarrasses himself and Peter roasts him into learning that composure beats memorized lines",
 ] as const;
 
 const CLUELY_SOURCE_FREE_ANGLES = [
@@ -559,18 +559,19 @@ export function sourceFreeInventoryBrandGuidance(companyId: string, brandName: s
 export function sourceFreeInventoryNaturalnessGuidance(companyId: string): string {
   if (companyId === "dapital") {
     return [
-      "NATURAL DIALOGUE: each turn directly answers or jokes about the immediately previous turn. Use complete spoken sentences, concrete reactions, and a coherent scene.",
+      "NATURAL DIALOGUE: each turn directly answers, roasts, or jokes about the immediately previous turn. Use complete spoken sentences, concrete reactions, and a coherent scene.",
       "Open inside one concrete market-information failure: a phone, feed, translated post, noisy group chat, missing source, conflicting trader, or visible decision mistake. Keep the situation fictional and personal unless a trusted source receipt is provided.",
-      "Humor comes from sharp reactions, recognizable behavior, and Peter exposing the underlying mechanism; never pad the exchange with abstract slogans or random object comparisons.",
-      "Personal counts may describe the fictional scene. External metrics, named events, market outcomes, and product performance need a source and are prohibited in this source-free run.",
-      "After the brand bridge, keep the same scene, show one concrete change, preserve personal judgment, and close with a punchline plus the approved CTA.",
+      "BE CRUDE AND FUNNY: lean into modern slang, locker-room humor, dirty innuendo, and savage roasts between the two of them. Talk trash, embarrass each other, use double meanings. The comedy comes from sharp reactions and recognizable behavior — Stewie getting cooked for believing the feed while Peter drags him and explains the real mechanism. Do not write clean, corporate, or slogan-y lines.",
+      "Keep the filth aimed at the PEOPLE and the scene — roasts, innuendo, status humor. Personal counts may describe the fictional scene. External metrics, named events, market outcomes, and product performance need a source and are prohibited in this source-free run; so is any buy/sell/trade-action talk, even inside a joke.",
+      "After the brand bridge, keep the same scene and the same crude energy, show one concrete change, preserve personal judgment, and close with a filthy punchline plus the approved CTA. The single product line stays clean and claim-safe; everything around it can be raunchy.",
     ].join(" ");
   }
   if (companyId === "cluely") {
     return [
-      "NATURAL DIALOGUE: each turn directly answers or jokes about the immediately previous turn. Use complete spoken sentences, concrete reactions, and a coherent scene.",
-      "Before the brand bridge, Peter and Stewie discuss only their own pressure, scattered notes, composure, and response process. Keep the situation fictional and personal.",
-      "After the brand bridge, keep the same scene, add one concrete observation about the question or personal notes, and reach a natural personal conclusion. Keep it a conversation, not a workflow or generic moral slogan.",
+      "NATURAL DIALOGUE: each turn directly answers, roasts, or jokes about the immediately previous turn. Use complete spoken sentences, concrete reactions, and a coherent scene.",
+      "Before the brand bridge, Peter and Stewie riff about their own pressure, scattered notes, and composure. Keep the situation fictional and personal.",
+      "BE CRUDE AND FUNNY: lean into modern slang, locker-room humor, dirty innuendo, and savage roasts. Talk trash, use double meanings, embarrass each other. The comedy is Stewie folding under pressure and Peter mercilessly dragging him while landing the composure point. Keep it a conversation, not a workflow or generic moral slogan, and do not write clean, corporate, or slogan-y lines.",
+      "Keep the filth aimed at the PEOPLE and the scene — roasts, innuendo, status humor. After the brand bridge, keep the same crude energy, add one concrete observation, and reach a natural personal conclusion. Do NOT claim secret access, invisibility, recording, screen-share, undetectable behavior, exact answers, or guaranteed outcomes — the raunch is about the characters, never about the product doing something sneaky.",
       "Use plain English with no stage directions or prompt labels. Personal scene counts are allowed; external metrics, policies, outcomes, and unsupported product behavior are not.",
     ].join(" ");
   }
@@ -992,14 +993,14 @@ export function sourceFreeInventoryTerritory(companyId: string, territory: strin
 export function sourceFreeInventoryPersonas(companyId: string): { peter: string; stewie: string } {
   if (companyId === "dapital") {
     return {
-      peter: "a blunt, source-checking market skeptic who explains information-order problems without advice or outcome claims",
-      stewie: "an overconfident market-post reader whose noisy-feed assumptions get dismantled through concrete, funny source context",
+      peter: "a crude, foul-mouthed older-brother type who ROASTS Stewie for getting played by the timeline, drops slang and dirty innuendo, and still lands the actual point about checking the source before believing the hype",
+      stewie: "a loud, cocky idiot who confidently repeats whatever the feed told him, gets absolutely cooked for it, talks his own trash, and only clues in after Peter humiliates him",
     };
   }
   if (companyId === "cluely") {
     return {
-      peter: "a composed live-conversation coach who explains one concrete pressure moment without claiming secret access or guaranteed results",
-      stewie: "a skeptical participant who panics, pushes back, and then understands the safer workflow",
+      peter: "a crude, quick-witted friend who mercilessly roasts Stewie for choking under pressure, talks in slang and dirty innuendo, and still explains how to keep your composure when you're on the spot",
+      stewie: "a cocky loudmouth who swears he's got it handled, folds like a lawn chair the second it counts, roasts himself trying to recover, and only listens after Peter drags him",
     };
   }
   return {
@@ -2715,8 +2716,8 @@ export async function generateCompanyScripts(params: {
         : `OUTPUT JSON ROOT: return exactly one root object with exactly one key named "scripts". "scripts" is an array containing exactly ${expectedCandidateCount} object${expectedCandidateCount === 1 ? "" : "s"}; every object contains exactly "angle" and "lines". Never put "angle" or "lines" directly on the root, and never wrap the root in "company_scripts".`,
       acceptedHookGuidance,
       strictAnthropicFixedSlots
-        ? `Format: two speakers. Peter — ${peterPersona}. Stewie — ${stewiePersona}. Write ${dialogueTurnGuidance} dialogue turns and ${spokenWordGuidance}. Short natural reactions may be 1-5 words; substantial explanations must still stay at or below the ${INVENTORY_WRITER_LINE_TARGET_WORDS}-word writer target. Use each schema-fixed turn slot exactly once; its speaker const is authoritative. Put only the utterance body in text, with no speaker prefix, embedded newline, hook label, or CTA label. Dialogue must sound like two funny characters riffing, not an ad read.`
-        : `Format: two speakers. Peter — ${peterPersona}. Stewie — ${stewiePersona}. Write ${dialogueTurnGuidance} dialogue turns and ${spokenWordGuidance}. Short natural reactions may be 1-5 words; substantial explanations must still stay at or below the ${INVENTORY_WRITER_LINE_TARGET_WORDS}-word writer target. Start with Stewie inside a concrete failure, then alternate Peter/Stewie with no exceptions. Each item starts exactly "Peter: " or "Stewie: ". Return turns in the JSON "lines" array with one utterance per item and no embedded newline. Do not print labels such as "hook:" or "CTA:". Dialogue must sound like two funny characters riffing, not an ad read.`,
+        ? `Format: two speakers. Peter — ${peterPersona}. Stewie — ${stewiePersona}. Write ${dialogueTurnGuidance} dialogue turns and ${spokenWordGuidance}. Short natural reactions may be 1-5 words; substantial explanations must still stay at or below the ${INVENTORY_WRITER_LINE_TARGET_WORDS}-word writer target. Use each schema-fixed turn slot exactly once; its speaker const is authoritative. Put only the utterance body in text, with no speaker prefix, embedded newline, hook label, or CTA label. Dialogue must sound like two crude, funny friends roasting each other and riffing — slang, trash talk, and dirty innuendo welcome — not an ad read.`
+        : `Format: two speakers. Peter — ${peterPersona}. Stewie — ${stewiePersona}. Write ${dialogueTurnGuidance} dialogue turns and ${spokenWordGuidance}. Short natural reactions may be 1-5 words; substantial explanations must still stay at or below the ${INVENTORY_WRITER_LINE_TARGET_WORDS}-word writer target. Start with Stewie inside a concrete failure, then alternate Peter/Stewie with no exceptions. Each item starts exactly "Peter: " or "Stewie: ". Return turns in the JSON "lines" array with one utterance per item and no embedded newline. Do not print labels such as "hook:" or "CTA:". Dialogue must sound like two crude, funny friends roasting each other and riffing — slang, trash talk, and dirty innuendo welcome — not an ad read.`,
       !strictSourceFreeCompany
         ? `Required story architecture: the opening is a hard, concrete pain scene with no brand; the middle reveals one underlying mechanism through questions, reactions, and a concrete detail or consequence already established in the scene; ${company.name} appears exactly once, only after the pain is obvious and around ${placement?.min ?? 50}-${placement?.max ?? 80}% of dialogue progress; after the bridge stay in the same scene, keep judgment with the person, acknowledge a limitation when relevant, and end with one natural approved CTA. Do not use a lazy "What's that?" reveal.`
         : "",
@@ -2727,7 +2728,7 @@ export async function generateCompanyScripts(params: {
         : "",
       sourceFreeInventoryCtaVocabularyGuidance(allowedCtas, strictSourceFreeCompany),
       strictSourceFreeCompany
-        ? `Hook style for this batch: ${family}. Line 1 is a direct declarative caption or direct second-person pain callout, never a question, greeting, or warm-up.`
+        ? `Hook style for this batch: ${family}. Line 1 is a direct declarative caption or direct second-person pain callout — crude, funny, and scroll-stopping — never a question, greeting, or warm-up. Vary the opening across scripts: do NOT start every hook with the same slang token (e.g. not every line beginning "Bro," or "Ngl,").`
         : `Hook style for this batch (make line 1 genuinely punchy, specific, and scroll-stopping — NOT a "did you know X%" stat dump): ${family}.`,
       !strictSourceFreeCompany
         ? `HARD hook rules: line 1 must be a BOLD declarative punch or direct callout that could be a standalone caption — never open with "Sometimes...", "I wish...", "You ever...", "Salary talks always...", or any soft/warm-up setup. And NEVER use the "Cluely? What's that?" (or any "what's that?" / "never heard of it") reveal turn — Stewie already half-gets it from the claim and reacts with attitude, not ignorance.`

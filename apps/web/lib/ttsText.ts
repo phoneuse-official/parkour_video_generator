@@ -245,6 +245,25 @@ function expandContextualSlangToken(
     addChange(changes, "expanded slang fr");
     return withSuffix(["for", "real"], suffix);
   }
+  // Edgier cluely/dapital voice leans on short slang that TTS would otherwise
+  // read letter-by-letter ("n-g-l") or mispronounce. Spell them out for speech;
+  // the caption keeps the original token.
+  if (normalized === "ngl") {
+    addChange(changes, "expanded slang ngl");
+    return withSuffix(["not", "gonna", "lie"], suffix);
+  }
+  if (normalized === "af") {
+    addChange(changes, "expanded slang af");
+    return withSuffix(["as", "hell"], suffix);
+  }
+  if (normalized === "istg") {
+    addChange(changes, "expanded slang istg");
+    return withSuffix(["I", "swear", "to", "god"], suffix);
+  }
+  if (normalized === "tbh") {
+    addChange(changes, "expanded slang tbh");
+    return withSuffix(["to", "be", "honest"], suffix);
+  }
   if (normalized === "live") {
     const next = normalizeToken(splitAffixes(captionTokens[index + 1] ?? "").core);
     if (next === "in" || next === "inside") {

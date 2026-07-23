@@ -1341,7 +1341,7 @@ describe("script generation screening", () => {
     const cluelyWriterChecklist = sourceFreeInventoryWriterChecklist("cluely", CLUELY_CTAS);
     const dapitalPersonas = sourceFreeInventoryPersonas("dapital");
     const visualTurnBlueprint = sourceFreeInventoryVisualTurnBlueprint();
-    assert.match(dapitalPersonas.stewie, /market-post reader/i);
+    assert.match(dapitalPersonas.stewie, /repeats whatever the feed/i);
     assert.doesNotMatch(dapitalPersonas.stewie, /\btrader\b/i);
     assert.match(dapitalWriterChecklist, /prioritize a coherent, funny conversation/i);
     assert.match(dapitalWriterChecklist, /approved canonical brand bridge listed in this prompt/i);

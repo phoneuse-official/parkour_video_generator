@@ -73,33 +73,33 @@ export function exclusiveGoldenReference(
 }
 
 const SAFE_DAPITAL_THEMES = [
-  "a fictional group chat leaves the speaker unable to find which saved post their paraphrase came from",
-  "a saved personal claim has no source link in the notes, so the speaker pauses before trusting memory",
-  "the speaker cannot compare translated wording with the original because their saved context is missing",
-  "the speaker has a cropped screenshot but cannot find the surrounding sentence",
-  "saved market posts pile up until the speaker cannot match personal notes to source links",
-  "personal source-checking notes lose attribution and blur observation with opinion",
-  "the speaker opens the surrounding explanation before deciding how persuasive a dramatic headline feels",
-  "two personal summaries disagree and send the speaker back to check the original wording",
-  "too many open source-checking tabs blur together during one fictional decision",
-  "the speaker's personal paraphrases disagree, so the original wording is unclear",
-  "a personal decision journal compares the market posts behind a choice and exposes where confidence replaced source comparison",
-  "an old saved post has no context note, so the speaker reopens the original before deciding",
+  "Stewie gets cooked for confidently repeating a group-chat take he can't even trace back to a real post",
+  "Stewie swears by a saved claim that has zero source link, and Peter roasts him for running on pure vibes",
+  "Stewie parrots a mistranslated post word for word and Peter drags him for losing the whole meaning",
+  "Stewie waves around a cropped screenshot missing the one sentence that mattered, and eats the roast for it",
+  "Stewie's saved posts pile up into a mess he can't match to anything real while Peter clowns his memory",
+  "Stewie's own notes blur his opinion with the source until Peter exposes he's just guessing",
+  "Stewie falls for a dramatic headline and Peter humiliates him by opening the part he never read",
+  "Stewie's two summaries flat-out contradict each other and Peter refuses to let him live it down",
+  "Stewie drowns in a hundred open tabs during one decision while Peter roasts his whole process",
+  "Stewie's own paraphrases disagree, exposing he never actually read the original, to Peter's delight",
+  "Stewie's decision journal proves he traded on confidence instead of the source, and Peter reads him for it",
+  "Stewie trusts an old saved post with no context and gets cooked when Peter reopens the original",
 ] as const;
 
 const SAFE_CLUELY_THEMES = [
-  "a surprise question in a fictional meeting scatters the speaker's prepared notes",
-  "a fictional interview pause makes a memorized answer collapse",
-  "a client follow-up arrives while the speaker is searching disconnected notes",
-  "a presentation Q&A forces the speaker to organize relevant context before answering",
-  "an awkward silence on a fictional call makes the speaker rush the wrong response",
-  "a negotiation question breaks the speaker's train of thought",
-  "a remote conversation loses context and the speaker clarifies before responding",
-  "a meeting participant has plenty of notes but cannot find the relevant detail",
-  "a prepared opening turns into rambling when the first question changes direction",
-  "a speaker misses a useful follow-up because their notes are organized by topic, not conversation",
-  "a difficult customer question makes the speaker choose clarity over a memorized script",
-  "a high-pressure call improves when the speaker slows down and keeps judgment in their own hands",
+  "a surprise question in a meeting makes Stewie fumble his notes and choke while Peter roasts him",
+  "an interview pause makes Stewie's memorized answer collapse and Peter clowns him for folding",
+  "a client follow-up lands mid-scramble and Stewie face-plants while Peter drags him for it",
+  "a Q&A puts Stewie on the spot and he rambles into oblivion until Peter cooks him",
+  "an awkward silence on a call makes Stewie blurt the wrong thing and Peter refuses to let it slide",
+  "a negotiation question shatters Stewie's train of thought and Peter roasts the whole meltdown",
+  "a remote call loses context and Stewie panics while Peter humiliates him back into composure",
+  "Stewie has a mountain of notes and still can't find the one detail, and Peter reads him for it",
+  "Stewie's smooth opening turns into desperate rambling the second the question shifts, to Peter's delight",
+  "Stewie misses the obvious follow-up because his notes are a disaster, and Peter never lets him forget it",
+  "a brutal customer question makes Stewie choke on his script until Peter drags him toward clarity",
+  "a high-pressure call only stops being a disaster once Peter roasts Stewie into slowing down and keeping his head",
 ] as const;
 
 const DAPITAL_PRODUCTION_SETTINGS = [
@@ -292,10 +292,10 @@ export function exclusiveGoldenStructurePrompt(companyId: string): string {
       "PROVEN DAPITAL STORY GRAMMAR (derived from the original 60 approved videos):",
       "Write exactly 12 alternating dialogue turns and start with Stewie. Target 165-190 spoken words; hard allowance remains 145-205. Short reactions may be 1-5 words and a useful Peter explanation may exceed 20 words while staying inside the current writer cap.",
       "Turns 1-2: Stewie is already losing, confused, late, noisy, or overwhelmed; Peter names the underlying mechanism in plain English.",
-      "Turns 3-8: deepen skepticism with concrete examples and the real personal cost. Keep the scene visual and specific instead of delivering abstract slogans, and do not name the brand yet.",
-      "Turn 9: reveal Dapital only after the pain is obvious, using only the approved canonical brand bridge.",
-      "Turns 10-12: show how the same scene changes, keep judgment with the person, land a memorable punchline, and end with the approved canonical CTA without turning the ending into an ad read.",
-      "Keep the overall scene concrete and easy to follow, but protect the conversation first. A short natural reaction may simply answer the previous turn and continue its visual; it does not need a new prop, action, screen, or separate shot. A pure moral, slogan, or process filler line still fails as copy.",
+      "Turns 3-8: escalate the roast with concrete examples, crude slang, dirty innuendo, and the real personal cost — Peter cooking Stewie for running on vibes. Keep it visual and specific instead of abstract slogans, and do not name the brand yet. Clean, corporate, or slogan-y lines fail; be filthy and funny about the characters.",
+      "Turn 9: reveal Dapital only after the pain is obvious, using only the approved canonical brand bridge. This one line stays clean and claim-safe even though the scene around it is raunchy.",
+      "Turns 10-12: keep the same crude energy, show how the same scene changes, keep judgment with the person, land a filthy memorable punchline, and end with the approved canonical CTA without turning the ending into an ad read.",
+      "Keep the overall scene concrete and easy to follow, but protect the conversation first. A short natural reaction may simply answer the previous turn and continue its visual; it does not need a new prop, action, screen, or separate shot. A pure moral, slogan, or process filler line still fails as copy — and so does a clean, corporate tone.",
     ].join("\n");
   }
   if (companyId === "cluely") {
@@ -303,10 +303,10 @@ export function exclusiveGoldenStructurePrompt(companyId: string): string {
       "PROVEN CLUELY STORY GRAMMAR (derived from the original 60 approved videos):",
       "Write exactly 12 alternating dialogue turns and start with Stewie. Target 165-200 spoken words; hard allowance remains 145-220. Short reactions may be 1-5 words and a useful Peter explanation may exceed 20 words while staying inside the current writer cap.",
       "Turns 1-2: open inside one high-pressure call, interview, meeting, negotiation, or awkward pause; Peter identifies the mistake or pressure mechanism.",
-      "Turns 3-8: escalate with concrete behavior and sharp back-and-forth, not generic productivity advice, and do not name the brand yet.",
-      "Turn 9: reveal Cluely only after the live pressure is obvious, using only the approved canonical brand bridge; never claim invisibility, secret recording, bypass, cheating, guaranteed outcomes, or a hidden screen-share overlay.",
-      "Turns 10-12: keep personal judgment with the speaker, land a punchline, and end with the approved canonical CTA.",
-      "Keep the overall scene concrete and easy to follow, but protect the conversation first. A short natural reaction may simply answer the previous turn and continue its visual; it does not need a new prop, action, screen, room, or separate shot. Abstract filler still fails as copy.",
+      "Turns 3-8: escalate the roast with concrete behavior, crude slang, dirty innuendo, and savage back-and-forth — Peter mercilessly dragging Stewie for choking — not generic productivity advice, and do not name the brand yet. Clean, corporate, or slogan-y lines fail; be filthy and funny about the characters.",
+      "Turn 9: reveal Cluely only after the live pressure is obvious, using only the approved canonical brand bridge; this one line stays clean and claim-safe, and never claim invisibility, secret recording, bypass, cheating, guaranteed outcomes, or a hidden screen-share overlay even though the scene around it is raunchy.",
+      "Turns 10-12: keep the same crude energy and personal judgment with the speaker, land a filthy punchline, and end with the approved canonical CTA.",
+      "Keep the overall scene concrete and easy to follow, but protect the conversation first. A short natural reaction may simply answer the previous turn and continue its visual; it does not need a new prop, action, screen, room, or separate shot. Abstract filler still fails as copy — and so does a clean, corporate tone.",
     ].join("\n");
   }
   return "Write a pain-first, concrete, visually filmable dialogue that introduces the product only after the tension is clear.";
