@@ -958,6 +958,7 @@ export const ZH_DICT: Record<string, string> = {
   "1 video": "1 个视频",
   "{n} videos": "{n} 个视频",
   "Master only": "仅主片",
+  "Preparing…": "打包中…",
   "Ready to hand over": "可取用",
   "Masters awaiting variants": "待生成变体的主片",
   "{n} lineages merged": "已合并 {n} 条源谱系",

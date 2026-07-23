@@ -18,6 +18,15 @@ describe("Library download receipt UI", () => {
     assert.doesNotMatch(renderCard, /localStorage/);
   });
 
+  it("tracks batch downloads per delivery so one download does not block the others", () => {
+    // A single global boolean disabled every "Download group" button while any
+    // one batch was preparing (operator: 下载一个列表时点不了下一个列表).
+    assert.match(renderList, /bundlingKeys/);
+    assert.match(renderList, /isBundling\(group\.id\)/);
+    assert.doesNotMatch(renderList, /disabled=\{bundling\}/);
+    assert.doesNotMatch(renderList, /setBundling\(/);
+  });
+
   it("uses the full server group receipt summary before offering a repeated group download", () => {
     assert.match(libraryRenders, /listLibraryGroupRenderIdsFromAuthority/);
     assert.match(libraryRenders, /groupDownload:/);

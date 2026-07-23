@@ -105,7 +105,13 @@ export function RenderList() {
   const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
-  const [bundling, setBundling] = useState(false);
+  // Each in-flight batch download is tracked by its own key, so downloading one
+  // delivery never disables the others. A single boolean here made every other
+  // "Download group" button read as "waiting" until the first finished
+  // (operator: 下载一个列表时点不了下一个列表, 显示等待中). Server-side bundling
+  // is just a manifest write, so concurrent downloads are safe.
+  const [bundlingKeys, setBundlingKeys] = useState<Set<string>>(new Set());
+  const isBundling = (key: string) => bundlingKeys.has(key);
   const [reconciling, setReconciling] = useState(false);
   const [groupExpansion, setGroupExpansion] = useState<Record<string, boolean>>({});
   const receiptRefreshTimers = useRef<number[]>([]);
@@ -233,9 +239,10 @@ export function RenderList() {
     receiptRefreshTimers.current = [];
   }
 
-  async function downloadBundle(selection: BundleSelection, label: string, expectedCount?: number) {
+  async function downloadBundle(selection: BundleSelection, label: string, expectedCount?: number, bundleKey = "selected") {
     if ("ids" in selection && selection.ids.length === 0) return;
-    setBundling(true);
+    if (isBundling(bundleKey)) return;
+    setBundlingKeys((current) => new Set(current).add(bundleKey));
     trackUiEvent("download_started", {
       control: "library_batch_download",
       entityType: "delivery_batch",
@@ -271,7 +278,11 @@ export function RenderList() {
           : reason instanceof Error ? reason.message : t("Bundle failed."),
       );
     } finally {
-      setBundling(false);
+      setBundlingKeys((current) => {
+        const next = new Set(current);
+        next.delete(bundleKey);
+        return next;
+      });
     }
   }
 
@@ -363,8 +374,8 @@ export function RenderList() {
           {reconciling ? <LoaderCircle className="h-4 w-4 animate-spin" /> : <RefreshCw className="h-4 w-4" />}
           {t("Reconcile now")}
         </button>
-        <button type="button" data-spatial-control data-spatial-button="glass" disabled={selectedIds.size === 0 || bundling} onClick={() => void downloadBundle({ ids: [...selectedIds] }, "parkourforge-selected", selectedIds.size)} className="inline-flex h-10 items-center justify-center gap-2 border-green-500/35 px-3 text-xs font-medium text-green-300 disabled:opacity-40 [.light_&]:text-[#167A53]">
-          {bundling ? <LoaderCircle className="h-4 w-4 animate-spin" /> : <Archive className="h-4 w-4" />}
+        <button type="button" data-spatial-control data-spatial-button="glass" disabled={selectedIds.size === 0 || isBundling("selected")} onClick={() => void downloadBundle({ ids: [...selectedIds] }, "parkourforge-selected", selectedIds.size, "selected")} className="inline-flex h-10 items-center justify-center gap-2 border-green-500/35 px-3 text-xs font-medium text-green-300 disabled:opacity-40 [.light_&]:text-[#167A53]">
+          {isBundling("selected") ? <LoaderCircle className="h-4 w-4 animate-spin" /> : <Archive className="h-4 w-4" />}
           {t("Download selected ({n})", { n: selectedIds.size })}
         </button>
       </section>
@@ -471,7 +482,7 @@ export function RenderList() {
                   <div className="ml-auto flex shrink-0 flex-col items-end gap-2">
                     {view === "active" && <button
                       type="button"
-                      disabled={bundling}
+                      disabled={isBundling(group.id)}
                       onClick={() => {
                         if (
                           groupFullyDownloaded &&
@@ -479,13 +490,15 @@ export function RenderList() {
                             time: groupDownloadedAt,
                           }))
                         ) return;
-                        void downloadBundle(groupSelection, group.title, groupTotal);
+                        void downloadBundle(groupSelection, group.title, groupTotal, group.id);
                       }}
                       data-spatial-control data-spatial-button="glass"
-                      className="inline-flex h-9 items-center gap-2 border-green-500/35 px-3 text-xs font-medium text-green-300 [.light_&]:text-[#167A53]"
+                      className="inline-flex h-9 items-center gap-2 border-green-500/35 px-3 text-xs font-medium text-green-300 disabled:opacity-60 [.light_&]:text-[#167A53]"
                     >
-                      <FolderDown className="h-3.5 w-3.5" />
-                      {t(groupFullyDownloaded ? "Download group again" : "Download group")}
+                      {isBundling(group.id)
+                        ? <LoaderCircle className="h-3.5 w-3.5 animate-spin" />
+                        : <FolderDown className="h-3.5 w-3.5" />}
+                      {t(isBundling(group.id) ? "Preparing…" : groupFullyDownloaded ? "Download group again" : "Download group")}
                     </button>}
                     <button
                       type="button"
