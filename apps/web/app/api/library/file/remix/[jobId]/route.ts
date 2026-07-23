@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { NextRequest } from "next/server";
 
 import { mp4FileResponse } from "@/lib/fileResponse";
-import { remixArtifactId, syncRemixArtifactsFromWorker } from "@/lib/remixArtifactSync";
+import { remixArtifactId } from "@/lib/remixArtifactSync";
 import { getRenderArtifact, recordRenderArtifactDownload } from "@/lib/renderArtifactStore";
 import { verifySignedDownload } from "@/lib/signedDownload";
 
@@ -18,11 +18,7 @@ export async function GET(request: NextRequest, context: Context) {
     return Response.json({ error: "Download link is invalid or expired." }, { status: 403 });
   }
   const { jobId } = await context.params;
-  let artifact = getRenderArtifact(remixArtifactId(jobId));
-  if (!artifact) {
-    await syncRemixArtifactsFromWorker();
-    artifact = getRenderArtifact(remixArtifactId(jobId));
-  }
+  const artifact = getRenderArtifact(remixArtifactId(jobId));
   if (!artifact || artifact.pipeline !== "remix" || !artifact.filePath.toLowerCase().endsWith(".mp4")) {
     return Response.json({ error: "Remix artifact not found." }, { status: 404 });
   }

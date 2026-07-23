@@ -4,7 +4,6 @@ import { mkdir, readFile, readdir, stat, unlink, writeFile } from "node:fs/promi
 import path from "node:path";
 
 import { GENERATED_HISTORY_DIR } from "@/lib/generatedPaths";
-import { syncRemixArtifactsFromWorker } from "@/lib/remixArtifactSync";
 import { getRenderArtifact } from "@/lib/renderArtifactStore";
 
 export type LibraryBundleFile = {
@@ -143,9 +142,6 @@ export async function createLibraryBundle(
   if (requests.length > MAX_BUNDLE_FILES) {
     throw new Error(`A bundle can contain at most ${MAX_BUNDLE_FILES} videos; received ${requests.length}.`);
   }
-  const hasMissingRemix = requests.some((item) =>
-    item.lookupId.startsWith("remix:") && !getRenderArtifact(item.lookupId));
-  if (hasMissingRemix) await syncRemixArtifactsFromWorker();
   const files: LibraryBundleFile[] = [];
   const archiveNames = new Set<string>();
   for (const request of requests) {

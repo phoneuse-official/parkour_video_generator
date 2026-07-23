@@ -1,7 +1,6 @@
 import "server-only";
 
 import { COMPANY_CONFIGS } from "@/config/brand";
-import { syncRemixArtifactsFromWorker } from "@/lib/remixArtifactSync";
 import {
   getRenderArtifact,
   getRenderArtifactDownloadSummaries,
@@ -274,7 +273,6 @@ export async function listLibraryGroupRenderIds(
 ): Promise<string[]> {
   const normalizedGroupId = groupId.trim();
   if (!normalizedGroupId) return [];
-  if (pipeline === "remix") await syncRemixArtifactsFromWorker();
   return listLibraryGroupRenderIdsFromAuthority(pipeline, normalizedGroupId);
 }
 
@@ -315,7 +313,6 @@ export async function buildLibraryPage(options: {
 } = {}): Promise<LibraryPage> {
   const pipeline = options.pipeline ?? "all";
   const cursor = decodeLibraryCursor(options.before);
-  if (pipeline === "all" || pipeline === "remix") await syncRemixArtifactsFromWorker();
   const aliasGroupId = options.groupId && (
     pipeline === "remix" || (pipeline === "all" && options.groupId.startsWith("remix:"))
   ) ? options.groupId : undefined;

@@ -1,10 +1,6 @@
-import { after, NextResponse } from "next/server";
+import { NextResponse } from "next/server";
 
-import {
-  remixAutoSyncEnabled,
-  syncRemixArtifactFromWorkerJob,
-  type RemixWorkerJob,
-} from "@/lib/remixArtifactSync";
+import { remixAutoSyncEnabled, type RemixWorkerJob } from "@/lib/remixArtifactSync";
 import { auditedOperatorRoute } from "@/lib/operatorAuditRemote";
 import { requireWorkerProxyAuthForLocalFallback } from "@/lib/workerProxyAccess";
 
@@ -30,13 +26,11 @@ async function post(request: Request) {
       reason: "Remix artifact auto-sync is not enabled.",
     }, { status: 202 });
   }
-  after(async () => {
-    await syncRemixArtifactFromWorkerJob(jobId);
-  });
   return NextResponse.json({
     ok: true,
     accepted: true,
     jobId,
+    processing: "background-sweep",
   }, { status: 202 });
 }
 

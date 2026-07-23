@@ -27,6 +27,7 @@ function fakeMp4(label: string): Buffer {
 let store: typeof import("../lib/renderArtifactStore");
 let bundles: typeof import("../lib/libraryBundles");
 let library: typeof import("../lib/libraryRenders");
+let remixSync: typeof import("../lib/remixArtifactSync");
 
 async function addArtifact(id: string, groupId: string, title: string): Promise<void> {
   const filePath = path.join(root, "renders", `${id.replace(/[^a-z0-9]/gi, "-")}.mp4`);
@@ -53,6 +54,7 @@ before(async () => {
   store = await import("../lib/renderArtifactStore");
   bundles = await import("../lib/libraryBundles");
   library = await import("../lib/libraryRenders");
+  remixSync = await import("../lib/remixArtifactSync");
   await addArtifact("production:same-a", "group:same-title", "Same title");
   await addArtifact("production:same-b", "group:same-title", "Same title");
   for (let index = 0; index < 291; index += 1) {
@@ -226,11 +228,12 @@ describe("Library bundle manifests", () => {
     );
   });
 
-  it("imports Remix into authority and survives worker-history removal for groups, bundles, and Range", async () => {
+  it("serves background-imported Remix after worker-history removal without request-time synchronization", async () => {
     const remixPath = path.join(root, "remix.mp4");
     const remixBytes = fakeMp4("remix");
     await writeFile(remixPath, remixBytes);
     const originalFetch = globalThis.fetch;
+    let bootstrapFetches = 0;
     let workerJobs: Array<Record<string, unknown>> = [{
       id: "remix-one",
       title: "Remix one",
@@ -240,6 +243,7 @@ describe("Library bundle manifests", () => {
     }];
     globalThis.fetch = (async (input: string | URL | Request) => {
       if (String(input).endsWith("/api/bootstrap")) {
+        bootstrapFetches += 1;
         return Response.json({ jobs: workerJobs });
       }
       throw new Error(`Unexpected fetch: ${String(input)}`);
@@ -247,13 +251,18 @@ describe("Library bundle manifests", () => {
     try {
       const readyBeforeRemixImport = store.getRenderArtifactStats().readyToPost;
       const unscoredBeforeRemixImport = store.getRenderArtifactStats().byQaStatus.unscored ?? 0;
+      const imported = await remixSync.syncRemixArtifactsFromWorker({ force: true });
+      assert.deepEqual(imported.errors, []);
+      assert.equal(imported.indexed, 1);
+      assert.equal(bootstrapFetches, 1);
+
       const page = await library.buildLibraryPage({ limit: 100 });
       const remix = page.renders.find((render) => render.jobId === "remix-one");
       assert.ok(remix);
       assert.equal(remix?.gate, "unscored");
       assert.equal(remix?.readyToPost, false);
-      // A Library GET may import a newly completed Remix output once rollout is
-      // enabled, but its read-only file probe must not revoke unrelated ready
+      // Library reads consume only the durable authority populated by the
+      // background importer. Their file probe must not revoke unrelated ready
       // inventory merely because another row is absent on this request.
       assert.equal(page.summary.readyToPost, readyBeforeRemixImport);
       assert.equal(page.summary.readyToPost, store.getRenderArtifactStats().readyToPost);
@@ -270,7 +279,8 @@ describe("Library bundle manifests", () => {
       const authorityId = authority!.id;
 
       // Deleting the worker bootstrap row and its source MP4 must not remove or
-      // degrade the content-addressed authority snapshot.
+      // degrade the content-addressed authority snapshot, and no Library action
+      // is allowed to fetch Worker history as a fallback.
       workerJobs = [];
       await rm(remixPath);
       const afterHistoryRemoval = await library.buildLibraryPage({ pipeline: "remix", limit: 100 });
@@ -313,6 +323,7 @@ describe("Library bundle manifests", () => {
       assert.ok(passPage.renders.length > 0);
       assert.ok(passPage.renders.every((render) => render.gate === "pass"));
       assert.equal(passPage.renders.some((render) => render.pipeline === "remix"), false);
+      assert.equal(bootstrapFetches, 1);
     } finally {
       globalThis.fetch = originalFetch;
     }

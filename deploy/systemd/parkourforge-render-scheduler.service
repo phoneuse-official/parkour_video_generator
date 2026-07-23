@@ -17,6 +17,9 @@ Environment=VIDEO_WORKER_RUNTIME_DIR=/data/parkourforge/runtime/video-worker
 Environment=CODEX_VIDEO_ROOT_DIR=/opt/parkourforge-current/services/video-worker
 Environment=PROJECTX_ROOT_DIR=/opt/parkourforge-current/services/projectX
 ExecStart=/opt/parkourforge-current/.runtime/node-bin/pnpm scheduler:vps -- tick
+# A timer cannot overlap its active Type=oneshot service. Keep Remix import in
+# this low-I/O singleton instead of any Library HTTP request.
+ExecStartPost=-/opt/parkourforge-current/.runtime/node-bin/pnpm --filter @parkourforge/web artifacts:sync-remix -- --scheduled
 ExecStartPost=-/opt/parkourforge-current/.runtime/node-bin/pnpm --filter @parkourforge/web artifacts:cover-jobs -- --limit 1
 Nice=5
 IOSchedulingClass=idle
