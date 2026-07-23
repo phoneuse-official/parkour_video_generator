@@ -83,7 +83,7 @@ const SAFE_DAPITAL_THEMES = [
   "Stewie's two summaries flat-out contradict each other and Peter refuses to let him live it down",
   "Stewie drowns in a hundred open tabs during one decision while Peter roasts his whole process",
   "Stewie's own paraphrases disagree, exposing he never actually read the original, to Peter's delight",
-  "Stewie's decision journal proves he traded on confidence instead of the source, and Peter reads him for it",
+  "Stewie's decision journal proves he trusted confidence instead of the source, and Peter reads him for it",
   "Stewie trusts an old saved post with no context and gets cooked when Peter reopens the original",
 ] as const;
 

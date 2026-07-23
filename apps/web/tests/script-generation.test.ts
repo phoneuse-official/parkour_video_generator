@@ -1343,6 +1343,17 @@ describe("script generation screening", () => {
     const visualTurnBlueprint = sourceFreeInventoryVisualTurnBlueprint();
     assert.match(dapitalPersonas.stewie, /repeats whatever the feed/i);
     assert.doesNotMatch(dapitalPersonas.stewie, /\btrader\b/i);
+    // The edgier dapital voice must not itself contain vocabulary the
+    // source-free lexical gate rejects, or it manufactures its own rejections
+    // (Codex review of 6e18e51): "hype" and trade-action words like "traded".
+    const dapitalVoiceStrings = [
+      dapitalPersonas.peter,
+      dapitalPersonas.stewie,
+      sourceFreeInventoryNaturalnessGuidance("dapital").replace(/buy\/sell\/trade-action talk/gi, ""),
+      ...sourceFreeInventoryHookStyles("dapital", []),
+    ].join("  ");
+    assert.doesNotMatch(dapitalVoiceStrings, /\bhype\b/i, "dapital voice must not request 'hype' (lexical gate rejects it)");
+    assert.doesNotMatch(dapitalVoiceStrings, /\btrade[ds]?\b|\btrading\b|\bgambl|\bcasino\b/i, "dapital voice must not use trade-action/gambling vocab");
     assert.match(dapitalWriterChecklist, /prioritize a coherent, funny conversation/i);
     assert.match(dapitalWriterChecklist, /approved canonical brand bridge listed in this prompt/i);
     assert.match(dapitalWriterChecklist, /advance the assigned thesis/i);

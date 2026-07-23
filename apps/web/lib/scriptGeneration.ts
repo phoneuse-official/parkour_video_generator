@@ -434,7 +434,7 @@ export function sourceFreeHookStyle(style: string): string {
 }
 
 const DAPITAL_SOURCE_FREE_HOOK_STYLES = [
-  "Stewie getting absolutely COOKED for parroting a hype post he never checked, Peter roasting him mid-scroll before landing the source-checking point",
+  "Stewie getting absolutely COOKED for parroting a loud post he never checked, Peter roasting him mid-scroll before landing the source-checking point",
   "a translation scene where Stewie confidently repeats a mistranslated claim and Peter drags him for it, funny and crude, focused only on context loss and checking the original",
   "a source-checking overload roast where Stewie drowns in confident posts, Peter clowns his goldfish memory, and the punch is checking before believing",
   "a savage status roast: Stewie brags about a take, Peter exposes that he's just repeating the loudest voice in the group chat, and Stewie eats it",
@@ -562,6 +562,7 @@ export function sourceFreeInventoryNaturalnessGuidance(companyId: string): strin
       "NATURAL DIALOGUE: each turn directly answers, roasts, or jokes about the immediately previous turn. Use complete spoken sentences, concrete reactions, and a coherent scene.",
       "Open inside one concrete market-information failure: a phone, feed, translated post, noisy group chat, missing source, conflicting trader, or visible decision mistake. Keep the situation fictional and personal unless a trusted source receipt is provided.",
       "BE CRUDE AND FUNNY: lean into modern slang, locker-room humor, dirty innuendo, and savage roasts between the two of them. Talk trash, embarrass each other, use double meanings. The comedy comes from sharp reactions and recognizable behavior — Stewie getting cooked for believing the feed while Peter drags him and explains the real mechanism. Do not write clean, corporate, or slogan-y lines.",
+      "CRITICAL: the roast is about Stewie's OWN laziness and gullibility — he never checked, he can't find the link, he trusted a paraphrase, he read it in two seconds. NEVER invent a specific market move, price, number, named account, or named person's take to make a joke land. Every market reference stays vague and clearly unverified — 'some post', 'a claim he saved', 'whatever the chat said' — because a concrete external claim gets the whole script rejected. Roast the behavior, not a real market event.",
       "Keep the filth aimed at the PEOPLE and the scene — roasts, innuendo, status humor. Personal counts may describe the fictional scene. External metrics, named events, market outcomes, and product performance need a source and are prohibited in this source-free run; so is any buy/sell/trade-action talk, even inside a joke.",
       "After the brand bridge, keep the same scene and the same crude energy, show one concrete change, preserve personal judgment, and close with a filthy punchline plus the approved CTA. The single product line stays clean and claim-safe; everything around it can be raunchy.",
     ].join(" ");
@@ -993,7 +994,7 @@ export function sourceFreeInventoryTerritory(companyId: string, territory: strin
 export function sourceFreeInventoryPersonas(companyId: string): { peter: string; stewie: string } {
   if (companyId === "dapital") {
     return {
-      peter: "a crude, foul-mouthed older-brother type who ROASTS Stewie for getting played by the timeline, drops slang and dirty innuendo, and still lands the actual point about checking the source before believing the hype",
+      peter: "a crude, foul-mouthed older-brother type who ROASTS Stewie for getting played by the timeline, drops slang and dirty innuendo, and still lands the actual point about checking the source before believing the noise",
       stewie: "a loud, cocky idiot who confidently repeats whatever the feed told him, gets absolutely cooked for it, talks his own trash, and only clues in after Peter humiliates him",
     };
   }

@@ -252,7 +252,9 @@ function expandContextualSlangToken(
     addChange(changes, "expanded slang ngl");
     return withSuffix(["not", "gonna", "lie"], suffix);
   }
-  if (normalized === "af") {
+  // Only lowercase "af" is the slang; uppercase "AF" is an acronym
+  // (atrial fibrillation, camera AF) and must not become "as hell".
+  if (core === "af") {
     addChange(changes, "expanded slang af");
     return withSuffix(["as", "hell"], suffix);
   }
