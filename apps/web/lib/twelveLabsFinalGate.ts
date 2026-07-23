@@ -643,6 +643,9 @@ export type RunTwelveLabsGateParams = {
   /** Overrides for callers that already hold these in memory. */
   videoPath?: string;
   inputProps?: MainCompositionInputProps;
+  /** Alternate sidecar for observational sampling. The publish gate keeps
+   * its default .twelvelabs-qa.json authority; samples must never write it. */
+  outputSidecarPath?: string;
   force?: boolean;
   deps?: {
     analyze?: typeof analyzeVideoWithTwelveLabs;
@@ -687,18 +690,19 @@ export async function runTwelveLabsFinalGate(
 ): Promise<TwelveLabsGateReport> {
   const videoPath =
     params.videoPath ?? getGeneratedRenderPath(params.companyId, params.variantId, params.scope ?? "production");
-  const existing = inFlight.get(videoPath);
+  const inFlightKey = `${videoPath}\0${params.outputSidecarPath ?? twelveLabsGateSidecarPath(videoPath)}`;
+  const existing = inFlight.get(inFlightKey);
   if (existing && !params.force) {
     return existing;
   }
   const run = runGateInner({ ...params, videoPath }).finally(() => {
     // A force run may have replaced this entry; only remove our own promise
     // so later callers still join the newest in-flight analysis.
-    if (inFlight.get(videoPath) === run) {
-      inFlight.delete(videoPath);
+    if (inFlight.get(inFlightKey) === run) {
+      inFlight.delete(inFlightKey);
     }
   });
-  inFlight.set(videoPath, run);
+  inFlight.set(inFlightKey, run);
   return run;
 }
 
@@ -722,7 +726,7 @@ async function runGateInner(
   }
 
   const config = resolveTwelveLabsGateConfig();
-  const sidecarPath = twelveLabsGateSidecarPath(params.videoPath);
+  const sidecarPath = params.outputSidecarPath ?? twelveLabsGateSidecarPath(params.videoPath);
   const videoSha256 = await sha256File(params.videoPath);
 
   if (!params.force) {

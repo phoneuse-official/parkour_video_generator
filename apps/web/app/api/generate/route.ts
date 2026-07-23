@@ -1577,6 +1577,7 @@ async function post(req: Request) {
           fps: 30,
           companyId: company.id,
           companyAssetFolder: company.assetFolder,
+          playbackRates: activeBrandPlaybook?.playbackRates,
           scriptMode,
           background: null,
           authoritativeQualityContract: authoritativeQualityContractAuthority,

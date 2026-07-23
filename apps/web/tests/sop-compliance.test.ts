@@ -1218,3 +1218,35 @@ describe("SOP compliance", () => {
     assert.match(missing.stdout, /SOP: missing/);
   });
 });
+
+describe("exclusive playback-rate timing authority", () => {
+  it("uses the response playbook rate for audio, segment, word, and caption timing", () => {
+    const response: GenerateResponse = {
+      fps: 30,
+      companyId: "dapital",
+      companyAssetFolder: "dapital",
+      playbackRates: { default: 1.05, stewie: 1.07 },
+      background: null,
+      segments: [{
+        id: "l1",
+        lineNumber: 1,
+        text: "One exact line",
+        speaker: "Peter",
+        speakerSource: "manual",
+        highlightPhrases: [],
+        highlightSource: "none",
+        audioUrl: "/generated/audio/example.mp3",
+        durationSec: 10,
+        broll: null,
+        words: [{ text: "One exact line", start: 0, end: 10 }],
+      }],
+    };
+    const frameProps = toFrameSegments(response);
+    const rendered = frameProps.segments[0];
+    assert.ok(rendered);
+    assert.equal(rendered.audioPlaybackRate, 1.05);
+    assert.equal(rendered.durationInFrames, Math.round((10 / 1.05) * 30));
+    assert.equal(rendered.words.at(-1)?.endFrame, rendered.durationInFrames);
+    assert.equal(rendered.captionGroups.at(-1)?.endFrame, rendered.durationInFrames);
+  });
+});

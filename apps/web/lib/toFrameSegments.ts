@@ -519,7 +519,7 @@ export function toFrameSegments(
     if (!isExclusiveBeatCompany(resp.companyId)) {
       return 1;
     }
-    return exclusiveBeatAudioPlaybackRate(speaker);
+    return exclusiveBeatAudioPlaybackRate(speaker, resp.playbackRates);
   };
 
   // Accumulate time in seconds before converting so per-segment rounding

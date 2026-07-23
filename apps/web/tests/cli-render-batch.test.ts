@@ -21,6 +21,7 @@ import {
   readSseUntilDone,
   requireExclusiveCachedAuthorityArtifacts,
   readXlsxScripts,
+  requireExclusiveDeterministicRenderQa,
   requestExclusiveContractPreflight,
   requireExclusiveContractAuthority,
   rewriteGeneratedAssetUrls,
@@ -585,39 +586,37 @@ describe("cached Exclusive composition trust", () => {
       }];
       return props;
     };
-    const selection = { companyId: "dapital", script: CACHE_SCRIPT, qualityContract: cacheContract() };
+    const selection = {
+      companyId: "dapital",
+      script: CACHE_SCRIPT,
+      qualityContract: cacheContract(),
+      speedMode: true,
+    };
 
     const normal = buildCompositionContractBindingAudit(libraryCovered(), selection);
-    assert.equal(normal?.bindingValid, false);
+    assert.equal(normal?.bindingValid, true, normal?.issues.join("; "));
 
-    process.env.PARKOURFORGE_SKIP_FINAL_GATE = "1";
-    try {
-      const relaxed = buildCompositionContractBindingAudit(libraryCovered(), selection);
-      assert.equal(relaxed?.bindingValid, true, relaxed?.issues.join("; "));
+    // A filter-starved ai-concept line may also stay EMPTY in speed mode.
+    const emptyLine = cacheProps();
+    assert.ok(emptyLine.segments[1]);
+    emptyLine.segments[1].broll = null;
+    emptyLine.segments[1].brolls = [];
+    const emptyRelaxed = buildCompositionContractBindingAudit(emptyLine, selection);
+    assert.equal(emptyRelaxed?.bindingValid, true, emptyRelaxed?.issues.join("; "));
 
-      // A filter-starved ai-concept line may also stay EMPTY in speed mode.
-      const emptyLine = cacheProps();
-      assert.ok(emptyLine.segments[1]);
-      emptyLine.segments[1].broll = null;
-      emptyLine.segments[1].brolls = [];
-      const emptyRelaxed = buildCompositionContractBindingAudit(emptyLine, selection);
-      assert.equal(emptyRelaxed?.bindingValid, true, emptyRelaxed?.issues.join("; "));
-
-      // The publish trust check must accept the same speed-mode audits —
-      // re-verifying strictly here quarantined every speed-mode delivery.
-      const trustedLibrary = {
-        mixDecision: { ok: true, generatedConceptCount: 0, galleryCount: 2 },
-        contractBinding: relaxed!,
-      };
-      assert.equal(isTrustedCachedCompositionAudit(trustedLibrary, selection, true), true);
-      const trustedEmpty = {
-        mixDecision: { ok: true, generatedConceptCount: 0, galleryCount: 1 },
-        contractBinding: emptyRelaxed!,
-      };
-      assert.equal(isTrustedCachedCompositionAudit(trustedEmpty, selection, true), true);
-    } finally {
-      delete process.env.PARKOURFORGE_SKIP_FINAL_GATE;
-    }
+    // The publish trust check must use the CLI's explicit mode, not only the
+    // ambient server environment. Manual --skip-final-gate runs otherwise
+    // quarantine their own valid speed-mode cache on the next invocation.
+    const trustedLibrary = {
+      mixDecision: { ok: true, generatedConceptCount: 0, galleryCount: 2 },
+      contractBinding: normal!,
+    };
+    assert.equal(isTrustedCachedCompositionAudit(trustedLibrary, selection, true), true);
+    const trustedEmpty = {
+      mixDecision: { ok: true, generatedConceptCount: 0, galleryCount: 1 },
+      contractBinding: emptyRelaxed!,
+    };
+    assert.equal(isTrustedCachedCompositionAudit(trustedEmpty, selection, true), true);
   });
 
   it("rejects a rendered line which does not use the asset reserved for that line", () => {
@@ -647,6 +646,43 @@ describe("cached Exclusive composition trust", () => {
     });
     assert.equal(spanningBinding?.bindingValid, false);
     assert.match(spanningBinding?.issues.join(" ") ?? "", /cross-line/i);
+  });
+});
+
+describe("exclusive deterministic render QA gate", () => {
+  it("fails closed for Dapital blocked context and Cluely deterministic asset errors", () => {
+    const dapital = makeProps();
+    assert.ok(dapital.segments[0]?.brolls?.[0]);
+    dapital.segments[0].brolls[0].title = "Elon Musk SpaceX trillionaire context";
+    assert.throws(
+      () => requireExclusiveDeterministicRenderQa(dapital),
+      /blocked Elon\/SpaceX\/trillionaire context/i,
+    );
+
+    const cluely = makeProps();
+    cluely.companyId = "cluely";
+    cluely.companyAssetFolder = "cluely";
+    cluely.qualityReport = {
+      brollSkipped: [],
+      ttsNormalizations: [],
+      captionWarnings: [],
+      brollAssetQa: {
+        status: "fail",
+        score: 0,
+        checkedSlots: 1,
+        attachedAssets: [],
+        issues: [{
+          severity: "error",
+          lineNumber: 1,
+          slotType: "hook_graphic",
+          message: "forged Cluely asset",
+        }],
+      },
+    };
+    assert.throws(
+      () => requireExclusiveDeterministicRenderQa(cluely),
+      /Asset QA failed before render: forged Cluely asset/i,
+    );
   });
 });
 

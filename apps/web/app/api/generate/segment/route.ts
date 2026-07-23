@@ -222,7 +222,8 @@ async function patch(req: Request) {
     );
   }
   const { loadBrandPlaybook } = await import("@/lib/brandPlaybook");
-  const segmentPacing: SegmentPacing | undefined = loadBrandPlaybook(company.id)?.pacing;
+  const activeBrandPlaybook = loadBrandPlaybook(company.id);
+  const segmentPacing: SegmentPacing | undefined = activeBrandPlaybook?.pacing;
 
   if (!isSafeVariantId(body.variantId)) {
     return NextResponse.json(
@@ -446,6 +447,7 @@ async function patch(req: Request) {
       fps: 30,
       companyId: company.id,
       companyAssetFolder: company.assetFolder,
+      playbackRates: activeBrandPlaybook?.playbackRates,
       scriptMode,
       background: existingBackground,
       visualStyle: existingVisualStyle,

@@ -484,7 +484,15 @@ EOF
     elif [ "$producible" -gt 0 ]; then
       ok "$company_id workbook has $producible producible contracts ($excluded historical/invalid retained)"
     else
-      warn "$company_id workbook has 0 producible contracts; all $excluded historical rows are retained and the first batch must auto-supply its shortage"
+      supply_only_companies=$(process_env_val parkourforge-web EXCLUSIVE_SUPPLY_ONLY_COMPANIES)
+      case ",$supply_only_companies," in
+        *",$company_id,"*)
+          ok "$company_id workbook is explicitly supply-only; all $excluded historical rows are retained and supply runs before reservation"
+          ;;
+        *)
+          bad "$company_id workbook has 0 producible contracts without an explicit supply-only declaration"
+          ;;
+      esac
     fi
   else
     bad "$company_id production inventory validation failed"

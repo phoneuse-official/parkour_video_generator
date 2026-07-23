@@ -21,6 +21,9 @@ ExecStart=/opt/parkourforge-current/.runtime/node-bin/pnpm scheduler:vps -- tick
 # this low-I/O singleton instead of any Library HTTP request.
 ExecStartPost=-/opt/parkourforge-current/.runtime/node-bin/pnpm --filter @parkourforge/web artifacts:sync-remix -- --scheduled
 ExecStartPost=-/opt/parkourforge-current/.runtime/node-bin/pnpm --filter @parkourforge/web artifacts:cover-jobs -- --limit 1
+# Observational only: one leased sample per singleton scheduler tick. Reports
+# go to .twelvelabs-sample.json and never mutate publish readiness.
+ExecStartPost=-/opt/parkourforge-current/.runtime/node-bin/pnpm --filter @parkourforge/web twelvelabs:samples
 Nice=5
 IOSchedulingClass=idle
 OOMScoreAdjust=700

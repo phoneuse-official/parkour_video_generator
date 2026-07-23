@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -8,6 +9,7 @@ const originalRoot = process.env.DAPITAL_BROLL_LIBRARY_ROOT;
 const originalGenerated = process.env.GENERATED_DIR;
 let root = "";
 let library: typeof import("../lib/dapitalBrollLibrary");
+let binding: typeof import("../lib/exclusiveCompositionBinding");
 
 before(async () => {
   root = await mkdtemp(path.join(tmpdir(), "parkourforge-broll-approval-"));
@@ -23,7 +25,8 @@ before(async () => {
   rights_status: stock_free_license
   allowed_use: production
   slot_types:
-  - concept_visual
+  - hook_graphic
+  hook_eligible: true
   width: 1920
   height: 1080
   duration_sec: 4
@@ -74,7 +77,10 @@ before(async () => {
 `, "utf8");
   process.env.DAPITAL_BROLL_LIBRARY_ROOT = root;
   process.env.GENERATED_DIR = path.join(root, "generated");
-  library = await import(`../lib/dapitalBrollLibrary.ts?approval-test=${Date.now()}`);
+  [library, binding] = await Promise.all([
+    import(`../lib/dapitalBrollLibrary.ts?approval-test=${Date.now()}`),
+    import(`../lib/exclusiveCompositionBinding.ts?approval-test=${Date.now()}`),
+  ]);
 });
 
 after(async () => {
@@ -94,6 +100,79 @@ describe("production B-roll manifest approval", () => {
     assert.equal(clips[0]?.allowedUse, "production");
     assert.equal(clips[0]?.qaStatus, "pass");
     assert.equal(clips[0]?.approvalBasis, "production_metadata");
+  });
+
+  it("rejects a self-reported clip id when its URL or rights snapshot is forged", async () => {
+    const resolved = await library.cacheDapitalLibraryClipUrl("approved", "dapital");
+    assert.ok(resolved);
+    const script = "Peter: hello";
+    const qualityContract = {
+      version: "golden-v1" as const,
+      companyId: "dapital",
+      referenceId: "authority-fixture",
+      scriptSha256: createHash("sha256").update(script).digest("hex"),
+      approved: true,
+      errors: [],
+      lines: [{
+        lineNumber: 1,
+        spokenText: "hello",
+        expectation: "semantic" as const,
+        slot: "hook_graphic" as const,
+        visualIntent: "approved opening visual",
+        assetIds: ["approved"],
+        allowAiConcept: false,
+      }],
+    };
+    const asset = {
+      url: resolved.url,
+      startFrame: 0,
+      endFrame: 60,
+      source: "manual" as const,
+      mediaType: resolved.mediaType,
+      libraryClipId: resolved.libraryClipId,
+      sourceManifest: resolved.sourceManifest,
+      rightsStatus: resolved.rightsStatus,
+      allowedUse: resolved.allowedUse,
+      qaStatus: resolved.qaStatus,
+      approvalBasis: resolved.approvalBasis,
+      sopSlotType: "hook_graphic" as const,
+      librarySlotTypes: resolved.librarySlotTypes,
+    };
+    const props = {
+      fps: 30 as const,
+      companyId: "dapital" as const,
+      companyAssetFolder: "dapital",
+      background: null,
+      segments: [{
+        id: "l1",
+        lineNumber: 1,
+        text: "hello",
+        speaker: "Peter",
+        audioUrl: "/generated/audio/example.mp3",
+        durationInFrames: 60,
+        broll: asset,
+        brolls: [asset],
+        words: [],
+        captionGroups: [],
+      }],
+    };
+    const selection = { companyId: "dapital", script, qualityContract };
+    const valid = await binding.buildVerifiedCompositionContractBindingAudit(props, selection);
+    assert.equal(valid?.bindingValid, true, valid?.issues.join("; "));
+
+    const forgedUrl = structuredClone(props);
+    forgedUrl.segments[0].broll!.url = "/generated/broll/source-reference-video.mp4";
+    forgedUrl.segments[0].brolls![0].url = "/generated/broll/source-reference-video.mp4";
+    const urlAudit = await binding.buildVerifiedCompositionContractBindingAudit(forgedUrl, selection);
+    assert.equal(urlAudit?.bindingValid, false);
+    assert.match(urlAudit?.issues.join(" ") ?? "", /canonical served file/i);
+
+    const forgedRights = structuredClone(props);
+    forgedRights.segments[0].broll!.rightsStatus = "official_brand_content";
+    forgedRights.segments[0].brolls![0].rightsStatus = "official_brand_content";
+    const rightsAudit = await binding.buildVerifiedCompositionContractBindingAudit(forgedRights, selection);
+    assert.equal(rightsAudit?.bindingValid, false);
+    assert.match(rightsAudit?.issues.join(" ") ?? "", /rights or QA metadata/i);
   });
 
   it("quarantines every physical asset behind an ambiguous duplicate clip id", async () => {

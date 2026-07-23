@@ -616,7 +616,7 @@ describe("exclusive render entrypoint guard", () => {
     const cliGenerate = cliBatch.indexOf("await readSseUntilDone<GenerateResponse>", cliCachedDecision);
     const cliGeneratedSidecar = cliBatch.indexOf("await readExclusiveContractAuthoritySidecar", cliGenerate);
     const cliCompositionBinding = cliBatch.indexOf(
-      "const preRenderContractBinding = buildCompositionContractBindingAudit",
+      "const preRenderContractBinding = await buildVerifiedCompositionContractBindingAudit",
       cliGeneratedSidecar,
     );
     const cliRender = cliBatch.indexOf("await renderMutedWithRetry", cliGeneratedSidecar);

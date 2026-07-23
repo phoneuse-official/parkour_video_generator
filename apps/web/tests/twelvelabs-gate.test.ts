@@ -450,6 +450,53 @@ describe("gate runner", () => {
     assert.equal(analyzeCalls, 1, "cached sidecar must prevent a second paid analyze call");
   });
 
+  it("keeps observational samples out of the publish-authority sidecar", async () => {
+    process.env[budgetKey] = "10000";
+    await isolatedUsageFile();
+    const dir = await mkdtemp(path.join(os.tmpdir(), "tl-gate-sample-"));
+    const videoPath = path.join(dir, "video.mp4");
+    const sampleSidecarPath = path.join(dir, "video.twelvelabs-sample.json");
+    await writeFile(videoPath, Buffer.alloc(4096, 8));
+
+    const report = await runTwelveLabsFinalGate({
+      companyId: "dapital",
+      variantId: "tl-test-sample",
+      videoPath,
+      inputProps: sampleProps(),
+      outputSidecarPath: sampleSidecarPath,
+      force: true,
+      deps: {
+        buildProxy: async () => ({ base64: "AAAA", proxyBytes: 3 }),
+        analyze: async () => ({
+          data: {
+            publish_score: 82,
+            decision: "pass",
+            summary: "Sample only.",
+            issues: [],
+            checks: {
+              hook_clear_in_2s: true,
+              script_matches_visuals: true,
+              captions_readable: true,
+              cta_visible: true,
+              brand_safe: true,
+              music_not_overpowering: true,
+              background_not_distracting: true,
+              looks_publish_ready: true,
+            },
+          },
+          rawText: "{}",
+        }),
+      },
+    });
+
+    assert.equal(report.status, "completed");
+    assert.equal(
+      (JSON.parse(await readFile(sampleSidecarPath, "utf8")) as TwelveLabsGateReport).publishScore,
+      82,
+    );
+    await assert.rejects(readFile(twelveLabsGateSidecarPath(videoPath), "utf8"), /ENOENT/);
+  });
+
   it("ignores CTA-only issues for non-ad growth explainers", async () => {
     process.env[budgetKey] = "10000";
     await isolatedUsageFile();

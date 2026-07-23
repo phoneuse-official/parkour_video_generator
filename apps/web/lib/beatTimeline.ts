@@ -66,16 +66,9 @@ export function exclusiveBeatAudioPlaybackRate(
   // Peter carries longer explanation lines, so he runs faster; Stewie's
   // reactions need more articulation so punchline words do not smear.
   //
-  // ⚠️ CAPTION SYNC CONSTRAINT: applyBeatTimelineToFrameProps overrides
-  // segment.audioPlaybackRate with THIS value (the playbook rate), but
-  // toFrameSegments builds the caption word-frames + segment duration by
-  // calling this WITHOUT `rates` (i.e. the 1.18/1.12 defaults below). If a
-  // playbook sets a rate that differs from those defaults, the muxed audio
-  // plays at the playbook rate while the captions are timed at the default
-  // rate → progressive caption drift (incident 2026-07-06: dapital 1.10/1.06
-  // desynced). Until toFrameSegments is threaded the playbook rates, any
-  // playbook.playbackRates MUST equal these defaults unless toFrameSegments is
-  // also passed those same playbook rates.
+  // GenerateResponse carries the same playbook rates into toFrameSegments,
+  // so segment duration, word frames, B-roll frames, Remotion playback, and
+  // the ffmpeg mix all derive from one authority.
   const key = speaker.trim().toLowerCase();
   if (rates) {
     return rates[key] ?? rates.default ?? (key === "stewie" ? 1.1 : 1.18);

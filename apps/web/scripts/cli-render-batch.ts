@@ -55,11 +55,19 @@ import {
 import { validateExclusiveBrollMix } from "../lib/exclusiveBatchQuality";
 import {
   buildCompositionContractBindingAudit,
+  buildVerifiedCompositionContractBindingAudit,
   expectedSpokenTextHashes,
   type CompositionContractBindingAudit,
   type CompositionContractLineBinding,
   type CompositionSelection,
 } from "../lib/exclusiveCompositionBinding";
+import { buildDapitalRenderQa, type DapitalRenderQaReport } from "../lib/dapitalRenderQa";
+import {
+  buildExclusiveMediaIntegrityAudit,
+  verifyExclusiveMediaIntegrityAudit,
+  type ExclusiveMediaIntegrityAudit,
+} from "../lib/exclusiveMediaIntegrity";
+import { enqueueExclusiveTwelveLabsSample } from "../lib/exclusiveTwelveLabsSampling";
 import {
   exclusiveVisualContractDigest,
   isExclusiveVisualContractAuthority,
@@ -755,7 +763,25 @@ export type CachedCompositionAudit = {
     galleryCount?: number;
   };
   contractBinding?: CompositionContractBindingAudit;
+  deterministicQa?: DapitalRenderQaReport;
+  mediaIntegrity?: ExclusiveMediaIntegrityAudit;
+  speedDeterministicReady?: boolean;
 };
+
+export function requireExclusiveDeterministicRenderQa(
+  props: CliRenderProps,
+): DapitalRenderQaReport {
+  const report = buildDapitalRenderQa(props);
+  const errors = report.issues.filter((issue) => issue.severity === "error");
+  if (errors.length > 0) {
+    throw new Error(
+      `deterministic render QA failed before render: ${errors
+        .map((issue) => `line ${issue.lineNumber}: ${issue.message}`)
+        .join(" ")}`,
+    );
+  }
+  return report;
+}
 
 function sha256(value: string): string {
   return createHash("sha256").update(value).digest("hex");
@@ -856,6 +882,28 @@ export async function writeCompositionAudit(
   if (density.warnings.length > 0) {
     console.log(`    density QA: ${density.warnings.join("; ")}`);
   }
+  const contractBinding = selection
+    ? await buildVerifiedCompositionContractBindingAudit(props, selection)
+    : undefined;
+  const deterministicQa = buildDapitalRenderQa(props);
+  const contractDigest = selection?.qualityContract
+    ? exclusiveContractDigest(selection.qualityContract)
+    : "";
+  const mediaIntegrity = selection?.qualityContract
+      ? await buildExclusiveMediaIntegrityAudit({
+        finalPath,
+        props,
+        variantId,
+        contractDigest,
+      })
+    : undefined;
+  const mixDecision = validateExclusiveBrollMix(props);
+  const speedDeterministicReady = Boolean(
+    contractBinding?.bindingValid &&
+    mixDecision.ok &&
+    deterministicQa.issues.every((issue) => issue.severity !== "error") &&
+    mediaIntegrity?.valid,
+  );
   const audit = {
     videoId: `${companyId}-${variantId}`,
     companyId,
@@ -865,10 +913,11 @@ export async function writeCompositionAudit(
     durationSec: Math.round((cursor / fps) * 10) / 10,
     firstBrandSec,
     brollCounts: counts,
-    mixDecision: validateExclusiveBrollMix(props),
-    ...(selection
-      ? { contractBinding: buildCompositionContractBindingAudit(props, selection) }
-      : {}),
+    mixDecision,
+    ...(contractBinding ? { contractBinding } : {}),
+    deterministicQa,
+    ...(mediaIntegrity ? { mediaIntegrity } : {}),
+    speedDeterministicReady,
     density,
     brolls: rows,
   };
@@ -1097,7 +1146,8 @@ export function isTrustedCachedCompositionAudit(
   // library clip or stay empty. Re-verifying with the strict rules here
   // while the audit accepted the render quarantined every speed-mode
   // delivery ("composition-contract-mismatch" on all rows).
-  const speedMode = process.env.PARKOURFORGE_SKIP_FINAL_GATE === "1";
+  const speedMode = selection.speedMode ??
+    process.env.PARKOURFORGE_SKIP_FINAL_GATE === "1";
   return contract.lines.every((line, index) => {
     const stored = binding.lines[index];
     const spokenTextSha256 = sha256(line.spokenText.replace(/\s+/g, " ").trim());
@@ -1123,6 +1173,53 @@ export function isTrustedCachedCompositionAudit(
             : stored.actualAssetIds.length === 0 &&
               stored.generatedVisualCount >= 1 && stored.unboundVisualCount === 0));
   });
+}
+
+export async function isTrustedCachedCompositionAuditWithMedia(params: {
+  audit: CachedCompositionAudit | null;
+  selection: CompositionSelection;
+  readyToPost: boolean;
+  speedMode: boolean;
+  variantId: string;
+  finalPath: string;
+  props: CliRenderProps;
+}): Promise<boolean> {
+  const { audit, selection, readyToPost, speedMode, variantId, finalPath, props } = params;
+  const deterministicAuthority = readyToPost || (
+    speedMode &&
+    audit?.speedDeterministicReady === true &&
+    audit.deterministicQa?.issues.every((issue) => issue.severity !== "error") === true
+  );
+  if (!isTrustedCachedCompositionAudit(audit, selection, deterministicAuthority)) {
+    return false;
+  }
+  const verifiedBinding = await buildVerifiedCompositionContractBindingAudit(props, selection);
+  if (!verifiedBinding?.bindingValid) {
+    return false;
+  }
+  const contract = selection.qualityContract;
+  if (!contract) return false;
+  return verifyExclusiveMediaIntegrityAudit({
+    expected: audit?.mediaIntegrity,
+    finalPath,
+    props,
+    variantId,
+    contractDigest: exclusiveContractDigest(contract),
+  });
+}
+
+function twelveLabsSampleFamilyKey(
+  props: CliRenderProps,
+  selection: CompositionSelection,
+): string {
+  // referenceId is row-scoped (G01, G02, ...), so using it as a family would
+  // classify every script as a brand-new family and sample almost 100%.
+  // Script mode + the visual-plan version is the stable family authority
+  // available in persisted render inputs.
+  return [
+    props.scriptMode ?? "unclassified",
+    selection.qualityContract?.authoringPlanVersion ?? "unversioned",
+  ].join(":");
 }
 
 async function readCompositionAudit(finalPath: string): Promise<CachedCompositionAudit | null> {
@@ -1324,6 +1421,7 @@ async function main(): Promise<number> {
       companyId: args.company,
       script: item.script,
       qualityContract: item.qualityContract,
+      speedMode: args.skipFinalGate,
     };
     let contractAuthority: ExclusiveVisualContractAuthority | undefined;
     try {
@@ -1383,6 +1481,15 @@ async function main(): Promise<number> {
     const cachedComposition = cachedRenderExists ? await readCompositionAudit(finalPath) : null;
     const cachedReport = cachedRenderExists ? await readGateSidecar(finalPath) : null;
     const cachedGate = artifactStore.evaluatePublishGate(cachedReport);
+    const cachedPropsPath = generatedPaths.getGeneratedPropsPath(args.company, variantId);
+    let cachedProps: CliRenderProps | null = null;
+    if (cachedRenderExists) {
+      try {
+        cachedProps = JSON.parse(await readFile(cachedPropsPath, "utf8")) as CliRenderProps;
+      } catch {
+        cachedProps = null;
+      }
+    }
     let cachedAuthorityTrusted = true;
     if (cachedRenderExists && contractAuthority) {
       try {
@@ -1405,8 +1512,40 @@ async function main(): Promise<number> {
     if (
       cachedRenderExists &&
       cachedAuthorityTrusted &&
-      isTrustedCachedCompositionAudit(cachedComposition, selection, cachedGate.readyToPost)
+      cachedProps &&
+      await isTrustedCachedCompositionAuditWithMedia({
+        audit: cachedComposition,
+        selection,
+        readyToPost: cachedGate.readyToPost,
+        speedMode: args.skipFinalGate,
+        variantId,
+        finalPath,
+        props: cachedProps,
+      })
     ) {
+      if (args.skipFinalGate && cachedComposition?.mediaIntegrity?.finalVideo.sha256) {
+        try {
+          const sample = await enqueueExclusiveTwelveLabsSample({
+            companyId: args.company,
+            variantId,
+            scriptNumber: item.number,
+            familyKey: twelveLabsSampleFamilyKey(cachedProps, selection),
+            batchKey: `${args.company}:${path.basename(args.xlsxPath)}:${args.start}-${args.start + args.limit - 1}`,
+            videoPath: finalPath,
+            videoSha256: cachedComposition.mediaIntegrity.finalVideo.sha256,
+            compositionSidecarPath: `${finalPath}.composition.json`,
+          });
+          if (sample.enqueued) {
+            console.log(`[${item.number}] queued non-blocking Twelve Labs ${sample.reason} sample`);
+          }
+        } catch (error) {
+          console.warn(
+            `[${item.number}] non-blocking Twelve Labs sample enqueue failed: ${
+              error instanceof Error ? error.message : String(error)
+            }`,
+          );
+        }
+      }
       artifactStore.upsertRenderArtifact({
         id: `exclusive:${args.company}:${variantId}`,
         variantId,
@@ -1531,7 +1670,7 @@ async function main(): Promise<number> {
         }
         selection.qualityContract = propsAuthority.contract;
       }
-      const preRenderContractBinding = buildCompositionContractBindingAudit(props, selection);
+      const preRenderContractBinding = await buildVerifiedCompositionContractBindingAudit(props, selection);
       if (!preRenderContractBinding?.bindingValid) {
         throw new Error(
           `generated composition is not bound to the current selection contract before render: ${
@@ -1546,6 +1685,12 @@ async function main(): Promise<number> {
           `(AI=${brollMix.generatedCount}, gallery=${brollMix.galleryCount})`,
         );
       }
+      const deterministicQa = requireExclusiveDeterministicRenderQa(props);
+      for (const warning of deterministicQa.issues.filter((issue) => issue.severity === "warning")) {
+        console.warn(
+          `[${item.number}] deterministic QA warning line ${warning.lineNumber}: ${warning.message}`,
+        );
+      }
       if (!(props as { openingFrameFile?: string }).openingFrameFile) {
         try {
           const { loadBrandPlaybook } = await import("@/lib/brandPlaybook");
@@ -1556,6 +1701,10 @@ async function main(): Promise<number> {
         } catch {
         }
       }
+      // Persist the exact props object handed to Remotion. Cache integrity
+      // hashes this object; keeping a server-written pre-mutation copy here
+      // would make a valid render unverifiable on the next batch run.
+      await writeFile(propsPath, JSON.stringify(props, null, 2), "utf8");
       await writeFile(
         mutedPropsPath,
         JSON.stringify(rewriteGeneratedAssetUrls(props, args.baseUrl)),
@@ -1593,6 +1742,41 @@ async function main(): Promise<number> {
             compositionAudit.contractBinding?.issues.join(" ") || "contract audit missing"
           }`,
         );
+      }
+      if (!compositionAudit.speedDeterministicReady) {
+        throw new Error(
+          `rendered composition failed deterministic delivery authority: ${
+            [
+              ...(compositionAudit.deterministicQa?.issues
+                .filter((issue) => issue.severity === "error")
+                .map((issue) => issue.message) ?? []),
+              ...(compositionAudit.mediaIntegrity?.issues ?? []),
+            ].join(" ") || "integrity authority missing"
+          }`,
+        );
+      }
+      if (args.skipFinalGate && compositionAudit.mediaIntegrity?.finalVideo.sha256) {
+        try {
+          const sample = await enqueueExclusiveTwelveLabsSample({
+            companyId: args.company,
+            variantId,
+            scriptNumber: item.number,
+            familyKey: twelveLabsSampleFamilyKey(props, selection),
+            batchKey: `${args.company}:${path.basename(args.xlsxPath)}:${args.start}-${args.start + args.limit - 1}`,
+            videoPath: finalPath,
+            videoSha256: compositionAudit.mediaIntegrity.finalVideo.sha256,
+            compositionSidecarPath: `${finalPath}.composition.json`,
+          });
+          if (sample.enqueued) {
+            console.log(`[${item.number}] queued non-blocking Twelve Labs ${sample.reason} sample`);
+          }
+        } catch (error) {
+          console.warn(
+            `[${item.number}] non-blocking Twelve Labs sample enqueue failed: ${
+              error instanceof Error ? error.message : String(error)
+            }`,
+          );
+        }
       }
       let gateDecision: string | undefined;
       let gateReport: TwelveLabsGateReport | undefined;
@@ -1823,7 +2007,20 @@ async function main(): Promise<number> {
         );
       }
       const publishComposition = await readCompositionAudit(publishPath);
-      if (!isTrustedCachedCompositionAudit(publishComposition, selection, true)) {
+      const publishPropsPath = generatedPaths.getGeneratedPropsPath(args.company, publishVariantId);
+      const publishProps = JSON.parse(await readFile(publishPropsPath, "utf8")) as CliRenderProps;
+      if (!await isTrustedCachedCompositionAuditWithMedia({
+        audit: publishComposition,
+        selection,
+        // The calibrated "repair" band is a reviewable delivery candidate
+        // even though the artifact store intentionally keeps readyToPost
+        // false. This mirrors the pre-integrity trust call's explicit true.
+        readyToPost: !args.skipFinalGate,
+        speedMode: args.skipFinalGate,
+        variantId: publishVariantId,
+        finalPath: publishPath,
+        props: publishProps,
+      })) {
         await quarantineUnreadyRender(publishPath, "composition-contract-mismatch");
         if (publishPath !== finalPath) {
           await quarantineUnreadyRender(finalPath, "source-not-publishable");

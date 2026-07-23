@@ -9,8 +9,22 @@ import {
   validateExclusiveVisualContractBinding,
   type ExclusiveVisualContract,
 } from "@/lib/exclusiveVisualContract";
+import {
+  dapitalCandidateSemanticRelevance,
+  resolveBrandLibraryClipAuthority,
+  type BrandLibraryClipAuthority,
+} from "@/lib/dapitalBrollLibrary";
 import { prepareTtsText } from "@/lib/ttsText";
 import type { FrameBroll, MainCompositionInputProps } from "@/lib/types";
+
+export type CompositionAssetAuthorityBinding = {
+  clipId: string;
+  url: string;
+  contentSha256: string;
+  sourceManifestSha256: string;
+  valid: boolean;
+  issues: string[];
+};
 
 export type CompositionContractLineBinding = {
   lineNumber: number;
@@ -24,6 +38,7 @@ export type CompositionContractLineBinding = {
   unboundVisualCount: number;
   allowAiConcept: boolean;
   continuePreviousVisual: boolean;
+  assetAuthorityBindings?: CompositionAssetAuthorityBinding[];
   valid: boolean;
 };
 
@@ -41,6 +56,7 @@ export type CompositionSelection = {
   companyId: string;
   script: string;
   qualityContract?: ExclusiveVisualContract;
+  speedMode?: boolean;
 };
 
 type CompositionProps = Pick<MainCompositionInputProps, "segments" | "spanningBrolls"> & {
@@ -105,6 +121,7 @@ function buildBindingAudit(
   companyId: string,
   contract: ExclusiveVisualContract,
   contractIssues: readonly string[],
+  speedMode: boolean,
 ): CompositionContractBindingAudit {
   const issues = [...contractIssues];
   const spanningBrolls = props.spanningBrolls ?? [];
@@ -145,7 +162,6 @@ function buildBindingAudit(
     // (the operator's broll hierarchy ranks library above AI). Only the
     // ai-concept rule relaxes; authorized-asset and continuation lines are
     // unaffected, and unbound visuals stay forbidden.
-    const speedMode = process.env.PARKOURFORGE_SKIP_FINAL_GATE === "1";
     // Speed mode also tolerates an EMPTY ai-concept line: when the filter
     // blocks generation and no library clip clears the relevance bar, a
     // gameplay gap beats pasting an irrelevant panel (operator's standing
@@ -209,6 +225,7 @@ export function buildCompositionContractBindingAudit(
     selection.companyId,
     contract,
     validateExclusiveVisualContractBinding(contract, selection.companyId, selection.script),
+    selection.speedMode ?? process.env.PARKOURFORGE_SKIP_FINAL_GATE === "1",
   );
 }
 
@@ -235,5 +252,123 @@ export function buildPersistedCompositionContractBindingAudit(
   if (contract.authoringPlanVersion !== EXCLUSIVE_DYNAMIC_MULTI_AI_PLAN_VERSION) {
     issues.push("Persisted authoritative exclusive visual contract is not the current production plan.");
   }
-  return buildBindingAudit(props, companyId, contract, issues);
+  return buildBindingAudit(
+    props,
+    companyId,
+    contract,
+    issues,
+    process.env.PARKOURFORGE_SKIP_FINAL_GATE === "1",
+  );
+}
+
+function normalizedAssetPath(value: string): string | null {
+  try {
+    const pathname = new URL(value, "http://parkourforge.local").pathname;
+    return pathname
+      .split("/")
+      .map((part) => {
+        try {
+          return decodeURIComponent(part);
+        } catch {
+          return part;
+        }
+      })
+      .join("/");
+  } catch {
+    return null;
+  }
+}
+
+function authorityMetadataIssues(
+  broll: FrameBroll,
+  authority: BrandLibraryClipAuthority,
+  expectedSlot: string,
+): string[] {
+  const issues: string[] = [];
+  if (normalizedAssetPath(broll.url) !== normalizedAssetPath(authority.canonicalUrl)) {
+    issues.push(`URL is not the canonical served file for ${authority.clipId}.`);
+  }
+  if (broll.source !== "manual") {
+    issues.push(`Library clip ${authority.clipId} is not marked as a manual curated asset.`);
+  }
+  if (broll.sourceManifest !== authority.sourceManifest) {
+    issues.push(`Library clip ${authority.clipId} carries the wrong source manifest.`);
+  }
+  if (broll.rightsStatus !== authority.rightsStatus ||
+      broll.allowedUse !== authority.allowedUse ||
+      broll.qaStatus !== authority.qaStatus ||
+      broll.approvalBasis !== authority.approvalBasis) {
+    issues.push(`Library clip ${authority.clipId} carries non-authoritative rights or QA metadata.`);
+  }
+  if (!authority.librarySlotTypes.includes(expectedSlot as never)) {
+    issues.push(`Library clip ${authority.clipId} is not approved for slot ${expectedSlot}.`);
+  }
+  if (broll.sopSlotType !== expectedSlot) {
+    issues.push(`Library clip ${authority.clipId} is mounted as ${broll.sopSlotType ?? "untyped"}, not ${expectedSlot}.`);
+  }
+  const claimedSlots = [...new Set(broll.librarySlotTypes ?? [])].sort();
+  const authoritySlots = [...authority.librarySlotTypes].sort();
+  if (
+    claimedSlots.length !== authoritySlots.length ||
+    claimedSlots.some((slot, index) => slot !== authoritySlots[index])
+  ) {
+    issues.push(`Library clip ${authority.clipId} carries non-authoritative slot metadata.`);
+  }
+  return issues;
+}
+
+/** Async production binding audit. In addition to the structural contract
+ * rules, every library clip id is resolved through the server-owned manifest,
+ * canonical cache URL, rights snapshot, and physical content digest. */
+export async function buildVerifiedCompositionContractBindingAudit(
+  props: CompositionProps,
+  selection: CompositionSelection,
+): Promise<CompositionContractBindingAudit | undefined> {
+  const audit = buildCompositionContractBindingAudit(props, selection);
+  const contract = selection.qualityContract;
+  if (!audit || !contract) return audit;
+  const segmentsByLine = new Map(props.segments.map((segment) => [segment.lineNumber, segment]));
+  for (const contractLine of contract.lines) {
+    const storedLine = audit.lines.find((line) => line.lineNumber === contractLine.lineNumber);
+    const segment = segmentsByLine.get(contractLine.lineNumber);
+    if (!storedLine || !segment) continue;
+    const bindings: CompositionAssetAuthorityBinding[] = [];
+    for (const broll of segmentBrolls(segment)) {
+      const clipId = broll.libraryClipId?.trim();
+      if (!clipId) continue;
+      const authority = await resolveBrandLibraryClipAuthority(selection.companyId, clipId);
+      const bindingIssues = authority
+        ? authorityMetadataIssues(broll, authority, contractLine.slot)
+        : [`Library clip id ${clipId} does not resolve in the current ${selection.companyId} authority.`];
+      if (
+        authority &&
+        contractLine.assetIds.length === 0 &&
+        contractLine.allowAiConcept === true &&
+        contractLine.slot === "concept_visual"
+      ) {
+        const relevance = dapitalCandidateSemanticRelevance(authority, contractLine.spokenText);
+        if (relevance.keywordOverlap < 1) {
+          bindingIssues.push(
+            `Speed fallback clip ${clipId} has no deterministic semantic overlap with line ${contractLine.lineNumber}.`,
+          );
+        }
+      }
+      bindings.push({
+        clipId,
+        url: broll.url,
+        contentSha256: authority?.contentSha256 ?? "",
+        sourceManifestSha256: authority?.sourceManifestSha256 ?? "",
+        valid: bindingIssues.length === 0,
+        issues: bindingIssues,
+      });
+      if (bindingIssues.length > 0) {
+        storedLine.valid = false;
+        audit.issues.push(...bindingIssues.map((issue) => `Line ${contractLine.lineNumber}: ${issue}`));
+      }
+    }
+    storedLine.assetAuthorityBindings = bindings;
+  }
+  audit.issues = [...new Set(audit.issues)];
+  audit.bindingValid = audit.issues.length === 0 && audit.lines.every((line) => line.valid);
+  return audit;
 }

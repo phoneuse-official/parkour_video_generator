@@ -1,6 +1,7 @@
 import "server-only";
 
-import { access, copyFile, mkdir, readFile } from "node:fs/promises";
+import { createReadStream } from "node:fs";
+import { access, copyFile, lstat, mkdir, readFile, rename, unlink } from "node:fs/promises";
 import path from "node:path";
 import { createHash } from "node:crypto";
 
@@ -879,6 +880,29 @@ export type DapitalLibraryClipSummary = {
   approvalBasis: DapitalLibraryClip["approvalBasis"];
 };
 
+export type BrandLibraryClipAuthority = {
+  companyId: string;
+  clipId: string;
+  canonicalUrl: string;
+  cachedAbsolutePath: string;
+  sourceAbsolutePath: string;
+  sourceManifest: string;
+  sourceManifestSha256: string;
+  contentSha256: string;
+  contentBytes: number;
+  rightsStatus: DapitalLibraryClip["rightsStatus"];
+  allowedUse: DapitalLibraryClip["allowedUse"];
+  qaStatus: DapitalLibraryClip["qaStatus"];
+  approvalBasis: DapitalLibraryClip["approvalBasis"];
+  librarySlotTypes: DapitalLibrarySlot[];
+  semanticTags: string[];
+  assetIntents: string[];
+  memeCategories: string[];
+  hookUseCases: string[];
+  summary?: string;
+  group?: string;
+};
+
 /** Every company with a curated library: playbook companies plus the legacy
  * dapital fallback (which has no dedicated playbook requirement). */
 function allLibraryCompanyIds(): BrandLibraryCompanyId[] {
@@ -953,6 +977,90 @@ export async function cacheDapitalLibraryClipUrl(
     qaStatus: clip.qaStatus,
     approvalBasis: clip.approvalBasis,
     librarySlotTypes: clip.slotTypes,
+  };
+}
+
+const fileDigestCache = new Map<string, {
+  size: number;
+  mtimeMs: number;
+  ctimeMs: number;
+  ino: number;
+  sha256: string;
+}>();
+
+async function sha256RegularFile(filePath: string): Promise<{
+  sha256: string;
+  size: number;
+}> {
+  const fileStat = await lstat(filePath);
+  if (!fileStat.isFile() || fileStat.isSymbolicLink()) {
+    throw new Error(`Brand library authority is not a regular file: ${filePath}`);
+  }
+  const cached = fileDigestCache.get(filePath);
+  if (
+    cached &&
+    cached.size === fileStat.size &&
+    cached.mtimeMs === fileStat.mtimeMs &&
+    cached.ctimeMs === fileStat.ctimeMs &&
+    cached.ino === fileStat.ino
+  ) {
+    return { sha256: cached.sha256, size: cached.size };
+  }
+  const digest = await new Promise<string>((resolve, reject) => {
+    const hash = createHash("sha256");
+    const stream = createReadStream(filePath);
+    stream.on("data", (chunk) => hash.update(chunk));
+    stream.on("error", reject);
+    stream.on("end", () => resolve(hash.digest("hex")));
+  });
+  fileDigestCache.set(filePath, {
+    size: fileStat.size,
+    mtimeMs: fileStat.mtimeMs,
+    ctimeMs: fileStat.ctimeMs,
+    ino: fileStat.ino,
+    sha256: digest,
+  });
+  return { sha256: digest, size: fileStat.size };
+}
+
+/** Resolves a caller-supplied library clip id back through the server-owned
+ * manifest and physical file. Production audits compare against this record
+ * instead of trusting the URL/provenance fields carried in render props. */
+export async function resolveBrandLibraryClipAuthority(
+  companyId: BrandLibraryCompanyId,
+  clipId: string,
+): Promise<BrandLibraryClipAuthority | null> {
+  const normalizedClipId = clipId.trim();
+  if (!normalizedClipId) return null;
+  const library = await loadLibrary(companyId);
+  const clip = library.find((item) => item.clipId === normalizedClipId);
+  if (!clip) return null;
+  const [cached, sourceDigest, manifestDigest] = await Promise.all([
+    cacheClip(clip),
+    sha256RegularFile(clip.absolutePath),
+    sha256RegularFile(path.join(DAPITAL_BROLL_ROOT, clip.sourceManifest)),
+  ]);
+  return {
+    companyId,
+    clipId: clip.clipId,
+    canonicalUrl: cached.url,
+    cachedAbsolutePath: cached.absolutePath,
+    sourceAbsolutePath: clip.absolutePath,
+    sourceManifest: clip.sourceManifest,
+    sourceManifestSha256: manifestDigest.sha256,
+    contentSha256: sourceDigest.sha256,
+    contentBytes: sourceDigest.size,
+    rightsStatus: clip.rightsStatus,
+    allowedUse: clip.allowedUse,
+    qaStatus: clip.qaStatus,
+    approvalBasis: clip.approvalBasis,
+    librarySlotTypes: [...clip.slotTypes],
+    semanticTags: [...clip.semanticTags],
+    assetIntents: [...clip.assetIntents],
+    memeCategories: [...clip.memeCategories],
+    hookUseCases: [...clip.hookUseCases],
+    summary: clip.summary,
+    group: clip.group,
   };
 }
 
@@ -1045,6 +1153,7 @@ export function officialBrandHandles(): Set<string> {
 export function clearBrandLibraryCachesForTests(): void {
   officialHandlesCache = null;
   libraryCacheByCompany.clear();
+  fileDigestCache.clear();
 }
 
 function isEligibleForSlot(clip: DapitalLibraryClip, slot: DapitalLibrarySlot): boolean {
@@ -1067,19 +1176,37 @@ function isEligibleForSlot(clip: DapitalLibraryClip, slot: DapitalLibrarySlot): 
   return true;
 }
 
-async function cacheClip(clip: DapitalLibraryClip): Promise<{ url: string; mediaType: BrollMediaType }> {
+async function cacheClip(clip: DapitalLibraryClip): Promise<{
+  url: string;
+  mediaType: BrollMediaType;
+  absolutePath: string;
+}> {
   const extension = path.extname(clip.absolutePath).toLowerCase() || ".mp4";
-  const filename = `dapital-${clip.clipId}-${hashValue(clip.absolutePath).slice(0, 10)}${extension}`;
+  const sourceDigest = await sha256RegularFile(clip.absolutePath);
+  const filename = `dapital-${clip.clipId}-${sourceDigest.sha256.slice(0, 16)}${extension}`;
   const targetPath = path.join(GENERATED_BROLL_DIR, filename);
   await mkdir(GENERATED_BROLL_DIR, { recursive: true });
+  let targetMatches = false;
   try {
     await access(targetPath);
+    targetMatches = (await sha256RegularFile(targetPath)).sha256 === sourceDigest.sha256;
   } catch {
-    await copyFile(clip.absolutePath, targetPath);
+    targetMatches = false;
+  }
+  if (!targetMatches) {
+    const tempPath = `${targetPath}.${process.pid}.${Date.now()}.tmp`;
+    try {
+      await copyFile(clip.absolutePath, tempPath);
+      await rename(tempPath, targetPath);
+    } finally {
+      await unlink(tempPath).catch(() => {});
+    }
+    fileDigestCache.delete(targetPath);
   }
   return {
     url: generatedAssetUrl("broll", filename),
     mediaType: mediaTypeFromPath(filename),
+    absolutePath: targetPath,
   };
 }
 

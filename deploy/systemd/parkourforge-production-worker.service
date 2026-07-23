@@ -29,8 +29,6 @@ Environment=DAPITAL_RENDER_DIR=/data/parkourforge/generated/renders
 Environment=CLUELY_RENDER_DIR=/data/parkourforge/generated/renders
 Environment=DAPITAL_COVER_IMAGE=/opt/parkourforge-current/apps/web/public/assets/opening-frame/dapital-peter-stewie-bull.png
 Environment=CLUELY_COVER_IMAGE=/opt/parkourforge-current/apps/web/public/assets/opening-frame/cluely-peter-stewie-blue.png
-Environment=DAPITAL_SCRIPT_XLSX=/opt/parkourforge-current/apps/web/.local/dapital-scripts-v3.json
-Environment=CLUELY_SCRIPT_XLSX=/opt/parkourforge-current/apps/web/.local/cluely-scripts-v3-client.json
 Environment=TMPDIR=/data/parkourforge/tmp
 ExecStart=/opt/parkourforge-current/.runtime/node-bin/pnpm production:worker
 Restart=always

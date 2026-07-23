@@ -149,6 +149,8 @@ async function runRepairRound(params: {
       );
     },
   });
+  repairedProps.audioSourceVariantId =
+    props.audioSourceVariantId ?? params.sourceVariantId;
 
   const replaced = plan.actions.filter((action) => action.status === "replaced");
   const repairPropsPath = params.generatedPaths.getGeneratedPropsPath(companyId, params.repairVariantId);

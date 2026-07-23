@@ -88,7 +88,7 @@ require_unit_stopped() {
 }
 
 validate_exclusive_production_workbook() {
-  local release_root="$1" company_id="$2" workbook="$3"
+  local release_root="$1" company_id="$2" workbook="$3" inventory_mode="${4:-production}"
   local node="$release_root/.runtime/node-bin/node"
   local checker="$release_root/apps/web/scripts/check-exclusive-production-inventory.ts"
   local env_file=/opt/parkourforge/.env.local
@@ -112,7 +112,22 @@ EOF
     echo "Exclusive inventory accounting mismatch for $company_id: $counts" >&2
     return 1
   }
-  echo "$company_id production inventory: $producible producible contracts; $excluded historical/invalid rows retained ($total total)."
+  if [ "$producible" -eq 0 ]; then
+    case "$inventory_mode" in
+      supply-only)
+        echo "$company_id production inventory: explicit supply-only state; $excluded historical/invalid rows retained ($total total)."
+        ;;
+      historical)
+        echo "$company_id historical inventory: 0 producible; $excluded retained rows ($total total)."
+        ;;
+      *)
+        echo "Exclusive inventory for $company_id has 0 producible rows without an explicit supply-only declaration." >&2
+        return 1
+        ;;
+    esac
+  else
+    echo "$company_id production inventory: $producible producible contracts; $excluded historical/invalid rows retained ($total total)."
+  fi
 }
 
 prepare_runtime() {
@@ -134,14 +149,33 @@ prepare_runtime() {
     web_stage=$(mktemp -d "$state_root/.web-local.migrating.XXXXXX")
     chmod 0700 "$web_stage"
     cp -a "$legacy_web/." "$web_stage/"
-    validate_exclusive_production_workbook "$stage" dapital "$web_stage/dapital-scripts-v3.json"
-    validate_exclusive_production_workbook "$stage" cluely "$web_stage/cluely-scripts-v3-client.json"
+    validate_exclusive_production_workbook "$stage" dapital "$web_stage/dapital-scripts-v3.json" historical
+    validate_exclusive_production_workbook "$stage" cluely "$web_stage/cluely-scripts-v3-client.json" historical
     printf 'validated\n' > "$web_stage/.migration-complete"
     mv -T "$web_stage" "$web_state"
   fi
   chmod 0700 "$web_state"
-  validate_exclusive_production_workbook "$stage" dapital "$web_state/dapital-scripts-v3.json"
-  validate_exclusive_production_workbook "$stage" cluely "$web_state/cluely-scripts-v3-client.json"
+  validate_exclusive_production_workbook "$stage" dapital "$web_state/dapital-scripts-v3.json" historical
+  validate_exclusive_production_workbook "$stage" cluely "$web_state/cluely-scripts-v3-client.json" historical
+  workbook_root=/data/parkourforge/script-workbooks
+  mkdir -p "$workbook_root"
+  chmod 0700 "$workbook_root"
+  seed_master_workbook() {
+    source_workbook="$1"; target_workbook="$2"
+    if [ -L "$target_workbook" ] || { [ -e "$target_workbook" ] && [ ! -f "$target_workbook" ]; }; then
+      echo "Refusing unsafe Exclusive master workbook target: $target_workbook" >&2
+      exit 1
+    fi
+    if [ ! -f "$target_workbook" ]; then
+      target_tmp="$target_workbook.$$.tmp"
+      install -m 0600 "$source_workbook" "$target_tmp"
+      mv -f "$target_tmp" "$target_workbook"
+    fi
+  }
+  seed_master_workbook "$web_state/dapital-scripts-v3.json" "$workbook_root/dapital-master-v1.json"
+  seed_master_workbook "$web_state/cluely-scripts-v3-client.json" "$workbook_root/cluely-master-v1.json"
+  validate_exclusive_production_workbook "$stage" dapital /data/parkourforge/script-workbooks/dapital-master-v1.json supply-only
+  validate_exclusive_production_workbook "$stage" cluely /data/parkourforge/script-workbooks/cluely-master-v1.json supply-only
 
   projectx_state="$state_root/projectx"
   if [ ! -f "$projectx_state/.migration-complete" ]; then

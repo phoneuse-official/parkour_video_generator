@@ -303,6 +303,9 @@ export type GenerateResponse = {
   fps: 30;
   companyId: CompanyId;
   companyAssetFolder: string;
+  /** Exact server-owned per-speaker rates used by both the seconds-to-frames
+   * conversion and the final audio mix. */
+  playbackRates?: Record<string, number>;
   scriptMode?: ScriptMode;
   background: SelectedBackgroundVideo | null;
   visualStyle?: CreativeVisualStyle;
@@ -716,6 +719,9 @@ export type MainCompositionInputProps = {
   /** Persisted with props so render/cache/CLI audits bind to the same server
    * authority even after the original SSE connection has closed. */
   authoritativeQualityContract?: ExclusiveVisualContractAuthority;
+  /** Repair renders may intentionally reuse the parent narration files.
+   * Integrity audits bind those files to this explicit source variant. */
+  audioSourceVariantId?: string;
   qualityReport?: GenerateResponse["qualityReport"] & {
     viralQa?: ViralQaReport;
   };
