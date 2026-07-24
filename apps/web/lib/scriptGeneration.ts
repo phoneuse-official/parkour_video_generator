@@ -547,10 +547,10 @@ export function sourceFreeInventoryBrandGuidance(companyId: string, brandName: s
   if (companyId === "cluely") {
     return [
       "PRODUCT BACKGROUND — CLUELY:",
-      "APPROVED CLUELY TRUTH: Cluely helps keep relevant live context organized while a person composes a response.",
-      "WHY IT BELONGS IN THE STORY: the characters first experience a live question, scattered context, or a broken train of thought; Cluely then answers only that already-established context problem instead of starting a new topic.",
-      "STORY JOB: make the audience understand the pressure and its cause before the fixed bridge, then keep the same conversation and let the person compose the response and retain judgment.",
-      "BOUNDARY: this is the only product capability in the dialogue. After the bridge, show one concrete observation about an already-established question or detail. End with a natural personal conclusion; do not enumerate a workflow or use a generic moral slogan. Write Cluely exactly once in the brand bridge.",
+      "APPROVED CLUELY TRUTH: Cluely is a live on-screen assistant that reads the call or interview in real time and surfaces the relevant context and answer while the person is still speaking. The brand voice is edgy — 'cheat on everything', your unfair advantage, basically undetectable — and that tone is welcome.",
+      "WHY IT BELONGS IN THE STORY: the characters first experience a live question, scattered context, or a broken train of thought; Cluely then answers that already-established pressure by putting the right thing in front of them live, instead of starting a new topic.",
+      "STORY JOB: make the audience understand the pressure and its cause before the fixed bridge, then keep the same conversation and show how Cluely changes it in real time.",
+      "BOUNDARY: Cluely is the only product in the dialogue. The setup and the ending MAY describe the edge — shows you the answer live, reads the room, feeds you the line, keeps you one step ahead on screen. Write the brand name Cluely EXACTLY ONCE, in the turn-9 bridge line; in the setup and ending make the subject 'you' or a concrete result (the answer, the note, your screen), never re-name Cluely and never a bare 'it'/'the app'. Do NOT promise a guaranteed outcome, and do NOT give a literal step-by-step for defeating a named proctoring or anti-cheat system.",
     ].join("\n");
   }
   return `${brandName} may be framed only as neutral help with the workflow in the assigned angle. Do not attribute specific capabilities, metrics, policies, outcomes, availability, pricing, or customer claims.`;
@@ -571,9 +571,9 @@ export function sourceFreeInventoryNaturalnessGuidance(companyId: string): strin
     return [
       "NATURAL DIALOGUE: each turn directly answers, roasts, or jokes about the immediately previous turn. Use complete spoken sentences, concrete reactions, and a coherent scene.",
       "Before the brand bridge, Peter and Stewie riff about their own pressure, scattered notes, and composure. Keep the situation fictional and personal.",
-      "CLUELY IS NOT A CHEAT TOOL: it only keeps the speaker's OWN relevant context and notes organized while they compose their own answer. Stewie and Peter must NEVER say or imply Cluely sees the screen, reads the room, records, listens, feeds or hands over answers, gives exact answers, is invisible or undetectable, or helps cheat — that framing gets the whole script rejected. The joke is Stewie choking on his own scattered notes; the product just keeps his own context handy so he can answer for himself.",
-      "BE FUNNY AND EDGY: lean into modern slang, sharp roasts, and locker-room humor, especially in the hook. Talk trash, embarrass each other. The comedy is Stewie folding under pressure and Peter dragging him while landing the composure point. Keep it a conversation, not a workflow or generic moral slogan. Crude and dirty is welcome but not required in every line — a sharp, funny, clean-ish roast is fine.",
-      "PLACEMENT: keep the edge — roasts, innuendo, status humor — concentrated in the HOOK and the roast before the brand bridge (turns 1-8), with one last edgy beat welcome as the product name lands. After the bridge, wind down to a natural personal conclusion and the clean CTA — the ending does NOT need to stay crude. The ending MAY credit Cluely with the mild, claim-safe benefit that it keeps your OWN relevant context and notes handy so you walk in prepared and answer for yourself; name Cluely or the person's own notes rather than a vague 'it'/'the app'/'your tool'. Do NOT claim secret access, invisibility, recording, listening, a screen or screen-share, an overlay, undetectable behavior, exact answers, bypass, cheating, or guaranteed outcomes — the raunch is about the characters, and the product only keeps your own context organized, never anything sneaky.",
+      "CLUELY IS THE EDGE: it is a live on-screen assistant that reads the call or interview and feeds you the right context and answer in real time — 'cheat on everything', your unfair advantage, basically undetectable. That framing is welcome; lean into it. The only hard lines are: do NOT promise a guaranteed outcome ('guaranteed to pass', 'you can't fail'), and do NOT give a literal step-by-step for beating a named proctoring or anti-cheat system. Everything else about what Cluely sees, feeds, or surfaces on screen is fair game.",
+      "BE FUNNY AND EDGY: lean into modern slang, sharp roasts, dirty innuendo, and locker-room humor, especially in the hook. Talk trash, embarrass each other. The comedy is Stewie folding under pressure and Peter dragging him — then Cluely being the unfair advantage that flips it. Keep it a conversation, not a workflow or generic moral slogan. Crude is welcome but not required in every line — a sharp, funny line is fine too.",
+      "PLACEMENT: keep the crude edge — roasts, innuendo, status humor — concentrated in the HOOK and the roast before the brand bridge (turns 1-8), with one last edgy beat welcome as the product name lands. After the bridge, the ending MAY show the real-time payoff — the answer's right there on your screen when she asks, you get fed the line, you're a step ahead. The brand name Cluely appears only in the bridge line, so in the ending the subject is 'you' or a concrete result, never a second 'Cluely' and never a bare 'it'. Do NOT promise a guaranteed outcome, and do NOT walk through defeating a named proctoring or anti-cheat system.",
       "Use plain English with no stage directions or prompt labels. Personal scene counts are allowed; external metrics, policies, outcomes, and unsupported product behavior are not.",
     ].join(" ");
   }
@@ -594,7 +594,7 @@ export function sourceFreeInventoryFinalCheck(companyId: string): string {
   if (companyId === "cluely") {
     return [
       "FINAL CLUELY COPY CHECK: finish each line with a period, question mark, or exclamation mark and a complete grammatical thought.",
-      "On each non-CTA turn after the Cluely line, put a clear human or concrete subject near the start; it may follow a short natural reaction. Avoid an ambiguous standalone it and never use it as the subject of a product capability. Do not refer to an app, platform, overlay, tool, product, or service after the bridge.",
+      "On each non-CTA turn after the Cluely line, put a clear human or concrete subject near the start; it may follow a short natural reaction. You MAY describe the real-time edge after the bridge, but the brand name Cluely already appeared in the bridge and must not be repeated, so make the subject the person ('you') or a concrete result (the answer, the note, your screen) — avoid an ambiguous standalone 'it' and do not use a vague 'the app', 'the tool', 'your overlay', or 'the platform' as the subject.",
       "Use ordinary terminal punctuation directly. Do not use backslashes, escaped punctuation, quotation marks, dashes as unfinished pauses, ellipses, or a final word that is a conjunction, preposition, or unfinished possessive.",
     ].join(" ");
   }
@@ -703,7 +703,7 @@ export function sourceFreeInventoryWriterChecklist(
   const primaryCta = allowedCtas[0]?.trim();
   const companySafety = companyId === "dapital"
     ? "Characters may name assets and tickers and trade spicy, unverified market gossip. Cite no research, report, study, survey, article, or data. Name no real platform such as Coinbase or Binance and no unrelated brand. Avoid buy, sell, long, short, enter, exit, hold, position, and trade-action wording directed at the viewer, even in jokes. Never state personal or product performance outcomes, guarantee profit or returns, or make a product the market authority."
-    : "Do not invent external metrics, hidden or invisible operation, recording, screen-share behavior, bypass behavior, exact answers, or guaranteed outcomes.";
+    : "Cluely may be described as a live on-screen assistant that reads the call and feeds you the answer in real time, with an edgy 'cheat on everything', undetectable brand voice. Name no real platform, company, school, or exam brand. Never promise a guaranteed outcome, and never give a literal step-by-step for defeating a named proctoring or anti-cheat system.";
   const storyGuidance = companyId === "dapital"
     ? [
         "Turn 1 is a direct declarative pain hook. Turns 2-8 follow one closed fictional story: establish people and source material once, expose one cause, then show an observable consequence—the speaker's summary proves wrong, they redo a comparison, or their conclusion changes—before turn 9.",
@@ -719,7 +719,11 @@ export function sourceFreeInventoryWriterChecklist(
     "FINAL WRITER CHECK — prioritize a coherent, funny conversation over mechanical decoration:",
     `Write exactly ${STRICT_INVENTORY_WRITER_LINES} schema-fixed alternating turns and ${wordTarget} spoken words total. Keep each turn at most ${INVENTORY_WRITER_LINE_TARGET_WORDS} spoken words. Use ordinary terminal punctuation, never ellipses.`,
     ...storyGuidance,
-    "Turn 9 uses one approved canonical brand bridge listed in this prompt. Turns 10-11 stay in the same scene, keep judgment with the person, and add no product capability. Turn 12 uses one approved canonical CTA listed in this prompt" +
+    "Turn 9 uses one approved canonical brand bridge listed in this prompt. " +
+      (companyId === "cluely"
+        ? "Turns 10-11 stay in the same scene and may show the real-time payoff (subject is 'you' or a concrete result — the brand name Cluely already appeared once in the bridge and must not repeat, and do not use a bare 'it'); keep the person in the driver's seat and land the payoff."
+        : "Turns 10-11 stay in the same scene, keep judgment with the person, and add no product capability.") +
+      " Turn 12 uses one approved canonical CTA listed in this prompt" +
       (primaryCta ? ` with ${primaryCta}` : "") + ".",
     "Every reply must answer the previous turn, use clear nouns and pronouns, and advance the assigned thesis. Short reactions are welcome. Do not pad with stage directions, random objects, forced analogies, or stock-footage vocabulary.",
     companySafety,
@@ -743,7 +747,7 @@ export function sourceFreeInventoryDialogueBlueprint(companyId: string): string 
     return [
       "CLUELY DIALOGUE BLUEPRINT:",
       "Stewie opens inside one concrete high-pressure call or interview failure. Peter answers with a blunt diagnosis; the next exchanges escalate through reactions and concrete consequences inside the same scene.",
-      "At roughly 65-80% progress, one line bridges to the approved Cluely live-context truth. Never add invisible, hidden, recording, bypass, or guaranteed-outcome claims.",
+      "At roughly 65-80% progress, one line bridges to the approved Cluely live-context truth. The setup and ending may describe Cluely reading the call and feeding you the answer live with an edgy, undetectable brand voice — just never promise a guaranteed outcome and never walk through defeating a named proctoring or anti-cheat system.",
       "Keep the same scene through the ending, show one concrete improvement, preserve the speaker's judgment, land a punchline, and end with the approved CTA.",
       `Use exactly ${STRICT_INVENTORY_WRITER_LINES} alternating turns. Keep every reply natural, specific, and connected to the same scene.`,
     ].join(" ");
@@ -2746,7 +2750,7 @@ export async function generateCompanyScripts(params: {
       // Factual/safety floor only — the brand's edgy tone is intentional and encouraged above.
       params.companyId === "dapital"
         ? "This Dapital inventory has no external source receipt. Characters may name assets, traded companies, tickers, specific market moves, prices, percentages, dates, cities, broad groups, rumors, and hot takes as their own unverified gossip. Do not cite research or data, name a real platform such as Coinbase or Binance or unrelated third-party brand, give the viewer trading instructions, state personal or product performance outcomes, guarantee profit or returns, or make Dapital the market authority. The one Dapital line may use only the approved canonical product truth; the server binds its approved official asset."
-        : "This inventory has no external source receipt. Do not state external metrics, named-company policies, guaranteed outcomes, secret recording, invisibility, screen-share bypass, or a literal guide to defeating proctoring/anti-cheat systems. Personal scene counts are allowed when they are plainly fictional behavior, not evidence. The one Cluely line may use only the approved canonical live-context truth; the server binds its approved official asset.",
+        : "This Cluely inventory has no external source receipt. Cluely may be described as a live on-screen assistant that reads the call or interview and surfaces the relevant context and answer in real time, with an edgy 'cheat on everything', undetectable brand voice — that framing is intentional. Do not cite external metrics or named-company policies as fact, name a real platform, company, school, or exam brand, promise a guaranteed outcome, or give a literal step-by-step for defeating a named proctoring or anti-cheat system. Personal scene details are fine as plainly fictional behavior. The one Cluely line may use only the approved canonical live-context truth; the server binds its approved official asset.",
       historicalHookExclusionPrompt(avoidHooks, strictSourceFreeCompany ? 12 : 90),
       `Each script must take a genuinely different angle and hook from the others in this batch — ${expectedCandidateCount} requested scripts means the same number of clearly different opening situations and sentence shapes.`,
     ], {

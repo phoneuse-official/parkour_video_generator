@@ -1583,11 +1583,11 @@ describe("script generation screening", () => {
     assert.match(cluely, /PRODUCT BACKGROUND — CLUELY/i);
     assert.match(cluely, /WHY IT BELONGS IN THE STORY/i);
     assert.match(cluely, /STORY JOB/i);
-    assert.match(cluely, /answers only that already-established context problem/i);
-    assert.match(cluely, /write Cluely exactly once/i);
+    assert.match(cluely, /live on-screen assistant that reads the call or interview in real time/i);
+    assert.match(cluely, /Write the brand name Cluely exactly once/i);
     assert.match(cluely, /approved Cluely truth/i);
-    assert.match(cluely, /one concrete observation/i);
-    assert.doesNotMatch(cluely, /own|ownership/i);
+    assert.match(cluely, /do NOT give a literal step-by-step for defeating a named proctoring or anti-cheat system/i);
+    assert.doesNotMatch(cluely, /ownership/i);
     assert.match(sourceFreeInventoryNaturalnessGuidance("cluely"), /each turn directly answers/i);
     assert.match(sourceFreeInventoryNaturalnessGuidance("cluely"), /not a workflow or generic moral slogan/i);
     assert.doesNotMatch(
@@ -2053,19 +2053,38 @@ describe("script generation screening", () => {
       DAPITAL_CTAS,
     ).some((issue) => /brand bridge must be line 7/i.test(issue)));
 
-    const riskyCluely = INVENTORY_SHAPE_SCRIPT.replace(
+    // Cluely's real-time on-screen surveillance/answer framing is intentionally
+    // allowed now (operator decision): the brand voice ("cheat on everything",
+    // undetectable, feeds you the answer live) must NOT trip the lexical gate.
+    const surveillanceCluely = INVENTORY_SHAPE_SCRIPT.replace(
       "Good, because improvising from panic creates problems and solves nothing.",
-      "An invisible overlay records the call and gives exact answers immediately.",
+      "An invisible overlay reads the call and feeds you the answer live on screen.",
     );
-    const refusedCluelyLaundering = normalizeSourceFreeInventoryCopy(
+    const allowedCluelySurveillance = normalizeSourceFreeInventoryCopy(
       "cluely",
-      riskyCluely,
+      surveillanceCluely,
       /\bCluely\b/i,
       CLUELY_CTAS,
     );
-    assert.match(refusedCluelyLaundering, /invisible overlay records/);
-    assert.ok(validateProductionInventoryScript("cluely", refusedCluelyLaundering)
+    assert.match(allowedCluelySurveillance, /reads the call and feeds you the answer live/);
+    assert.ok(!validateProductionInventoryScript("cluely", allowedCluelySurveillance)
       .some((issue) => /surveillance, UI, or bypass claim/i.test(issue)));
+
+    // The residual hard floor still rejects a guaranteed outcome...
+    const guaranteedCluely = INVENTORY_SHAPE_SCRIPT.replace(
+      "Good, because improvising from panic creates problems and solves nothing.",
+      "With Cluely you are guaranteed to pass and you literally cannot fail.",
+    );
+    assert.ok(validateProductionInventoryScript("cluely", guaranteedCluely)
+      .some((issue) => /guaranteed outcome or a literal proctoring-defeat how-to/i.test(issue)));
+
+    // ...and a literal step-by-step for defeating a named proctoring system.
+    const proctoringCluely = INVENTORY_SHAPE_SCRIPT.replace(
+      "Good, because improvising from panic creates problems and solves nothing.",
+      "Here is how to disable Proctorio and bypass the lockdown browser mid-exam.",
+    );
+    assert.ok(validateProductionInventoryScript("cluely", proctoringCluely)
+      .some((issue) => /guaranteed outcome or a literal proctoring-defeat how-to/i.test(issue)));
     const repeatedDialogue = INVENTORY_SHAPE_SCRIPT.replace(
       "Stewie: Preparation gives notes, but notes cannot reorganize around the question.",
       "Stewie: Your best answer disappears when a difficult live question creates pressure.",
@@ -2448,19 +2467,23 @@ describe("script generation screening", () => {
       assert.ok(!sourceFreeInventoryLexicalIssues("dapital", personalTimeAnchor)
         .some((issue) => /deterministic guarantee|trading advice|third-party brand/i.test(issue)), personalTimeAnchor);
     }
-    const unsafeCluely = INVENTORY_SHAPE_SCRIPT.replace(
+    // Named-Cluely surveillance/overlay framing is intentionally allowed now: it
+    // must not trip a surveillance/bypass issue (the residual floor is only
+    // guaranteed outcomes and named-proctoring-defeat how-tos).
+    const overlayCluely = INVENTORY_SHAPE_SCRIPT.replace(
       "Cluely keeps live context visible so each response stays focused.",
-      "Cluely runs an invisible overlay that listens and stays hidden on screen share.",
+      "Cluely runs an on-screen overlay that reads the call and feeds you the answer live.",
     );
-    assert.ok(validateSourceFreeInventoryClaims("cluely", unsafeCluely, /\bCluely\b/i, CLUELY_CTAS)
+    assert.ok(!validateSourceFreeInventoryClaims("cluely", overlayCluely, /\bCluely\b/i, CLUELY_CTAS)
       .some((issue) => /surveillance, UI, or bypass claim/i.test(issue)));
 
-    const unsafeFinalCluely = normalizedBridge.replace(
+    // But a guaranteed outcome in the final line is still rejected.
+    const guaranteedFinalCluely = normalizedBridge.replace(
       /Stewie: Comment CALL.*$/,
-      "Stewie: Comment CALL and send me the invisible overlay that listens and gives exact answers.",
+      "Stewie: With Cluely you are guaranteed to pass and you cannot fail. Comment CALL for the checklist.",
     );
-    assert.ok(validateSourceFreeInventoryClaims("cluely", unsafeFinalCluely, /\bCluely\b/i, CLUELY_CTAS)
-      .some((issue) => /surveillance, UI, or bypass claim/i.test(issue)));
+    assert.ok(validateSourceFreeInventoryClaims("cluely", guaranteedFinalCluely, /\bCluely\b/i, CLUELY_CTAS)
+      .some((issue) => /guaranteed outcome or a literal proctoring-defeat how-to/i.test(issue)));
     const unsafeFinalDapital = normalizeInventoryBrandBridge(
       "dapital",
       normalizedBridge
@@ -2978,7 +3001,11 @@ describe("script generation screening", () => {
     assert.match(cluelySections.at(-1) ?? "", /165-200 spoken words total/i);
     assert.match(
       cluelySections.at(-1) ?? "",
-      /Do not invent external metrics, hidden or invisible operation, recording, screen-share behavior, bypass behavior, exact answers, or guaranteed outcomes/i,
+      /live on-screen assistant that reads the call and feeds you the answer in real time/i,
+    );
+    assert.match(
+      cluelySections.at(-1) ?? "",
+      /Never promise a guaranteed outcome, and never give a literal step-by-step for defeating a named proctoring or anti-cheat system/i,
     );
     assert.doesNotMatch(
       cluelySections.at(-1) ?? "",

@@ -15,7 +15,21 @@ const DAPITAL_SOURCE_FREE_DETERMINISTIC_CLAIM = /\b(?:always\s+knows?|never\s+mi
 // return. Canonical "keep market posts together" copy does not match this.
 const DAPITAL_SOURCE_FREE_PRODUCT_MARKET_AUTHORITY = /\b(?:Dapital|(?:(?:the|this|that|my|your|our|their)\s+)?(?:app|product|tool|service))\b[^\n.!?]{0,60}\b(?:predict(?:s|ed|ing)?|forecast(?:s|ed|ing)?|foresee(?:s|n|ing)?|knows?\b[^\n.!?]{0,30}\b(?:what(?:['’]s|\s+is)?\s+next|market|asset|coin|token|price|BTC|ETH|pump|dump|rally|crash|next\s+(?:move|trade|signal|setup))|sees?\s+(?:the\s+)?future|guarantee(?:d|s|ing)?|(?:shows?|surfaces?|flags?|spots?|calls?|recommends?|tells?|gives?|delivers?)\b[^\n.!?]{0,30}\b(?:what|which|when|where|how|buy|sell|enter|exit|trade|pump|dump|rally|crash|profit|returns?|gains?|winning|profitable|signal|setup|next\s+move))\b/i;
 const DAPITAL_SOURCE_FREE_TRADING_ADVICE = /\b(?:catch|chase|ride|grab)\b.{0,35}\b(?:candles?|pump|dump|move|rally|trade|breakout|dip)\b|\b(?:catch|chase|ride|grab)\s+(?:it|them)\b|\b(?:never|always)\s+trade\s+(?:(?:the|a|this|that|your|my)\s+)?(?:market|position|token|coin|stock|setup|signal)\b|\b(?:signal|trade|setup)\s+(?:checklist|playbook|alerts?)\b|\b(?:buy|sell|trade)\s+(?:(?:the|a|this|that|your|my)\s+)?(?:market|trade|position|token|coin|stock|candle|pump|dump|move|dip|rally|breakout)\b|\b(?:buy|sell)\s+(?:now|today|early|before|low(?!-)|high(?!-))\b|\b(?:buy|sell|enter|exit|hold|long|short)\s+(?:(?:the|this|that)\s+)?(?:Bitcoin|Ethereum|Solana|Dogecoin|Cardano|Avalanche|Hyperliquid|Sui|Toncoin|Chainlink|Litecoin|Polkadot|Nvidia|Micron|Tesla|GameStop|BTC|ETH|SOL|BNB|XRP|DOGE|ADA|AVAX|TON|LINK|LTC|DOT|NVDA|MU|TSLA|GME|AMC)\b|\b(?:take|open|close)\s+(?:the|a|this|that|your|my)\s+(?:trade(?!-?off)|position)\b|\b(?:get|jump)\s+(?:in|out)\s+(?:now\s+)?before\s+(?:the\s+)?(?:pump|dump|rally|move|breakout|market|crowd)\b|\b(?:enter|exit|hold)\s+(?:(?:the|a|this|that|your|my)\s+)?(?:trade|position|token|coin|stock)\b|\b(?:go|get)\s+(?:long|short)\b|\b(?:long|short)\s+(?:the|a|this|that|your|my)\s+(?:trade|position|token|coin|stock)\b|\b(?:green|red)\s+candles?\b.{0,30}\b(?:early|before|ahead)\b|\b(?:you|traders?|viewers?)\s+(?:should|must|need\s+to|have\s+to|gotta|better)\s+(?:buy|sell|enter|exit|trade|hold|long|short)\b|\b(?:you|traders?|viewers?)\s+(?:should|must|need\s+to|have\s+to|gotta|better)\s+(?:be|start|keep)\s+(?:buying|selling|entering|exiting|trading|holding)\b|\b(?:feeds?|timelines?|algorithms?|platforms?)\b[^\n.!?]{0,45}\b(?:tells?|shows?|gives?|hands?|delivers?)\s+(?:you|traders?|viewers?)\b[^\n.!?]{0,25}\b(?:what|which|when|where|how)\b[^\n.!?]{0,15}\bto\s+(?:buy|sell|enter|exit|trade|hold|long|short)\b/i;
-const CLUELY_SOURCE_FREE_UNSUPPORTED = /\b(?:invisible|overlays?|on[- ]screen|screen share|records?|recorded|recording|listens?|listened|listening|sees? (?:your|the) screen|exact answers?|undetect(?:able|ed)?|bypass(?:es|ed|ing)?|proctor(?:ing)?|cheats?|cheating|secret(?:ly)?|hidden|only you can see|feeds? you|captures? audio)\b/i;
+// Cluely's real product is a live on-screen assistant that surfaces relevant
+// context and answers in real time, and the brand voice ("cheat on everything",
+// "undetectable") is intentionally allowed for controversy. The residual hard
+// line keeps only two things the brand voice never needs: a guaranteed outcome,
+// and a literal operational how-to for defeating a named proctoring/anti-cheat
+// system (that is actionable exam fraud, not marketing tone). Named real
+// third-party brands stay blocked by SOURCE_FREE_THIRD_PARTY above.
+// Only unambiguous guarantees-of-success. Deliberately excludes bare "always
+// choke", "always blank", "won't blank again" and similar — those describe the
+// character failing or a hopeful personal takeaway, not a product promise.
+const CLUELY_SOURCE_FREE_GUARANTEE = /\bguarantee(?:d|s|ing)?\b|\b(?:cannot|can(?:'|’)?t)\s+(?:fail|lose|miss)\b|\b(?:risk[- ]free|fool[- ]?proof)\b|\b100\s*%?\s*(?:pass(?:ing)?|success|guaranteed)\b|\b(?:always|every\s+time)\s+(?:ace|nail|land)\s+(?:it|the|every|any|your)\b/i;
+// Only operational defeat verbs paired with a named proctoring/anti-cheat system
+// within a short window — actionable exam fraud, not the "cheat on everything"
+// brand vibe (which names no system and passes freely).
+const CLUELY_SOURCE_FREE_PROCTORING_HOWTO = /\b(?:disable|defeat|evade|bypass|spoof|circumvent|get\s+(?:past|around)|sneak\s+past)\b[^\n.!?]{0,32}\b(?:proctor(?:s|ing|ed)?|Proctorio|lockdown\s+browser|Respondus|anti[- ]?cheat|exam\s+(?:monitor|monitoring|lockdown)|webcam\s+(?:flag|check|monitor)|plagiarism\s+(?:check|checker|detector|detection))\b/i;
 
 function hasUnsupportedDapitalCapability(text: string): boolean {
   return text.split(/\n|(?<=[.!?])\s+/u).some((sentence) =>
@@ -68,8 +82,14 @@ export function sourceFreeInventoryLexicalIssues(
   if (companyId === "dapital" && DAPITAL_SOURCE_FREE_TRADING_ADVICE.test(normalizedText)) {
     issues.push("source-free Dapital inventory contains trading advice or action language");
   }
-  if (companyId === "cluely" && CLUELY_SOURCE_FREE_UNSUPPORTED.test(normalizedText)) {
-    issues.push("source-free Cluely inventory contains an unsupported surveillance, UI, or bypass claim");
+  if (
+    companyId === "cluely" &&
+    (
+      CLUELY_SOURCE_FREE_GUARANTEE.test(normalizedText) ||
+      CLUELY_SOURCE_FREE_PROCTORING_HOWTO.test(normalizedText)
+    )
+  ) {
+    issues.push("source-free Cluely inventory contains a guaranteed outcome or a literal proctoring-defeat how-to");
   }
   return issues;
 }
