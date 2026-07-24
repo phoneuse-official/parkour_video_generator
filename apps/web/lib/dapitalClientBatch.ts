@@ -29,6 +29,7 @@ import {
 } from "@/lib/exclusiveProductionInventory";
 import {
   assertExclusiveSupplyProviderRetrySafe,
+  canonicalExclusiveSupplyFilePath,
   exclusiveSupplySha256,
   isCommittedExclusiveSupplyStatus,
   parseExclusiveSupplyTransactionReceipt,
@@ -2302,17 +2303,32 @@ async function validateCompletedSupplyMarker(params: {
     readExclusiveSupplyRegularFile(params.stagingPath),
   ]);
   const receipt = parseExclusiveSupplyTransactionReceipt(receiptRaw);
+  const [
+    receiptStagePath,
+    receiptWorkbookPath,
+    receiptLedgerPath,
+    requestedStagePath,
+    requestedWorkbookPath,
+    requestedLedgerPath,
+  ] = await Promise.all([
+    canonicalExclusiveSupplyFilePath(receipt.stage.path),
+    canonicalExclusiveSupplyFilePath(receipt.workbook.path),
+    canonicalExclusiveSupplyFilePath(receipt.ledger.path),
+    canonicalExclusiveSupplyFilePath(params.stagingPath),
+    canonicalExclusiveSupplyFilePath(params.workbookPath),
+    canonicalExclusiveSupplyFilePath(params.ledgerPath),
+  ]);
   if (
     receipt.companyId !== params.clientId ||
     receipt.count !== params.expectedCount ||
-    path.resolve(receipt.stage.path) !== path.resolve(params.stagingPath) ||
-    path.resolve(receipt.workbook.path) !== path.resolve(params.workbookPath) ||
-    path.resolve(receipt.ledger.path) !== path.resolve(params.ledgerPath) ||
+    receiptStagePath !== requestedStagePath ||
+    receiptWorkbookPath !== requestedWorkbookPath ||
+    receiptLedgerPath !== requestedLedgerPath ||
     exclusiveSupplySha256(stageRaw) !== receipt.stage.sha256 ||
     !isCommittedExclusiveSupplyStatus(statusRaw) ||
     postManifestRaw !==
-      `${receipt.workbook.afterSha256}  ${path.resolve(params.workbookPath)}\n` +
-      `${receipt.ledger.afterSha256}  ${path.resolve(params.ledgerPath)}\n`
+      `${receipt.workbook.afterSha256}  ${path.resolve(receipt.workbook.path)}\n` +
+      `${receipt.ledger.afterSha256}  ${path.resolve(receipt.ledger.path)}\n`
   ) {
     throw new Error("Completed script supply marker has no matching committed transaction evidence.");
   }

@@ -16,6 +16,7 @@ import { validateLocalImageFile } from "@/lib/localImageDecode";
 import { generateImageWithOpenAI } from "@/lib/openai";
 import {
   cacheDapitalLibraryClipUrl,
+  dapitalCandidateSemanticRelevance,
   listDapitalLibraryCandidatesForSlot,
   rotateNearTopCandidates,
 } from "@/lib/dapitalBrollLibrary";
@@ -634,6 +635,7 @@ async function galleryBrollForSegment(params: {
   isPreReveal: boolean;
   seed: string;
   requiredAssetIds?: readonly string[];
+  minSemanticKeywordOverlap?: number;
 }): Promise<FrameBroll | null> {
   const { playbook, slot } = params;
   const librarySlot = slot.librarySlot;
@@ -660,6 +662,13 @@ async function galleryBrollForSegment(params: {
   const isProductSlotHit = librarySlot === "product_bridge" || librarySlot === "cta_card";
   let reusableRequired: FrameBroll | null = null;
   for (const candidate of candidates) {
+    if (
+      params.minSemanticKeywordOverlap !== undefined &&
+      dapitalCandidateSemanticRelevance(candidate, params.text).keywordOverlap <
+        params.minSemanticKeywordOverlap
+    ) {
+      continue;
+    }
     const isOfficial = /^official_v\d+$/.test(candidate.group ?? "");
     if (params.isPreReveal && isOfficial && !contractBound) {
       continue; // No brand content before the reveal, in any slot.
@@ -891,6 +900,8 @@ async function brollForSegment(params: {
           isPreReveal: params.isPreReveal,
           seed: params.seed,
           requiredAssetIds: undefined,
+          minSemanticKeywordOverlap:
+            slot.librarySlot === "concept_visual" ? 1 : undefined,
         });
         if (libraryFirst) {
           return libraryFirst;
@@ -965,8 +976,15 @@ async function brollForSegment(params: {
     seed: params.seed,
     // The speed-mode AI fallback searches the slot's library freely (an empty
     // contract assetIds filter would match nothing) under the normal
-    // relevance thresholds and pre-reveal rules.
+    // relevance thresholds and pre-reveal rules. Concept fallbacks also use
+    // the same literal-overlap floor as the verified binding audit; if no
+    // relevant clip exists, speed mode intentionally leaves the line empty
+    // instead of attaching a generic wordmark or unrelated official clip.
     requiredAssetIds: speedModeAiLibraryFallback ? undefined : params.contractLine?.assetIds,
+    minSemanticKeywordOverlap:
+      speedModeAiLibraryFallback && slot.librarySlot === "concept_visual"
+        ? 1
+        : undefined,
   });
   if (gallery) {
     return gallery;

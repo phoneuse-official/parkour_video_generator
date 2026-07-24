@@ -457,6 +457,154 @@ describe("SOP compliance", () => {
     ));
   });
 
+  it("keeps a contract-approved empty Dapital AI concept non-blocking only in speed mode", () => {
+    const company = COMPANY_CONFIGS.dapital;
+    const plannedSegments = [
+      segment({
+        lineNumber: 1,
+        speaker: "Stewie",
+        text: "My laptop froze while a crowded market post filled the screen.",
+        visualType: "generated",
+      }),
+      segment({
+        lineNumber: 2,
+        speaker: "Peter",
+        text: "The grocery receipt vanished underneath the couch cushion.",
+        visualType: "generated",
+      }),
+    ];
+    const sopCompliance = buildSopComplianceReport({ plannedSegments, company });
+    const conceptSlot = sopCompliance.broll.slots.find((slot) =>
+      slot.sopSlotType === "concept_visual"
+    );
+    assert.ok(conceptSlot);
+    const qualityContract = {
+      version: "golden-v1" as const,
+      companyId: "dapital",
+      referenceId: "speed-empty-ai",
+      scriptSha256: "fixture",
+      approved: true,
+      errors: [],
+      lines: sopCompliance.broll.slots.map((slot) => ({
+        lineNumber: slot.lineNumber,
+        spokenText: plannedSegments.find((item) => item.lineNumber === slot.lineNumber)?.text ?? "",
+        expectation: "semantic" as const,
+        slot: slot.sopSlotType === "none" ? "concept_visual" as const : slot.sopSlotType,
+        visualIntent: "fixture",
+        assetIds: [],
+        allowAiConcept: slot.sopSlotType === "concept_visual",
+      })),
+    };
+
+    const strict = buildBrollAssetQaReport({
+      segments: [],
+      company,
+      sopCompliance,
+      qualityContract,
+      speedMode: false,
+    });
+    assert.ok(strict.issues.some((issue) =>
+      issue.lineNumber === conceptSlot.lineNumber &&
+      issue.severity === "error" &&
+      /no attached AI-generated horizontal B-roll/i.test(issue.message)
+    ));
+
+    const speed = buildBrollAssetQaReport({
+      segments: [],
+      company,
+      sopCompliance,
+      qualityContract,
+      speedMode: true,
+    });
+    assert.ok(speed.issues.some((issue) =>
+      issue.lineNumber === conceptSlot.lineNumber &&
+      issue.severity === "warning" &&
+      /intentionally empty instead of attaching unrelated B-roll/i.test(issue.message)
+    ));
+    assert.ok(!speed.issues.some((issue) =>
+      issue.lineNumber === conceptSlot.lineNumber && issue.severity === "error"
+    ));
+  });
+
+  it("uses the signed contract slot instead of reclassifying final Dapital assets with SOP heuristics", () => {
+    const company = COMPANY_CONFIGS.dapital;
+    const text = "I scrolled up and the first version said eighteen grand, not eighty.";
+    const plannedSegments = [
+      segment({
+        lineNumber: 1,
+        speaker: "Peter",
+        text: "My laptop froze while the group chat filled the screen.",
+        visualType: "reaction_meme",
+      }),
+      segment({
+        lineNumber: 2,
+        speaker: "Stewie",
+        text,
+        visualType: "generated",
+      }),
+    ];
+    const sopCompliance = buildSopComplianceReport({ plannedSegments, company });
+    const staleSopSlot = sopCompliance.broll.slots.find((slot) => slot.lineNumber === 2);
+    assert.ok(staleSopSlot);
+    // Mirrors the pre-contract director report preserved in the failed
+    // production props: an early heuristic promoted this line to proof, while
+    // the signed current contract correctly owns it as a semantic concept.
+    staleSopSlot.sopSlotType = "proof_source";
+    assert.equal(
+      sopCompliance.broll.slots.find((slot) => slot.lineNumber === 2)?.sopSlotType,
+      "proof_source",
+    );
+    const qualityContract = {
+      version: "golden-v1" as const,
+      companyId: "dapital",
+      referenceId: "contract-over-sop",
+      scriptSha256: "fixture",
+      approved: true,
+      errors: [],
+      lines: [
+        {
+          lineNumber: 1,
+          spokenText: plannedSegments[0]!.text,
+          expectation: "semantic" as const,
+          slot: "hook_graphic" as const,
+          visualIntent: "hook_graphic",
+          assetIds: [],
+          allowAiConcept: true,
+        },
+        {
+          lineNumber: 2,
+          spokenText: text,
+          expectation: "semantic" as const,
+          slot: "concept_visual" as const,
+          visualIntent: "concept_visual",
+          assetIds: [],
+          allowAiConcept: true,
+        },
+      ],
+    };
+    const report = buildBrollAssetQaReport({
+      segments: [renderedSegment({
+        lineNumber: 2,
+        text,
+        broll: {
+          url: "/generated/broll/market-number-confusion-motion.mp4",
+          start: 0,
+          end: 3,
+          source: "generated",
+          mediaType: "video",
+          title: "AI fallback: script-specific Dapital B-roll",
+        },
+      })],
+      company,
+      sopCompliance,
+      qualityContract,
+      speedMode: true,
+    });
+
+    assert.equal(report.status, "pass", JSON.stringify(report.issues));
+    assert.ok(!report.issues.some((issue) => /proof.source/i.test(issue.message)));
+  });
+
   it("keeps a concrete pain hook authoritative even when a later line also looks tense", () => {
     const plannedSegments = [
       segment({ lineNumber: 1, speaker: "Stewie", text: "I can't remember which post said what.", visualType: "reaction_meme" }),

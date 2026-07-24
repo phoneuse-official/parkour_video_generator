@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { constants } from "node:fs";
-import { link, lstat, open, rename, rm, type FileHandle } from "node:fs/promises";
+import { link, lstat, open, realpath, rename, rm, type FileHandle } from "node:fs/promises";
 import path from "node:path";
 
 import {
@@ -188,6 +188,32 @@ async function readOptionalRegularFile(filePath: string): Promise<string | null>
   }
 }
 
+/** Match the transaction wrapper's `canonical_file_path`: resolve symlinks in
+ * the parent directory (the deployed `.local` directory intentionally points
+ * at persistent runtime storage) without allowing the evidence file itself to
+ * be a symlink. */
+export async function canonicalExclusiveSupplyFilePath(filePath: string): Promise<string> {
+  const absolutePath = path.resolve(filePath);
+  const canonicalParent = await realpath(path.dirname(absolutePath));
+  const canonicalPath = path.join(canonicalParent, path.basename(absolutePath));
+  const info = await lstat(canonicalPath);
+  if (!info.isFile() || info.isSymbolicLink()) {
+    throw new Error(`Exclusive supply transaction evidence is not a regular file: ${filePath}`);
+  }
+  return canonicalPath;
+}
+
+async function canonicalExclusiveSupplyDirectoryPath(directoryPath: string): Promise<string> {
+  const absolutePath = path.resolve(directoryPath);
+  const canonicalParent = await realpath(path.dirname(absolutePath));
+  const canonicalPath = path.join(canonicalParent, path.basename(absolutePath));
+  const info = await lstat(canonicalPath);
+  if (!info.isDirectory() || info.isSymbolicLink()) {
+    throw new Error(`Exclusive supply transaction directory is not a regular directory: ${directoryPath}`);
+  }
+  return canonicalPath;
+}
+
 function exactShaManifest(params: {
   workbookPath: string;
   workbookSha256: string;
@@ -343,10 +369,12 @@ export async function recoverExclusiveSupplyTransaction(params: {
   recovery: ExclusiveSupplyRecoveryKind;
   status: string;
 }> {
-  const transactionDir = path.resolve(params.transactionDir);
-  const stagePath = path.resolve(params.stagePath);
-  const workbookPath = path.resolve(params.workbookPath);
-  const ledgerPath = path.resolve(params.ledgerPath);
+  const [transactionDir, stagePath, workbookPath, ledgerPath] = await Promise.all([
+    canonicalExclusiveSupplyDirectoryPath(params.transactionDir),
+    canonicalExclusiveSupplyFilePath(params.stagePath),
+    canonicalExclusiveSupplyFilePath(params.workbookPath),
+    canonicalExclusiveSupplyFilePath(params.ledgerPath),
+  ]);
   if (
     path.dirname(transactionDir) !== path.dirname(stagePath) ||
     stagePath === workbookPath ||
@@ -360,12 +388,17 @@ export async function recoverExclusiveSupplyTransaction(params: {
   const receipt = parseExclusiveSupplyTransactionReceipt(
     await readExclusiveSupplyRegularFile(path.join(transactionDir, "supply-receipt.json")),
   );
+  const [receiptStagePath, receiptWorkbookPath, receiptLedgerPath] = await Promise.all([
+    canonicalExclusiveSupplyFilePath(receipt.stage.path),
+    canonicalExclusiveSupplyFilePath(receipt.workbook.path),
+    canonicalExclusiveSupplyFilePath(receipt.ledger.path),
+  ]);
   if (
     receipt.companyId !== params.clientId ||
     receipt.count !== params.expectedCount ||
-    path.resolve(receipt.stage.path) !== stagePath ||
-    path.resolve(receipt.workbook.path) !== workbookPath ||
-    path.resolve(receipt.ledger.path) !== ledgerPath
+    receiptStagePath !== stagePath ||
+    receiptWorkbookPath !== workbookPath ||
+    receiptLedgerPath !== ledgerPath
   ) {
     throw new Error("Exclusive supply transaction receipt does not match the requested chunk.");
   }
@@ -377,9 +410,9 @@ export async function recoverExclusiveSupplyTransaction(params: {
     readExclusiveSupplyRegularFile(path.join(transactionDir, "pre.sha256")),
   ]);
   const expectedPreManifest = exactShaManifest({
-    workbookPath,
+    workbookPath: receipt.workbook.path,
     workbookSha256: receipt.workbook.beforeSha256,
-    ledgerPath,
+    ledgerPath: receipt.ledger.path,
     ledgerSha256: receipt.ledger.beforeSha256,
   });
   if (
@@ -427,9 +460,9 @@ export async function recoverExclusiveSupplyTransaction(params: {
   }
   if (postManifestRaw !== null) {
     if (postManifestRaw !== exactShaManifest({
-      workbookPath,
+      workbookPath: receipt.workbook.path,
       workbookSha256: receipt.workbook.afterSha256,
-      ledgerPath,
+      ledgerPath: receipt.ledger.path,
       ledgerSha256: receipt.ledger.afterSha256,
     })) {
       throw new Error("Exclusive supply post-transaction SHA manifest is inconsistent.");
@@ -470,9 +503,9 @@ export async function recoverExclusiveSupplyTransaction(params: {
   const postManifestPath = path.join(transactionDir, "post.sha256");
   if (postManifestRaw === null) {
     await writeExclusiveSupplyTextAtomic(postManifestPath, exactShaManifest({
-      workbookPath,
+      workbookPath: receipt.workbook.path,
       workbookSha256: receipt.workbook.afterSha256,
-      ledgerPath,
+      ledgerPath: receipt.ledger.path,
       ledgerSha256: receipt.ledger.afterSha256,
     }), { target: "must-not-exist" });
   }

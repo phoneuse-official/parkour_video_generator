@@ -171,6 +171,14 @@ before(async () => {
     },
   ]);
   await writeManifest("manifests/cluely-official-sections-v05.yaml", [
+    {
+      clipId: "generic-cluely-wordmark",
+      slot: "concept_visual",
+      summary: "floating glass wordmark over abstract brand math",
+      creatorHandle: "trycluely",
+      rightsStatus: "official_brand_content",
+      group: "official_v5",
+    },
     ...["contract-cluely-proof", "decoy-cluely-proof"].map((clipId): FixtureClip => ({
       clipId,
       slot: "proof_source",
@@ -655,6 +663,47 @@ test("adjacent AI-only semantic lines are consumed independently without hidden 
         .some((broll) => /decoy/.test(broll.libraryClipId ?? "")),
       false,
     );
+  }
+});
+
+test("Cluely speed fallback keeps an unrelated official wordmark off an AI concept line", async () => {
+  const rows = [
+    { speaker: "Stewie", text: "A nervous candidate stared at the laptop while a difficult interview question filled the silent meeting room." },
+    { speaker: "Peter", text: "Cluely keeps relevant live context organized while I answer." },
+    { speaker: "Stewie", text: "The grocery receipt vanished underneath the couch cushion." },
+    { speaker: "Peter", text: "Comment CLUELY and I will send the call checklist." },
+  ];
+  const qualityContract = contract("cluely", [
+    { ...rows[0], expectation: "semantic", slot: "hook_graphic", assetId: "contract-cluely-hook" },
+    { ...rows[1], expectation: "official_product", slot: "product_bridge", assetId: "contract-cluely-product" },
+    { ...rows[2], expectation: "semantic", slot: "concept_visual", allowAiConcept: true },
+    { ...rows[3], expectation: "cta", slot: "cta_card", assetId: "contract-cluely-cta" },
+  ]);
+  const playbook = loadBrandPlaybook("cluely");
+  assert.ok(playbook?.beatBroll);
+  const originalSkipFinalGate = process.env.PARKOURFORGE_SKIP_FINAL_GATE;
+  const originalOfficialMinScore = playbook.beatBroll.officialMinScore;
+  process.env.PARKOURFORGE_SKIP_FINAL_GATE = "1";
+  playbook.beatBroll.officialMinScore = 0;
+  try {
+    const rendered = await playbookModule.applyPlaybookBrollToFrameProps(
+      propsWithTimeline("cluely", rows),
+      qualityContract,
+    );
+    assert.equal(rendered.segments[2].broll, null);
+    assert.equal(
+      rendered.segments[2].brolls?.some((item) =>
+        item.libraryClipId === "generic-cluely-wordmark"
+      ) ?? false,
+      false,
+    );
+  } finally {
+    if (originalSkipFinalGate === undefined) {
+      delete process.env.PARKOURFORGE_SKIP_FINAL_GATE;
+    } else {
+      process.env.PARKOURFORGE_SKIP_FINAL_GATE = originalSkipFinalGate;
+    }
+    playbook.beatBroll.officialMinScore = originalOfficialMinScore;
   }
 });
 

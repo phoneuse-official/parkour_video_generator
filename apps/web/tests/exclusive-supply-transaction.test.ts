@@ -145,6 +145,22 @@ describe("Exclusive auto-supply crash recovery", () => {
     );
   });
 
+  it("matches a receipt through the deployed symlinked ledger parent", async () => {
+    const fixture = await transactionFixture("symlinked-ledger-parent", "after");
+    const linkedParent = path.join(root, "runtime-ledger-link");
+    await symlink(root, linkedParent, "dir");
+    const result = await recoverExclusiveSupplyTransaction({
+      ...recoveryParams(fixture),
+      ledgerPath: path.join(linkedParent, path.basename(fixture.ledgerPath)),
+    });
+
+    assert.equal(result.recovery, "workbook_append_before_status");
+    assert.equal(
+      (await readFile(path.join(fixture.transactionDir, "status"), "utf8")).trim(),
+      "COMMITTED_AUTOMATIC_VALIDATED recovered=workbook_append_before_status",
+    );
+  });
+
   it("rejects both a partial workbook append and tampered stage while preserving evidence", async () => {
     const partial = await transactionFixture("partial-append", "partial");
     await assert.rejects(

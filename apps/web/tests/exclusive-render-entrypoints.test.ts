@@ -558,6 +558,7 @@ describe("exclusive render entrypoint guard", () => {
     const cliBatch = await readFile(path.join(webRoot, "scripts/cli-render-batch.ts"), "utf8");
     const repairCli = await readFile(path.join(webRoot, "scripts/repair-dapital-render.ts"), "utf8");
     const renderRoute = await readFile(path.join(webRoot, "app/api/render/localRoute.ts"), "utf8");
+    const beatRenderProps = await readFile(path.join(webRoot, "lib/beatRenderProps.ts"), "utf8");
 
     const segmentAuthorityHelper = segmentRoute.indexOf("async function readExistingQualityAuthority");
     const segmentAuthorityHelperRead = segmentRoute.indexOf("readFile(authorityPath", segmentAuthorityHelper);
@@ -667,6 +668,36 @@ describe("exclusive render entrypoint guard", () => {
     assert.ok(generateDigestPin < noSpendReturn && noSpendReturn < generateLock);
     assert.ok(generateLock < generateStream && generateStream < authoritySidecar && authoritySidecar < generateTts);
     assert.match(generateRoute, /authoritativeQualityContract:\s*authoritativeQualityContractAuthority/);
+    const finalBeatAssets = beatRenderProps.indexOf(
+      "applyDapitalGalleryBrollToFrameProps(withBeats",
+    );
+    const finalAssetQa = beatRenderProps.indexOf(
+      "brollAssetQa: buildBrollAssetQaReport",
+      finalBeatAssets,
+    );
+    const finalBinding = beatRenderProps.indexOf(
+      "const binding = buildCompositionContractBindingAudit",
+      finalAssetQa,
+    );
+    assert.ok(finalBeatAssets > 0 && finalBeatAssets < finalAssetQa);
+    assert.ok(finalAssetQa < finalBinding);
+    assert.match(
+      beatRenderProps.slice(finalAssetQa, finalBinding),
+      /segments:\s*renderedProps\.segments/,
+    );
+    const generateBeatApply = generateRoute.indexOf(
+      "renderProps = await applyExclusiveBeatPipeline",
+    );
+    const generateQaSync = generateRoute.indexOf(
+      "response.qualityReport.brollAssetQa = renderProps.qualityReport.brollAssetQa",
+      generateBeatApply,
+    );
+    const generatePropsWrite = generateRoute.indexOf(
+      "await writeGeneratedJsonAtomically(variantPath, renderProps)",
+      generateQaSync,
+    );
+    assert.ok(generateBeatApply > 0 && generateBeatApply < generateQaSync);
+    assert.ok(generateQaSync < generatePropsWrite);
 
     for (const [label, source] of [
       ["generate", generateRoute],

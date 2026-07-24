@@ -1746,6 +1746,13 @@ async function post(req: Request) {
           props: renderProps,
           qualityContract: authoritativeQualityContract,
         });
+        if (response.qualityReport && renderProps.qualityReport?.brollAssetQa) {
+          // The SSE payload and persisted Remotion props must describe the
+          // same post-pipeline asset state. Otherwise the UI reports the
+          // deliberately empty legacy resolver while production renders the
+          // exclusive beat assets.
+          response.qualityReport.brollAssetQa = renderProps.qualityReport.brollAssetQa;
+        }
 
         const variantPath = getGeneratedPropsPath(company.id, variantId);
         await writeGeneratedJsonAtomically(variantPath, renderProps);

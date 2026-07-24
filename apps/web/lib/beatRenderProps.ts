@@ -1,3 +1,4 @@
+import { getCompanyConfig } from "@/config/brand";
 import type { MainCompositionInputProps } from "@/lib/types";
 import type { ScriptMode } from "@/lib/types";
 import {
@@ -6,6 +7,7 @@ import {
   isExclusiveBeatCompany,
 } from "@/lib/beatTimeline";
 import { isPlaybookCompany, loadBrandPlaybook } from "@/lib/brandPlaybook";
+import { buildBrollAssetQaReport } from "@/lib/brollAssetQa";
 import { applyDapitalGalleryBrollToFrameProps } from "@/lib/dapitalBeatBroll";
 import { buildCompositionContractBindingAudit } from "@/lib/exclusiveCompositionBinding";
 import {
@@ -32,6 +34,7 @@ export async function applyExclusiveBeatPipeline(params: {
   segments: Array<{ lineNumber: number; speaker: string; text: string }>;
   props: MainCompositionInputProps;
   qualityContract?: ExclusiveVisualContract;
+  speedMode?: boolean;
 }): Promise<MainCompositionInputProps> {
   const contractScript = params.script ?? params.segments
     .map((segment) => `${segment.speaker}: ${segment.text}`)
@@ -79,9 +82,32 @@ export async function applyExclusiveBeatPipeline(params: {
   const withBeats = applyBeatTimelineToFrameProps(params.props, beatTimeline);
   // dapital keeps its proven storyboard applier; every other playbook
   // company (cluely and all future onboards) runs the generic engine.
-  const renderedProps = await (params.companyId === "dapital"
+  let renderedProps = await (params.companyId === "dapital"
     ? applyDapitalGalleryBrollToFrameProps(withBeats, params.qualityContract)
     : applyPlaybookBrollToFrameProps(withBeats, params.qualityContract));
+  const company = getCompanyConfig(params.companyId);
+  const qualityReport = renderedProps.qualityReport;
+  const sopCompliance = qualityReport?.sopCompliance;
+  if (company && qualityReport && sopCompliance) {
+    renderedProps = {
+      ...renderedProps,
+      qualityReport: {
+        ...qualityReport,
+        // The generate response intentionally skips the legacy exclusive
+        // B-roll resolver. Rebuild this report only after the beat pipeline
+        // has mounted its final frame-space assets; carrying the pre-pipeline
+        // empty-slot report made deterministic QA reject valid renders.
+        brollAssetQa: buildBrollAssetQaReport({
+          segments: renderedProps.segments,
+          company,
+          sopCompliance,
+          qualityContract: params.qualityContract,
+          speedMode: params.speedMode ??
+            process.env.PARKOURFORGE_SKIP_FINAL_GATE === "1",
+        }),
+      },
+    };
+  }
   if (params.qualityContract) {
     const binding = buildCompositionContractBindingAudit(renderedProps, {
       companyId: params.companyId,

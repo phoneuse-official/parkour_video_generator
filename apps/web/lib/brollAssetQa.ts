@@ -2,9 +2,21 @@ import "server-only";
 
 import type { CompanyConfig } from "@/config/brand";
 import { getBrandPlaybook } from "@/lib/brandPlaybooks";
-import type { GenerateResponse, RenderedBroll, RenderedSegment } from "@/lib/types";
+import {
+  exclusiveContractLineAllowsAiFallback,
+  type ExclusiveVisualContract,
+} from "@/lib/exclusiveVisualContract";
+import type {
+  FrameBroll,
+  FrameSegment,
+  GenerateResponse,
+  RenderedBroll,
+  RenderedSegment,
+} from "@/lib/types";
 
 type SopCompliance = NonNullable<NonNullable<GenerateResponse["qualityReport"]>["sopCompliance"]>;
+type QaBroll = RenderedBroll | FrameBroll;
+type QaSegment = RenderedSegment | FrameSegment;
 
 type AttachedAssetSummary = {
   url: string;
@@ -34,7 +46,7 @@ export type BrollAssetQaReport = {
   }>;
 };
 
-function segmentBrolls(segment: RenderedSegment): RenderedBroll[] {
+function segmentBrolls(segment: QaSegment): QaBroll[] {
   if (segment.brolls && segment.brolls.length > 0) {
     return segment.brolls;
   }
@@ -56,7 +68,7 @@ function cardKindFromUrl(url: string): string | null {
   }
 }
 
-function assetSummary(asset: RenderedBroll): AttachedAssetSummary {
+function assetSummary(asset: QaBroll): AttachedAssetSummary {
   return {
     url: asset.url,
     source: asset.source,
@@ -74,7 +86,7 @@ function companyPattern(company: CompanyConfig): RegExp {
   return new RegExp(`\\b(?:${aliases.join("|")})\\b`, "i");
 }
 
-function assetText(asset: RenderedBroll): string {
+function assetText(asset: QaBroll): string {
   return [
     asset.url,
     asset.title ?? "",
@@ -84,7 +96,7 @@ function assetText(asset: RenderedBroll): string {
   ].join(" ");
 }
 
-function isReactionAsset(asset: RenderedBroll): boolean {
+function isReactionAsset(asset: QaBroll): boolean {
   return (
     asset.source === "giphy" ||
     asset.source === "klipy" ||
@@ -93,28 +105,28 @@ function isReactionAsset(asset: RenderedBroll): boolean {
   );
 }
 
-function isRealProofAsset(asset: RenderedBroll): boolean {
+function isRealProofAsset(asset: QaBroll): boolean {
   if (asset.source === "generated") return false;
   if (asset.url.startsWith("card://")) return false;
   if (asset.source === "giphy" || asset.source === "klipy") return false;
   return asset.mediaType === "image" || asset.mediaType === "video";
 }
 
-function isApprovedProductAsset(asset: RenderedBroll, company: CompanyConfig): boolean {
+function isApprovedProductAsset(asset: QaBroll, company: CompanyConfig): boolean {
   if (asset.source !== "manual") return false;
   if (asset.url.startsWith("card://")) return false;
   if (asset.url.includes(`/assets/${company.assetFolder}/`)) return true;
   return companyPattern(company).test(assetText(asset));
 }
 
-function isFullPageHomepageAsset(asset: RenderedBroll): boolean {
+function isFullPageHomepageAsset(asset: QaBroll): boolean {
   const text = assetText(asset);
   return /(?:^|\/)homepage\.png\b/i.test(text) || /\bfull[-_\s]?page\s+homepage\b/i.test(text);
 }
 
 function addIssue(
   issues: BrollAssetQaIssue[],
-  params: Omit<BrollAssetQaIssue, "asset"> & { asset?: RenderedBroll },
+  params: Omit<BrollAssetQaIssue, "asset"> & { asset?: QaBroll },
 ): void {
   issues.push({
     severity: params.severity,
@@ -125,21 +137,21 @@ function addIssue(
   });
 }
 
-function isDapitalApprovedHookAsset(asset: RenderedBroll): boolean {
+function isDapitalApprovedHookAsset(asset: QaBroll): boolean {
   return /\bdapital-approved-library\b/i.test(assetText(asset)) &&
     /\bhook_graphic\b/i.test(assetText(asset)) &&
     /\bhook_eligible\b/i.test(assetText(asset));
 }
 
-function isHorizontalGeneratedConcept(asset: RenderedBroll): boolean {
+function isHorizontalGeneratedConcept(asset: QaBroll): boolean {
   return /\bhorizontal\b|\b16:9\b|\bwidescreen\b/i.test(assetText(asset));
 }
 
-function isBlockedDapitalContextAsset(asset: RenderedBroll): boolean {
+function isBlockedDapitalContextAsset(asset: QaBroll): boolean {
   return /\b(02e11a9a91b0|elon musk|trillionaire|spacex|net worth|neicywoo20|dapital_market_chart|dapital_market_order_flow|dapital_market_global_signal_lag|pump_dump_v01|order_flow_v01|global_signal_lag_v01)\b/i.test(assetText(asset));
 }
 
-function slotTextMatch(asset: RenderedBroll, slotType: string): boolean {
+function slotTextMatch(asset: QaBroll, slotType: string): boolean {
   const text = assetText(asset);
   if (slotType === "hook_graphic") {
     return /\bhook_graphic\b/i.test(text);
@@ -163,10 +175,10 @@ function slotTextMatch(asset: RenderedBroll, slotType: string): boolean {
 }
 
 function selectAssetForSlot(params: {
-  assets: RenderedBroll[];
+  assets: QaBroll[];
   slotType: string;
   company: CompanyConfig;
-}): RenderedBroll | null {
+}): QaBroll | null {
   const { assets, slotType, company } = params;
   if (assets.length === 0) return null;
   const explicit = assets.find((asset) => slotTextMatch(asset, slotType));
@@ -207,11 +219,22 @@ function productPlacementRule(params: {
 }
 
 export function buildBrollAssetQaReport(params: {
-  segments: RenderedSegment[];
+  segments: QaSegment[];
   company: CompanyConfig;
   sopCompliance?: SopCompliance | null;
+  qualityContract?: ExclusiveVisualContract;
+  speedMode?: boolean;
 }): BrollAssetQaReport {
-  const slots = params.sopCompliance?.broll.slots ?? [];
+  // A signed visual contract is the final semantic/slot authority. Reusing
+  // the earlier SOP heuristic here can reclassify a contract-approved
+  // concept line as proof_source and reject the exact AI visual that the
+  // binding audit approved. Legacy non-contract paths still use SOP slots.
+  const slots = params.qualityContract
+    ? params.qualityContract.lines.map((line) => ({
+        lineNumber: line.lineNumber,
+        sopSlotType: line.continuePreviousVisual ? "none" as const : line.slot,
+      }))
+    : params.sopCompliance?.broll.slots ?? [];
   const segmentByLine = new Map(params.segments.map((segment) => [segment.lineNumber, segment]));
   const issues: BrollAssetQaIssue[] = [];
   const attachedAssets: BrollAssetQaReport["attachedAssets"] = [];
@@ -248,6 +271,13 @@ export function buildBrollAssetQaReport(params: {
     });
 
     if (!asset) {
+      const speedModeEmptyAiConcept =
+        isDapital &&
+        params.speedMode === true &&
+        slot.sopSlotType === "concept_visual" &&
+        exclusiveContractLineAllowsAiFallback(
+          params.qualityContract?.lines.find((line) => line.lineNumber === slot.lineNumber),
+        );
       if (
         slot.sopSlotType === "proof_source" ||
         slot.sopSlotType === "product_bridge" ||
@@ -255,10 +285,12 @@ export function buildBrollAssetQaReport(params: {
         (isDapital && slot.sopSlotType === "concept_visual")
       ) {
         addIssue(issues, {
-          severity: isDapital ? "error" : "warning",
+          severity: isDapital && !speedModeEmptyAiConcept ? "error" : "warning",
           lineNumber: slot.lineNumber,
           slotType: slot.sopSlotType,
-          message: isDapital && slot.sopSlotType === "concept_visual"
+          message: speedModeEmptyAiConcept
+            ? "Dapital speed-mode AI concept could not materialize and remains intentionally empty instead of attaching unrelated B-roll."
+            : isDapital && slot.sopSlotType === "concept_visual"
             ? "Dapital mid-video concept visual slot has no attached AI-generated horizontal B-roll. Do not silently leave the middle with no B-roll."
             : `${slot.sopSlotType} slot has no attached B-roll asset.`,
         });
