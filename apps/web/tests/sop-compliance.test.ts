@@ -1393,7 +1393,10 @@ describe("exclusive playback-rate timing authority", () => {
     const rendered = frameProps.segments[0];
     assert.ok(rendered);
     assert.equal(rendered.audioPlaybackRate, 1.05);
-    assert.equal(rendered.durationInFrames, Math.round((10 / 1.05) * 30));
+    // Exclusive beat companies get 4 frames of tail room after the spoken
+    // audio so the last word is not clipped at the sequence boundary; the
+    // slot is the sped-up audio length plus that pad.
+    assert.equal(rendered.durationInFrames, Math.round(((10 / 1.05) + 4 / 30) * 30));
     assert.equal(rendered.words.at(-1)?.endFrame, rendered.durationInFrames);
     assert.equal(rendered.captionGroups.at(-1)?.endFrame, rendered.durationInFrames);
   });

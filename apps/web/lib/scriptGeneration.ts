@@ -14,6 +14,7 @@ import {
   formatActiveScriptModeForPrompt,
   getBrandPlaybook,
 } from "@/lib/brandPlaybooks";
+import { cluelyCtaTemplates } from "@/lib/cluelyCta";
 import { dapitalCtaTemplates } from "@/lib/dapitalCta";
 import { validateExclusiveBatchScript } from "@/lib/exclusiveBatchQuality";
 import {
@@ -572,7 +573,7 @@ export function sourceFreeInventoryNaturalnessGuidance(companyId: string): strin
       "NATURAL DIALOGUE: each turn directly answers, roasts, or jokes about the immediately previous turn. Use complete spoken sentences, concrete reactions, and a coherent scene.",
       "Before the brand bridge, Peter and Stewie riff about their own pressure, scattered notes, and composure. Keep the situation fictional and personal.",
       "CLUELY IS THE EDGE: it is a live on-screen assistant that reads the call or interview and feeds you the right context and answer in real time — 'cheat on everything', your unfair advantage, basically undetectable. That framing is welcome; lean into it. The only hard lines are: do NOT promise a guaranteed outcome ('guaranteed to pass', 'you can't fail'), and do NOT give a literal step-by-step for beating a named proctoring or anti-cheat system. Everything else about what Cluely sees, feeds, or surfaces on screen is fair game.",
-      "BE FUNNY AND EDGY: lean into modern slang, sharp roasts, dirty innuendo, and locker-room humor, especially in the hook. Talk trash, embarrass each other. The comedy is Stewie folding under pressure and Peter dragging him — then Cluely being the unfair advantage that flips it. Keep it a conversation, not a workflow or generic moral slogan. Crude is welcome but not required in every line — a sharp, funny line is fine too.",
+      "BE CRUDE AND FUNNY: lean into modern slang, locker-room humor, dirty innuendo, and savage roasts between the two of them. Talk trash, embarrass each other, use double meanings. The comedy is Stewie folding under pressure and Peter dragging him for it — then Cluely being the unfair advantage that flips it. Keep it a conversation, not a workflow or generic moral slogan. REQUIRED: the hook (turns 1-2) and most of the roast (turns 3-8) must actually land crude, dirty, or savage — a polite observation is a failed hook. Do not write clean, corporate, or slogan-y lines in the front half.",
       "PLACEMENT: keep the crude edge — roasts, innuendo, status humor — concentrated in the HOOK and the roast before the brand bridge (turns 1-8), with one last edgy beat welcome as the product name lands. After the bridge, the ending MAY show the real-time payoff — the answer's right there on your screen when she asks, you get fed the line, you're a step ahead. The brand name Cluely appears only in the bridge line, so in the ending the subject is 'you' or a concrete result, never a second 'Cluely' and never a bare 'it'. Do NOT promise a guaranteed outcome, and do NOT walk through defeating a named proctoring or anti-cheat system.",
       "Use plain English with no stage directions or prompt labels. Personal scene counts are allowed; external metrics, policies, outcomes, and unsupported product behavior are not.",
     ].join(" ");
@@ -1148,12 +1149,10 @@ export function inventoryCtaTemplates(
     return dapitalCtaTemplates(token).map((line) => `${speaker}: ${line}`);
   }
   if (companyId === "cluely") {
-    return [
-      `${speaker}: Comment ${token} and I'll send you the conversation checklist for high-pressure calls.`,
-      `${speaker}: Comment ${token} and I'll send you the response framework for difficult meetings.`,
-      `${speaker}: Comment ${token} and I'll send you the calm checklist for awkward silences.`,
-      `${speaker}: Comment ${token} and I'll send you the live-context workflow for interview questions.`,
-    ];
+    // Operator rule (2026-07-24): cluely closes on the same client-approved
+    // semantics as dapital — "I'll send you the best way to hop on". The old
+    // checklist/framework tails were off-brand; variety lives in the tail only.
+    return cluelyCtaTemplates(token).map((line) => `${speaker}: ${line}`);
   }
   return [
     `${speaker}: Comment ${token} and I'll send you the practical workflow checklist.`,

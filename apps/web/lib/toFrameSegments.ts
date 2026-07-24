@@ -10,6 +10,11 @@ import { formatCaptionText, rebalanceReadableCaptionChunks } from "./captionPhra
 import { alignCaptionWordsToTimings } from "./ttsText";
 import { exclusiveBeatAudioPlaybackRate, isExclusiveBeatCompany } from "./beatTimeline";
 
+/** Tail room added after each spoken line so the final word is never clipped
+ * at the sequence boundary. 4 frames at 30fps; see the comment where it is
+ * applied in toFrameSegments. */
+const SPEECH_TAIL_PAD_SEC = 4 / 30;
+
 function wordVisualWidth(text: string): number {
   const cleanText = text.replace(/[.,!?;:]+$/g, "");
   const weight =
@@ -527,7 +532,16 @@ export function toFrameSegments(
   let accSec = 0;
   const segments: FrameSegment[] = resp.segments.map((seg) => {
     const audioPlaybackRate = audioPlaybackRateForSegment(seg.speaker);
-    const effectiveDurationSec = seg.durationSec / audioPlaybackRate;
+    // Operator report (2026-07-24): Peter's final word was being clipped on
+    // many lines. Each slot used to equal the sped-up audio length exactly,
+    // so Remotion cut the audio the instant the line ended — a trailing
+    // consonant sitting at the very end of the mp3 (plus the decoder's ~26ms
+    // priming delay) fell outside the sequence. Peter suffered most because
+    // his 1.18x rate compresses his absolute trailing room the hardest.
+    // Give every line a short tail so the last word finishes and lines get a
+    // natural breath instead of butting together.
+    const effectiveDurationSec = seg.durationSec / audioPlaybackRate +
+      (isExclusiveBeatCompany(resp.companyId) ? SPEECH_TAIL_PAD_SEC : 0);
     const startFrame = Math.round(accSec * fps);
     accSec += effectiveDurationSec;
     const endFrame = Math.round(accSec * fps);
@@ -566,7 +580,18 @@ export function toFrameSegments(
         highlightColor: w.highlightColor,
       };
     });
-    const words = normalizeCaptionWords(rawWords, seg.text, durationInFrames, fps);
+    const normalizedWords = normalizeCaptionWords(rawWords, seg.text, durationInFrames, fps);
+    // The tail pad added above sits after the last word's own timing, so hold
+    // the final word (and therefore the final caption group) to the end of the
+    // slot. Otherwise every line would flash a caption-less gap while the
+    // speech tail finishes.
+    const words = normalizedWords.length > 0
+      ? normalizedWords.map((word, index) => (
+        index === normalizedWords.length - 1 && word.endFrame < durationInFrames
+          ? { ...word, endFrame: durationInFrames }
+          : word
+      ))
+      : normalizedWords;
     const captionGroups = groupWords(words, {
       hasBroll: broll !== null,
       segmentEndFrame: durationInFrames,
