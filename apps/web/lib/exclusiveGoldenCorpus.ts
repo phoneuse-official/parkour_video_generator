@@ -294,7 +294,7 @@ export function exclusiveGoldenStructurePrompt(companyId: string): string {
       "Turns 1-2: Stewie is already losing, confused, late, noisy, or overwhelmed; Peter names the underlying mechanism in plain English.",
       "Turns 3-8: escalate the roast with concrete examples, crude slang, dirty innuendo, and the real personal cost — Peter cooking Stewie for running on vibes. Keep it visual and specific instead of abstract slogans, and do not name the brand yet. Clean, corporate, or slogan-y lines fail; be filthy and funny about the characters.",
       "Turn 9: reveal Dapital only after the pain is obvious, using only the approved canonical brand bridge. This one line stays clean and claim-safe even though the scene around it is raunchy.",
-      "Turns 10-12: keep the same crude energy, show how the same scene changes, keep judgment with the person, land a filthy memorable punchline, and end with the approved canonical CTA without turning the ending into an ad read.",
+      "Turns 10-12: the crude energy already lived in the hook and turns 1-9, so the ending can wind down naturally — show how the same scene changes, keep judgment with the person, and end on the approved canonical CTA without turning the ending into an ad read. It does NOT need a crude or filthy punchline; a clean, natural resolution here is correct.",
       "Keep the overall scene concrete and easy to follow, but protect the conversation first. A short natural reaction may simply answer the previous turn and continue its visual; it does not need a new prop, action, screen, or separate shot. A pure moral, slogan, or process filler line still fails as copy — and so does a clean, corporate tone.",
     ].join("\n");
   }
@@ -305,7 +305,7 @@ export function exclusiveGoldenStructurePrompt(companyId: string): string {
       "Turns 1-2: open inside one high-pressure call, interview, meeting, negotiation, or awkward pause; Peter identifies the mistake or pressure mechanism.",
       "Turns 3-8: escalate the roast with concrete behavior, crude slang, dirty innuendo, and savage back-and-forth — Peter mercilessly dragging Stewie for choking — not generic productivity advice, and do not name the brand yet. Clean, corporate, or slogan-y lines fail; be filthy and funny about the characters.",
       "Turn 9: reveal Cluely only after the live pressure is obvious, using only the approved canonical brand bridge; this one line stays clean and claim-safe, and never claim invisibility, secret recording, bypass, cheating, guaranteed outcomes, or a hidden screen-share overlay even though the scene around it is raunchy.",
-      "Turns 10-12: keep the same crude energy and personal judgment with the speaker, land a filthy punchline, and end with the approved canonical CTA.",
+      "Turns 10-12: the crude energy already lived in the hook and turns 1-9, so the ending can wind down naturally — keep personal judgment with the speaker and end on the approved canonical CTA. It does NOT need a crude or filthy punchline; a clean, natural resolution here is correct.",
       "Keep the overall scene concrete and easy to follow, but protect the conversation first. A short natural reaction may simply answer the previous turn and continue its visual; it does not need a new prop, action, screen, room, or separate shot. Abstract filler still fails as copy — and so does a clean, corporate tone.",
     ].join("\n");
   }
