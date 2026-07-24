@@ -73,13 +73,13 @@ export function exclusiveGoldenReference(
 }
 
 const SAFE_DAPITAL_THEMES = [
-  "Stewie gets cooked for confidently repeating a group-chat take he can't even trace back to a real post",
-  "Stewie swears by a saved claim that has zero source link, and Peter roasts him for running on pure vibes",
-  "Stewie parrots a mistranslated post word for word and Peter drags him for losing the whole meaning",
-  "Stewie waves around a cropped screenshot missing the one sentence that mattered, and eats the roast for it",
+  "Stewie swears BTC is about to pump because a group chat said so, and Peter cooks the unverified confidence without giving advice",
+  "Stewie repeats an ETH dump rumor with zero source link, and Peter roasts him for running on pure vibes",
+  "Stewie parrots a mistranslated Tesla hot take word for word and Peter drags him for losing the whole meaning",
+  "Stewie waves around a cropped Fed rumor missing the one sentence that mattered, and eats the roast for it",
   "Stewie's saved posts pile up into a mess he can't match to anything real while Peter clowns his memory",
   "Stewie's own notes blur his opinion with the source until Peter exposes he's just guessing",
-  "Stewie falls for a dramatic headline and Peter humiliates him by opening the part he never read",
+  "Stewie claims every account sees a rally coming and Peter humiliates him for never checking the loud post",
   "Stewie's two summaries flat-out contradict each other and Peter refuses to let him live it down",
   "Stewie drowns in a hundred open tabs during one decision while Peter roasts his whole process",
   "Stewie's own paraphrases disagree, exposing he never actually read the original, to Peter's delight",
@@ -169,8 +169,9 @@ function productionVariantItem(
 /**
  * Turn one of the sixty proven story skeletons into a new, deterministic
  * production scene. The setting and dialogue-pressure pools yield a long
- * rotation while staying inside fictional, source-free behavior: they contain
- * no metrics, outside facts, named events, or historical product features.
+ * rotation while staying inside fictional, source-free behavior. Dapital may
+ * use named assets and market rumors as character gossip; neither corpus may
+ * invent research authority or historical product features.
  */
 export function exclusiveGoldenProductionAngleBrief(
   companyId: string,
@@ -185,13 +186,19 @@ export function exclusiveGoldenProductionAngleBrief(
   const settings = companyId === "dapital" ? DAPITAL_PRODUCTION_SETTINGS : CLUELY_PRODUCTION_SETTINGS;
   const theme = themes[(reference.number - 1) % themes.length];
   const setting = productionVariantItem(settings, reference.number, productionCycle, 3, 5);
-  const dialoguePressure = productionVariantItem(
+  const selectedDialoguePressure = productionVariantItem(
     PRODUCTION_DIALOGUE_PRESSURE,
     reference.number,
     productionCycle,
     11,
     13,
   );
+  const dialoguePressure = companyId === "dapital"
+    ? selectedDialoguePressure.replace(
+        "without inventing outside claims",
+        "without inventing research authority or product claims",
+      )
+    : selectedDialoguePressure;
   const currentBridge = companyId === "dapital"
     ? "official Dapital social-first market-conversation feed across languages and assets"
     : "official Cluely live-context organization while the person composes their own response";

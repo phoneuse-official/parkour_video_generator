@@ -240,6 +240,10 @@ const LITERAL_MEASURED_CLAIM = new RegExp(
 );
 const LITERAL_SOURCE_SIGNAL =
   /(?:\b(?:according to|report(?:s|ed)?|stud(?:y|ies)|surveys?|research(?:ers?)?|data (?:shows?|showed|found|finds?|says?|said|reports?|reported|suggests?|suggested|indicates?|indicated|proves?|proved|reveals?|revealed|confirms?|confirmed|demonstrates?|demonstrated)|articles?|announcements?|polic(?:y|ies)|verified|timestamp(?:ed)?|leaderboard|pnl|p&l|trade history|receipts?)\b|\b(?:Google|Meta|Amazon|Microsoft|Apple|OpenAI|Anthropic|Nvidia|Robinhood|Coinbase|Binance|Bitcoin|Ethereum|Solana|Federal Reserve|Securities and Exchange Commission|Wall Street|Reuters|Bloomberg|CNBC|CoinDesk|Columbia|Roy Lee|SpaceX|Neuralink|Anduril|Korea|Korean|Japan|Japanese|China|Chinese|Vietnam|Vietnamese|Seoul|Tokyo)\b)/i;
+const DAPITAL_GOSSIP_MARKET_ENTITY =
+  /\b(?:Bitcoin|Ethereum|Solana|Dogecoin|Cardano|Avalanche|Hyperliquid|Sui|Toncoin|Chainlink|Litecoin|Polkadot|Nvidia|Micron|Kioxia|Samsung|Western Digital|Sandisk|SK hynix|Tesla|GameStop|Jerome Powell|Federal Reserve|Wall Street|Seoul|Tokyo|Shanghai|Hong Kong|Singapore|London|New York|Chicago|Korea|Korean|Japan|Japanese|China|Chinese|Europe|European|United States|America|American|Asia|Asian|BTC|ETH|SOL|BNB|XRP|DOGE|ADA|AVAX|TON|LINK|LTC|DOT|NVDA|MU|TSLA|GME|AMC|Fed|USA|US)\b|\bU\.S\.(?=\s|$)/gi;
+const DAPITAL_LITERAL_PERFORMANCE_CLAIM =
+  /(?:\$\s*\d[^\n.!?]{0,30}\b(?:profit|returns?|gains?|income|revenue|earnings?|pnl|loss(?:es)?)\b|\b(?:profit|returns?|gains?|income|revenue|earnings?|pnl|loss(?:es)?|win rate|accuracy|leverage)\b[^\n.!?]{0,45}\b(?:\$\s*)?\d+(?:[,.]\d+)*(?:\.\d+)?\s*(?:%|percent|x\b|dollars?)?)/i;
 const LITERAL_CASE_SENSITIVE_AUTHORITY = /\bSEC\b/;
 const NON_EVIDENTIARY_RESEARCH_JUDGMENT =
   /\b(?:(?:is|are|was|were)\s+not|(?:isn|aren|wasn|weren)['’]t|(?:that|this|it)(?:['’]s|\s+is)\s+not)\s+research\b/gi;
@@ -283,6 +287,13 @@ function hasLiteralSourceSignal(text: string): boolean {
     LITERAL_CASE_SENSITIVE_AUTHORITY.test(evidenceText);
 }
 
+function hasDapitalLiteralSourceSignal(text: string): boolean {
+  // Named assets, tickers, market authorities, and cities are permissible
+  // fictional gossip for Dapital. Research/report language and unapproved
+  // third-party brands remain literal-source claims.
+  return hasLiteralSourceSignal(text.replace(DAPITAL_GOSSIP_MARKET_ENTITY, " "));
+}
+
 export function defaultCtaTokens(companyId: string | undefined): readonly string[] {
   if (companyId === "dapital") {
     return ["ALPHA", "FEED", "CREATOR", "PRIVATE", "TRADE"];
@@ -314,11 +325,16 @@ export function classifyEvidenceExpectation(
   // source/report language need literal proof. This check intentionally runs
   // before product recognition so a numerical product claim cannot be
   // downgraded to a generic official-product demonstration.
-  if (
-    LITERAL_MEASURED_CLAIM.test(text) ||
-    hasLiteralSourceSignal(text) ||
-    hasLiteralUniversalExternal(text)
-  ) {
+  const literalMeasuredClaim = companyId === "dapital"
+    ? DAPITAL_LITERAL_PERFORMANCE_CLAIM.test(text)
+    : LITERAL_MEASURED_CLAIM.test(text);
+  const literalSourceSignal = companyId === "dapital"
+    ? hasDapitalLiteralSourceSignal(text)
+    : hasLiteralSourceSignal(text);
+  const literalUniversalScope = companyId === "dapital"
+    ? false
+    : hasLiteralUniversalExternal(text);
+  if (literalMeasuredClaim || literalSourceSignal || literalUniversalScope) {
     return "literal_source";
   }
   if (/\b(?:dapital|cluely)\b/i.test(text)) return "official_product";

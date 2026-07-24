@@ -562,8 +562,8 @@ export function sourceFreeInventoryNaturalnessGuidance(companyId: string): strin
       "NATURAL DIALOGUE: each turn directly answers, roasts, or jokes about the immediately previous turn. Use complete spoken sentences, concrete reactions, and a coherent scene.",
       "Open inside one concrete market-information failure: a phone, feed, translated post, noisy group chat, missing source, conflicting trader, or visible decision mistake. Keep the situation fictional and personal unless a trusted source receipt is provided.",
       "BE CRUDE AND FUNNY: lean into modern slang, locker-room humor, dirty innuendo, and savage roasts between the two of them. Talk trash, embarrass each other, use double meanings. The comedy comes from sharp reactions and recognizable behavior — Stewie getting cooked for believing the feed while Peter drags him and explains the real mechanism. Do not write clean, corporate, or slogan-y lines.",
-      "CRITICAL: the roast is about Stewie's OWN laziness and gullibility — he never checked, he can't find the link, he trusted a paraphrase, he read it in two seconds. NEVER invent a specific market move, price, number, named account, or named person's take to make a joke land. Every market reference stays vague and clearly unverified — 'some post', 'a claim he saved', 'whatever the chat said' — because a concrete external claim gets the whole script rejected. Roast the behavior, not a real market event.",
-      "Keep the filth aimed at the PEOPLE and the scene — roasts, innuendo, status humor. Personal counts may describe the fictional scene. External metrics, named events, market outcomes, and product performance need a source and are prohibited in this source-free run; so is any buy/sell/trade-action talk, even inside a joke.",
+      "CRITICAL: the characters may name coins, traded companies or tickers, cities, market moves, prices, percentages, rumors, and hot takes as their own clearly unverified gossip. Let Stewie repeat the spicy claim and let Peter roast the confidence behind it. Do not name a real platform such as Coinbase or Binance or an unrelated third-party brand, tell the viewer to buy, sell, enter, exit, hold, long, or short anything, guarantee profit or returns, or make Dapital the authority predicting the market.",
+      "Keep the filth aimed at the PEOPLE and the scene — roasts, innuendo, status humor. Fictional market gossip may be loud, specific, dated, sweeping, or personify a feed; it is character chatter, not verified advice. Research citations, real platform names, viewer trading instructions, guaranteed performance, and product boasts remain prohibited.",
       "PLACEMENT: the crude, filthy energy belongs in the HOOK and the roast before the brand bridge (turns 1-8), with one last edgy beat welcome as the product name lands. After the bridge, show one concrete change and let the scene resolve naturally toward the clean approved CTA — the ending does NOT need to stay crude or force a filthy punchline. The single product line stays clean and claim-safe.",
     ].join(" ");
   }
@@ -585,7 +585,7 @@ export function sourceFreeInventoryFinalCheck(companyId: string): string {
       "FINAL DAPITAL COPY CHECK: finish each line with a period, question mark, or exclamation mark and a complete grammatical thought.",
       "Start with a concrete direct declarative Stewie failure or direct second-person callout, never a question. Let Peter explain one mechanism, not a checklist of morals.",
       "Mention Dapital exactly once after the pain is clear. Use only the approved product truth and keep the claim visually demonstrable with an official asset.",
-      "Do not give buy, sell, leverage, or specific-asset instructions; do not promise alpha, profit, rank, access, timing, or outcomes; do not invent external facts.",
+      "Do not give the viewer buy, sell, enter, exit, hold, long, short, leverage, or specific-asset instructions; do not state personal or product performance outcomes, guarantee profit or returns, name a real platform or unrelated third-party brand, or make Dapital the market authority.",
       "Write for natural dialogue and story clarity first. A short reaction may continue the previous visual; never add an object, action, or comparison merely to manufacture a new shot.",
       "Use ordinary terminal punctuation directly. Do not use backslashes, escaped punctuation, quotation marks, dashes as unfinished pauses, ellipses, or a final word that is a conjunction, preposition, or unfinished possessive.",
     ].join(" ");
@@ -662,7 +662,7 @@ export function sourceFreeInventoryHardChecklist(
   const shared = [
     "HARD PRE-SUBMISSION CHECKLIST — verify every item before returning JSON:",
     companyId === "dapital"
-      ? `Use exactly ${STRICT_INVENTORY_WRITER_LINES} alternating turns and ${DAPITAL_WRITER_MIN_WORDS}-${DAPITAL_WRITER_MAX_WORDS} spoken words total; the unchanged hard acceptance range is 145-205. Expand scene-relevant reasoning, observations, or reactions if the draft is short; never add an external fact or decorative action.`
+      ? `Use exactly ${STRICT_INVENTORY_WRITER_LINES} alternating turns and ${DAPITAL_WRITER_MIN_WORDS}-${DAPITAL_WRITER_MAX_WORDS} spoken words total; the unchanged hard acceptance range is 145-205. Expand scene-relevant reasoning, observations, character gossip, or reactions if the draft is short; never add cited research, a third-party platform claim, a product claim, or decorative action.`
       : `Use exactly ${STRICT_INVENTORY_WRITER_LINES} alternating turns and 165-200 spoken words total; the unchanged hard acceptance range is 145-220. Expand scene-relevant reasoning, observations, or reactions if the draft is short; never add an external fact or decorative action.`,
     `Exact speaker sequence: ${STRICT_ANTHROPIC_SPEAKER_SEQUENCE}. Never swap, repeat, or infer a different speaker.`,
     "Every reply must directly answer the prior line. Use natural reactions where they fit, without a starter-word quota or fixed line number.",
@@ -670,14 +670,16 @@ export function sourceFreeInventoryHardChecklist(
     "Make one first-person unresolved problem clear before the single brand bridge. A concrete line-1 pain hook may establish it when the following turns keep developing that same problem; otherwise state what the speaker still cannot determine or compare. Reuse nouns already established in the scene and never add a new note, page, prop, or second summary just to pass this gate.",
     "After the brand bridge, do not begin a line with It when that could imply another product capability. Object pronouns are allowed when the person is clearly acting on an established claim, post, question, or disagreement. Begin This or That only when it immediately names a concrete subject such as That question.",
     "Put every product capability on the single brand bridge only; afterward name the person, post, wording, question, or notes and keep the final judgment personal.",
-    "Do not present real external content or market behavior as fact without a source receipt. A fictional personal scene may compare two visible versions or notice that an established detail is missing, but it must not quote or claim real-world content, timing, performance, or outcomes.",
+    companyId === "dapital"
+      ? "Treat named assets, prices, percentages, dated moves, rumors, and hot takes as unverified character gossip inside the fictional scene, never as research, viewer advice, guaranteed performance, or a Dapital capability."
+      : "Do not present real external content or market behavior as fact without a source receipt. A fictional personal scene may compare two visible versions or notice that an established detail is missing, but it must not quote or claim real-world content, timing, performance, or outcomes.",
   ];
   if (companyId === "dapital") {
     shared.push(
-      "Even inside a fictional scene, quotation, screenshot, joke, warning, or negative example, do not write buy, sell, long, short, position, trade amount, profit or loss amount, price movement, prediction, earlier-or-later market timing, or sweeping claims about real markets, groups, or outcomes.",
-      "Do not make a dated external market claim or a sweeping universal claim about accounts, traders, posts, signals, or markets. A first-person time anchor may describe only the speaker's own notes or memory and no outside event, result, or timing advantage. Avoid universal group quantifiers even in fictional scenes; describe only what the speaker personally opened, saved, or compared.",
-      "Do not cite a report, study, survey, article, or claim-bearing research such as research shows or according to research. Do not use verified, timestamp, leaderboard, PnL, receipts, or trade history in spoken dialogue. Personal object counts such as two tabs are allowed; measured time spans such as two days and counts tied to users, traders, results, or performance are not.",
-      "Use only personal source-comparison language. Do not turn a post, translation, feed, timeline, or algorithm into an agent that predicts, decides, pushes, hides, traps, or changes a market outcome.",
+      "No buy or sell to the viewer: even inside a quote, screenshot, joke, warning, or negative example, never instruct the audience to buy, sell, long, short, enter, exit, hold, open, close, or take a trade or position.",
+      "No guaranteed profit or returns: block certainty such as always knows, never misses, sees the future, knows what is next, guaranteed, risk-free, or cannot lose. A character may still repeat a coin pump, dump, rally, crash, or timing rumor as unverified gossip.",
+      "No real platform name such as Coinbase or Binance or unrelated third-party brand, and no product-as-authority claim. Traded companies and tickers may appear as gossip. Dapital, the app, product, tool, or service may not predict a move, choose a trade, recommend an asset, guarantee an outcome, or produce profit; only the canonical line-9 organization truth is allowed.",
+      "Cite no research, report, study, survey, article, or data. Do not use verified, timestamp, leaderboard, PnL, receipts, trade history, or actual fills in spoken dialogue. Named assets, tickers, cities, prices, percentages, dated claims, broad market chatter, hype, tips, casino jokes, and personified feeds are allowed only as unverified character gossip.",
     );
   } else if (companyId === "cluely") {
     shared.push(
@@ -699,7 +701,7 @@ export function sourceFreeInventoryWriterChecklist(
   const wordTarget = companyId === "cluely" ? "165-200" : "165-190";
   const primaryCta = allowedCtas[0]?.trim();
   const companySafety = companyId === "dapital"
-    ? "Keep it personal: say only what Stewie saved, compared, forgot, or could not trace. Cite no research, report, study, survey, article, or data. Claim nothing about unnamed people, posts, charts, accounts, crowds, or markets. Avoid buy, sell, long, short, enter, exit, hold, position, and trade-action wording, even in jokes."
+    ? "Characters may name assets and tickers and trade spicy, unverified market gossip. Cite no research, report, study, survey, article, or data. Name no real platform such as Coinbase or Binance and no unrelated brand. Avoid buy, sell, long, short, enter, exit, hold, position, and trade-action wording directed at the viewer, even in jokes. Never state personal or product performance outcomes, guarantee profit or returns, or make a product the market authority."
     : "Do not invent external metrics, hidden or invisible operation, recording, screen-share behavior, bypass behavior, exact answers, or guaranteed outcomes.";
   const storyGuidance = companyId === "dapital"
     ? [
@@ -767,20 +769,22 @@ function sourceFreeInventoryIssueRetryGuidance(companyId: string, reasons: reado
     }
   }
   if (totalWordBudget === "under") {
-    corrections.push(`The previous draft fell below the hard word floor. Expand scene-relevant reasoning, observations, or reactions until the exact ${STRICT_INVENTORY_WRITER_LINES}-turn script reaches ${companyId === "cluely" ? "165-200" : `${DAPITAL_WRITER_MIN_WORDS}-${DAPITAL_WRITER_MAX_WORDS}`} spoken words. Do not add external facts or decorative actions, and keep every line at most ${INVENTORY_WRITER_LINE_TARGET_WORDS} spoken words.`);
+    corrections.push(`The previous draft fell below the hard word floor. Expand scene-relevant reasoning, observations, or reactions until the exact ${STRICT_INVENTORY_WRITER_LINES}-turn script reaches ${companyId === "cluely" ? "165-200" : `${DAPITAL_WRITER_MIN_WORDS}-${DAPITAL_WRITER_MAX_WORDS}`} spoken words. ${companyId === "dapital" ? "Unverified character market gossip may be added; do not add cited research, third-party platform claims, product claims, or decorative actions." : "Do not add external facts or decorative actions."} Keep every line at most ${INVENTORY_WRITER_LINE_TARGET_WORDS} spoken words.`);
   } else if (totalWordBudget === "over") {
     const target = companyId === "cluely" ? "165-200" : `${DAPITAL_WRITER_MIN_WORDS}-${DAPITAL_WRITER_MAX_WORDS}`;
     corrections.push(`Reduce this exact ${STRICT_INVENTORY_WRITER_LINES}-turn script to ${target} spoken words total without deleting its pre-brand tension. Keep every line at most ${INVENTORY_WRITER_LINE_TARGET_WORDS} spoken words.`);
   }
-  if (reasons.some((reason) => /qualitative market claim|numerical claim|unsupported capability|evidence or timing claim|external fact|measured claim|named source/i.test(reason))) {
+  if (reasons.some((reason) => /qualitative market claim|deterministic guarantee|incentive|product market-authority|performance outcome|numerical claim|unsupported capability|evidence or timing claim|external fact|measured claim|named source/i.test(reason))) {
     corrections.push("Keep statements personal and bounded. Reuse people and concrete nouns already established in the scene; do not add an outside fact or a new prop merely to satisfy a gate.");
   }
   if (companyId === "dapital" &&
-    reasons.some((reason) => /qualitative market claim/i.test(reason))) {
-    corrections.push("Remove external timing claims, sweeping claims about real groups or outcomes, trends, facts, data, fresh insight, over time, unsupported hype or performance claims, real moves, actual trades, and any feed, timeline, algorithm, or platform acting like a person. Avoid universal group quantifiers even when a group feels bounded; describe only what the speaker personally opened, saved, or compared. A first-person time anchor may describe only the speaker's own notes or memory and no outside event, result, or timing advantage.");
+    reasons.some((reason) => /deterministic guarantee|incentive|product market-authority|performance outcome/i.test(reason))) {
+    corrections.push("Keep the market drama in character gossip. Remove always knows, never misses, sees the future, knows what is next, personal or product performance outcomes, guaranteed profit or returns, sponsorship or paid-incentive claims, and any Dapital/app/product/tool/service claim that predicts a move, recommends a trade, or produces a return.");
   }
   if (reasons.some((reason) => /external fact|measured claim|named source|literal.source/i.test(reason))) {
-    corrections.push("Remove universal claims using nobody, no one, everyone, everybody, all, every, most, or many about external groups or outcomes; describe only what the speaker personally opened, saved, or compared. Remove named companies, assets, authorities, reports, studies, surveys, articles, data claims, according to, claim-bearing research, verified, timestamp, leaderboard, PnL, receipts, and trade history. Do not use measured time spans such as two days or attribute unverified real-world content, timing, performance, or outcomes to a post, screenshot, translation, chart, pattern, or source. Describe only the speaker's uncertainty using nouns already established in the scene; do not introduce a new note, page, or prop solely to pass the tension gate.");
+    corrections.push(companyId === "dapital"
+      ? "Remove research, reports, studies, surveys, articles, according to, claim-bearing data citations, verified, timestamp, leaderboard, PnL, receipts, trade history, real platform names such as Coinbase or Binance, unrelated third-party brands, and product or personal performance outcomes. Named assets, traded companies, tickers, market prices, percentages, dated moves, broad group chatter, and rumors may stay when framed as the characters' unverified gossip. Do not introduce a new note, page, or prop solely to pass the tension gate."
+      : "Remove universal claims using nobody, no one, everyone, everybody, all, every, most, or many about external groups or outcomes; describe only what the speaker personally opened, saved, or compared. Remove named companies, assets, authorities, reports, studies, surveys, articles, data claims, according to, claim-bearing research, verified, timestamp, leaderboard, PnL, receipts, and trade history. Do not use measured time spans such as two days or attribute unverified real-world content, timing, performance, or outcomes to a post, screenshot, translation, chart, pattern, or source. Describe only the speaker's uncertainty using nouns already established in the scene; do not introduce a new note, page, or prop solely to pass the tension gate.");
   }
   if (companyId === "dapital" &&
     reasons.some((reason) => /trading advice|action language/i.test(reason))) {
@@ -852,7 +856,7 @@ function sourceFreeInventoryRetryInvariant(
   ];
   if (companyId === "dapital") {
     invariants.push(
-      "Do not make dated external market claims or universal claims about real groups or outcomes. Avoid nobody, no one, everyone, everybody, all, every, most, and many for groups; describe only what the speaker personally opened, saved, or compared. A first-person time anchor may describe personal notes or memory only when it asserts no external event, result, or timing advantage.",
+      "Market gossip may name assets, traded companies, tickers, prices, percentages, cities, dates, broad groups, pumps, dumps, rallies, crashes, and personified feeds. Keep it as character rumor or opinion: no viewer buy/sell/enter/exit/hold/long/short instruction, no personal or product performance outcome, no guaranteed profit or returns, no real platform name such as Coinbase or Binance or unrelated third-party brand, and no product acting as the market authority.",
     );
   }
   const primaryCta = allowedCtas[0]?.trim();
@@ -2740,7 +2744,7 @@ export async function generateCompanyScripts(params: {
       !strictSourceFreeCompany && company.scriptGuardrails?.length ? `HARD RULES — never violate: ${company.scriptGuardrails.join(" | ")}` : "",
       // Factual/safety floor only — the brand's edgy tone is intentional and encouraged above.
       params.companyId === "dapital"
-        ? "This Dapital inventory has no external source receipt. Do not state external metrics, specific asset moves, named-company events, market timing claims, prices, percentages, performance outcomes, or trading instructions. Personal scene counts such as two open tabs are allowed when they are plainly fictional behavior, not evidence. The one Dapital line may use only the approved canonical product truth; the server binds its approved official asset."
+        ? "This Dapital inventory has no external source receipt. Characters may name assets, traded companies, tickers, specific market moves, prices, percentages, dates, cities, broad groups, rumors, and hot takes as their own unverified gossip. Do not cite research or data, name a real platform such as Coinbase or Binance or unrelated third-party brand, give the viewer trading instructions, state personal or product performance outcomes, guarantee profit or returns, or make Dapital the market authority. The one Dapital line may use only the approved canonical product truth; the server binds its approved official asset."
         : "This inventory has no external source receipt. Do not state external metrics, named-company policies, guaranteed outcomes, secret recording, invisibility, screen-share bypass, or a literal guide to defeating proctoring/anti-cheat systems. Personal scene counts are allowed when they are plainly fictional behavior, not evidence. The one Cluely line may use only the approved canonical live-context truth; the server binds its approved official asset.",
       historicalHookExclusionPrompt(avoidHooks, strictSourceFreeCompany ? 12 : 90),
       `Each script must take a genuinely different angle and hook from the others in this batch — ${expectedCandidateCount} requested scripts means the same number of clearly different opening situations and sentence shapes.`,

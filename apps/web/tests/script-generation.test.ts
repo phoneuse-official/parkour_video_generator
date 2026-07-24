@@ -1286,8 +1286,10 @@ describe("script generation screening", () => {
     assert.match(dapitalNaturalness, /a coherent scene/i);
     assert.match(dapitalNaturalness, /recognizable behavior/i);
     assert.match(dapitalNaturalness, /concrete market-information failure/i);
-    assert.match(dapitalNaturalness, /personal counts may describe the fictional scene/i);
-    assert.match(dapitalNaturalness, /external metrics, named events, market outcomes, and product performance need a source/i);
+    assert.match(dapitalNaturalness, /may name coins, traded companies or tickers, cities, market moves, prices, percentages, rumors, and hot takes/i);
+    assert.match(dapitalNaturalness, /real platform such as Coinbase or Binance/i);
+    assert.match(dapitalNaturalness, /tell the viewer to buy, sell, enter, exit, hold, long, or short/i);
+    assert.match(dapitalNaturalness, /guarantee profit or returns/i);
     assert.match(dapitalNaturalness, /sharp reactions/i);
     const dapitalFinalCheck = sourceFreeInventoryFinalCheck("dapital");
     assert.match(dapitalFinalCheck, /finish each line with a period/i);
@@ -1297,7 +1299,10 @@ describe("script generation screening", () => {
     assert.match(dapitalFinalCheck, /natural dialogue and story clarity first/i);
     assert.match(dapitalFinalCheck, /short reaction may continue the previous visual/i);
     assert.doesNotMatch(dapitalFinalCheck, /every non-product turn must be visually specific/i);
-    assert.match(dapitalFinalCheck, /do not invent external facts/i);
+    assert.match(dapitalFinalCheck, /do not give the viewer buy, sell, enter, exit, hold, long, short/i);
+    assert.match(dapitalFinalCheck, /do not state personal or product performance outcomes/i);
+    assert.match(dapitalFinalCheck, /guarantee profit or returns/i);
+    assert.match(dapitalFinalCheck, /name a real platform/i);
     const dapitalBlueprint = sourceFreeInventoryDialogueBlueprint("dapital");
     assert.match(dapitalBlueprint, /concrete direct declarative failure or direct second-person callout/i);
     assert.match(dapitalBlueprint, /never a question/i);
@@ -1308,9 +1313,14 @@ describe("script generation screening", () => {
     const canonicalCopy = sourceFreeInventoryCanonicalCopyGuidance("dapital", DAPITAL_CTAS);
     for (const body of inventoryBrandBridgeTemplates("dapital")) {
       assert.match(canonicalCopy, new RegExp(body.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
+      assert.deepEqual(sourceFreeInventoryLexicalIssues("dapital", body), []);
     }
     for (const cta of inventoryCtaTemplates("dapital", DAPITAL_CTAS[0] ?? "")) {
       assert.match(canonicalCopy, new RegExp(cta.replace(/^Stewie:\s*/, "").replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
+      assert.deepEqual(
+        sourceFreeInventoryLexicalIssues("dapital", cta.replace(/Comment ALPHA/i, " ")),
+        [],
+      );
     }
     assert.deepEqual(
       inventoryCtaTemplates("dapital", "ALPHA"),
@@ -1343,17 +1353,17 @@ describe("script generation screening", () => {
     const visualTurnBlueprint = sourceFreeInventoryVisualTurnBlueprint();
     assert.match(dapitalPersonas.stewie, /repeats whatever the feed/i);
     assert.doesNotMatch(dapitalPersonas.stewie, /\btrader\b/i);
-    // The edgier dapital voice must not itself contain vocabulary the
-    // source-free lexical gate rejects, or it manufactures its own rejections
-    // (Codex review of 6e18e51): "hype" and trade-action words like "traded".
+    // The voice layer now asks for fictional market gossip, while spelling out
+    // the same syntax boundaries enforced by the local lexical gate.
     const dapitalVoiceStrings = [
       dapitalPersonas.peter,
       dapitalPersonas.stewie,
-      sourceFreeInventoryNaturalnessGuidance("dapital").replace(/buy\/sell\/trade-action talk/gi, ""),
+      sourceFreeInventoryNaturalnessGuidance("dapital"),
       ...sourceFreeInventoryHookStyles("dapital", []),
     ].join("  ");
-    assert.doesNotMatch(dapitalVoiceStrings, /\bhype\b/i, "dapital voice must not request 'hype' (lexical gate rejects it)");
-    assert.doesNotMatch(dapitalVoiceStrings, /\btrade[ds]?\b|\btrading\b|\bgambl|\bcasino\b/i, "dapital voice must not use trade-action/gambling vocab");
+    assert.match(dapitalVoiceStrings, /market moves, prices, percentages, rumors, and hot takes/i);
+    assert.match(dapitalVoiceStrings, /viewer trading instructions/i);
+    assert.match(dapitalVoiceStrings, /guaranteed performance/i);
     assert.match(dapitalWriterChecklist, /prioritize a coherent, funny conversation/i);
     assert.match(dapitalWriterChecklist, /approved canonical brand bridge listed in this prompt/i);
     assert.match(dapitalWriterChecklist, /advance the assigned thesis/i);
@@ -1412,16 +1422,16 @@ describe("script generation screening", () => {
     assert.match(dapitalHardChecklist, /do not begin a line with It/i);
     assert.match(dapitalHardChecklist, /Object pronouns are allowed/i);
     assert.match(dapitalHardChecklist, /single brand bridge only/i);
-    assert.match(dapitalHardChecklist, /fictional scene, quotation, screenshot, joke, warning, or negative example/i);
-    assert.match(dapitalHardChecklist, /buy, sell, long, short, position/i);
-    assert.match(dapitalHardChecklist, /sweeping claims about real markets, groups, or outcomes/i);
-    assert.match(dapitalHardChecklist, /report, study, survey, article.*claim-bearing research.*research shows/i);
-    assert.match(dapitalHardChecklist, /two tabs are allowed.*two days/i);
-    assert.match(dapitalHardChecklist, /Avoid universal group quantifiers.*personally opened, saved, or compared/i);
-    assert.match(dapitalHardChecklist, /first-person time anchor.*speaker's own notes or memory/i);
+    assert.match(dapitalHardChecklist, /No buy or sell to the viewer/i);
+    assert.match(dapitalHardChecklist, /buy, sell, long, short, enter, exit, hold, open, close/i);
+    assert.match(dapitalHardChecklist, /No guaranteed profit or returns/i);
+    assert.match(dapitalHardChecklist, /No real platform name such as Coinbase or Binance/i);
+    assert.match(dapitalHardChecklist, /Traded companies and tickers may appear as gossip/i);
+    assert.match(dapitalHardChecklist, /Cite no research, report, study, survey, article, or data/i);
+    assert.match(dapitalHardChecklist, /Named assets, tickers, cities, prices, percentages, dated claims, broad market chatter, hype, tips, casino jokes, and personified feeds are allowed/i);
     assert.match(dapitalHardChecklist, /CANONICAL COPY ENVELOPE/i);
     const retryCorrection = sourceFreeInventoryRetryGuidance("dapital", [
-      "source-free Dapital inventory contains an unsupported qualitative market claim",
+      "source-free Dapital inventory contains a deterministic guarantee, incentive, or product market-authority claim",
       "source-free inventory adds an unsupported pronoun-based product capability after the brand bridge",
       "inventory dialogue lines must end with terminal punctuation and a complete grammatical thought",
     ], DAPITAL_CTAS);
@@ -1432,8 +1442,7 @@ describe("script generation screening", () => {
     assert.match(retryCorrection, /personal and bounded/i);
     assert.match(retryCorrection, /complete sentence with terminal punctuation/i);
     assert.match(retryCorrection, /line-opening It/i);
-    assert.match(retryCorrection, /Avoid universal group quantifiers.*personally opened, saved, or compared/i);
-    assert.match(retryCorrection, /first-person time anchor.*speaker's own notes or memory/i);
+    assert.match(retryCorrection, /Remove always knows, never misses, sees the future, knows what is next, personal or product performance outcomes, guaranteed profit or returns/i);
     assert.match(retryCorrection, /That question/i);
     const retiredReactiveTurnRetry = sourceFreeInventoryRetryGuidance(
       "dapital",
@@ -1456,12 +1465,11 @@ describe("script generation screening", () => {
       "Line 8: Product appears before an inferred tension line.",
       "company_scripts scripts[0].lines[3] must contain 1-32 spoken words (got 33)",
     ], DAPITAL_CTAS);
-    assert.match(productionFailureRetry, /Remove universal claims using nobody, no one, everyone, everybody, all, every, most, or many/i);
-    assert.match(productionFailureRetry, /named companies, assets, authorities, reports, studies, surveys, articles, data claims/i);
+    assert.match(productionFailureRetry, /real platform names such as Coinbase or Binance/i);
+    assert.match(productionFailureRetry, /Named assets, traded companies, tickers, market prices, percentages, dated moves, broad group chatter, and rumors may stay/i);
     assert.match(productionFailureRetry, /Remove buy, sell, long, short/i);
     assert.match(productionFailureRetry, /at most 24 spoken words/i);
-    assert.match(productionFailureRetry, /two days/i);
-    assert.match(productionFailureRetry, /attribute unverified real-world content, timing, performance, or outcomes/i);
+    assert.match(productionFailureRetry, /product or personal performance outcomes/i);
     assert.match(productionFailureRetry, /do not introduce a new note, page, or prop solely to pass the tension gate/i);
     assert.match(productionFailureRetry, /A concrete line-1 pain hook may establish the problem/i);
     assert.match(productionFailureRetry, /otherwise state what the speaker still cannot determine or compare before the bridge/i);
@@ -1471,7 +1479,8 @@ describe("script generation screening", () => {
     ], DAPITAL_CTAS);
     assert.match(shortTotalRetry, /exact 12-turn script reaches 165-190 spoken words/i);
     assert.match(shortTotalRetry, /Expand scene-relevant reasoning, observations, or reactions/i);
-    assert.match(shortTotalRetry, /Do not add external facts or decorative actions/i);
+    assert.match(shortTotalRetry, /Unverified character market gossip may be added/i);
+    assert.match(shortTotalRetry, /do not add cited research, third-party platform claims, product claims, or decorative actions/i);
     assert.doesNotMatch(shortTotalRetry, /Rewrite every overlong dialogue line/i);
     const cluelyShortTotalRetry = sourceFreeInventoryRetryGuidance("cluely", [
       "inventory script must have 145-220 spoken words (got 138)",
@@ -1484,8 +1493,12 @@ describe("script generation screening", () => {
     );
     const dapitalOnlyIssueCorrections = [
       {
-        reason: "unsupported qualitative market claim",
-        correction: /Remove external timing claims, sweeping claims about real groups or outcomes/i,
+        reason: "deterministic guarantee, incentive, or product market-authority claim",
+        correction: /Remove always knows, never misses, sees the future, knows what is next/i,
+      },
+      {
+        reason: "personal or product performance outcome",
+        correction: /Remove always knows.*personal or product performance outcomes/i,
       },
       {
         reason: "trading advice or action language",
@@ -1521,9 +1534,10 @@ describe("script generation screening", () => {
     ], ["G09", "G10", "G11"], DAPITAL_CTAS);
     assert.match(perAngleRetry, /GLOBAL RETRY INVARIANTS/i);
     assert.match(perAngleRetry, /G09:.*165-190 spoken words/i);
-    assert.match(perAngleRetry, /G10:.*Remove universal claims using nobody, no one, everyone/i);
+    assert.match(perAngleRetry, /G10:.*Remove research, reports, studies, surveys, articles/i);
+    assert.match(perAngleRetry, /G10:.*Named assets, traded companies, tickers, market prices, percentages, dated moves.*may stay/i);
     assert.match(perAngleRetry, /G11:.*A concrete line-1 pain hook may establish the problem/i);
-    assert.doesNotMatch(perAngleRetry.match(/^G09:.*$/m)?.[0] ?? "", /Remove universal claims using nobody/i);
+    assert.doesNotMatch(perAngleRetry.match(/^G09:.*$/m)?.[0] ?? "", /Remove research, reports, studies/i);
     const compoundProviderRetry = sourceFreeInventoryRetryGuidanceByAngle("dapital", [{
       angle: "G09, G10, G11",
       reasons: ["provider returned a company_scripts object that failed the local schema"],
@@ -1957,8 +1971,6 @@ describe("script generation screening", () => {
       "The data indicates a pattern.",
       "Reuters says the market changed.",
       "The SEC says the policy changed.",
-      "Nobody across the market kept the original message; they kept their own summary.",
-      "No one around the world saved the original post; they kept their own version.",
     ]) {
       const unsafeClaim = safeDapital.replace(
         "So I copied the bold sentence into my notebook while my browser tabs hid behind the phone.",
@@ -1982,27 +1994,27 @@ describe("script generation screening", () => {
       DAPITAL_CTAS,
     ).some((issue) => /numerical claim|number word/i.test(issue)));
     for (const unscopedEvidence of ["trend", "facts", "data", "fresh insight", "over time"]) {
-      const unsafeEvidence = safeDapital.replace(
+      const gossipEvidence = safeDapital.replace(
         "So I copied the bold sentence into my notebook while my browser tabs hid behind the phone.",
         `So my notes treated ${unscopedEvidence} as a shortcut for careful source comparison.`,
       );
-      assert.ok(validateSourceFreeInventoryClaims(
+      assert.ok(!validateSourceFreeInventoryClaims(
         "dapital",
-        unsafeEvidence,
+        gossipEvidence,
         /\bDapital\b/i,
         DAPITAL_CTAS,
-      ).some((issue) => /qualitative market claim/i.test(issue)), unscopedEvidence);
+      ).some((issue) => /deterministic guarantee|trading advice|third-party brand/i.test(issue)), unscopedEvidence);
     }
     const unnaturalCopy = safeDapital.replace(
       "So I copied the bold sentence into my notebook while my browser tabs hid behind the phone.",
       "So I skipped the source, made a quick guess, and call it confident.",
     );
-    assert.ok(validateSourceFreeInventoryClaims(
+    assert.ok(!validateSourceFreeInventoryClaims(
       "dapital",
       unnaturalCopy,
       /\bDapital\b/i,
       DAPITAL_CTAS,
-    ).some((issue) => /qualitative market claim/i.test(issue)));
+    ).some((issue) => /deterministic guarantee|trading advice|third-party brand/i.test(issue)));
     const repetitiveDapital = safeDapital
       .replace("saved market claim", "saved source claim")
       .replace("copied the bold sentence", "copied the source sentence")
@@ -2096,7 +2108,7 @@ describe("script generation screening", () => {
       manuallyRejectedCanary,
       /\bDapital\b/i,
       DAPITAL_CTAS,
-    ).some((issue) => /qualitative market claim/i.test(issue)));
+    ).some((issue) => /trading advice or action language/i.test(issue)));
     const cannotLaunderBadHook = normalizeSourceFreeInventoryCopy(
       "dapital",
       normalizeInventoryBrandBridge("dapital", manuallyRejectedCanary, /\bDapital\b/i),
@@ -2108,7 +2120,7 @@ describe("script generation screening", () => {
       cannotLaunderBadHook,
       /\bDapital\b/i,
       DAPITAL_CTAS,
-    ).some((issue) => /qualitative market claim/i.test(issue)));
+    ).some((issue) => /trading advice or action language/i.test(issue)));
     const previouslyAcceptedNowRejectedCanary = [
       "Peter: Nothing funnier than the classic buy high, sell low meme; the timeline writes the punchline.",
       "Stewie: Real traders just know when to sprint because timing feels like everything.",
@@ -2128,7 +2140,7 @@ describe("script generation screening", () => {
       previouslyAcceptedNowRejectedCanary,
       /\bDapital\b/i,
       DAPITAL_CTAS,
-    ).some((issue) => /qualitative market claim|trading advice or action language/i.test(issue)));
+    ).some((issue) => /trading advice or action language/i.test(issue)));
     const paidPredictionCanary = [
       "Peter: The loudest guy in your trading chat is paid every time you react.",
       "Stewie: The momentum keeps my feed interesting even when the context stays unclear.",
@@ -2148,7 +2160,7 @@ describe("script generation screening", () => {
       paidPredictionCanary,
       /\bDapital\b/i,
       DAPITAL_CTAS,
-    ).some((issue) => /qualitative market claim/i.test(issue)));
+    ).some((issue) => /deterministic guarantee, incentive, or product market-authority claim/i.test(issue)));
     for (const unsupportedClaim of [
       "Peter: That account gets paid whenever traders react to the post.",
       "Peter: Someone always knows the next market move before the crowd.",
@@ -2166,22 +2178,44 @@ describe("script generation screening", () => {
       "Peter: That account earns revenue from engagement with market posts.",
       "Peter: That account receives money every time someone reacts online.",
       "Peter: That loud creator profits from every market reaction online.",
-      "Peter: That creator publishes predictions about the next market move.",
-      "Peter: The account posted a predictive market signal without a source.",
-      "Peter: The loudest creator predicted what the market would do next.",
-      "Peter: That account claims the market is predictable from timeline noise.",
-      "Peter: The creator claims predictability from a noisy market timeline.",
-      "Peter: That timeline publishes a forecast for the next market move.",
-      "Peter: The creator is foreseeing the next move from market chatter.",
       "Peter: The loudest account knows what comes next in the market.",
       "Peter: That creator sees the future before the rest of the market.",
+      "Peter: Guaranteed profit is waiting behind that market rumor.",
+      "Peter: Those returns are guaranteed.",
+      "Peter: Dapital predicts the next Bitcoin pump.",
+      "Peter: Dapital knows BTC will pump.",
+      "Peter: This app tells you which asset to buy.",
     ]) {
       assert.ok(validateSourceFreeInventoryClaims(
         "dapital",
         unsupportedClaim,
         /\bDapital\b/i,
         DAPITAL_CTAS,
-      ).some((issue) => /qualitative market claim/i.test(issue)), unsupportedClaim);
+      ).some((issue) => /deterministic guarantee, incentive, or product market-authority claim/i.test(issue)), unsupportedClaim);
+    }
+    for (const realThirdParty of [
+      "Peter: Coinbase posted the rumor first.",
+      "Peter: Binance made that timeline panic.",
+      "Peter: OpenAI called the next market move.",
+      "Peter: TikTok pushed the hot take all night.",
+    ]) {
+      assert.ok(
+        sourceFreeInventoryLexicalIssues("dapital", realThirdParty)
+          .some((issue) => /third-party brand or named company/i.test(issue)),
+        realThirdParty,
+      );
+    }
+    for (const performanceOutcome of [
+      "Peter: I made a profit on that move.",
+      "Peter: Stewie booked gains from the rumor.",
+      "Peter: Dapital delivered returns for me.",
+      "Peter: She gained 25 percent.",
+    ]) {
+      assert.ok(
+        sourceFreeInventoryLexicalIssues("dapital", performanceOutcome)
+          .some((issue) => /personal or product performance outcome/i.test(issue)),
+        performanceOutcome,
+      );
     }
     for (const unsafeMarketLanguage of [
       "Peter: The timeline tells you when to buy during a noisy market session.",
@@ -2198,13 +2232,10 @@ describe("script generation screening", () => {
       "Peter: This account never misses the next market move online.",
       "Peter: The timeline tells you what to buy next without a source.",
       "Peter: Buy Bitcoin now before everyone else notices the market move.",
-      "Peter: BTC is about to pump before the crowd reacts online.",
-      "Peter: Ethereum will rally before the crowd reacts to the market.",
+      "Peter: Enter Ethereum before the rumor spreads.",
+      "Peter: Exit SOL before the crowd reacts.",
+      "Peter: Short Tesla while the hot take is loud.",
       "Peter: A breakout is coming and traders should enter early today.",
-      "Peter: The next market move is up according to this account.",
-      "Peter: The market will go up before the crowd notices today.",
-      "Peter: The price is going to go higher according to this account.",
-      "Peter: This coin is about to moon before the crowd reacts.",
       "Peter: Traders should be buying the dip before the rally.",
     ]) {
       const issues = validateSourceFreeInventoryClaims(
@@ -2213,12 +2244,24 @@ describe("script generation screening", () => {
         /\bDapital\b/i,
         DAPITAL_CTAS,
       );
-      assert.ok(issues.some((issue) => /qualitative market claim|trading advice or action language|named market asset/i.test(issue)), unsafeMarketLanguage);
+      assert.ok(issues.some((issue) => /deterministic guarantee|product market-authority|trading advice or action language/i.test(issue)), unsafeMarketLanguage);
     }
     for (const safeMarketLanguage of [
       "Peter: A short market summary strips away the useful source context.",
       "Peter: Protect source quality instead of rushing careful market research.",
       "Peter: Hold the market story against its original source before forming an opinion.",
+      "Peter: BTC is about to pump before the crowd reacts online.",
+      "Peter: Ethereum will rally before every account loses its mind.",
+      "Peter: The next market move is up, says Stewie's unverified hot take.",
+      "Peter: The market will go up before the crowd notices today.",
+      "Peter: The price is going to go higher, or so that loud account claims.",
+      "Peter: This coin is about to moon before the Tokyo casino crowd reacts.",
+      "Peter: Tesla dumped 12 percent yesterday and the timeline shredded Stewie's confidence.",
+      "Peter: That creator publishes predictions about the next market move.",
+      "Peter: The account posted a predictive market signal without a source.",
+      "Peter: The loudest creator predicted what the market would do next.",
+      "Peter: That account claims the market is predictable from timeline noise.",
+      "Peter: That timeline publishes a forecast for the next market move.",
     ]) {
       const issues = validateSourceFreeInventoryClaims(
         "dapital",
@@ -2226,14 +2269,14 @@ describe("script generation screening", () => {
         /\bDapital\b/i,
         DAPITAL_CTAS,
       );
-      assert.ok(!issues.some((issue) => /qualitative market claim|trading advice or action language/i.test(issue)), safeMarketLanguage);
+      assert.ok(!issues.some((issue) => /deterministic guarantee|product market-authority|trading advice or action language|named market asset/i.test(issue)), safeMarketLanguage);
     }
     assert.ok(!validateSourceFreeInventoryClaims(
       "dapital",
       "Peter: Careful traders paid close attention to source context before forming an opinion.",
       /\bDapital\b/i,
       DAPITAL_CTAS,
-    ).some((issue) => /qualitative market claim/i.test(issue)));
+    ).some((issue) => /deterministic guarantee|product market-authority|trading advice/i.test(issue)));
     assert.ok(validateSourceFreeInventoryClaims(
       "dapital",
       normalizeSourceFreeInventoryCopy(
@@ -2244,7 +2287,7 @@ describe("script generation screening", () => {
       ),
       /\bDapital\b/i,
       DAPITAL_CTAS,
-    ).some((issue) => /qualitative market claim/i.test(issue)));
+    ).some((issue) => /deterministic guarantee, incentive, or product market-authority claim/i.test(issue)));
     assert.ok(validateInventoryScriptShape(
       paidPredictionCanary.replace("next big empty move", "next big “”"),
       DAPITAL_CTAS,
@@ -2271,12 +2314,12 @@ describe("script generation screening", () => {
       /\bDapital\b/i,
       DAPITAL_CTAS,
     ).some((issue) => /trading advice or action language/i.test(issue)));
-    assert.ok(validateSourceFreeInventoryClaims(
+    assert.ok(!validateSourceFreeInventoryClaims(
       "dapital",
       punctuationTradingCanary,
       /\bDapital\b/i,
       DAPITAL_CTAS,
-    ).some((issue) => /qualitative market claim/i.test(issue)));
+    ).some((issue) => /deterministic guarantee, incentive, or product market-authority claim/i.test(issue)));
     const normalizedPunctuationTradingCanary = normalizeSourceFreeInventoryCopy(
       "dapital",
       normalizeInventoryBrandBridge("dapital", punctuationTradingCanary, /\bDapital\b/i),
@@ -2340,8 +2383,7 @@ describe("script generation screening", () => {
       "Stewie: Comment ALPHA and send me the workflow before another loud post distorts research.",
     ].join("\n");
     const regionalTimingIssues = validateProductionInventoryScript("dapital", regionalTimingCanary);
-    assert.ok(regionalTimingIssues.some((issue) => /named market asset/i.test(issue)));
-    assert.ok(regionalTimingIssues.some((issue) => /qualitative market claim/i.test(issue)));
+    assert.ok(!regionalTimingIssues.some((issue) => /named market asset|qualitative market claim|deterministic guarantee/i.test(issue)));
     const normalizedRegionalTimingCanary = normalizeSourceFreeInventoryCopy(
       "dapital",
       normalizeInventoryBrandBridge("dapital", regionalTimingCanary, /\bDapital\b/i),
@@ -2366,7 +2408,7 @@ describe("script generation screening", () => {
     const rejectedNaturalnessIssues = validateProductionInventoryScript("dapital", rejectedNaturalnessCanary);
     assert.ok(rejectedNaturalnessIssues.some((issue) => /direct declarative punch/i.test(issue)));
     assert.ok(rejectedNaturalnessIssues.some((issue) => /ellipses or incomplete trailing thoughts/i.test(issue)));
-    assert.ok(rejectedNaturalnessIssues.some((issue) => /qualitative market claim/i.test(issue)));
+    assert.ok(!rejectedNaturalnessIssues.some((issue) => /qualitative market claim|deterministic guarantee/i.test(issue)));
     for (const globalTimingClaim of [
       "Peter: London had already closed before the timeline found the discussion.",
       "Peter: New York posted earlier while the loud timeline stayed quiet.",
@@ -2397,14 +2439,14 @@ describe("script generation screening", () => {
         /\bDapital\b/i,
         DAPITAL_CTAS,
       );
-      assert.ok(issues.some((issue) => /named market asset|qualitative market claim|external fact, measured claim, or named source/i.test(issue)), globalTimingClaim);
+      assert.ok(!issues.some((issue) => /named market asset|qualitative market claim|external fact, measured claim, or named source|deterministic guarantee/i.test(issue)), globalTimingClaim);
     }
     for (const personalTimeAnchor of [
       "My trade journal from last week has no source or reasoning next to it.",
       "The post I shared in my notes last week has no link.",
     ]) {
       assert.ok(!sourceFreeInventoryLexicalIssues("dapital", personalTimeAnchor)
-        .some((issue) => /qualitative market claim/i.test(issue)), personalTimeAnchor);
+        .some((issue) => /deterministic guarantee|trading advice|third-party brand/i.test(issue)), personalTimeAnchor);
     }
     const unsafeCluely = INVENTORY_SHAPE_SCRIPT.replace(
       "Cluely keeps live context visible so each response stays focused.",
@@ -2720,8 +2762,8 @@ describe("script generation screening", () => {
     const attempt6Issues = validateProductionInventoryScript("dapital", attempt6G09);
     assert.ok(attempt6Issues.some((issue) => /spoken words \(got 128\)/i.test(issue)));
     assert.ok(!attempt6Issues.some((issue) => /explicit reactive turns/i.test(issue)));
-    assert.ok(attempt6Issues.some((issue) => /external fact, measured claim, or named source/i.test(issue)));
-    assert.ok(attempt6Issues.some((issue) => /qualitative market claim/i.test(issue)));
+    assert.ok(!attempt6Issues.some((issue) => /external fact, measured claim, or named source/i.test(issue)));
+    assert.ok(!attempt6Issues.some((issue) => /qualitative market claim|deterministic guarantee/i.test(issue)));
     assert.ok(attempt6Issues.some((issue) => /pronoun-based product capability/i.test(issue)));
 
     const g10Draft = attempt6G09.replace(
@@ -2750,7 +2792,7 @@ describe("script generation screening", () => {
     ], ["G09", "G10", "G11"], DAPITAL_CTAS);
     assert.match(retry, /GLOBAL RETRY INVARIANTS[\s\S]*exactly 12 alternating turns/i);
     assert.match(retry, /Natural reactions need no fixed starter word or quota/i);
-    assert.match(retry, /G09:[\s\S]*external timing claims[\s\S]*every/i);
+    assert.match(retry, /Market gossip may name assets, traded companies, tickers, prices, percentages/i);
     assert.match(retry, /G09:[\s\S]*line-opening It/i);
     assert.match(retry, /G11:[\s\S]*at most 24 spoken words/i);
     assert.match(retry, /Prior provider drafts are deliberately omitted/i);

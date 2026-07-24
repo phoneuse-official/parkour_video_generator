@@ -20,7 +20,12 @@ const SOFT_HOOK = /^(?:sometimes\b|i wish\b|you ever\b|did you know\b|have you e
 const LAZY_REVEAL = /\b(?:what(?:'s| is) (?:that|dapital|cluely)|never heard of (?:dapital|cluely)|what does (?:dapital|cluely) do)\b/i;
 
 function unsupportedSourceClaim(companyId: string, script: string): string | null {
-  const exactMetric = /(?:\$\s*\d|\b\d+(?:\.\d+)?\s*(?:%|x\b)|\b(?:revenue|salary|earnings?|followers?|win rate|accuracy|returns?|pnl|leverage)\b[^\n.!?]{0,45}\b\d)/i;
+  // Dapital may use an exact price or percentage as fictional market gossip.
+  // Exact personal/product performance still requires authority. Other
+  // companies retain the broad metric gate.
+  const exactMetric = companyId === "dapital"
+    ? /(?:\b(?:Dapital|app|product|tool|service)\b[^\n.!?]{0,45}\$\s*\d|\$\s*\d[^\n.!?]{0,30}\b(?:profit|returns?|gains?|income|revenue|earnings?|pnl|loss(?:es)?)\b|\b(?:profit|returns?|gains?|income|revenue|earnings?|pnl|loss(?:es)?|win rate|accuracy|leverage)\b[^\n.!?]{0,45}\b(?:\$\s*)?\d+(?:\.\d+)?\s*(?:%|percent|x\b|dollars?)?)/i
+    : /(?:\$\s*\d|\b\d+(?:\.\d+)?\s*(?:%|x\b)|\b(?:revenue|salary|earnings?|followers?|win rate|accuracy|returns?|pnl|leverage)\b[^\n.!?]{0,45}\b\d)/i;
   if (exactMetric.test(script)) {
     return "Script contains an exact metric or performance claim without a per-script source receipt.";
   }

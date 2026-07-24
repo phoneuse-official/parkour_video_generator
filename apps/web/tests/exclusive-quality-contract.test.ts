@@ -248,7 +248,7 @@ describe("exclusive golden corpora", () => {
 });
 
 describe("exclusive visual contract", () => {
-  it("treats personal scene counts as semantic but measured external claims as literal proof", () => {
+  it("treats Dapital market gossip as semantic while cited research and performance remain literal proof", () => {
     assert.equal(classifyExclusiveVisualExpectation({
       companyId: "dapital",
       text: "I stare at three open tabs on my laptop.",
@@ -256,7 +256,7 @@ describe("exclusive visual contract", () => {
     assert.equal(classifyExclusiveVisualExpectation({
       companyId: "dapital",
       text: "I repeated the wrong summary for two days.",
-    }), "literal_source");
+    }), "semantic");
     assert.equal(classifyExclusiveVisualExpectation({
       companyId: "dapital",
       text: "My summary was not research.",
@@ -288,7 +288,7 @@ describe("exclusive visual contract", () => {
     assert.equal(classifyExclusiveVisualExpectation({
       companyId: "dapital",
       text: "Every tab says the same thing, and everyone's screenshotting the exact same chart.",
-    }), "literal_source");
+    }), "semantic");
     assert.equal(classifyExclusiveVisualExpectation({
       companyId: "dapital",
       text: "Three teams reported a measured 20 percent increase.",
@@ -296,7 +296,7 @@ describe("exclusive visual contract", () => {
     assert.equal(classifyExclusiveVisualExpectation({
       companyId: "dapital",
       text: "Nobody checked the original source before repeating the claim.",
-    }), "literal_source");
+    }), "semantic");
     assert.equal(classifyExclusiveVisualExpectation({
       companyId: "dapital",
       text: "No idea, nobody kept the original message, they kept their own version.",
@@ -304,7 +304,7 @@ describe("exclusive visual contract", () => {
     assert.equal(classifyExclusiveVisualExpectation({
       companyId: "dapital",
       text: "Everyone in the market repeated the same claim.",
-    }), "literal_source");
+    }), "semantic");
     for (const sweepingClaim of [
       "Nobody checks sources before trading.",
       "No one understands the market wording.",
@@ -319,8 +319,27 @@ describe("exclusive visual contract", () => {
       assert.equal(classifyExclusiveVisualExpectation({
         companyId: "dapital",
         text: sweepingClaim,
-      }), "literal_source", sweepingClaim);
+      }), "semantic", sweepingClaim);
     }
+    for (const marketGossip of [
+      "BTC pumped 20 percent yesterday and every account lost its mind.",
+      "Stewie's unverified hot take says Tesla is about to rally.",
+      "The Fed rumor made the timeline act like a casino.",
+    ]) {
+      assert.equal(classifyExclusiveVisualExpectation({
+        companyId: "dapital",
+        text: marketGossip,
+      }), "semantic", marketGossip);
+    }
+    assert.equal(classifyExclusiveVisualExpectation({
+      companyId: "dapital",
+      text: "My trading returns increased 20 percent.",
+    }), "literal_source");
+    // Cluely's evidence policy is unchanged.
+    assert.equal(classifyExclusiveVisualExpectation({
+      companyId: "cluely",
+      text: "Every account says the result improved 20 percent.",
+    }), "literal_source");
   });
 
   it("approves a script only when semantic, official-product, and CTA visuals are feasible", async () => {
