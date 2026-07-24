@@ -684,7 +684,7 @@ export function sourceFreeInventoryHardChecklist(
     );
   } else if (companyId === "cluely") {
     shared.push(
-      "Even inside a fictional scene, quotation, joke, warning, or negative example, do not claim invisible or hidden operation, recording or listening, screen-share behavior, exact answers, bypass behavior, or guaranteed outcomes.",
+      "Cluely may be described as a live on-screen assistant that reads the call and feeds you the answer in real time, with an edgy 'cheat on everything', undetectable brand voice. The only hard lines, even inside a fictional scene, quote, or joke: never name a real platform, company, school, or exam brand; never promise a guaranteed outcome; and never give a literal step-by-step for defeating a named proctoring or anti-cheat system.",
     );
   }
   shared.push(sourceFreeInventoryCanonicalCopyGuidance(companyId, allowedCtas));

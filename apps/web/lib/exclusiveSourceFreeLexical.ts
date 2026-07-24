@@ -1,6 +1,6 @@
 import "server-only";
 
-const SOURCE_FREE_THIRD_PARTY = /\b(?:Marvel|Bored Ape|TikTok|Instagram|Facebook|Meta|Google|Amazon|Microsoft|Apple|OpenAI|Zoom|Slack|Columbia|SpaceX|Neuralink|Anduril|Robinhood|Coinbase|Binance)\b/i;
+const SOURCE_FREE_THIRD_PARTY = /\b(?:Marvel|Bored Ape|TikTok|Instagram|Facebook|Meta|Google|Gmail|Amazon|Microsoft|Apple|OpenAI|ChatGPT|Zoom|Slack|LinkedIn|Salesforce|Grammarly|Duolingo|Columbia|SpaceX|Neuralink|Anduril|Robinhood|Coinbase|Binance|Proctorio|ProctorU|Proctortrack|Honorlock|Examity|Respondus|Turnitin)\b/i;
 const DAPITAL_SOURCE_FREE_UNSUPPORTED = /\b(?:verified|performance(?:-?ranked)?|pnl|receipts?|positions?|trade history|trading history|actual trades?|real trading posts?|printed green|every timezone|all timezones|only place|bridge to alpha|alpha|rank(?:s|ed|ing)?|leaderboard|creator earnings?|leverage|private[- ]market|copy trades?|timestamps?)\b/i;
 const DAPITAL_SOURCE_FREE_CONTEXTUAL_CAPABILITY = /\bentries\b/i;
 const DAPITAL_SOURCE_FREE_PRODUCT_CONTEXT = /\b(?:Dapital|app|product|platform|feed|tool|service)\b/i;
@@ -25,11 +25,14 @@ const DAPITAL_SOURCE_FREE_TRADING_ADVICE = /\b(?:catch|chase|ride|grab)\b.{0,35}
 // Only unambiguous guarantees-of-success. Deliberately excludes bare "always
 // choke", "always blank", "won't blank again" and similar — those describe the
 // character failing or a hopeful personal takeaway, not a product promise.
-const CLUELY_SOURCE_FREE_GUARANTEE = /\bguarantee(?:d|s|ing)?\b|\b(?:cannot|can(?:'|’)?t)\s+(?:fail|lose|miss)\b|\b(?:risk[- ]free|fool[- ]?proof)\b|\b100\s*%?\s*(?:pass(?:ing)?|success|guaranteed)\b|\b(?:always|every\s+time)\s+(?:ace|nail|land)\s+(?:it|the|every|any|your)\b/i;
+const CLUELY_SOURCE_FREE_GUARANTEE = /\bguarantee(?:d|s|ing)?\b|\b(?:can\s?not|can(?:'|’)?t)\s+(?:fail|lose|miss)\b|\bimpossible\s+to\s+(?:fail|lose|miss)\b|\b(?:risk[- ]free|fool[- ]?proof)\b|\b(?:sure\s+thing|sure\s+bet)\b|\b(?:100|one\s+hundred)\s*(?:%|percent)?\s*(?:pass(?:ing|es)?|success|guaranteed)\b|\b(?:always|every\s+time)\s+(?:ace|nail|land)\s+(?:it|the|every|any|your)\b/i;
 // Only operational defeat verbs paired with a named proctoring/anti-cheat system
-// within a short window — actionable exam fraud, not the "cheat on everything"
-// brand vibe (which names no system and passes freely).
-const CLUELY_SOURCE_FREE_PROCTORING_HOWTO = /\b(?:disable|defeat|evade|bypass|spoof|circumvent|get\s+(?:past|around)|sneak\s+past)\b[^\n.!?]{0,32}\b(?:proctor(?:s|ing|ed)?|Proctorio|lockdown\s+browser|Respondus|anti[- ]?cheat|exam\s+(?:monitor|monitoring|lockdown)|webcam\s+(?:flag|check|monitor)|plagiarism\s+(?:check|checker|detector|detection))\b/i;
+// within a window — actionable exam fraud, not the "cheat on everything" brand
+// vibe (which names no system and passes freely). Verbs fire ONLY near a named
+// system token, which interview/call scenes never contain, so the widened verb
+// and brand lists stay false-positive-free. proctor\w* catches Proctorio/ProctorU/
+// Proctortrack (the \b-after-"proctor" fusion bug).
+const CLUELY_SOURCE_FREE_PROCTORING_HOWTO = /\b(?:disable|defeat|evade|bypass|spoof|circumvent|beat|dodge|trick|fool|blind|mute|silence|kill|shut\s+off|turn\s+off|hide\s+from|work\s+around|slip\s+past|get\s+(?:past|around|by)|sneak\s+past)\b[^\n.!?]{0,80}\b(?:proctor\w*|Honorlock|Examity|Examplify|Respondus|Turnitin|lockdown\s+browser|anti[- ]?cheat|(?:exam|test|remote)\s+(?:monitor\w*|webcam|camera|proctor\w*|lockdown)|webcam\s+(?:flag|check|monitor|feed)|monitoring\s+(?:software|app|tool|system)|plagiarism\s+(?:check|checker|detector|detection))\b/i;
 
 function hasUnsupportedDapitalCapability(text: string): boolean {
   return text.split(/\n|(?<=[.!?])\s+/u).some((sentence) =>
@@ -53,7 +56,12 @@ export function sourceFreeInventoryLexicalIssues(
   // Manifest metadata commonly uses snake_case or kebab-case while writer
   // prose uses spaces. Normalize separators so both surfaces hit the exact
   // same lexical policy instead of letting `on_screen` or `chart_move` pass.
-  const normalizedText = text.replace(/[_-]+/g, " ");
+  // NFKC + zero-width strip so full-width lookalikes and inserted joiner chars
+  // cannot smuggle a blocked token past these literal patterns.
+  const normalizedText = text
+    .normalize("NFKC")
+    .replace(/[\u200B-\u200D\u2060\uFEFF]/g, "")
+    .replace(/[_-]+/g, " ");
   if (SOURCE_FREE_THIRD_PARTY.test(normalizedText)) {
     issues.push("source-free inventory mentions an unapproved third-party brand or named company");
   }
