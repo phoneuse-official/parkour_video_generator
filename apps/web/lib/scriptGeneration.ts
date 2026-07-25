@@ -2752,6 +2752,11 @@ export async function generateCompanyScripts(params: {
         : "This Cluely inventory has no external source receipt. Cluely may be described as a live on-screen assistant that reads the call or interview and surfaces the relevant context and answer in real time, with an edgy 'cheat on everything', undetectable brand voice — that framing is intentional. Do not cite external metrics or named-company policies as fact, name a real platform, company, school, or exam brand, promise a guaranteed outcome, or give a literal step-by-step for defeating a named proctoring or anti-cheat system. Personal scene details are fine as plainly fictional behavior. The one Cluely line may use only the approved canonical live-context truth; the server binds its approved official asset.",
       historicalHookExclusionPrompt(avoidHooks, strictSourceFreeCompany ? 12 : 90),
       `Each script must take a genuinely different angle and hook from the others in this batch — ${expectedCandidateCount} requested scripts means the same number of clearly different opening situations and sentence shapes.`,
+      // Operator report: with the crude voice on, the writer latched onto one
+      // good simile ("folded harder than a rookie on prom night") and reused it
+      // across scripts in the same batch. Crude lines must be freshly invented
+      // per script, not drawn from a small pool of favourites.
+      "NEVER reuse a joke, simile, insult, or comparison across scripts in this batch. Every crude line, roast, and 'harder/worse than X' comparison must be newly invented for its own script — if a phrasing already appeared in an earlier script here, write a different one.",
     ], {
       companyId: params.companyId,
       strictSourceFreeCompany,
