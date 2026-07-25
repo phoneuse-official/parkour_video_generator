@@ -207,6 +207,24 @@ prepare_runtime() {
   ln -s /data/parkourforge/runtime/video-worker "$stage/services/video-worker/.runtime"
   ln -s /data/parkourforge/output "$stage/output"
   ln -s /opt/parkourforge/.env.local "$stage/.env.local"
+
+  # Music and sfx are gitignored (.gitignore excludes *.mp3), so a tracked-only
+  # release ships without them. Compositions reference a fixed music track, and
+  # since 1f9cb06 the media-integrity check hashes every referenced asset, so a
+  # release missing them fails every render with ENOENT. Seed them from the
+  # persistent store each deploy. cp -n never clobbers a tracked asset, and
+  # copying (rather than symlinking the directory) keeps every media file a
+  # regular file for the integrity check.
+  media_store=/data/parkourforge/assets-media
+  for media_dir in music sfx; do
+    if [ -d "$media_store/$media_dir" ]; then
+      mkdir -p "$stage/apps/web/public/assets/$media_dir"
+      cp -rn "$media_store/$media_dir/." "$stage/apps/web/public/assets/$media_dir/" 2>/dev/null || true
+      echo "seeded $media_dir: $(find "$stage/apps/web/public/assets/$media_dir" -type f | wc -l) files"
+    else
+      echo "WARNING: $media_store/$media_dir is missing; renders that reference it will fail" >&2
+    fi
+  done
 }
 
 repoint_state() {
