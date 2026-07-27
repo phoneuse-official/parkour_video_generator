@@ -730,6 +730,25 @@ async function galleryBrollForSegment(params: {
   return reusableRequired;
 }
 
+/** Master switch for playbook (cluely and every future onboard) AI b-roll.
+ * `PLAYBOOK_AI_BROLL=0|false|off|no` disables generation entirely; anything
+ * else, including unset, leaves it on. */
+export function playbookAiBrollEnabled(): boolean {
+  return !["0", "false", "off", "no"].includes(
+    (process.env.PLAYBOOK_AI_BROLL ?? "1").trim().toLowerCase(),
+  );
+}
+
+/** Per-render cap on generated AI concept media for playbook companies.
+ * Unset means uncapped (previous behaviour); set it to trade visual variety
+ * for throughput. */
+export function playbookAiBrollMaxPerRender(): number {
+  const raw = process.env.PLAYBOOK_AI_BROLL_MAX_PER_RENDER;
+  if (raw === undefined || raw.trim() === "") return Number.POSITIVE_INFINITY;
+  const parsed = Number(raw);
+  return Number.isFinite(parsed) ? Math.max(0, Math.trunc(parsed)) : Number.POSITIVE_INFINITY;
+}
+
 async function generatedBrollForSegment(params: {
   playbook: BrandPlaybook;
   inputProps: MainCompositionInputProps;
@@ -745,6 +764,16 @@ async function generatedBrollForSegment(params: {
   usedBrollUrls: Set<string>;
   contractBound?: boolean;
 }): Promise<FrameBroll | null> {
+  // Throughput switch (operator, 2026-07-27). AI concept media is the single
+  // largest cost per video — 6-10 image generations at 20-35s each. When a
+  // deadline needs volume over visual variety, cap or disable it and the
+  // engine falls back to approved library clips for those slots.
+  // Unset => unchanged behaviour, so this is opt-in and reversible by
+  // removing the env var. Same shape as the dapital knobs
+  // (DAPITAL_AI_BROLL_MAX_PER_RENDER / DAPITAL_AI_VIDEO_BROLL).
+  if (!playbookAiBrollEnabled()) return null;
+  if (params.usedGeneratedCount >= playbookAiBrollMaxPerRender()) return null;
+
   const beatConfig = params.playbook.beatBroll!;
   const videoConfig = beatConfig.aiVideo;
   const videoEligible =
