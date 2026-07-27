@@ -388,6 +388,8 @@ def upsert_remix_source_catalog(items: list[dict[str, Any]]) -> int:
 
 
 def list_available_remix_sources(limit: int = 24) -> list[dict[str, Any]]:
+    from .remix_sources import remix_source_duration_tier
+
     bounded_limit = min(100, max(1, int(limit)))
     used_keys = used_remix_source_keys()
     with connect() as conn:
@@ -398,9 +400,17 @@ def list_available_remix_sources(limit: int = 24) -> list[dict[str, Any]]:
             ORDER BY MAX(plays, views) DESC, comments DESC, likes DESC, posted_at DESC
             """,
         ).fetchall()
+    # Remix cost scales with source length (operator rule 2026-07-27): drop
+    # >90s and unknown-length rows outright, and surface <=60s rows ahead of
+    # the 60-90s fallback tier. The catalog still stores everything discovery
+    # returned, so relaxing the rule later needs no re-scrape.
     available_rows = [
-        row for row in rows if str(row["source_key"] or "") not in used_keys
+        row
+        for row in rows
+        if str(row["source_key"] or "") not in used_keys
+        and remix_source_duration_tier(row["duration_sec"]) is not None
     ]
+    available_rows.sort(key=lambda row: remix_source_duration_tier(row["duration_sec"]) or 0)
     # Reserve each available author's strongest Reel before filling the rest
     # by global rank. Otherwise one very large account can occupy all Top 30
     # UI slots and make the configured six-account discovery look incomplete.

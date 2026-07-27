@@ -184,6 +184,7 @@ class RemixSourceDiscoveryTests(unittest.TestCase):
                     "videoPlayCount": 100_000 if account == "griffins.tech" else 80_000,
                     "commentsCount": 10,
                     "likesCount": 100,
+                    "videoDuration": 42.0,
                 }
             ]
 
@@ -260,13 +261,17 @@ class RemixSourceDiscoveryTests(unittest.TestCase):
         primary: int,
         comments: int,
         likes: int,
+        duration_sec: float = 45.0,
     ) -> dict[str, object]:
+        # duration defaults to the preferred (<=60s) tier; selection now
+        # excludes sources longer than 90s or with unknown duration.
         return {
             "sourceKey": f"instagram:{shortcode}",
             "sourceRef": f"https://www.instagram.com/reel/{shortcode}/",
             "shortcode": shortcode,
             "authorHandle": author,
             "primaryMetric": primary,
+            "durationSec": duration_sec,
             "metrics": {
                 "plays": primary,
                 "views": primary,
@@ -274,6 +279,34 @@ class RemixSourceDiscoveryTests(unittest.TestCase):
                 "likes": likes,
             },
         }
+
+
+class RemixSourceDurationTierTests(unittest.TestCase):
+    def test_tier_boundaries(self) -> None:
+        tier = remix_sources.remix_source_duration_tier
+        self.assertEqual(tier(45), 0)
+        self.assertEqual(tier(60), 0)
+        self.assertEqual(tier(61), 1)
+        self.assertEqual(tier(90), 1)
+        self.assertIsNone(tier(91))
+        self.assertIsNone(tier(None))
+        self.assertIsNone(tier(0))
+        self.assertIsNone(tier("not-a-number"))
+
+    def test_selection_excludes_long_sources_and_prefers_short(self) -> None:
+        # A weaker short Reel must outrank a stronger 60-90s one, and a >90s
+        # Reel must never be selected regardless of its metrics.
+        short_weak = RemixSourceDiscoveryTests._source("SHORT", "griffins.tech", 50_000, 5, 50, duration_sec=48)
+        mid_strong = RemixSourceDiscoveryTests._source("MID", "technerdpeter", 900_000, 500, 5_000, duration_sec=75)
+        long_viral = RemixSourceDiscoveryTests._source("LONG", "fullstackpeter", 9_000_000, 9_000, 90_000, duration_sec=119)
+        ranked = remix_sources.select_ranked_remix_sources(
+            [long_viral, mid_strong, short_weak],
+            per_author_limit=3,
+        )
+        self.assertEqual(
+            [source["sourceKey"] for source in ranked],
+            ["instagram:SHORT", "instagram:MID"],
+        )
 
 
 if __name__ == "__main__":

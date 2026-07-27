@@ -368,9 +368,31 @@ def normalize_apify_instagram_reel(
     }
 
 
-def _sort_key(source: Mapping[str, Any]) -> tuple[int, int, int, str]:
+# Remix wall-clock scales with source length, so long Reels multiply every
+# variant's cost (operator rule 2026-07-27): sources longer than 90s are never
+# used, under-60s sources are preferred, and 60-90s sources are the fallback
+# tier when nothing shorter is available. A Reel whose duration we cannot
+# determine is excluded — it cannot be proven to respect the hard cap.
+REMIX_SOURCE_PREFERRED_MAX_SEC = float(os.environ.get("REMIX_SOURCE_PREFERRED_MAX_SEC") or 60)
+REMIX_SOURCE_HARD_MAX_SEC = float(os.environ.get("REMIX_SOURCE_HARD_MAX_SEC") or 90)
+
+
+def remix_source_duration_tier(duration_sec: object) -> int | None:
+    """0 = preferred (<=60s), 1 = fallback (60-90s], None = excluded."""
+    try:
+        duration = float(duration_sec)  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return None
+    if duration <= 0 or duration > REMIX_SOURCE_HARD_MAX_SEC:
+        return None
+    return 0 if duration <= REMIX_SOURCE_PREFERRED_MAX_SEC else 1
+
+
+def _sort_key(source: Mapping[str, Any]) -> tuple[int, int, int, int, str]:
     metrics = _record(source.get("metrics"))
+    tier = remix_source_duration_tier(source.get("durationSec"))
     return (
+        2 if tier is None else tier,
         -int(source.get("primaryMetric") or 0),
         -int(metrics.get("comments") or 0),
         -int(metrics.get("likes") or 0),
@@ -431,6 +453,8 @@ def select_ranked_remix_sources(
         if not author or (allowed and author not in allowed):
             continue
         if int(source.get("primaryMetric") or 0) < max(0, int(minimum_primary_metric)):
+            continue
+        if remix_source_duration_tier(source.get("durationSec")) is None:
             continue
         source["authorHandle"] = author
         grouped.setdefault(author, []).append(source)
