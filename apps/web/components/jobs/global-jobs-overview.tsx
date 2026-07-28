@@ -1,10 +1,12 @@
 "use client";
 
-import Link from "next/link";
-import { AlertTriangle, Boxes, RefreshCw } from "lucide-react";
+import { AlertTriangle, Boxes, ChevronDown, RefreshCw } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 
+import { ExclusiveBatchesPanel } from "@/components/jobs/exclusive-batches-panel";
+import { ProductionLanePanel } from "@/components/jobs/production-lane-panel";
 import { useT } from "@/lib/i18n";
+import { cn } from "@/lib/utils";
 
 type WorkloadLane = {
   id: "remix" | "exclusive" | "production";
@@ -18,12 +20,6 @@ type WorkloadLane = {
   detail: string;
 };
 
-const laneHrefs: Record<WorkloadLane["id"], string> = {
-  remix: "/jobs#remix-jobs",
-  exclusive: "/create?mode=exclusive",
-  production: "/create?mode=production",
-};
-
 const fallbackLanes: WorkloadLane[] = [
   { id: "remix", label: "Remix", status: "idle", total: 0, completed: 0, waiting: 0, running: 0, failed: 0, detail: "Open Remix jobs" },
   { id: "exclusive", label: "Exclusive", status: "idle", total: 0, completed: 0, waiting: 0, running: 0, failed: 0, detail: "Open client batches" },
@@ -35,6 +31,7 @@ export function GlobalJobsOverview() {
   const [lanes, setLanes] = useState<WorkloadLane[]>(fallbackLanes);
   const [error, setError] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
+  const [expanded, setExpanded] = useState<WorkloadLane["id"] | null>(null);
 
   const load = useCallback(async () => {
     setRefreshing(true);
@@ -57,6 +54,19 @@ export function GlobalJobsOverview() {
     return () => window.clearInterval(timer);
   }, [load]);
 
+  // Cards expand in place instead of navigating away (operator request): the
+  // queue page is the one screen where every pipeline's progress should be
+  // readable without leaving it. Remix detail already lives further down this
+  // page, so its card scrolls there; the other two lanes render their own
+  // progress panels inline.
+  const toggle = (id: WorkloadLane["id"]) => {
+    if (id === "remix") {
+      document.getElementById("remix-jobs")?.scrollIntoView({ behavior: "smooth", block: "start" });
+      return;
+    }
+    setExpanded((current) => (current === id ? null : id));
+  };
+
   return (
     <section aria-labelledby="global-jobs-heading">
       <div className="mb-3 flex items-center justify-between gap-3">
@@ -77,17 +87,42 @@ export function GlobalJobsOverview() {
       )}
       <div className="grid gap-3 md:grid-cols-3">
         {lanes.map((lane) => (
-          <Link key={lane.id} href={laneHrefs[lane.id]} data-spatial-surface="content" data-spatial-lift className="rounded-[18px] border border-white/[0.1] p-4 [.light_&]:border-black/[0.1]">
+          <button
+            key={lane.id}
+            type="button"
+            onClick={() => toggle(lane.id)}
+            aria-expanded={lane.id === "remix" ? undefined : expanded === lane.id}
+            data-spatial-surface="content"
+            data-spatial-lift
+            className="rounded-[18px] border border-white/[0.1] p-4 text-left [.light_&]:border-black/[0.1]"
+          >
             <div className="flex items-center justify-between gap-3">
               <span className="inline-flex items-center gap-2 text-sm font-semibold"><Boxes className="h-4 w-4 text-[#9FACFF] [.light_&]:text-[#4E63C6]" />{t(lane.label)}</span>
-              <span className="rounded-full border border-border/70 px-2 py-1 text-[11px] capitalize text-muted-foreground">{t(lane.status)}</span>
+              <span className="flex items-center gap-1.5">
+                <span className="rounded-full border border-border/70 px-2 py-1 text-[11px] capitalize text-muted-foreground">{t(lane.status)}</span>
+                {lane.id !== "remix" ? (
+                  <ChevronDown className={cn("h-3.5 w-3.5 text-muted-foreground transition-transform", expanded === lane.id && "rotate-180")} />
+                ) : null}
+              </span>
             </div>
             <p className="mt-4 text-2xl font-semibold tabular-nums">{lane.running + lane.waiting}</p>
             <p className="mt-1 text-xs text-muted-foreground">{t("{running} running · {waiting} queued · {failed} failed", { running: lane.running, waiting: lane.waiting, failed: lane.failed })}</p>
-            <p className="mt-3 line-clamp-2 text-xs leading-5 text-muted-foreground">{t(lane.detail)}</p>
-          </Link>
+            <p className="mt-3 line-clamp-2 text-xs leading-5 text-muted-foreground">
+              {lane.id === "remix" ? t("Progress racks are in Review & export below.") : t(lane.detail)}
+            </p>
+          </button>
         ))}
       </div>
+      {expanded === "exclusive" ? (
+        <div className="mt-3 rounded-[18px] border border-white/[0.08] p-4 [.light_&]:border-black/[0.08]">
+          <ExclusiveBatchesPanel />
+        </div>
+      ) : null}
+      {expanded === "production" ? (
+        <div className="mt-3 rounded-[18px] border border-white/[0.08] p-4 [.light_&]:border-black/[0.08]">
+          <ProductionLanePanel />
+        </div>
+      ) : null}
     </section>
   );
 }
