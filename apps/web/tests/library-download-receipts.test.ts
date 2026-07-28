@@ -173,4 +173,46 @@ describe("Library download receipts", () => {
     });
     assert.ok(first.groupDownload.lastDownloadedAt);
   });
+
+  it("re-downloading a partial group bundles only the undownloaded remainder", async () => {
+    // receipt-one/-two carry receipts from the bundle test above; -three is new.
+    await addArtifact("production:receipt-three", "third-video-bytes");
+    const remaining = store.filterUndownloadedArtifactIds([
+      "production:receipt-one",
+      "production:receipt-two",
+      "production:receipt-three",
+    ]);
+    assert.deepEqual(remaining, ["production:receipt-three"]);
+
+    const manifest = await bundles.createLibraryBundle(remaining, "partial-remainder");
+    assert.deepEqual(manifest.files.map((file) => file.artifactId), ["production:receipt-three"]);
+  });
+
+  it("summarizes receipts for groups larger than one sqlite chunk", async () => {
+    const bigIds: string[] = [];
+    for (let index = 0; index < 510; index += 1) {
+      const id = `production:bulk-${index}`;
+      store.upsertRenderArtifact({
+        id,
+        variantId: `bulk-${index}`,
+        companyId: "dapital",
+        pipeline: "production",
+        role: "render",
+        groupId: "bulk-group",
+        title: id,
+        filePath: path.join(root, "renders", `bulk-${index}.mp4`),
+        qaStatus: "unscored",
+        readyToPost: false,
+        repairRound: 0,
+      });
+      bigIds.push(id);
+    }
+    store.recordRenderArtifactDownload({ artifactIds: [bigIds[0]!], kind: "single", transferId: "bulk-t1" });
+    store.recordRenderArtifactDownload({ artifactIds: [bigIds[509]!], kind: "single", transferId: "bulk-t2" });
+    const summaries = store.getRenderArtifactDownloadSummaries(bigIds);
+    assert.equal(summaries.size, 2);
+    assert.ok(summaries.has(bigIds[0]!));
+    assert.ok(summaries.has(bigIds[509]!));
+    assert.equal(store.filterUndownloadedArtifactIds(bigIds).length, 508);
+  });
 });

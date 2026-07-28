@@ -35,6 +35,27 @@ describe("Library download receipt UI", () => {
     assert.match(renderList, /Download group again/);
   });
 
+  it("offers only the undownloaded remainder for a partially delivered group", () => {
+    // Operator: a 27/49 group must never silently re-download all 49, and the
+    // delivered part should already be visible under Published.
+    assert.match(renderList, /groupPartiallyDownloaded \? \{ skipDownloaded: true \} : undefined/);
+    assert.match(renderList, /Download remaining \(\{n\}\)/);
+    assert.match(renderList, /Partially delivered — \{n\} still pending/);
+    assert.match(renderList, /group\.groupDownload\.downloaded > 0 && !isPublishedArchive/);
+    // Merged cards can only bundle visible rows, so their remainder must be
+    // counted from those rows, not the authority-wide summary.
+    assert.match(renderList, /groupIsMerged\s*\?\s*groupUndownloadedIds\.length/);
+    assert.match(renderList, /groupPartiallyDownloaded && groupIsMerged \? \{ ids: groupUndownloadedIds \} : groupSelection/);
+    // 409 means "state is stale", not "connection failed": resync, no red toast.
+    assert.match(renderList, /response\.status === 409/);
+    assert.match(renderList, /toast\.info/);
+    // An old server that ignores skipDownloaded must not ship the full group.
+    assert.match(renderList, /payload\.bundle\.count \?\? 0\) > expectedCount/);
+    // Exclusive day cards fold every slice batch of the day into ONE delivery
+    // card — otherwise each slice duplicates the day-wide summary.
+    assert.match(libraryRenders, /artifact\.batchId \? exclusiveDayKey\(artifact\) : artifact\.groupId\n\s*\);\n\s*const delivery/);
+  });
+
   it("treats a complete batch download as publication and archives it after three days", () => {
     assert.match(renderList, /PUBLISHED_RETENTION_MS = 3 \* 24 \* 60 \* 60 \* 1000/);
     assert.match(renderList, /isPublishedArchive/);

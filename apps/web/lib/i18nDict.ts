@@ -946,6 +946,14 @@ export const ZH_DICT: Record<string, string> = {
   "Download section": "下载整个主区",
   "Download group": "下载这一组",
   "Download group again": "重新下载这一组",
+  "Download remaining ({n})": "下载剩余 {n} 个",
+  "Partially delivered — {n} still pending": "部分已交付 —— 还剩 {n} 个未下载",
+  "Every video in this selection was already downloaded.": "这一组已经全部下载过了,已为你同步最新状态。",
+  "The remaining videos are no longer on disk. Run Reconcile to update the library.":
+    "剩余视频已不在磁盘上,请先运行「对账」更新成片库。",
+  "The server does not support partial downloads yet — deploy the latest release first.":
+    "服务器还不支持部分下载 —— 请先部署最新版本。",
+  "The undownloaded videos are hidden by the current filters.": "未下载的视频被当前筛选条件隐藏了。",
   Downloaded: "已下载",
   Published: "已发布",
   Archive: "归档",

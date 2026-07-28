@@ -189,8 +189,11 @@ async function artifactToLibraryRender(
   const attachmentHref = attachmentPathname === pathname
     ? href
     : await signedDownloadUrl(attachmentPathname, downloadOrigin());
+  // Exclusive hand-overs are per client-day, so the day key is the delivery
+  // identity — otherwise every slice batch of the same day becomes its own
+  // card while all of them share the day-wide download summary.
   const deliveryId = artifact.deliveryRootId ?? preferredRemixMembership?.groupId ?? (
-    artifact.pipeline === "exclusive" && artifact.batchId ? artifact.batchId : artifact.groupId
+    artifact.pipeline === "exclusive" && artifact.batchId ? exclusiveDayKey(artifact) : artifact.groupId
   );
   const delivery = getRenderDelivery(deliveryId);
   const coverUrl = delivery?.coverPath
@@ -214,9 +217,9 @@ async function artifactToLibraryRender(
     deliveryRootId: artifact.deliveryRootId,
     groupTitle: preferredRemixMembership?.groupTitle ?? artifactGroupTitle(artifact),
     sourceKey: artifact.sourceKey,
-    groupBatchLabel: artifact.pipeline === "exclusive" && artifact.batchId
-      ? artifact.batchId.split(":").filter(Boolean).slice(1).join(" · ") || artifact.batchId
-      : undefined,
+    // Day cards fold several slice batches, so a single slice's label would
+    // mislabel the whole card — the day in the group title carries identity.
+    groupBatchLabel: undefined,
     href,
     downloadHref: `${attachmentHref}&download=1`,
     sizeBytes: artifact.sizeBytes,

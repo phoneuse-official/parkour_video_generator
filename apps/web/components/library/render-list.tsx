@@ -204,20 +204,23 @@ export function RenderList() {
   );
   // A complete batch download is the business publication event. It moves the
   // batch out of the working list without requiring a second approval step.
+  // Partially downloaded groups live in BOTH views: the delivered part is
+  // visible under Published while the remainder stays in the working list.
   const groups = useMemo(() => {
     if (view === "archive") return allGroups;
     if (view === "delivered") {
-      return allGroups.filter((group) => isFullyDownloaded(group) && !isPublishedArchive(group, retentionNow));
+      return allGroups.filter((group) => group.groupDownload.downloaded > 0 && !isPublishedArchive(group, retentionNow));
     }
     if (view === "publishedArchive") return allGroups.filter((group) => isPublishedArchive(group, retentionNow));
     return allGroups.filter((group) => !isFullyDownloaded(group));
   }, [allGroups, retentionNow, view]);
   const viewCounts = useMemo(() => ({
     active: allGroups.length - deliveredCount - publishedArchiveCount,
-    delivered: deliveredCount,
+    delivered: allGroups.filter((group) => group.groupDownload.downloaded > 0
+      && !isPublishedArchive(group, retentionNow)).length,
     publishedArchive: publishedArchiveCount,
     archive: summary.archived,
-  }), [allGroups.length, deliveredCount, publishedArchiveCount, summary.archived]);
+  }), [allGroups, retentionNow, deliveredCount, publishedArchiveCount, summary.archived]);
 
   function toggleSelected(id: string) {
     setSelectedIds((current) => {
@@ -239,7 +242,13 @@ export function RenderList() {
     receiptRefreshTimers.current = [];
   }
 
-  async function downloadBundle(selection: BundleSelection, label: string, expectedCount?: number, bundleKey = "selected") {
+  async function downloadBundle(
+    selection: BundleSelection,
+    label: string,
+    expectedCount?: number,
+    bundleKey = "selected",
+    options?: { skipDownloaded?: boolean },
+  ) {
     if ("ids" in selection && selection.ids.length === 0) return;
     if (isBundling(bundleKey)) return;
     setBundlingKeys((current) => new Set(current).add(bundleKey));
@@ -253,10 +262,23 @@ export function RenderList() {
       const response = await fetch("/api/library/bundles", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ...selection, label }),
+        body: JSON.stringify({ ...selection, label, ...(options?.skipDownloaded ? { skipDownloaded: true } : {}) }),
       });
       const payload = await response.json().catch(() => null) as { bundle?: { href?: string; count?: number }; error?: string } | null;
+      // 409 = the client's receipt state is stale (someone else already
+      // downloaded these, or the files left the disk) — resync, don't scold.
+      if (response.status === 409) {
+        toast.info(t(payload?.error || "Every video in this selection was already downloaded."));
+        scheduleReceiptRefresh();
+        return;
+      }
       if (!response.ok || !payload?.bundle?.href) throw new Error(payload?.error || `Bundle failed (HTTP ${response.status}).`);
+      // A server that predates skipDownloaded ignores the flag and bundles the
+      // whole group; shipping that archive would betray the button's promise.
+      if (options?.skipDownloaded && typeof expectedCount === "number" && (payload.bundle.count ?? 0) > expectedCount) {
+        toast.error(t("The server does not support partial downloads yet — deploy the latest release first."));
+        return;
+      }
       toast.success(t("Bundle ready: {n} videos", { n: payload.bundle.count ?? expectedCount ?? 0 }));
       trackUiEvent("download_completed", {
         control: "library_batch_download",
@@ -400,6 +422,15 @@ export function RenderList() {
             const startsMasterSection = group.kind === "master"
               && (groupIndex === 0 || groups[groupIndex - 1].kind !== "master");
             const groupFullyDownloaded = groupTotal > 0 && group.groupDownload.downloaded >= groupTotal;
+            const groupPartiallyDownloaded = !groupFullyDownloaded && group.groupDownload.downloaded > 0;
+            // A merged card can only bundle the rows the client can see, so its
+            // remainder must be counted from those rows — the authority-wide
+            // number may include rows hidden by the active gate/query filters.
+            const groupIsMerged = group.groupIds.length > 1;
+            const groupUndownloadedIds = group.renders.filter((render) => !render.downloadedAt).map((render) => render.id);
+            const groupRemaining = groupIsMerged
+              ? groupUndownloadedIds.length
+              : Math.max(0, groupTotal - group.groupDownload.downloaded);
             const groupDownloadedAt = group.groupDownload.lastDownloadedAt
               ? new Date(group.groupDownload.lastDownloadedAt).toLocaleString(lang === "zh" ? "zh-CN" : undefined)
               : "";
@@ -468,6 +499,11 @@ export function RenderList() {
                           })}
                         </span>
                       )}
+                      {view === "delivered" && groupPartiallyDownloaded && (
+                        <span className="rounded-full border border-amber-500/25 bg-amber-500/[0.08] px-2.5 py-1 text-[11px] font-medium text-amber-300 [.light_&]:text-[#8A6116]">
+                          {t("Partially delivered — {n} still pending", { n: groupRemaining })}
+                        </span>
+                      )}
                     </div>
                     <p className="mt-2 text-xs text-muted-foreground">
                       {new Date(group.latestAt).toLocaleString(lang === "zh" ? "zh-CN" : undefined)}
@@ -482,7 +518,10 @@ export function RenderList() {
                   <div className="ml-auto flex shrink-0 flex-col items-end gap-2">
                     {view === "active" && <button
                       type="button"
-                      disabled={isBundling(group.id)}
+                      disabled={isBundling(group.id) || (groupPartiallyDownloaded && groupIsMerged && groupRemaining === 0)}
+                      title={groupPartiallyDownloaded && groupIsMerged && groupRemaining === 0
+                        ? t("The undownloaded videos are hidden by the current filters.")
+                        : undefined}
                       onClick={() => {
                         if (
                           groupFullyDownloaded &&
@@ -490,7 +529,18 @@ export function RenderList() {
                             time: groupDownloadedAt,
                           }))
                         ) return;
-                        void downloadBundle(groupSelection, group.title, groupTotal, group.id);
+                        // A partially delivered group bundles only what the
+                        // delivery person does not have yet — never all N again.
+                        // Merged cards address their visible undownloaded rows
+                        // directly; single-lineage cards let the server resolve
+                        // the whole group and drop receipted members.
+                        void downloadBundle(
+                          groupPartiallyDownloaded && groupIsMerged ? { ids: groupUndownloadedIds } : groupSelection,
+                          group.title,
+                          groupPartiallyDownloaded ? groupRemaining : groupTotal,
+                          group.id,
+                          groupPartiallyDownloaded ? { skipDownloaded: true } : undefined,
+                        );
                       }}
                       data-spatial-control data-spatial-button="glass"
                       className="inline-flex h-9 items-center gap-2 border-green-500/35 px-3 text-xs font-medium text-green-300 disabled:opacity-60 [.light_&]:text-[#167A53]"
@@ -498,7 +548,13 @@ export function RenderList() {
                       {isBundling(group.id)
                         ? <LoaderCircle className="h-3.5 w-3.5 animate-spin" />
                         : <FolderDown className="h-3.5 w-3.5" />}
-                      {t(isBundling(group.id) ? "Preparing…" : groupFullyDownloaded ? "Download group again" : "Download group")}
+                      {isBundling(group.id)
+                        ? t("Preparing…")
+                        : groupFullyDownloaded
+                          ? t("Download group again")
+                          : groupPartiallyDownloaded
+                            ? t("Download remaining ({n})", { n: groupRemaining })
+                            : t("Download group")}
                     </button>}
                     <button
                       type="button"

@@ -994,26 +994,41 @@ export function getRenderArtifactDownloadSummaries(
     const artifact = getRenderArtifact(id);
     return artifact ? [artifact.id] : [];
   })));
-  if (canonicalIds.length === 0) return new Map();
-  if (canonicalIds.length > 500) {
-    throw new Error(`Download summaries are limited to 500 artifacts; received ${canonicalIds.length}.`);
+  const result = new Map<string, RenderArtifactDownloadSummary>();
+  // Chunked so a large day-group (exclusive clients batch 100+ videos/day)
+  // stays under sqlite's bound-variable limit instead of failing the caller.
+  for (let start = 0; start < canonicalIds.length; start += 500) {
+    const chunk = canonicalIds.slice(start, start + 500);
+    const placeholders = chunk.map(() => "?").join(", ");
+    const rows = db().prepare(`
+      SELECT artifact_id, MAX(downloaded_at) AS downloaded_at,
+        COUNT(DISTINCT transfer_id) AS download_count
+      FROM render_artifact_download_receipts
+      WHERE artifact_id IN (${placeholders})
+      GROUP BY artifact_id
+    `).all(...chunk);
+    for (const row of rows) {
+      const summary: RenderArtifactDownloadSummary = {
+        artifactId: String(row.artifact_id),
+        downloadedAt: String(row.downloaded_at),
+        downloadCount: Number(row.download_count ?? 0),
+      };
+      result.set(summary.artifactId, summary);
+    }
   }
-  const placeholders = canonicalIds.map(() => "?").join(", ");
-  const rows = db().prepare(`
-    SELECT artifact_id, MAX(downloaded_at) AS downloaded_at,
-      COUNT(DISTINCT transfer_id) AS download_count
-    FROM render_artifact_download_receipts
-    WHERE artifact_id IN (${placeholders})
-    GROUP BY artifact_id
-  `).all(...canonicalIds);
-  return new Map(rows.map((row) => {
-    const summary: RenderArtifactDownloadSummary = {
-      artifactId: String(row.artifact_id),
-      downloadedAt: String(row.downloaded_at),
-      downloadCount: Number(row.download_count ?? 0),
-    };
-    return [summary.artifactId, summary] as const;
-  }));
+  return result;
+}
+
+/** Keeps only artifacts that have never completed a download — the server-side
+ * half of "download the remaining part of a partially delivered group".
+ * Aliases are canonicalized before the receipt check so a remix job id and its
+ * canonical artifact id never disagree about delivery state. */
+export function filterUndownloadedArtifactIds(artifactIds: string[]): string[] {
+  const downloaded = getRenderArtifactDownloadSummaries(artifactIds);
+  return artifactIds.filter((id) => {
+    const canonical = getRenderArtifact(id)?.id ?? id;
+    return !downloaded.has(canonical);
+  });
 }
 
 export type RenderArtifactCursor = { updatedAt: string; id?: string };
