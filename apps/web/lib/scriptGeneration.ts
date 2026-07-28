@@ -2016,11 +2016,23 @@ export function shouldRetryInventoryDialogueReview(error: unknown): boolean {
     .test(message.trim().replace(/\s+/g, " "));
 }
 
+/** The reviewer's transient relay failures (timeout, 5xx, empty structured
+ * output, malformed envelope) are already whitelisted by
+ * shouldRetryInventoryDialogueReview, but the default of a single attempt made
+ * that retry path dead code: one flaky response threw away a whole round of
+ * scripts the writer had already produced. Observed in production on
+ * 2026-07-25, where "returned no structured text output" killed every
+ * generation round for both brands. */
+export function exclusiveScriptReviewMaxAttempts(): number {
+  const parsed = Number(process.env.EXCLUSIVE_SCRIPT_REVIEW_ATTEMPTS ?? 4);
+  return Number.isFinite(parsed) ? Math.max(1, Math.min(8, Math.trunc(parsed))) : 4;
+}
+
 async function reviewSourceFreeInventoryDialogueWithRetry(
   companyId: string,
   scripts: readonly string[],
   model: string,
-  maxAttempts = 1,
+  maxAttempts = exclusiveScriptReviewMaxAttempts(),
 ): Promise<{ reviews: InventoryDialogueReview[]; attemptsUsed: number }> {
   let lastError: unknown = null;
   let attemptsUsed = 0;
