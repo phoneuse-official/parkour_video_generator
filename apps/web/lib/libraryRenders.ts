@@ -132,6 +132,17 @@ function scriptNumber(variantId: string): number | null {
   return match ? Number(match[1]) : null;
 }
 
+/** Exclusive client hand-overs happen per day, but the render pipeline posts
+ * many small batches per day (slices of 15-30), which shredded the Library
+ * into a card per slice. Fold every exclusive batch from the same UTC day
+ * into one day card per client (operator request 2026-07-28). */
+function exclusiveDayKey(artifact: RenderArtifact): string {
+  const day = String(artifact.updatedAt ?? "").slice(0, 10) || "undated";
+  return `exday:${artifact.companyId}:${day}`;
+}
+
+const EXCLUSIVE_DAY_KEY_PATTERN = /^exday:([a-z0-9_-]+):(\d{4}-\d{2}-\d{2}|undated)$/i;
+
 function artifactGroupTitle(artifact: RenderArtifact): string {
   if (artifact.pipeline === "remix") {
     return typeof artifact.metadata.remixGroupTitle === "string" && artifact.metadata.remixGroupTitle.trim()
@@ -140,7 +151,10 @@ function artifactGroupTitle(artifact: RenderArtifact): string {
   }
   if (artifact.pipeline === "exclusive") {
     if (!artifact.batchId) return `${companyLabel(artifact.companyId)} historical renders`;
-    return `${companyLabel(artifact.companyId)} client batches`;
+    const day = String(artifact.updatedAt ?? "").slice(0, 10);
+    return day
+      ? `${companyLabel(artifact.companyId)} · ${day}`
+      : `${companyLabel(artifact.companyId)} client batches`;
   }
   const mode = typeof artifact.metadata.productionMode === "string" ? artifact.metadata.productionMode : "production";
   return `${companyLabel(artifact.companyId)} ${mode}`;
@@ -192,7 +206,7 @@ async function artifactToLibraryRender(
     pipeline: artifact.pipeline,
     sourceLabel: artifact.pipeline === "remix" ? "Remix" : companyLabel(artifact.companyId),
     groupId: preferredRemixMembership?.groupId ?? (
-      artifact.pipeline === "exclusive" && artifact.batchId ? artifact.batchId : artifact.groupId
+      artifact.pipeline === "exclusive" && artifact.batchId ? exclusiveDayKey(artifact) : artifact.groupId
     ),
     // A top-up run rejoins the delivery it was filling out; everything else is
     // its own hand-over.
@@ -258,6 +272,37 @@ function listAllArtifactIdsForGroup(
     }
     return ids;
   };
+  // Day-group cards resolve to every batched artifact the client produced on
+  // that UTC day, so a group download bundles the whole hand-over rather than
+  // one 15-video slice.
+  const dayMatch = pipeline === "exclusive" ? EXCLUSIVE_DAY_KEY_PATTERN.exec(groupId) : null;
+  if (dayMatch) {
+    const [, companyId, day] = dayMatch;
+    const ids: string[] = [];
+    let before: string | undefined;
+    let beforeId: string | undefined;
+    while (true) {
+      const page = listRenderArtifacts({
+        pipeline,
+        companyId,
+        before,
+        beforeId,
+        limit: 500,
+        excludeSuperseded: true,
+        excludeMissing: true,
+      });
+      ids.push(...page
+        .filter((artifact) => Boolean(artifact.batchId))
+        .filter((artifact) => (String(artifact.updatedAt ?? "").slice(0, 10) || "undated") === day)
+        .map((artifact) => artifact.id));
+      if (page.length < 500) break;
+      const last = page.at(-1);
+      if (!last || (last.updatedAt === before && last.id === beforeId)) break;
+      before = last.updatedAt;
+      beforeId = last.id;
+    }
+    return ids;
+  }
   const ids = collectIds(pipeline === "exclusive" ? { batchId: groupId } : { groupId });
   if (ids.length > 0 || pipeline !== "exclusive") return ids;
   // Historical reconciler rows intentionally have no batch_id. Never widen a

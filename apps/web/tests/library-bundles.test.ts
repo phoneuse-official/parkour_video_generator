@@ -202,7 +202,18 @@ describe("Library bundle manifests", () => {
 
     const page = await library.buildLibraryPage({ pipeline: "exclusive", limit: 100 });
     const batchRows = page.renders.filter((render) => render.id.startsWith("exclusive:dapital:batch-"));
-    assert.deepEqual(batchRows.map((render) => render.groupId).sort(), batches);
+    // Same-day exclusive batches fold into one day card per client (operator
+    // request 2026-07-28): both slices share the exday group, and resolving
+    // that group returns every batched row from the day.
+    const dayGroups = new Set(batchRows.map((render) => render.groupId));
+    assert.equal(dayGroups.size, 1);
+    const dayGroup = [...dayGroups][0]!;
+    assert.match(dayGroup, /^exday:dapital:\d{4}-\d{2}-\d{2}$/);
+    assert.deepEqual(
+      (await library.listLibraryGroupRenderIds("exclusive", dayGroup)).sort(),
+      ["exclusive:dapital:batch-0", "exclusive:dapital:batch-1"],
+    );
+    // Per-batch resolution still works for delivery bundles keyed by batchId.
     assert.deepEqual(await library.listLibraryGroupRenderIds("exclusive", batches[0]!), [
       "exclusive:dapital:batch-0",
     ]);
