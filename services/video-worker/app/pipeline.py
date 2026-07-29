@@ -69,7 +69,7 @@ from .backgrounds import (
     minecraft_background_candidates,
     select_minecraft_background,
 )
-from .db import claim_next_queued_job, connect, get_job_row, max_resume_attempts, now_iso, refund_failed_job_credits, requeue_processing_jobs, update_job
+from .db import EXCLUSIVE_PIPELINE, EXCLUSIVE_WORKER_LOST_PHASE, claim_next_queued_job, connect, get_job_row, max_resume_attempts, now_iso, refund_failed_job_credits, requeue_processing_jobs, update_job
 from .hard_ads import (
     append_hard_ad_to_video,
     get_hard_ad,
@@ -347,6 +347,19 @@ def _variant_busy_process_patterns() -> tuple[str, ...]:
         parts = [
             "scripts/cli-render-batch.ts",
             "/tmp/cli-render-batch-",
+            # TMPDIR-agnostic scratch anchor (A8/A10 handoff): exclusive-queue
+            # render children carry a <TMPDIR>/cli-render-batch-… scratch path,
+            # and TMPDIR points at /data/parkourforge/tmp[-ram] on the VPS, so
+            # the literal /tmp/ entry above misses them. Subsumes that entry;
+            # cannot match the resident claimer (scripts/exclusive-worker.ts
+            # argv carries no scratch path — matching it would deadlock
+            # adaptive concurrency) nor the CLI name (ends ".ts", not "-").
+            "cli-render-batch-",
+            # Reserved per-job exclusive render CLI name (map Q1/A10): ships
+            # before any process shape that needs it, keeping all four pattern
+            # sites (this list, count_render_processes.py,
+            # vpsRenderScheduler.ts, the handoff note) in lockstep.
+            "scripts/render-one-exclusive.ts",
             "scripts/scheduled-production-run.ts",
         ]
     return tuple(parts)
@@ -4425,7 +4438,7 @@ def requeue_inactive_processing_jobs_without_processes(
     with connect() as conn:
         rows = conn.execute(
             """
-            SELECT id, work_dir, resume_attempts
+            SELECT id, work_dir, resume_attempts, COALESCE(pipeline, 'remix') AS pipeline
             FROM jobs
             WHERE status = 'PROCESSING'
               AND updated_at < ?
@@ -4436,6 +4449,7 @@ def requeue_inactive_processing_jobs_without_processes(
     cap = max_resume_attempts()
     requeue_ids: list[str] = []
     dead_letter_ids: list[str] = []
+    worker_lost_ids: list[str] = []
     for row in rows:
         job_id = str(row["id"])
         if job_id in local_active_job_ids:
@@ -4444,6 +4458,14 @@ def requeue_inactive_processing_jobs_without_processes(
         work_dir = Path(str(work_dir_value)) if work_dir_value else None
         if work_dir is not None and active_processes_file_has_live_group(active_processes_path(work_dir)):
             continue
+        # A3: exclusive jobs run in the resident Node worker, which proves
+        # liveness by bumping updated_at over /progress and the per-job
+        # /heartbeat. A stale exclusive row therefore means the worker is
+        # gone — fail it for a human retry, never auto-requeue (the render
+        # phase spends money exactly once per attempt).
+        if str(row["pipeline"]) == EXCLUSIVE_PIPELINE:
+            worker_lost_ids.append(job_id)
+            continue
         # Cap the resume loop: a job whose process group keeps dying before it
         # finishes must be dead-lettered, not requeued forever (incident 2026-07-07).
         if int(row["resume_attempts"] or 0) >= cap:
@@ -4451,10 +4473,25 @@ def requeue_inactive_processing_jobs_without_processes(
         else:
             requeue_ids.append(job_id)
 
-    if not requeue_ids and not dead_letter_ids:
+    if not requeue_ids and not dead_letter_ids and not worker_lost_ids:
         return 0
 
     with connect() as conn:
+        if worker_lost_ids:
+            placeholders = ", ".join("?" for _ in worker_lost_ids)
+            conn.execute(
+                f"""
+                UPDATE jobs
+                SET status = 'FAILED',
+                    phase = ?,
+                    error_message = 'Exclusive worker lost contact mid-job. Retry manually — '
+                        || 'the worker consults the spend marker before spending again.',
+                    updated_at = ?
+                WHERE status = 'PROCESSING'
+                  AND id IN ({placeholders})
+                """,
+                (EXCLUSIVE_WORKER_LOST_PHASE, now_iso(), *worker_lost_ids),
+            )
         if dead_letter_ids:
             placeholders = ", ".join("?" for _ in dead_letter_ids)
             conn.execute(
@@ -4494,6 +4531,24 @@ def requeue_inactive_processing_jobs_without_processes(
     return requeued
 
 
+def _stale_job_row_is_locally_live(row) -> bool:
+    """A3 liveness veto for the 60-minute updated_at-only requeue path:
+    ``updated_at`` alone cannot tell a slow render from a dead worker, so a job
+    whose process group is demonstrably alive on this host must not be
+    recovered out from under it."""
+    job_id = str(row["id"])
+    with PROCESS_LOCK:
+        if job_id in ACTIVE_JOBS:
+            return True
+    try:
+        work_dir_value = row["work_dir"]
+    except (IndexError, KeyError):
+        return False
+    if not work_dir_value:
+        return False
+    return active_processes_file_has_live_group(active_processes_path(Path(str(work_dir_value))))
+
+
 def recover_stale_queue_jobs_once() -> None:
     global LAST_STALE_CLEANUP_AT, STALE_PROCESS_GROUP_CLEANUP_DONE
     now = time.monotonic()
@@ -4506,7 +4561,7 @@ def recover_stale_queue_jobs_once() -> None:
         if not STALE_PROCESS_GROUP_CLEANUP_DONE:
             cleanup_stale_process_groups()
             STALE_PROCESS_GROUP_CLEANUP_DONE = True
-        requeue_processing_jobs()
+        requeue_processing_jobs(job_is_live=_stale_job_row_is_locally_live)
         requeue_inactive_processing_jobs_without_processes()
         LAST_STALE_CLEANUP_AT = now
     finally:
@@ -5737,6 +5792,10 @@ def start_worker() -> None:
     master_workers = _env_int("CODEX_MASTER_WORKERS", 1, minimum=0, maximum=4)
     variant_workers = _env_int("CODEX_VARIANT_WORKERS", 8, minimum=0, maximum=8)
     soft_ad_workers = _env_int("CODEX_SOFT_AD_WORKERS", 1, minimum=0, maximum=4)
+    # The exclusive lane intentionally has NO python lane thread (A1): the
+    # resident Node worker claims remotely over /api/worker/claim, and
+    # CODEX_EXCLUSIVE_WORKERS (db.exclusive_worker_count) only gates whether
+    # those claims are honored and how many may be PROCESSING at once.
     lanes: list[tuple[str, int]] = [
         ("master", master_workers),
         ("variant", variant_workers),

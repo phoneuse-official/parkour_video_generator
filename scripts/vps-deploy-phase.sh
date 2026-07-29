@@ -309,7 +309,7 @@ install_persistent_guard() {
 
   # Remove an earlier per-unit implementation only after the prefix guard is
   # durable. The prefix hierarchy also covers future scale-out workers.
-  units="parkourforge-web.service parkourforge-production-worker.service parkourforge-video-worker.service parkourforge-projectx.service parkourforge-render-scheduler.service parkourforge-sqlite-backup.service parkourforge-cleanup.service"
+  units="parkourforge-web.service parkourforge-production-worker.service parkourforge-exclusive-worker.service parkourforge-video-worker.service parkourforge-projectx.service parkourforge-render-scheduler.service parkourforge-sqlite-backup.service parkourforge-cleanup.service"
   while IFS= read -r extra; do [ -n "$extra" ] && units="$units $extra"; done < "$backup/extra-units.txt"
   for unit in $units; do
     rm -f "/etc/systemd/system/$unit.d/90-parkourforge-deploy-guard.conf"
@@ -449,7 +449,7 @@ finalize_activation() {
 
 install_units() {
   release="$1"; backup="$2"
-  for name in parkourforge-web parkourforge-production-worker parkourforge-video-worker parkourforge-projectx parkourforge-render-scheduler parkourforge-sqlite-backup parkourforge-cleanup; do
+  for name in parkourforge-web parkourforge-production-worker parkourforge-exclusive-worker parkourforge-video-worker parkourforge-projectx parkourforge-render-scheduler parkourforge-sqlite-backup parkourforge-cleanup; do
     dropin_dir="/etc/systemd/system/$name.service.d"
     if [ -d "$dropin_dir" ] && [ ! -L "$dropin_dir" ]; then
       find "$dropin_dir" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
@@ -468,7 +468,15 @@ install_units() {
   install -m 0755 "$release/deploy/systemd/parkourforge-deploy-guard.sh" /usr/local/libexec/parkourforge-deploy-guard
   systemctl daemon-reload
   systemctl enable parkourforge-web parkourforge-production-worker parkourforge-video-worker parkourforge-projectx parkourforge-render-scheduler.timer parkourforge-sqlite-backup.timer parkourforge-cleanup.timer
-  guarded="parkourforge-web.service parkourforge-production-worker.service parkourforge-video-worker.service parkourforge-projectx.service parkourforge-render-scheduler.service parkourforge-sqlite-backup.service parkourforge-cleanup.service"
+  # The exclusive queue worker ships flag-gated (CODEX_EXCLUSIVE_WORKERS in
+  # /opt/parkourforge/.env.local). Preserve the operator's enablement instead
+  # of force-enabling a lane the flag may hold off: the unit file is always
+  # installed above, but it only stays enabled if it was enabled before.
+  exclusive_expected_enabled=$(awk -F '\t' -v target="parkourforge-exclusive-worker.service" '$1 == target { print $2 }' "$backup/unit-states.tsv" 2>/dev/null || true)
+  case "$exclusive_expected_enabled" in
+    enabled|enabled-runtime) systemctl enable parkourforge-exclusive-worker.service ;;
+  esac
+  guarded="parkourforge-web.service parkourforge-production-worker.service parkourforge-exclusive-worker.service parkourforge-video-worker.service parkourforge-projectx.service parkourforge-render-scheduler.service parkourforge-sqlite-backup.service parkourforge-cleanup.service"
   while IFS= read -r extra; do [ -n "$extra" ] && guarded="$guarded $extra"; done < "$backup/extra-units.txt"
   for unit in $guarded; do
     systemctl cat "$unit" >/dev/null
@@ -520,7 +528,7 @@ maintenance_stop() {
     require_unit_stopped "$unit" "$allow_missing" || { echo "$unit did not stop" >&2; exit 1; }
   }
   for unit in parkourforge-render-scheduler.timer parkourforge-sqlite-backup.timer parkourforge-cleanup.timer; do stop_and_confirm "$unit"; done
-  for unit in parkourforge-production-worker.service parkourforge-render-scheduler.service parkourforge-web.service parkourforge-video-worker.service parkourforge-projectx.service parkourforge-sqlite-backup.service parkourforge-cleanup.service; do stop_and_confirm "$unit"; done
+  for unit in parkourforge-production-worker.service parkourforge-exclusive-worker.service parkourforge-render-scheduler.service parkourforge-web.service parkourforge-video-worker.service parkourforge-projectx.service parkourforge-sqlite-backup.service parkourforge-cleanup.service; do stop_and_confirm "$unit"; done
   while IFS= read -r extra; do [ -n "$extra" ] && stop_and_confirm "$extra"; done < "$backup/extra-units.txt"
   render_procs=$(python3 "$(dirname "$0")/count_render_processes.py")
   [ "$render_procs" -eq 0 ] || { echo "$render_procs render processes remain after maintenance stop" >&2; exit 1; }
@@ -605,6 +613,24 @@ start_writers() {
   systemctl is-active --quiet parkourforge-render-scheduler.timer
   systemctl is-active --quiet parkourforge-sqlite-backup.timer
   systemctl is-active --quiet parkourforge-cleanup.timer
+  # Flag-gated exclusive queue claimer: only start it where the operator has
+  # enabled it. With CODEX_EXCLUSIVE_WORKERS unset/0 the process exits cleanly
+  # and the unit goes inactive without failing — only a 'failed' unit (crash
+  # loop under Restart=on-failure) blocks the writer start.
+  exclusive_unit=parkourforge-exclusive-worker.service
+  exclusive_enabled=$(systemctl is-enabled "$exclusive_unit" 2>/dev/null || true)
+  case "$exclusive_enabled" in
+    enabled|enabled-runtime)
+      systemctl reset-failed "$exclusive_unit" >/dev/null 2>&1 || true
+      systemctl start "$exclusive_unit"
+      sleep 2
+      if systemctl is-failed --quiet "$exclusive_unit"; then
+        systemctl status "$exclusive_unit" --no-pager -l >&2 || true
+        echo "parkourforge-exclusive-worker entered a failed state after start." >&2
+        exit 1
+      fi
+      ;;
+  esac
 }
 
 stop_writers() {
@@ -629,6 +655,10 @@ stop_writers() {
     parkourforge-cleanup.service; do
     require_unit_stopped "$unit" 0 || failed=1
   done
+  # The flag-gated exclusive queue claimer is a writer too. allow-missing: a
+  # rollback can land on a tree that predates the unit.
+  systemctl stop parkourforge-exclusive-worker.service >/dev/null 2>&1 || true
+  require_unit_stopped parkourforge-exclusive-worker.service 1 || failed=1
   [ "$failed" -eq 0 ]
 }
 
@@ -776,7 +806,7 @@ rollback_restore() {
   grep -Fq "token=$lock_token " "$lock/recovery-required"
 
   timers="parkourforge-render-scheduler.timer parkourforge-sqlite-backup.timer parkourforge-cleanup.timer"
-  rollback_services="parkourforge-production-worker.service parkourforge-render-scheduler.service parkourforge-sqlite-backup.service parkourforge-cleanup.service parkourforge-web.service parkourforge-video-worker.service parkourforge-projectx.service"
+  rollback_services="parkourforge-production-worker.service parkourforge-exclusive-worker.service parkourforge-render-scheduler.service parkourforge-sqlite-backup.service parkourforge-cleanup.service parkourforge-web.service parkourforge-video-worker.service parkourforge-projectx.service"
   while IFS= read -r extra; do
     case "$extra" in parkourforge-*.service) rollback_services="$rollback_services $extra" ;; esac
   done < "$backup/extra-units.txt"
@@ -826,7 +856,7 @@ rollback_restore() {
     systemctl disable "$unit" >/dev/null 2>&1 || true
   done < "$backup/unit-states.tsv"
 
-  for name in parkourforge-web parkourforge-production-worker parkourforge-video-worker parkourforge-projectx parkourforge-render-scheduler parkourforge-sqlite-backup parkourforge-cleanup; do
+  for name in parkourforge-web parkourforge-production-worker parkourforge-exclusive-worker parkourforge-video-worker parkourforge-projectx parkourforge-render-scheduler parkourforge-sqlite-backup parkourforge-cleanup; do
     rm -f "/etc/systemd/system/$name.service" || failed=1
     dropin="/etc/systemd/system/$name.service.d"
     if [ -d "$dropin" ] && [ ! -L "$dropin" ]; then
@@ -907,7 +937,7 @@ rollback_restore() {
   while IFS= read -r extra; do
     case "$extra" in parkourforge-*.service) start_order="$start_order $extra" ;; esac
   done < "$backup/extra-units.txt"
-  start_order="$start_order parkourforge-web.service parkourforge-production-worker.service parkourforge-render-scheduler.service parkourforge-sqlite-backup.service parkourforge-cleanup.service $timers"
+  start_order="$start_order parkourforge-web.service parkourforge-production-worker.service parkourforge-exclusive-worker.service parkourforge-render-scheduler.service parkourforge-sqlite-backup.service parkourforge-cleanup.service $timers"
   for unit in $start_order; do
     active=$(awk -F '\t' -v target="$unit" '$1 == target { print $3 }' "$backup/unit-states.tsv")
     case "$active" in active|activating) systemctl start "$unit" >/dev/null 2>&1 || failed=1 ;; esac

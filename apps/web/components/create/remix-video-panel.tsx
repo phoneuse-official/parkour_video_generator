@@ -29,6 +29,7 @@ import {
   compactMetric,
   defaultPopularSourceIds,
   formatBytes,
+  isExclusiveJob,
   mergeSourceVideos,
   normalizeCharacters,
   normalizeHardAd,
@@ -259,7 +260,12 @@ export function RemixVideoPanel({ view = "create" }: RemixVideoPanelProps) {
         : wizardStep === 2 && !charactersReady
           ? t("Choose both character tracks before generating remix videos.")
           : null;
-  const jobGroups = useMemo(() => buildRemixJobGroups(jobs), [jobs]);
+  // Exclusive queue jobs render through their own company/day panel on the
+  // jobs page — keep them out of the remix racks so they never show twice.
+  const jobGroups = useMemo(
+    () => buildRemixJobGroups(jobs.filter((job) => !isExclusiveJob(job))),
+    [jobs],
+  );
   const allSelectableJobIds = useMemo(() => jobs.map((job) => job.id), [jobs]);
   const allSelectableJobIdSet = useMemo(
     () => new Set(allSelectableJobIds),

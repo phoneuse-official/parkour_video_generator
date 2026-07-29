@@ -100,6 +100,14 @@ export interface Job {
   parentJobId?: string;
   variantIndex?: number;
   durationLabel?: string;
+  /** Worker queue discriminator. Absent (legacy feeds) or "remix" means the
+   * remix pipeline; "exclusive" marks per-video dapital/cluely queue jobs. */
+  pipeline?: string;
+  /** Exclusive pipeline only: the client company the job renders for. */
+  companyId?: string;
+  /** Exclusive pipeline only: UTC day key (YYYY-MM-DD) stamped by the worker
+   * feed when available; grouping falls back to the createdAt UTC day. */
+  batchDayKey?: string;
   createdAt: string;
   updatedAt: string;
 }

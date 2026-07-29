@@ -555,7 +555,9 @@ describe("exclusive render entrypoint guard", () => {
     const autoProduce = await readFile(path.join(webRoot, "lib/autoProduceClient.ts"), "utf8");
     const generateRoute = await readFile(path.join(webRoot, "app/api/generate/route.ts"), "utf8");
     const dapitalRepair = await readFile(path.join(webRoot, "lib/dapitalRepair.ts"), "utf8");
-    const cliBatch = await readFile(path.join(webRoot, "scripts/cli-render-batch.ts"), "utf8");
+    // The per-video pipeline moved to lib/renderOneExclusiveVideo.ts
+    // (exclusive-queue rebuild §2.1); the CLI now delegates to it.
+    const cliBatch = await readFile(path.join(webRoot, "lib/renderOneExclusiveVideo.ts"), "utf8");
     const repairCli = await readFile(path.join(webRoot, "scripts/repair-dapital-render.ts"), "utf8");
     const renderRoute = await readFile(path.join(webRoot, "app/api/render/localRoute.ts"), "utf8");
     const beatRenderProps = await readFile(path.join(webRoot, "lib/beatRenderProps.ts"), "utf8");

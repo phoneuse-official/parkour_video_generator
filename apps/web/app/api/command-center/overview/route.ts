@@ -44,6 +44,9 @@ type WorkerJob = {
   progress?: number;
   parentJobId?: string;
   variantIndex?: number;
+  pipeline?: string;
+  companyId?: string;
+  batchDayKey?: string;
   productName?: string;
   projectMode?: string;
   sourceLabel?: string;
@@ -211,6 +214,9 @@ function normalizeWorkerJob(value: unknown): WorkerJob {
     progress: numberValue(row.progress),
     parentJobId: stringValue(row.parentJobId || row.parent_job_id) || undefined,
     variantIndex: numberValue(row.variantIndex ?? row.variant_index) || undefined,
+    pipeline: stringValue(row.pipeline) || undefined,
+    companyId: stringValue(row.companyId ?? row.company_id) || undefined,
+    batchDayKey: stringValue(row.batchDayKey ?? row.batch_day_key) || undefined,
     productName: stringValue(row.productName ?? row.product_name) || undefined,
     projectMode: stringValue(row.projectMode ?? row.project_mode) || undefined,
     sourceLabel: stringValue(row.sourceLabel ?? row.source_label) || undefined,
@@ -691,7 +697,47 @@ function readyOutputs(run: DapitalBatchRun): number {
   return run.outputs.filter((output) => output.videoPath).length;
 }
 
-async function buildExclusiveLane(): Promise<WorkloadLane> {
+type ExclusiveJobCounts = {
+  queued: number;
+  processing: number;
+  paused: number;
+  completed: number;
+  failed: number;
+  total: number;
+};
+
+function countExclusiveJobs(jobs: WorkerJob[]): ExclusiveJobCounts {
+  return jobs.reduce<ExclusiveJobCounts>(
+    (counts, job) => {
+      counts.total += 1;
+      if (job.status === "QUEUED") counts.queued += 1;
+      else if (job.status === "PROCESSING") counts.processing += 1;
+      else if (job.status === "PAUSED") counts.paused += 1;
+      else if (job.status === "COMPLETED") counts.completed += 1;
+      else if (job.status === "FAILED") counts.failed += 1;
+      return counts;
+    },
+    { queued: 0, processing: 0, paused: 0, completed: 0, failed: 0, total: 0 },
+  );
+}
+
+function exclusiveJobsDetail(jobsByCompany: Map<string, ExclusiveJobCounts>): string {
+  return Array.from(jobsByCompany.entries())
+    .sort(([left], [right]) => left.localeCompare(right))
+    .map(
+      ([companyId, counts]) =>
+        `${companyId} ${counts.processing} running, ${counts.queued} queued, ${counts.paused} paused`,
+    )
+    .join(" · ");
+}
+
+/** Legacy batch runs merged with per-video exclusive queue jobs from the
+ * worker feed. Additive: lane totals = legacy runs + exclusive jobs, and the
+ * jobs half gains a real `failed` count (legacy runs hardcode 0). While the
+ * feed carries no exclusive jobs (CODEX_EXCLUSIVE_WORKERS off) the lane is
+ * byte-identical to the legacy-only lane. The listClientBatchRuns merge stays
+ * until the batch layer is retired. */
+async function buildExclusiveLane(workerJobs: WorkerJob[]): Promise<WorkloadLane> {
   const clientIds = ["dapital", "cluely"];
   const runGroups = await Promise.all(
     clientIds.map((clientId) => listClientBatchRuns(clientId).catch(() => [])),
@@ -700,42 +746,75 @@ async function buildExclusiveLane(): Promise<WorkloadLane> {
   const activeRuns = runs.filter((run) => ["queued", "running", "paused"].includes(run.status));
   const runningRuns = activeRuns.filter((run) => run.status === "running");
   const queuedRuns = activeRuns.filter((run) => run.status !== "running");
-  const completed = activeRuns.reduce((total, run) => total + readyOutputs(run), 0);
-  const total = activeRuns.reduce((sum, run) => sum + run.params.limit, 0);
-  const waiting = activeRuns.reduce(
+  const runsCompleted = activeRuns.reduce((total, run) => total + readyOutputs(run), 0);
+  const runsTotal = activeRuns.reduce((sum, run) => sum + run.params.limit, 0);
+  const runsWaiting = activeRuns.reduce(
     (sum, run) => sum + Math.max(0, run.params.limit - readyOutputs(run)),
     0,
   );
+
+  const exclusiveJobs = workerJobs.filter((job) => job.pipeline === "exclusive");
+  const jobCounts = countExclusiveJobs(exclusiveJobs);
+  const jobsByCompany = new Map<string, ExclusiveJobCounts>();
+  for (const job of exclusiveJobs) {
+    const companyId = job.companyId || "unassigned";
+    jobsByCompany.set(
+      companyId,
+      countExclusiveJobs(exclusiveJobs.filter((entry) => (entry.companyId || "unassigned") === companyId)),
+    );
+  }
+
+  const completed = runsCompleted + jobCounts.completed;
+  const total = runsTotal + jobCounts.total;
+  // Paused queue jobs count as waiting so the deploy-guard idle proof keeps
+  // seeing them (A5.1): a paused exclusive job must block deploys.
+  const waiting = runsWaiting + jobCounts.queued + jobCounts.paused;
+  const running = runningRuns.length + jobCounts.processing;
+  const legacyDetail =
+    activeRuns.length > 0
+      ? `${runningRuns.length} running, ${queuedRuns.length} queued exclusive batches`
+      : runs.length > 0
+        ? "No active exclusive batch"
+        : "No exclusive batch history";
   return {
     id: "exclusive",
     label: "Exclusive / Create",
     href: "/create?mode=exclusive",
-    status: runningRuns.length > 0 ? "running" : queuedRuns.length > 0 ? "queued" : "idle",
+    status:
+      running > 0
+        ? "running"
+        : queuedRuns.length + jobCounts.queued + jobCounts.paused > 0
+          ? "queued"
+          : "idle",
     progress: percent(completed, total),
     total,
     completed,
     waiting,
-    running: runningRuns.length,
-    failed: 0,
+    running,
+    failed: jobCounts.failed,
     detail:
-      activeRuns.length > 0
-        ? `${runningRuns.length} running, ${queuedRuns.length} queued exclusive batches`
-        : runs.length > 0
-          ? "No active exclusive batch"
-          : "No exclusive batch history",
-    updatedAt: latestIso(runs.map((run) => run.completedAt ?? run.createdAt)),
+      exclusiveJobs.length > 0
+        ? [exclusiveJobsDetail(jobsByCompany), activeRuns.length > 0 ? legacyDetail : ""]
+            .filter(Boolean)
+            .join(" · ")
+        : legacyDetail,
+    updatedAt: latestIso([
+      ...runs.map((run) => run.completedAt ?? run.createdAt),
+      ...exclusiveJobs.map((job) => job.updatedAt ?? job.createdAt),
+    ]),
   };
 }
 
-function buildRemixLane(jobs: WorkerJob[], queueSummary: {
-  total: number;
-  queued: number;
-  processing: number;
-  completed: number;
-  failed: number;
-  paused: number;
-  active: number;
-}): WorkloadLane {
+function buildRemixLane(allJobs: WorkerJob[]): WorkloadLane {
+  // Exclusive per-video jobs ride the same worker feed but are owned by
+  // buildExclusiveLane — counting them here would double every exclusive job
+  // across two lanes and inflate workload.overall. The lane therefore counts
+  // remix jobs only; the payload's global queueSummary stays unfiltered so
+  // the deploy-guard idle proof (§4.2) still sees every job.
+  const jobs = allJobs.filter((job) => job.pipeline !== "exclusive");
+  const queued = jobs.filter((job) => job.status === "QUEUED").length;
+  const processing = jobs.filter((job) => job.status === "PROCESSING").length;
+  const paused = jobs.filter((job) => job.status === "PAUSED").length;
   const activeJobs = jobs.filter((job) => isActiveStatus(job.status));
   const activeRoots = new Set(activeJobs.map((job) => job.parentJobId || job.id));
   const groupedJobs = jobs.filter((job) => activeRoots.has(job.parentJobId || job.id));
@@ -749,14 +828,14 @@ function buildRemixLane(jobs: WorkerJob[], queueSummary: {
     id: "remix",
     label: "Remix",
     href: "/jobs#remix-jobs",
-    status: queueSummary.processing > 0 ? "running" : queueSummary.queued > 0 ? "queued" : "idle",
+    status: processing > 0 ? "running" : queued > 0 ? "queued" : "idle",
     progress: percent(completed + processingProgress, total),
     total,
     completed,
-    waiting: queueSummary.queued,
-    running: queueSummary.processing,
+    waiting: queued,
+    running: processing,
     failed,
-    detail: `${queueSummary.processing} processing, ${queueSummary.queued} queued, ${queueSummary.paused} paused`,
+    detail: `${processing} processing, ${queued} queued, ${paused} paused`,
     updatedAt: latestIso(jobs.map((job) => job.updatedAt ?? job.createdAt)),
   };
 }
@@ -882,7 +961,6 @@ export async function GET(request: Request) {
     degradedValue("productionWorkers", loadProductionWorkerStatus, { count: 0, workers: [] } as ProductionWorkerStatus),
     degradedValue("projects", readProjects, [] as Awaited<ReturnType<typeof readProjects>>),
     degradedValue("storage", buildStorageBuckets, [] as Awaited<ReturnType<typeof buildStorageBuckets>>),
-    degradedValue("exclusiveLane", buildExclusiveLane, emptyExclusiveLane),
     degradedValue("scheduler", readVpsSchedulerState, emptySchedulerState),
     degradedValue("vpsResources", collectVpsResourceSnapshot, emptyResourceSnapshot),
     degradedValue("providers", () => collectProviderHealth(force), [] as Awaited<ReturnType<typeof collectProviderHealth>>),
@@ -893,7 +971,6 @@ export async function GET(request: Request) {
     productionWorkerResult,
     projectsResult,
     storageResult,
-    exclusiveResult,
     schedulerResult,
     resourceResult,
     providerResult,
@@ -903,7 +980,6 @@ export async function GET(request: Request) {
   const productionWorkerStatus = productionWorkerResult.value;
   const projects = projectsResult.value;
   const storageBuckets = storageResult.value;
-  const exclusiveLane = exclusiveResult.value;
   const schedulerState = schedulerResult.value;
   const resourceSnapshot = resourceResult.value;
   const providerRows = providerResult.value;
@@ -911,6 +987,17 @@ export async function GET(request: Request) {
     .filter((result) => result.error)
     .map((result) => ({ source: result.source, detail: result.error as string }));
   const jobs = workerState.jobs;
+  // Sequenced after the worker feed resolves: the exclusive lane now also
+  // counts per-video queue jobs, so it needs the bootstrap jobs list.
+  const exclusiveResult = await degradedValue(
+    "exclusiveLane",
+    () => buildExclusiveLane(jobs),
+    emptyExclusiveLane,
+  );
+  const exclusiveLane = exclusiveResult.value;
+  if (exclusiveResult.error) {
+    degradedSources.push({ source: exclusiveResult.source, detail: exclusiveResult.error });
+  }
   const today = todayKey();
   const todayJobs = jobs.filter((job) => localDateKey(job.createdAt || job.updatedAt) === today);
   const videoFolderResult = await degradedValue(
@@ -938,7 +1025,7 @@ export async function GET(request: Request) {
   };
   const activeProductionJobs = productionJobs.filter((job) => job.status === "running");
   const workloadLanes = [
-    buildRemixLane(jobs, queueSummary),
+    buildRemixLane(jobs),
     exclusiveLane,
     buildProductionLane(productionJobs, productionWorkerStatus, schedulerState.tasks),
   ];

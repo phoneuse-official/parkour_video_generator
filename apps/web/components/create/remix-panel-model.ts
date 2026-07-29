@@ -309,6 +309,9 @@ export function normalizeJob(raw: unknown): Job {
     parentJobId: optionalString(job.parentJobId),
     variantIndex: optionalNumber(job.variantIndex),
     durationLabel: optionalString(job.durationLabel),
+    pipeline: optionalString(field(job, "pipeline")),
+    companyId: optionalString(field(job, "companyId", "company_id")),
+    batchDayKey: optionalString(field(job, "batchDayKey", "batch_day_key")),
     createdAt: stringValue(job.createdAt, new Date().toISOString()),
     updatedAt: stringValue(job.updatedAt, new Date().toISOString()),
   };
@@ -328,6 +331,12 @@ export type RemixJobGroup = {
   variantCount: number;
   createdAt: string;
   latestUpdatedAt: string;
+  /** Set only on exclusive company/day groups (pipeline === "exclusive"). */
+  pipeline?: "exclusive";
+  companyId?: string;
+  /** UTC day key (YYYY-MM-DD) for exclusive groups. Remix groups keep the
+   * local-timezone day derived from createdAt — do not set this for them. */
+  dayKey?: string;
 };
 
 export type RemixJobDayGroup = {
@@ -372,6 +381,52 @@ function remixRootGroupKey(job: Job): string {
   return `job:${job.id}`;
 }
 
+/** Exclusive queue jobs (dapital/cluely per-video pipeline). They have no
+ * parentJobId, so the remix grouper would degenerate them into one card per
+ * job; they group by company + UTC day instead. */
+export function isExclusiveJob(job: Job): boolean {
+  return job.pipeline === "exclusive";
+}
+
+const EXCLUSIVE_COMPANY_LABELS: Record<string, string> = {
+  dapital: "Dapital",
+  cluely: "Cluely",
+};
+
+export function exclusiveCompanyLabel(companyId: string | undefined): string {
+  if (!companyId) {
+    return "Exclusive";
+  }
+  return (
+    EXCLUSIVE_COMPANY_LABELS[companyId] ??
+    companyId.charAt(0).toUpperCase() + companyId.slice(1)
+  );
+}
+
+const UTC_DAY_KEY_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
+
+/** UTC day key — matches Library's `exday:<company>:<UTC day>` grouping so
+ * handovers never split across the jobs page and the Library (A9: never the
+ * local-timezone key remix day groups use). */
+function utcDateKey(value: string | undefined): string {
+  const timestamp = timeValue(value);
+  if (!timestamp) {
+    return "unknown";
+  }
+  return new Date(timestamp).toISOString().slice(0, 10);
+}
+
+function exclusiveJobDayKey(job: Job): string {
+  if (job.batchDayKey && UTC_DAY_KEY_PATTERN.test(job.batchDayKey)) {
+    return job.batchDayKey;
+  }
+  return utcDateKey(job.createdAt);
+}
+
+function exclusiveGroupKey(job: Job): string {
+  return `exclusive:${job.companyId || "unassigned"}:${exclusiveJobDayKey(job)}`;
+}
+
 function timeValue(value: string | undefined): number {
   const parsed = Date.parse(value || "");
   return Number.isFinite(parsed) ? parsed : 0;
@@ -412,6 +467,9 @@ function dayLabel(dayKey: string): string {
 }
 
 function groupDayKey(group: RemixJobGroup): string {
+  if (group.dayKey) {
+    return group.dayKey;
+  }
   return localDateKey(
     group.createdAt || group.primaryJob.createdAt || group.latestUpdatedAt,
   );
@@ -456,10 +514,12 @@ export function buildRemixJobGroups(jobs: Job[]): RemixJobGroup[] {
   const groupMap = new Map<string, Job[]>();
 
   for (const job of jobs) {
-    const groupKey = job.parentJobId
-      ? (rootGroupKeyByJobId.get(job.parentJobId) ??
-        `parent:${job.parentJobId}`)
-      : (rootGroupKeyByJobId.get(job.id) ?? remixRootGroupKey(job));
+    const groupKey = isExclusiveJob(job)
+      ? exclusiveGroupKey(job)
+      : job.parentJobId
+        ? (rootGroupKeyByJobId.get(job.parentJobId) ??
+          `parent:${job.parentJobId}`)
+        : (rootGroupKeyByJobId.get(job.id) ?? remixRootGroupKey(job));
     groupMap.set(groupKey, [...(groupMap.get(groupKey) ?? []), job]);
   }
 
@@ -487,9 +547,12 @@ export function buildRemixJobGroups(jobs: Job[]): RemixJobGroup[] {
         (job) => job.status === "FAILED",
       ).length;
       const createdAt = earliestCreatedAt(sortedJobs, primaryJob.createdAt);
+      const exclusive = isExclusiveJob(primaryJob);
       return {
         id,
-        title: remixBaseTitle(primaryJob),
+        title: exclusive
+          ? exclusiveCompanyLabel(primaryJob.companyId)
+          : remixBaseTitle(primaryJob),
         primaryJob,
         jobs: sortedJobs,
         completedJobs,
@@ -509,6 +572,13 @@ export function buildRemixJobGroups(jobs: Job[]): RemixJobGroup[] {
               : latest,
           primaryJob.updatedAt,
         ),
+        ...(exclusive
+          ? {
+              pipeline: "exclusive" as const,
+              companyId: primaryJob.companyId,
+              dayKey: exclusiveJobDayKey(primaryJob),
+            }
+          : {}),
       };
     })
     .sort(compareGroupsByCreatedAt);
@@ -590,6 +660,51 @@ export function buildRemixJobDayGroups(
       }
       return right.id.localeCompare(left.id);
     });
+}
+
+export type ExclusiveRackItem = {
+  n: number;
+  status: "done" | "running" | "failed" | "paused" | "queued";
+  /** Real per-job progress (0-100), only meaningful while running. */
+  progress?: number;
+  label?: string;
+  jobId: string;
+};
+
+function exclusiveRackStatus(status: JobStatus): ExclusiveRackItem["status"] {
+  if (status === "COMPLETED") return "done";
+  if (status === "PROCESSING") return "running";
+  if (status === "FAILED") return "failed";
+  if (status === "PAUSED") return "paused";
+  return "queued";
+}
+
+/** Numbered status-rack items from the sibling exclusive jobs of one
+ * company/day group. Unlike the legacy batch rack there are no synthetic
+ * slots: every tile is a real job with its own PROCESSING progress.
+ *
+ * Tiles are numbered by creation order within the group, never by the
+ * worker's `variantIndex`: that ordinal is per-request (unique only on
+ * (request_key, variant_index)) while a rack merges every request of the
+ * company's UTC day, so a same-day top-up would repeat the same numbers —
+ * duplicate React keys in BatchStatusRack and ambiguous tile selection. */
+export function buildExclusiveRackItems(jobs: Job[]): ExclusiveRackItem[] {
+  return [...jobs]
+    .sort(
+      (left, right) =>
+        timeValue(left.createdAt) - timeValue(right.createdAt) ||
+        left.id.localeCompare(right.id),
+    )
+    .map((job, index) => ({
+      n: index + 1,
+      status: exclusiveRackStatus(job.status),
+      progress:
+        job.status === "PROCESSING"
+          ? Math.max(0, Math.min(100, job.progress))
+          : undefined,
+      label: job.phase || job.title || undefined,
+      jobId: job.id,
+    }));
 }
 
 export function safeDownloadFilename(label: string): string {

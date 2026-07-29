@@ -19,6 +19,7 @@
     "artifacts:backfill-posters": "node --conditions=react-server --import tsx scripts/backfill-artifact-posters.ts",
     "artifacts:cover-jobs": "node --conditions=react-server --import tsx scripts/process-cover-jobs.ts",
     "twelvelabs:samples": "node --conditions=react-server --import tsx scripts/process-twelvelabs-samples.ts",
+    "worker:exclusive": "node --conditions=react-server --import tsx scripts/exclusive-worker.ts",
     "studio": "remotion studio remotion/index.ts",
     "render": "remotion render remotion/index.ts Main out.mp4"
   },

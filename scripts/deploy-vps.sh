@@ -1058,9 +1058,19 @@ fi
 
 OVERVIEW_JSON="$(curl --fail --silent --show-error --max-time 20 --cookie "$COOKIE_JAR" \
   "$PRODUCTION_ORIGIN/api/command-center/overview")"
+# A degraded worker job feed silently yields empty jobs -> an all-zero
+# queueSummary -> a false idle proof. Fail closed instead of trusting zeros.
+DEGRADED_WORKER_FEED="$(printf '%s' "$OVERVIEW_JSON" | jq -r \
+  '[.health.degradedSources[]? | select(.source == "remixWorker")] | length')"
+if [ "$DEGRADED_WORKER_FEED" != "0" ]; then
+  echo "Worker job feed is degraded (remixWorker); an all-zero queue summary cannot prove idleness. Deploy aborted." >&2
+  exit 3
+fi
+# queueSummary.paused counts too: paused exclusive queue jobs have no other
+# deploy-visible representation once the batch/scheduler surfaces retire.
 ACTIVE="$(printf '%s' "$OVERVIEW_JSON" | jq '[
   ((.workload.overall.running // 0) + (.workload.overall.waiting // 0)),
-  ((.queueSummary.processing // 0) + (.queueSummary.queued // 0)),
+  ((.queueSummary.processing // 0) + (.queueSummary.queued // 0) + (.queueSummary.paused // 0)),
   ((.scheduler.running // 0) + (.scheduler.queued // 0) + (.scheduler.paused // 0)),
   ([.workload.lanes[]? | ((.running // 0) + (.waiting // 0))] | add // 0),
   (.activeProductionJobs | length)
@@ -1213,7 +1223,7 @@ list_extra_units() {
     | sort -u
 }
 list_extra_units > "$backup/extra-units.txt"
-units="parkourforge-web.service parkourforge-production-worker.service parkourforge-video-worker.service parkourforge-projectx.service parkourforge-render-scheduler.service parkourforge-render-scheduler.timer parkourforge-sqlite-backup.service parkourforge-sqlite-backup.timer parkourforge-cleanup.service parkourforge-cleanup.timer"
+units="parkourforge-web.service parkourforge-production-worker.service parkourforge-exclusive-worker.service parkourforge-video-worker.service parkourforge-projectx.service parkourforge-render-scheduler.service parkourforge-render-scheduler.timer parkourforge-sqlite-backup.service parkourforge-sqlite-backup.timer parkourforge-cleanup.service parkourforge-cleanup.timer"
 while IFS= read -r extra; do
   if [ -n "$extra" ]; then units="$units $extra"; fi
 done < "$backup/extra-units.txt"
@@ -1252,7 +1262,7 @@ for unit in $units; do
   esac
   printf '%s\t%s\t%s\n' "$unit" "$enabled" "$active" >> "$backup/unit-states.tsv"
 done
-for name in parkourforge-web parkourforge-production-worker parkourforge-video-worker parkourforge-projectx parkourforge-render-scheduler parkourforge-sqlite-backup parkourforge-cleanup; do
+for name in parkourforge-web parkourforge-production-worker parkourforge-exclusive-worker parkourforge-video-worker parkourforge-projectx parkourforge-render-scheduler parkourforge-sqlite-backup parkourforge-cleanup; do
   if [ -e "/etc/systemd/system/$name.service" ]; then cp -a "/etc/systemd/system/$name.service" "$backup/"; fi
   if [ -d "/etc/systemd/system/$name.service.d" ]; then cp -a "/etc/systemd/system/$name.service.d" "$backup/"; fi
 done
@@ -1279,9 +1289,17 @@ echo "Systemd rollback backup captured at $UNIT_BACKUP"
 # trusted here.
 OVERVIEW_JSON="$(curl --fail --silent --show-error --max-time 20 --cookie "$COOKIE_JAR" \
   "$PRODUCTION_ORIGIN/api/command-center/overview")"
+# Same fail-closed rules as the first idle proof: no degraded worker feed,
+# and paused queue jobs count as activity.
+DEGRADED_WORKER_FEED="$(printf '%s' "$OVERVIEW_JSON" | jq -r \
+  '[.health.degradedSources[]? | select(.source == "remixWorker")] | length')"
+if [ "$DEGRADED_WORKER_FEED" != "0" ]; then
+  echo "Worker job feed became degraded during build (remixWorker); deploy aborted before stopping services." >&2
+  exit 3
+fi
 ACTIVE="$(printf '%s' "$OVERVIEW_JSON" | jq '[
   ((.workload.overall.running // 0) + (.workload.overall.waiting // 0)),
-  ((.queueSummary.processing // 0) + (.queueSummary.queued // 0)),
+  ((.queueSummary.processing // 0) + (.queueSummary.queued // 0) + (.queueSummary.paused // 0)),
   ((.scheduler.running // 0) + (.scheduler.queued // 0) + (.scheduler.paused // 0)),
   ([.workload.lanes[]? | ((.running // 0) + (.waiting // 0))] | add // 0),
   (.activeProductionJobs | length)
@@ -1342,7 +1360,7 @@ rollback() {
     remote bash -s -- "$UNIT_BACKUP" <<'REMOTE_STOP_AFTER_UNPROVEN_PHASE' || true
 set +e
 backup="$1"
-units="parkourforge-render-scheduler.timer parkourforge-sqlite-backup.timer parkourforge-cleanup.timer parkourforge-production-worker.service parkourforge-render-scheduler.service parkourforge-sqlite-backup.service parkourforge-cleanup.service parkourforge-web.service parkourforge-video-worker.service parkourforge-projectx.service"
+units="parkourforge-render-scheduler.timer parkourforge-sqlite-backup.timer parkourforge-cleanup.timer parkourforge-production-worker.service parkourforge-exclusive-worker.service parkourforge-render-scheduler.service parkourforge-sqlite-backup.service parkourforge-cleanup.service parkourforge-web.service parkourforge-video-worker.service parkourforge-projectx.service"
 while IFS= read -r extra; do [ -n "$extra" ] && units="$units $extra"; done < "$backup/extra-units.txt"
 for unit in $units; do systemctl stop "$unit" >/dev/null 2>&1 || true; done
 REMOTE_STOP_AFTER_UNPROVEN_PHASE
@@ -1354,7 +1372,7 @@ REMOTE_STOP_AFTER_UNPROVEN_PHASE
     remote bash -s -- "$UNIT_BACKUP" <<'REMOTE_STOP_FOR_EXTERNAL_RECOVERY' || true
 set +e
 backup="$1"
-units="parkourforge-render-scheduler.timer parkourforge-sqlite-backup.timer parkourforge-cleanup.timer parkourforge-production-worker.service parkourforge-render-scheduler.service parkourforge-sqlite-backup.service parkourforge-cleanup.service parkourforge-web.service parkourforge-video-worker.service parkourforge-projectx.service"
+units="parkourforge-render-scheduler.timer parkourforge-sqlite-backup.timer parkourforge-cleanup.timer parkourforge-production-worker.service parkourforge-exclusive-worker.service parkourforge-render-scheduler.service parkourforge-sqlite-backup.service parkourforge-cleanup.service parkourforge-web.service parkourforge-video-worker.service parkourforge-projectx.service"
 while IFS= read -r extra; do [ -n "$extra" ] && units="$units $extra"; done < "$backup/extra-units.txt"
 for unit in $units; do systemctl stop "$unit" >/dev/null 2>&1 || true; done
 REMOTE_STOP_FOR_EXTERNAL_RECOVERY
@@ -1369,7 +1387,7 @@ REMOTE_STOP_FOR_EXTERNAL_RECOVERY
 set +e
 backup="$1"
 failed=0
-units="parkourforge-render-scheduler.timer parkourforge-sqlite-backup.timer parkourforge-cleanup.timer parkourforge-production-worker.service parkourforge-render-scheduler.service parkourforge-sqlite-backup.service parkourforge-cleanup.service parkourforge-web.service parkourforge-video-worker.service parkourforge-projectx.service"
+units="parkourforge-render-scheduler.timer parkourforge-sqlite-backup.timer parkourforge-cleanup.timer parkourforge-production-worker.service parkourforge-exclusive-worker.service parkourforge-render-scheduler.service parkourforge-sqlite-backup.service parkourforge-cleanup.service parkourforge-web.service parkourforge-video-worker.service parkourforge-projectx.service"
 while IFS= read -r extra; do
   if [ -n "$extra" ]; then units="$units $extra"; fi
 done < "$backup/extra-units.txt"

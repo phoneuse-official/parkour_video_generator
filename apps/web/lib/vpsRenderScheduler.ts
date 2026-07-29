@@ -1072,6 +1072,15 @@ export async function collectVpsResourceSnapshot(
     const pid = Number(match[1]);
     const args = match[2] ?? "";
     const isStoredExclusiveRunner = /lib\/dapitalClientBatch\.ts.*--run-(?:supply|batch)=/.test(args);
+    // Exclusive queue per-job render child (CODEX_EXCLUSIVE_WORKERS lane).
+    // Additive next to the legacy batch patterns until the batch path is
+    // deleted (rollout step 8). The resident claimer (exclusive-worker.ts)
+    // deliberately does NOT match: it is a permanent daemon, and counting it
+    // would hold the scheduler admission gate and deploy idle proof busy
+    // forever.
+    const isExclusiveQueueJobRunner =
+      /scripts\/render-one-exclusive\.ts/.test(args) &&
+      !/\/usr\/local\/bin\/pnpm|\/pnpm /.test(args);
     if (
       /remotion-cli\.js render|pnpm exec remotion render|@remotion\/compositor|chrome-headless-shell|ffmpeg .*react-motion-render/i
         .test(args)
@@ -1081,12 +1090,14 @@ export async function collectVpsResourceSnapshot(
     if (
       /remotion-cli\.js render|pnpm exec remotion render|@remotion\/compositor|chrome-headless-shell/i.test(args) ||
       (/ffmpeg\b/i.test(args) && /\/data\/parkourforge\/runtime\/video-worker\/jobs|react-motion-render|cli-render-batch/i.test(args)) ||
-      isStoredExclusiveRunner
+      isStoredExclusiveRunner ||
+      isExclusiveQueueJobRunner
     ) {
       activeRenderPids.push(pid);
     }
     if (
       isStoredExclusiveRunner ||
+      isExclusiveQueueJobRunner ||
       (/scripts\/cli-render-batch\.ts/.test(args) && !/\/usr\/local\/bin\/pnpm|\/pnpm /.test(args))
     ) {
       activeExclusiveBatchPids.push(pid);

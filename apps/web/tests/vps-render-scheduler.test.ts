@@ -1242,6 +1242,27 @@ describe("VPS render scheduler gate", () => {
     assert.deepEqual(resources.activeExclusiveBatchPids, [101, 102, 103]);
   });
 
+  it("counts exclusive queue per-job runners but never the resident claimer", async () => {
+    const resources = await collectVpsResourceSnapshot({
+      runCommand: async (command) => ({
+        stdout: command === "df"
+          ? "Filesystem 1024-blocks Used Available Capacity Mounted on\n/dev/test 104857600 1024 104856576 1% /\n"
+          : [
+              "  201 node --conditions=react-server --import tsx"
+                + " /opt/parkourforge-current/apps/web/scripts/render-one-exclusive.ts --job=42",
+              // The resident claimer is a permanent daemon: counting it would
+              // hold the admission gate and deploy idle proof busy forever.
+              "  202 node --conditions=react-server --import tsx"
+                + " /opt/parkourforge-current/apps/web/scripts/exclusive-worker.ts",
+              "  203 /usr/local/bin/pnpm exec tsx scripts/render-one-exclusive.ts --job=43",
+              "  204 /sbin/init",
+            ].join("\n"),
+      }),
+    });
+    assert.deepEqual(resources.activeRenderPids, [201]);
+    assert.deepEqual(resources.activeExclusiveBatchPids, [201]);
+  });
+
   it("fails closed for malformed or mismatched receipts", () => {
     const unitName = vpsSchedulerUnitNameForTask("bad-receipt", 1, "known");
     const systemdSuccess = {

@@ -13,6 +13,11 @@ from pathlib import Path
 PATTERNS = (
     re.compile(r"cli-render-batch"),
     re.compile(r"lib/dapitalClientBatch\.ts.*--run-(?:supply|batch)="),
+    # Exclusive queue per-job render child (CODEX_EXCLUSIVE_WORKERS lane).
+    # The resident claimer (scripts/exclusive-worker.ts) must NOT match: it is
+    # a permanent daemon and counting it would keep the idle proof nonzero
+    # forever, making deploys impossible.
+    re.compile(r"scripts/render-one-exclusive\.ts"),
     re.compile(r"remotion(?:[^A-Za-z0-9]|$).*render"),
 )
 
@@ -61,7 +66,24 @@ def self_test() -> None:
             "node apps/web/lib/dapitalClientBatch.ts --run-supply=/data/run",
         )
         assert count_render_processes(root) == 4
-        assert count_render_processes(root, exclude_pids={101, 102, 103, 104}) == 0
+        _fake_process(
+            root,
+            105,
+            "node",
+            "node --conditions=react-server --import tsx"
+            " /opt/parkourforge-current/apps/web/scripts/render-one-exclusive.ts --job=42",
+        )
+        assert count_render_processes(root) == 5
+        # The resident exclusive claimer is a daemon, never render activity.
+        _fake_process(
+            root,
+            106,
+            "node",
+            "node --conditions=react-server --import tsx"
+            " /opt/parkourforge-current/apps/web/scripts/exclusive-worker.ts",
+        )
+        assert count_render_processes(root) == 5
+        assert count_render_processes(root, exclude_pids={101, 102, 103, 104, 105}) == 0
     print("render process counter self-test passed (0/1/N)")
 
 

@@ -110,6 +110,52 @@ for xunit in $(systemctl list-unit-files 'parkourforge-video-worker-extra-*.serv
   else warn "extra worker $xunit present but not active"; fi
 done
 
+# Exclusive queue worker (flag-gated resident Node claimer). Deliberately NOT
+# part of the parkourforge-video-worker-extra-* namespace: those checks assume
+# python video-worker clones. This claimer is a writer, so during activation
+# smoke it must be stopped like the other writers; during full smoke its
+# expected state follows CODEX_EXCLUSIVE_WORKERS in the deploy env.
+exclusive_unit=parkourforge-exclusive-worker
+exclusive_workers=$(env_val CODEX_EXCLUSIVE_WORKERS)
+if systemctl cat "$exclusive_unit.service" >/dev/null 2>&1; then
+  if [ "$SMOKE_PHASE" = "activation" ]; then
+    if systemctl is-active --quiet "$exclusive_unit"; then
+      bad "activation phase writer $exclusive_unit unexpectedly active"
+    else
+      ok "activation phase writer $exclusive_unit inactive"
+    fi
+  elif [ -n "$exclusive_workers" ] && [ "$exclusive_workers" != "0" ]; then
+    if systemctl is-active --quiet "$exclusive_unit"; then
+      ok "unit $exclusive_unit active (CODEX_EXCLUSIVE_WORKERS=$exclusive_workers)"
+      excl_gen_expected=$(env_val GENERATED_DIR)
+      excl_gen_expected=${excl_gen_expected:-/data/parkourforge/generated}
+      excl_gen_live=$(process_env_val "$exclusive_unit" GENERATED_DIR)
+      [ "$excl_gen_live" = "$excl_gen_expected" ] \
+        && ok "unit $exclusive_unit GENERATED_DIR=$excl_gen_expected" \
+        || bad "unit $exclusive_unit GENERATED_DIR='$excl_gen_live' (expected $excl_gen_expected)"
+      excl_path=$(process_env_val "$exclusive_unit" PATH)
+      case "$excl_path" in
+        "$ROOT/.runtime/python/bin:$ROOT/.runtime/node-bin:"*) ok "unit $exclusive_unit PATH pins release Python and Node" ;;
+        *) bad "unit $exclusive_unit PATH is not release-pinned: $excl_path" ;;
+      esac
+    else
+      bad "unit $exclusive_unit NOT active while CODEX_EXCLUSIVE_WORKERS=$exclusive_workers"
+    fi
+  else
+    if systemctl is-active --quiet "$exclusive_unit"; then
+      warn "unit $exclusive_unit active while CODEX_EXCLUSIVE_WORKERS is unset/0"
+    else
+      ok "unit $exclusive_unit installed and idle (CODEX_EXCLUSIVE_WORKERS off)"
+    fi
+  fi
+elif [ -n "$exclusive_workers" ] && [ "$exclusive_workers" != "0" ]; then
+  # Flag on but no unit file: queued exclusive jobs would strand unclaimed
+  # while smoke reports green (partial rollback / manual unit removal).
+  bad "exclusive queue worker unit NOT installed while CODEX_EXCLUSIVE_WORKERS=$exclusive_workers"
+else
+  ok "exclusive queue worker unit not installed (legacy batch path only)"
+fi
+
 if [ -x /opt/parkourforge-deploy-lock/vps-deploy-finalizer.sh ]; then
   ok "persistent deployment finalizer installed"
 else

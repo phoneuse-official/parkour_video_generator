@@ -1,0 +1,39 @@
+[Unit]
+Description=ParkourForge exclusive per-video queue worker (resident Node claimer)
+After=network-online.target parkourforge-web.service
+Wants=network-online.target parkourforge-web.service
+
+[Service]
+Type=simple
+# cwd must be the web package: `--import tsx` resolves against the cwd's
+# node_modules, and the workspace only links tsx under apps/web.
+WorkingDirectory=/opt/parkourforge-current/apps/web
+# Order matters: the operator's host env first, tracked runtime env second.
+# CODEX_EXCLUSIVE_WORKERS is configured ONLY in /opt/parkourforge/.env.local
+# (never in runtime.env, which loads after and would override the host value;
+# never in a drop-in, which install_units wipes on every deploy). With the
+# flag unset/0 the claimer exits cleanly and Restart=on-failure leaves the
+# unit inactive — the legacy batch path is untouched.
+EnvironmentFile=/opt/parkourforge/.env.local
+EnvironmentFile=/opt/parkourforge-current/deploy/systemd/parkourforge-runtime.env
+# Optional host-local override, loaded LAST so it wins: routes hot render
+# scratch (TMPDIR) to the 12G tmpfs at /data/parkourforge/tmp-ram on hosts
+# that provision it (fstab-persistent). Hosts without the file are unaffected.
+EnvironmentFile=-/etc/parkourforge/tmpdir-ram.env
+Environment=PATH=/opt/parkourforge-current/.runtime/python/bin:/opt/parkourforge-current/.runtime/node-bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+Environment=NODE_ENV=production
+# Explicit GENERATED_DIR: static imports resolve it before any env loader
+# runs, and a missing value silently reverts to the compiled-in default —
+# the two-GENERATED_DIR-worlds incident class. This is a dead fallback under
+# runtime.env, kept so a runtime.env regression still cannot fork worlds.
+Environment=GENERATED_DIR=/data/parkourforge/generated
+ExecStart=/opt/parkourforge-current/.runtime/node-bin/node --conditions=react-server --import tsx /opt/parkourforge-current/apps/web/scripts/exclusive-worker.ts
+Restart=on-failure
+RestartSec=5
+KillMode=control-group
+TimeoutStopSec=120
+OOMPolicy=continue
+UMask=0027
+
+[Install]
+WantedBy=multi-user.target

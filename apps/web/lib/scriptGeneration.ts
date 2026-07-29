@@ -121,6 +121,37 @@ export function shouldPersistExclusiveScriptLedger(
   return acceptedCount > 0 && (!persistOnlyWhenComplete || acceptedCount === requestedCount);
 }
 
+/** A7(c): per-job authoring seeds the hook family from the job's reserved
+ * script number so fleet-wide attempt 1 does not converge on hookStyles[0];
+ * without a seed the legacy attempt-index rotation is byte-identical. */
+export function exclusiveHookFamilyIndex(params: {
+  attempt: number;
+  hookStyleCount: number;
+  scriptNumberSeed?: number;
+}): number {
+  const count = Math.max(1, Math.floor(params.hookStyleCount));
+  const attemptOffset = Math.max(1, Math.floor(params.attempt)) - 1;
+  const seedOffset = params.scriptNumberSeed === undefined
+    ? 0
+    : Math.max(1, Math.floor(params.scriptNumberSeed)) - 1;
+  return (seedOffset + attemptOffset) % count;
+}
+
+/** A7(b): per-job authoring scopes the writer-visible avoid window to the
+ * job's own company — the cross-company gate still rejects on the full
+ * ledger, but the writer's exclusion prompt spends its bounded window on
+ * hooks it can actually collide with stylistically. Legacy callers keep the
+ * global window. */
+export function exclusiveAvoidHookLedgerEntries<T extends { companyId: string }>(
+  entries: readonly T[],
+  companyId: string,
+  companyScoped: boolean,
+): readonly T[] {
+  return companyScoped
+    ? entries.filter((entry) => entry.companyId === companyId)
+    : entries;
+}
+
 export function historicalHookExclusionPrompt(
   hooks: readonly string[],
   maxHooks = 90,
@@ -756,7 +787,18 @@ export function sourceFreeInventoryDialogueBlueprint(companyId: string): string 
   return "Build a real exchange: reactions and answers must advance the scene instead of alternating standalone explanations.";
 }
 
-function sourceFreeInventoryIssueRetryGuidance(companyId: string, reasons: readonly string[]): string {
+type SourceFreeInventoryRetryGuidanceOptions = {
+  /** A7(a): echo the clashing existing hook text into hook-dedup retry
+   * guidance so the writer sees exactly what it must move away from. Only the
+   * per-job exclusive worker sets this; legacy batch prompts are unchanged. */
+  echoHookClashes?: boolean;
+};
+
+function sourceFreeInventoryIssueRetryGuidance(
+  companyId: string,
+  reasons: readonly string[],
+  options?: SourceFreeInventoryRetryGuidanceOptions,
+): string {
   const corrections: string[] = [];
   let totalWordBudget: "under" | "over" | null = null;
   for (const reason of reasons) {
@@ -838,6 +880,19 @@ function sourceFreeInventoryIssueRetryGuidance(companyId: string, reasons: reado
       ? "Rebuild around one clear cast and source chain. Keep people, posts, summaries, and counts consistent; if something changes, explain it in the dialogue. Make turns 3-8 add distinct beats instead of repeating missing context. Discovering that the speaker's own summary was wrong, redoing a comparison, or changing a conclusion is a sufficient consequence; do not invent external harm. Keep humor grounded, referents clear, and resolve the same scene in natural spoken English."
       : "Use idiomatic spoken English throughout; remove forced object comparisons and surreal metaphors, keep each referent clear, and make humor come from recognizable behavior. Replace the scene, core nouns, and verbs instead of merely swapping synonyms. Make the remaining post-brand turn or turns genuine replies, not checklist steps.");
   }
+  if (options?.echoHookClashes) {
+    const clashingHooks = [...new Set(reasons.flatMap((reason) => {
+      const match = /hook too close to an existing hook \("(.+)"\)/.exec(reason);
+      return match?.[1]?.trim() ? [match[1].trim()] : [];
+    }))];
+    if (clashingHooks.length > 0) {
+      corrections.push(
+        `HOOK-DEDUP REJECTION — the previous draft's line 1 was too close to ${
+          clashingHooks.length === 1 ? "this already-shipped hook" : "these already-shipped hooks"
+        }: ${clashingHooks.map((hook) => `"${hook}"`).join(" | ")}. Rebuild line 1 around a genuinely different concrete situation, point of tension, and sentence shape; do not reuse or paraphrase that hook's subject, imagery, or wording.`,
+      );
+    }
+  }
   return corrections.length > 0
     ? [...new Set(corrections)].join(" ")
     : "";
@@ -892,6 +947,7 @@ export function sourceFreeInventoryRetryGuidanceByAngle(
   rejected: readonly Pick<RejectedInventoryScript, "angle" | "reasons" | "script">[],
   angleIds: readonly string[],
   allowedCtas: readonly string[] = [],
+  options?: { echoHookClashes?: boolean },
 ): string {
   const uniquelyBoundAngleId = (angle: string): string | undefined => {
     const normalized = angle.trim();
@@ -917,7 +973,7 @@ export function sourceFreeInventoryRetryGuidanceByAngle(
       .slice(-2);
     if (recent.length === 0) return [];
     const reasons = recent.flatMap((entry) => entry.item.reasons);
-    const guidance = sourceFreeInventoryIssueRetryGuidance(companyId, reasons);
+    const guidance = sourceFreeInventoryIssueRetryGuidance(companyId, reasons, options);
     return [
       `${angleId}: ${guidance || "Regenerate this reserved script under every global retry invariant."}`,
     ];
@@ -926,7 +982,7 @@ export function sourceFreeInventoryRetryGuidanceByAngle(
     .filter((entry) => !entry.angleId)
     .slice(-2)
     .flatMap((entry) => entry.item.reasons);
-  const genericGuidance = sourceFreeInventoryIssueRetryGuidance(companyId, genericReasons);
+  const genericGuidance = sourceFreeInventoryIssueRetryGuidance(companyId, genericReasons, options);
   if (genericReasons.length > 0) {
     corrections.push(
       `ALL ASSIGNED GXX: ${genericGuidance || "Regenerate every reserved script under all global retry invariants."}`,
@@ -2464,6 +2520,13 @@ export async function generateCompanyScripts(params: {
    * keep its otherwise-good drafts eligible for the next attempt instead of
    * permanently burning them into the dedup ledger before append succeeds. */
   persistLedgerOnlyWhenComplete?: boolean;
+  /** A7 per-job authoring knobs, set only by the exclusive worker queue:
+   * (a) hook-dedup rejections echo the clashing shipped hook into retry
+   * guidance, (b) the writer's avoid window is company-scoped instead of
+   * global-last-80, (c) hook-family selection is seeded from the reserved
+   * script number instead of the attempt index. Legacy batch callers omit
+   * this and keep byte-identical behavior. */
+  perJobAuthoring?: boolean;
 }): Promise<{ accepted: GeneratedScript[]; rejected: RejectedInventoryScript[] }> {
   const company = resolveCompanyConfig(params.companyId as never);
   if (!company) {
@@ -2579,7 +2642,11 @@ export async function generateCompanyScripts(params: {
     allowPartialTopUp,
   })) {
     attempts += 1;
-    const family = sourceFreeHookStyle(hookStyles[(attempts - 1) % hookStyles.length]);
+    const family = sourceFreeHookStyle(hookStyles[exclusiveHookFamilyIndex({
+      attempt: attempts,
+      hookStyleCount: hookStyles.length,
+      scriptNumberSeed: params.perJobAuthoring ? params.startNumber ?? 1 : undefined,
+    })]);
     const attemptSize = scriptGenerationAttemptSize(
       params.count,
       accepted.length,
@@ -2665,7 +2732,9 @@ export async function generateCompanyScripts(params: {
       ? sourceFreeInventoryPlacementLineWindow(params.companyId, writerTargetLines, placement)
       : { minLine: 6, maxLine: 9 };
     const avoidHooks = [
-      ...ledger.slice(-80).map((entry) => entry.hook),
+      ...exclusiveAvoidHookLedgerEntries(ledger, params.companyId, params.perJobAuthoring === true)
+        .slice(-80)
+        .map((entry) => entry.hook),
       ...accepted.map((s) => s.script.split("\n")[0] ?? ""),
     ].slice(-90);
     const retryGuidance = strictSourceFreeCompany
@@ -2676,6 +2745,7 @@ export async function generateCompanyScripts(params: {
           )),
           angleWindow.map((angle) => angle.id),
           allowedCtas,
+          params.perJobAuthoring ? { echoHookClashes: true } : undefined,
         )
       : "";
     const acceptedHookGuidance = strictSourceFreeCompany && accepted.length > 0

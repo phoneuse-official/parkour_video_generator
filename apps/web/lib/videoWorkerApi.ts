@@ -85,6 +85,9 @@ type VideoJob = {
   parentJobId?: string;
   deliveryRootId?: string;
   variantIndex?: number;
+  pipeline?: string;
+  companyId?: string;
+  batchDayKey?: string;
   createdAt: string;
   updatedAt: string;
 };

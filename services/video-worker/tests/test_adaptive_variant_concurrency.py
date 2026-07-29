@@ -57,6 +57,35 @@ class AdaptiveVariantConcurrencyTests(unittest.TestCase):
         ):
             self.assertEqual(pipeline._variant_lane_worker_cap(), 3)
 
+    def test_variant_lane_yields_to_exclusive_render_scratch_on_tmpfs_hosts(self) -> None:
+        # A8/A10 handoff: exclusive-queue render children carry a
+        # <TMPDIR>/cli-render-batch-… scratch path; TMPDIR points at
+        # /data/parkourforge/tmp-ram on tmpfs hosts, so detection must be
+        # TMPDIR-agnostic, not anchored on the literal /tmp/ prefix.
+        reset_busy_cache()
+        with mock.patch.dict(os.environ, {"CODEX_VARIANT_WORKERS": "8"}, clear=False), mock.patch.object(
+            pipeline,
+            "_iter_process_cmdlines",
+            return_value=[
+                "ffmpeg -i /data/parkourforge/tmp-ram/cli-render-batch-ab12cd/muted.mp4 -filter_complex ...",
+            ],
+        ):
+            self.assertEqual(pipeline._variant_lane_worker_cap(), 4)
+
+    def test_variant_lane_never_yields_to_the_resident_exclusive_claimer(self) -> None:
+        # The claimer is a permanent daemon once the lane is enabled; matching
+        # its argv would make the variant lane believe a heavy render is
+        # always active and deadlock adaptive concurrency.
+        reset_busy_cache()
+        with mock.patch.dict(os.environ, {"CODEX_VARIANT_WORKERS": "8"}, clear=False), mock.patch.object(
+            pipeline,
+            "_iter_process_cmdlines",
+            return_value=[
+                "node --conditions=react-server --import tsx /opt/parkourforge-current/apps/web/scripts/exclusive-worker.ts",
+            ],
+        ):
+            self.assertEqual(pipeline._variant_lane_worker_cap(), 8)
+
     def test_adaptive_variant_concurrency_can_be_disabled(self) -> None:
         reset_busy_cache()
         with mock.patch.dict(

@@ -110,7 +110,17 @@ class WorkerProgressRequest(BaseModel):
     workerId: str
     phase: str = ""
     progress: int | None = None
+    # Accepted for compatibility but no longer persisted anywhere (A4):
+    # progress narration must never be written to error_message.
     message: str = ""
+    # Exclusive-pipeline persistence (A2): the Node worker checkpoints the
+    # accepted script/contract/provenance and the durable pre-POST spend
+    # marker through this channel.
+    script: dict[str, Any] | None = None
+    contract: dict[str, Any] | None = None
+    provenance: dict[str, Any] | None = None
+    generatePostIntent: bool | None = None
+    batchDayKey: str = ""
 
 
 class WorkerCompleteRequest(BaseModel):
@@ -118,6 +128,18 @@ class WorkerCompleteRequest(BaseModel):
     finalUploadPath: str = ""
     bundleUploadPath: str = ""
     phase: str = "Ready to review"
+    # Exclusive pipeline only: the resident Node worker renders onto the same
+    # filesystem, so completion carries a server-local path instead of an
+    # uploaded bundle.
+    finalPath: str = ""
+
+
+class ExclusiveJobsCreateRequest(BaseModel):
+    companyId: str
+    count: int = 1
+    requestKey: str = ""
+    title: str = ""
+    batchDayKey: str = ""
 
 
 class WorkerFailRequest(BaseModel):

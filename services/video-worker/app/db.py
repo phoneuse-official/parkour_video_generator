@@ -15,6 +15,14 @@ from .config import CREDIT_PACKS, DB_PATH, DEFAULT_USER, RUNTIME_DIR
 DB_LOCK = threading.RLock()
 INSTAGRAM_MEDIA_PATH_RE = re.compile(r"/(?:reels?|p|tv)/([^/?#]+)/?")
 
+# Exclusive queue substrate. A NULL ``pipeline`` means legacy remix semantics —
+# no backfill is needed because every claim predicate reads
+# ``COALESCE(pipeline, 'remix')``.
+EXCLUSIVE_PIPELINE = "exclusive"
+# A3: a lost exclusive worker surfaces as a human decision, never an automatic
+# requeue — the render phase spends money exactly once per attempt.
+EXCLUSIVE_WORKER_LOST_PHASE = "Worker lost — human retry"
+
 
 def _env_int(name: str, default: int, minimum: int = 0, maximum: int = 64) -> int:
     raw = os.getenv(name)
@@ -25,6 +33,37 @@ def _env_int(name: str, default: int, minimum: int = 0, maximum: int = 64) -> in
     except ValueError:
         return default
     return min(maximum, max(minimum, value))
+
+
+def exclusive_worker_count() -> int:
+    """CODEX_EXCLUSIVE_WORKERS gates the exclusive remote-claim lane (A8).
+
+    There is no python lane thread for this lane (A1) — the resident Node
+    worker claims over ``POST /api/worker/claim`` — so this value only bounds
+    how many exclusive jobs may be PROCESSING at once and whether exclusive
+    claim requests are honored at all. ``0`` closes the lane (queued jobs wait);
+    unset defaults to 3 (A8: the default must clear 210/day); anything else is
+    clamped to 1-4.
+    """
+    raw = os.getenv("CODEX_EXCLUSIVE_WORKERS")
+    if raw is None or not raw.strip():
+        return 3
+    try:
+        value = int(raw)
+    except ValueError:
+        return 3
+    if value <= 0:
+        return 0
+    return min(4, max(1, value))
+
+
+def exclusive_daily_request_limit() -> int:
+    """Rolling-24h sum of requested exclusive videos per company (§4.6).
+
+    The operator default is effectively unbounded (openai-budget memory:
+    never re-throttle); the knob exists for clients, not for cost control.
+    """
+    return _env_int("EXCLUSIVE_DAILY_REQUEST_LIMIT_PER_CLIENT", 10_000, 1, 1_000_000)
 
 
 def now_iso() -> str:
@@ -188,9 +227,42 @@ def init_db() -> None:
             ("source_identity_json", "TEXT"),
             ("contamination_manifest_path", "TEXT"),
             ("delivery_root_id", "TEXT"),
+            # Exclusive queue substrate (additive, rollback-compatible).
+            # NULL pipeline keeps meaning "remix" so existing rows need no
+            # backfill and the claim predicates stay COALESCE-cheap.
+            ("pipeline", "TEXT"),
+            ("company_id", "TEXT"),
+            ("script_json", "TEXT"),
+            ("contract_json", "TEXT"),
+            ("provenance_json", "TEXT"),
+            ("batch_day_key", "TEXT"),
+            ("request_key", "TEXT"),
+            # A2.1 durable spend marker: set via /progress before the paid
+            # generate POST; monotonic so crash-after-POST stays decidable.
+            ("generate_post_intent", "INTEGER NOT NULL DEFAULT 0"),
         ]:
             if name not in columns:
                 conn.execute(f"ALTER TABLE jobs ADD COLUMN {name} {ddl}")
+
+        # Request-level idempotency (A10/Q6): one job set per request_key.
+        # variant_index carries the ordinal within the request, so replaying a
+        # create with the same key can never insert a second set even outside
+        # the BEGIN IMMEDIATE create transaction. NULL keys (all remix rows)
+        # are exempt via the partial index.
+        conn.execute(
+            """
+            CREATE UNIQUE INDEX IF NOT EXISTS jobs_request_key_ordinal_uidx
+              ON jobs(request_key, variant_index)
+              WHERE request_key IS NOT NULL
+            """
+        )
+        conn.execute(
+            """
+            CREATE INDEX IF NOT EXISTS jobs_pipeline_status_idx
+              ON jobs(pipeline, status)
+              WHERE pipeline IS NOT NULL
+            """
+        )
 
         # Older workers represented an operator pause as a FAILED job with a
         # sentinel message. Preserve the operator's intent when upgrading.
@@ -304,6 +376,14 @@ def claim_direct_upload_ticket(
 
 
 class InsufficientCreditsError(RuntimeError):
+    pass
+
+
+class ExclusiveDailyLimitError(RuntimeError):
+    pass
+
+
+class ExclusiveRequestKeyConflictError(RuntimeError):
     pass
 
 
@@ -664,6 +744,19 @@ def row_to_transaction(row: sqlite3.Row) -> dict[str, Any]:
     }
 
 
+def _row_json_value(row: Any, key: str) -> Any:
+    try:
+        raw = row[key] if key in row.keys() else None
+    except Exception:
+        raw = None
+    if not raw:
+        return None
+    try:
+        return json.loads(raw)
+    except Exception:
+        return None
+
+
 def row_to_job(row: sqlite3.Row) -> dict[str, Any]:
     return {
         "id": row["id"],
@@ -716,6 +809,20 @@ def row_to_job(row: sqlite3.Row) -> dict[str, Any]:
             else None
         ),
         "deliveryRootId": row["delivery_root_id"] if "delivery_root_id" in row.keys() else None,
+        "pipeline": (
+            str(row["pipeline"])
+            if "pipeline" in row.keys() and row["pipeline"]
+            else "remix"
+        ),
+        "companyId": row["company_id"] if "company_id" in row.keys() else None,
+        "batchDayKey": row["batch_day_key"] if "batch_day_key" in row.keys() else None,
+        "requestKey": row["request_key"] if "request_key" in row.keys() else None,
+        "generatePostIntent": bool(
+            row["generate_post_intent"] if "generate_post_intent" in row.keys() else 0
+        ),
+        "script": _row_json_value(row, "script_json"),
+        "contract": _row_json_value(row, "contract_json"),
+        "provenance": _row_json_value(row, "provenance_json"),
     }
 
 
@@ -731,9 +838,27 @@ def list_transactions() -> list[dict[str, Any]]:
         return [row_to_transaction(row) for row in rows]
 
 
-def list_jobs() -> list[dict[str, Any]]:
+def list_jobs(limit: int | None = None) -> list[dict[str, Any]]:
+    """List jobs, newest first.
+
+    ``limit`` is the A5.2 bootstrap row cap: it bounds how many *terminal*
+    rows are returned, while every non-terminal job (QUEUED/PROCESSING/PAUSED)
+    is always included so the deploy guard's queueSummary can never undercount
+    active work. ``None`` keeps the historical unbounded behavior.
+    """
     with connect() as conn:
-        rows = conn.execute("SELECT * FROM jobs ORDER BY rowid DESC").fetchall()
+        if limit is None:
+            rows = conn.execute("SELECT * FROM jobs ORDER BY rowid DESC").fetchall()
+        else:
+            rows = conn.execute(
+                """
+                SELECT * FROM jobs
+                WHERE status IN ('QUEUED', 'PROCESSING', 'PAUSED')
+                   OR rowid IN (SELECT rowid FROM jobs ORDER BY rowid DESC LIMIT ?)
+                ORDER BY rowid DESC
+                """,
+                (max(1, int(limit)),),
+            ).fetchall()
         return [row_to_job(row) for row in rows]
 
 
@@ -750,8 +875,10 @@ JOB_INSERT_SQL = """
       original_path, work_dir, final_path, error_message, credits_refunded,
       project_mode, video_style_id, script_input_mode, product_name, product_summary, product_url,
       target_audience, cta_text, editor_state_json, hard_ad_id, parent_job_id, variant_index,
-      remix_source_key, source_identity_json, contamination_manifest_path, delivery_root_id
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      remix_source_key, source_identity_json, contamination_manifest_path, delivery_root_id,
+      pipeline, company_id, script_json, contract_json, provenance_json, batch_day_key,
+      request_key, generate_post_intent
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 """
 
 
@@ -771,6 +898,9 @@ def _job_insert_params(payload: dict[str, Any]) -> tuple[Any, ...]:
         payload.get("variant_index"), payload.get("remix_source_key"), payload.get("source_identity_json"),
         payload.get("contamination_manifest_path"),
         payload.get("delivery_root_id"),
+        payload.get("pipeline"), payload.get("company_id"), payload.get("script_json"),
+        payload.get("contract_json"), payload.get("provenance_json"), payload.get("batch_day_key"),
+        payload.get("request_key"), payload.get("generate_post_intent", 0),
     )
 
 
@@ -847,51 +977,98 @@ def max_resume_attempts() -> int:
     return _env_int("CODEX_MAX_RESUME_ATTEMPTS", 3, 1, 20)
 
 
-def requeue_processing_jobs(stale_after_minutes: int = 60) -> int:
+def requeue_processing_jobs(stale_after_minutes: int = 60, job_is_live=None) -> int:
+    """Recover PROCESSING jobs whose ``updated_at`` went stale.
+
+    ``job_is_live`` (A3): an optional ``row -> bool`` callback that vetoes
+    recovery for jobs whose local process group is demonstrably alive —
+    ``updated_at`` alone cannot tell a slow render from a dead worker. Remote
+    workers stay fresh instead via the /progress and per-job /heartbeat
+    endpoints, which bump ``updated_at``.
+
+    Exclusive jobs are never auto-requeued (A3): their render phase spends
+    money exactly once per attempt, so a lost worker surfaces as FAILED with
+    ``EXCLUSIVE_WORKER_LOST_PHASE`` for a human retry, never back to QUEUED.
+    """
     cutoff = (
         datetime.now(timezone.utc) - timedelta(minutes=max(1, stale_after_minutes))
     ).isoformat(timespec="seconds").replace("+00:00", "Z")
     cap = max_resume_attempts()
-    dead_lettered: list[str] = []
     with connect() as conn:
-        # Jobs that already spent their resume budget: stop the loop, mark FAILED.
-        dead_lettered = [
-            str(r["id"])
-            for r in conn.execute(
-                "SELECT id FROM jobs WHERE status = 'PROCESSING' AND updated_at < ? AND resume_attempts >= ?",
-                (cutoff, cap),
-            ).fetchall()
-        ]
-        if dead_lettered:
-            conn.execute(
-                """
-                UPDATE jobs
-                SET status = 'FAILED',
-                    phase = 'Failed',
-                    error_message = 'Dead-lettered after ' || resume_attempts
-                        || ' resume attempts (render kept failing to finish)',
-                    updated_at = ?
-                WHERE status = 'PROCESSING' AND updated_at < ? AND resume_attempts >= ?
-                """,
-                (now_iso(), cutoff, cap),
-            )
-        # Everyone still under the cap: requeue and count the attempt.
-        result = conn.execute(
+        stale_rows = conn.execute(
             """
-            UPDATE jobs
-            SET status = 'QUEUED',
-                phase = 'Waiting for slot',
-                progress = 0,
-                resume_attempts = resume_attempts + 1,
-                updated_at = ?,
-                error_message = NULL
-            WHERE status = 'PROCESSING'
-              AND updated_at < ?
-              AND resume_attempts < ?
+            SELECT id, work_dir, resume_attempts, COALESCE(pipeline, 'remix') AS pipeline
+            FROM jobs
+            WHERE status = 'PROCESSING' AND updated_at < ?
             """,
-            (now_iso(), cutoff, cap),
-        )
-        requeued = int(result.rowcount or 0)
+            (cutoff,),
+        ).fetchall()
+
+    worker_lost: list[str] = []
+    dead_lettered: list[str] = []
+    requeue_ids: list[str] = []
+    for row in stale_rows:
+        if job_is_live is not None and job_is_live(row):
+            continue
+        if str(row["pipeline"]) == EXCLUSIVE_PIPELINE:
+            worker_lost.append(str(row["id"]))
+        elif int(row["resume_attempts"] or 0) >= cap:
+            # Jobs that already spent their resume budget: stop the loop, mark FAILED.
+            dead_lettered.append(str(row["id"]))
+        else:
+            requeue_ids.append(str(row["id"]))
+
+    requeued = 0
+    if worker_lost or dead_lettered or requeue_ids:
+        # DB_LOCK was released between the snapshot above and these writes, so
+        # every UPDATE re-checks ``updated_at < cutoff``: a job whose worker
+        # heartbeat/progress landed in the window is alive and must be spared.
+        with connect() as conn:
+            if worker_lost:
+                placeholders = ", ".join("?" for _ in worker_lost)
+                conn.execute(
+                    f"""
+                    UPDATE jobs
+                    SET status = 'FAILED',
+                        phase = ?,
+                        error_message = 'Exclusive worker lost contact mid-job. Retry manually — '
+                            || 'the worker consults the spend marker before spending again.',
+                        updated_at = ?
+                    WHERE status = 'PROCESSING' AND updated_at < ? AND id IN ({placeholders})
+                    """,
+                    (EXCLUSIVE_WORKER_LOST_PHASE, now_iso(), cutoff, *worker_lost),
+                )
+            if dead_lettered:
+                placeholders = ", ".join("?" for _ in dead_lettered)
+                conn.execute(
+                    f"""
+                    UPDATE jobs
+                    SET status = 'FAILED',
+                        phase = 'Failed',
+                        error_message = 'Dead-lettered after ' || resume_attempts
+                            || ' resume attempts (render kept failing to finish)',
+                        updated_at = ?
+                    WHERE status = 'PROCESSING' AND updated_at < ? AND id IN ({placeholders})
+                    """,
+                    (now_iso(), cutoff, *dead_lettered),
+                )
+            # Everyone still under the cap: requeue and count the attempt.
+            if requeue_ids:
+                placeholders = ", ".join("?" for _ in requeue_ids)
+                result = conn.execute(
+                    f"""
+                    UPDATE jobs
+                    SET status = 'QUEUED',
+                        phase = 'Waiting for slot',
+                        progress = 0,
+                        resume_attempts = resume_attempts + 1,
+                        updated_at = ?,
+                        error_message = NULL
+                    WHERE status = 'PROCESSING' AND updated_at < ? AND id IN ({placeholders})
+                    """,
+                    (now_iso(), cutoff, *requeue_ids),
+                )
+                requeued = int(result.rowcount or 0)
     for job_id in dead_lettered:
         refund_failed_job_credits(job_id, "Refunded dead-lettered job (exceeded resume attempts)")
     return requeued
@@ -934,12 +1111,43 @@ def claim_next_queued_job(lane: str = "any") -> str | None:
             LIMIT 1
         """
         query_params = (parent_limit,)
+    elif lane == "exclusive":
+        # A1/A8: no python lane thread claims here — the resident Node worker
+        # does, over /api/worker/claim. CODEX_EXCLUSIVE_WORKERS both closes the
+        # lane (0) and caps how many exclusive jobs may be PROCESSING at once,
+        # so an over-eager remote claimer cannot exceed its configured width.
+        workers = exclusive_worker_count()
+        if workers <= 0:
+            return None
+        predicate = f"candidate.status = 'QUEUED' AND candidate.pipeline = '{EXCLUSIVE_PIPELINE}'"
+        query = f"""
+            SELECT candidate.id
+            FROM jobs candidate
+            WHERE {predicate}
+              AND (
+                SELECT COUNT(*)
+                FROM jobs active
+                WHERE active.pipeline = '{EXCLUSIVE_PIPELINE}'
+                  AND active.status = 'PROCESSING'
+              ) < ?
+            ORDER BY candidate.rowid ASC
+            LIMIT 1
+        """
+        query_params = (workers,)
     elif lane == "master":
-        predicate = "candidate.status = 'QUEUED' AND candidate.parent_job_id IS NULL"
+        # A4: exclusive jobs also have parent_job_id IS NULL — without the
+        # pipeline guard a remix master/any claimer would grab one and fail it.
+        predicate = (
+            "candidate.status = 'QUEUED' AND candidate.parent_job_id IS NULL"
+            f" AND COALESCE(candidate.pipeline, 'remix') != '{EXCLUSIVE_PIPELINE}'"
+        )
         query = f"SELECT candidate.id FROM jobs candidate WHERE {predicate} ORDER BY candidate.rowid ASC LIMIT 1"
         query_params = ()
     else:
-        predicate = "candidate.status = 'QUEUED'"
+        predicate = (
+            "candidate.status = 'QUEUED'"
+            f" AND COALESCE(candidate.pipeline, 'remix') != '{EXCLUSIVE_PIPELINE}'"
+        )
         query = f"SELECT candidate.id FROM jobs candidate WHERE {predicate} ORDER BY candidate.rowid ASC LIMIT 1"
         query_params = ()
 
@@ -963,6 +1171,108 @@ def claim_next_queued_job(lane: str = "any") -> str | None:
         if int(result.rowcount or 0) != 1:
             return None
         return str(row["id"])
+
+
+def update_job_progress_if_processing(
+    job_id: str,
+    *,
+    phase: str | None = None,
+    progress: int | None = None,
+    script_json: str | None = None,
+    contract_json: str | None = None,
+    provenance_json: str | None = None,
+    generate_post_intent: bool | None = None,
+    batch_day_key: str | None = None,
+) -> bool:
+    """Single-statement progress write guarded on status = PROCESSING (A4).
+
+    Never touches ``status`` or ``error_message``: progress narration is not an
+    error, and only the claim/complete/fail/stop paths may move a job between
+    states. Returns False when the row is missing or no longer PROCESSING, so
+    a straggler post can never resurrect a PAUSED/FAILED/COMPLETED job.
+
+    ``generate_post_intent`` is monotonic (A2.1): once a worker declares intent
+    to issue the paid generate POST it stays declared, so crash-after-POST is
+    decidable on resume instead of inferred.
+    """
+    sets = ["updated_at = ?"]
+    params: list[Any] = [now_iso()]
+    if phase:
+        sets.append("phase = ?")
+        params.append(str(phase))
+    if progress is not None:
+        sets.append("progress = ?")
+        params.append(max(0, min(99, int(progress))))
+    if script_json is not None:
+        sets.append("script_json = ?")
+        params.append(script_json)
+    if contract_json is not None:
+        sets.append("contract_json = ?")
+        params.append(contract_json)
+    if provenance_json is not None:
+        sets.append("provenance_json = ?")
+        params.append(provenance_json)
+    if generate_post_intent:
+        sets.append("generate_post_intent = 1")
+    if batch_day_key:
+        sets.append("batch_day_key = ?")
+        params.append(str(batch_day_key))
+    with connect() as conn:
+        result = conn.execute(
+            f"UPDATE jobs SET {', '.join(sets)} WHERE id = ? AND status = 'PROCESSING'",
+            (*params, job_id),
+        )
+        return int(result.rowcount or 0) == 1
+
+
+def touch_processing_job(job_id: str) -> bool:
+    """Per-job heartbeat (A3): bump ``updated_at`` only, and only while the row
+    is PROCESSING, so a live worker with a broken progress channel does not
+    present as staleness to the requeue/worker-lost sweeps."""
+    with connect() as conn:
+        result = conn.execute(
+            "UPDATE jobs SET updated_at = ? WHERE id = ? AND status = 'PROCESSING'",
+            (now_iso(), job_id),
+        )
+        return int(result.rowcount or 0) == 1
+
+
+def complete_exclusive_job(job_id: str, *, phase: str, final_path: str | None) -> bool:
+    """Terminal-state-guarded completion for exclusive rows: only a PROCESSING
+    job may complete, so a straggler cannot undo an operator stop/retry."""
+    with connect() as conn:
+        result = conn.execute(
+            f"""
+            UPDATE jobs
+            SET status = 'COMPLETED',
+                phase = ?,
+                progress = 100,
+                final_path = COALESCE(?, final_path),
+                error_message = NULL,
+                updated_at = ?
+            WHERE id = ? AND status = 'PROCESSING' AND pipeline = '{EXCLUSIVE_PIPELINE}'
+            """,
+            (phase, final_path, now_iso(), job_id),
+        )
+        return int(result.rowcount or 0) == 1
+
+
+def fail_exclusive_job(job_id: str, *, phase: str, error: str) -> bool:
+    """Terminal-state-guarded failure for exclusive rows (PROCESSING only):
+    COMPLETED/FAILED stay as-is and an operator PAUSE wins over the worker."""
+    with connect() as conn:
+        result = conn.execute(
+            f"""
+            UPDATE jobs
+            SET status = 'FAILED',
+                phase = ?,
+                error_message = ?,
+                updated_at = ?
+            WHERE id = ? AND status = 'PROCESSING' AND pipeline = '{EXCLUSIVE_PIPELINE}'
+            """,
+            (phase, error, now_iso(), job_id),
+        )
+        return int(result.rowcount or 0) == 1
 
 
 def delete_job(job_id: str) -> None:
@@ -1060,6 +1370,63 @@ def create_jobs_with_debits(payloads: list[dict[str, Any]]) -> int:
                 ),
             )
     return next_credits
+
+
+def create_exclusive_jobs(
+    payloads: list[dict[str, Any]],
+    *,
+    company_id: str,
+    request_key: str | None,
+) -> tuple[list[dict[str, Any]], bool]:
+    """Atomically create N exclusive job rows (no credits are debited —
+    exclusive production is server-owned).
+
+    Idempotent per ``request_key`` (A10/Q6): replaying the same key returns the
+    original job set without inserting. The rolling-24h per-company request
+    limit (§4.6) is enforced inside the same immediate transaction so two
+    concurrent creates cannot overshoot it. Returns ``(jobs, created)``.
+    """
+    if not payloads:
+        raise ValueError("At least one exclusive job payload is required.")
+    limit = exclusive_daily_request_limit()
+    cutoff = (
+        datetime.now(timezone.utc) - timedelta(hours=24)
+    ).isoformat(timespec="seconds").replace("+00:00", "Z")
+    with connect() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        if request_key:
+            existing = conn.execute(
+                "SELECT * FROM jobs WHERE request_key = ? ORDER BY rowid ASC",
+                (request_key,),
+            ).fetchall()
+            if existing:
+                for row in existing:
+                    if str(row["company_id"] or "") != company_id:
+                        raise ExclusiveRequestKeyConflictError(
+                            "This request key was already used for a different company."
+                        )
+                return [row_to_job(row) for row in existing], False
+        recent = conn.execute(
+            f"""
+            SELECT COUNT(*) AS total
+            FROM jobs
+            WHERE pipeline = '{EXCLUSIVE_PIPELINE}' AND company_id = ? AND created_at >= ?
+            """,
+            (company_id, cutoff),
+        ).fetchone()
+        if int(recent["total"] or 0) + len(payloads) > limit:
+            raise ExclusiveDailyLimitError(
+                f"Rolling 24h exclusive request limit for {company_id} is {limit}; "
+                f"{int(recent['total'] or 0)} already requested."
+            )
+        for payload in payloads:
+            conn.execute(JOB_INSERT_SQL, _job_insert_params(payload))
+        placeholders = ", ".join("?" for _ in payloads)
+        rows = conn.execute(
+            f"SELECT * FROM jobs WHERE id IN ({placeholders}) ORDER BY rowid ASC",
+            [str(payload["id"]) for payload in payloads],
+        ).fetchall()
+    return [row_to_job(row) for row in rows], True
 
 
 def estimate_credits_for_video(video: dict[str, Any]) -> int:

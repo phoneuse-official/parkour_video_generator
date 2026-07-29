@@ -1,0 +1,141 @@
+/**
+ * Exclusive worker daemon configuration.
+ *
+ * Every env knob is read ONCE here at daemon start and passed down explicitly
+ * (A10): phase code never falls back to process.env for GENERATED_DIR or
+ * speedMode — a missing value must fail loudly at boot, not silently revert
+ * to a compiled-in default (the two-GENERATED_DIR-worlds incident class).
+ */
+
+import os from "node:os";
+import path from "node:path";
+
+export type ExclusiveWorkerConcurrency = {
+  enabled: boolean;
+  /** Jobs in flight; clamp 1-4, default 3 when enabled without a count (A8). */
+  concurrency: number;
+};
+
+export type ExclusiveWorkerConfig = {
+  enabled: boolean;
+  concurrency: number;
+  /** Python video-worker origin the claim loop talks to. */
+  workerBaseUrl: string;
+  /** X-Worker-Token value (CODEX_REMOTE_WORKER_TOKEN). */
+  workerToken: string;
+  workerId: string;
+  /** Explicit GENERATED_DIR; required when the lane is enabled (A10). */
+  generatedDir: string;
+  /** PARKOURFORGE_SKIP_FINAL_GATE=1 semantics (§4.4). */
+  speedMode: boolean;
+  /** TWELVELABS_GATE_NEUTRAL_BG !== "0" (§4.4), resolved once at boot. */
+  gateNeutralBackground: boolean;
+  /** Local Next server for preflight + the single generate POST. */
+  generateBaseUrl: string;
+  /** Remotion browser workers per render, clamped 1-4 (§4.6). */
+  renderConcurrency: number;
+  webRoot: string;
+  /** Ledger path pinned from webRoot, never process.cwd() (A6). */
+  ledgerPath: string;
+  /** Cross-process script-phase lock root, pinned from webRoot (A6). */
+  generationLockRoot: string;
+  /** Script-number allocator + accept receipts, pinned from webRoot. */
+  scriptNumberStatePath: string;
+  scriptReceiptsDir: string;
+  /** Floor for the per-company script-number counter (migration aid). */
+  scriptNumberFloor: number;
+  claimIntervalMs: number;
+  heartbeatIntervalMs: number;
+  /** Minimum spacing between same-phase progress posts (A4: >=500ms). */
+  progressThrottleMs: number;
+};
+
+export const EXCLUSIVE_WORKER_DEFAULT_CONCURRENCY = 3;
+export const EXCLUSIVE_WORKER_MIN_CONCURRENCY = 1;
+export const EXCLUSIVE_WORKER_MAX_CONCURRENCY = 4;
+export const EXCLUSIVE_WORKER_PROGRESS_THROTTLE_MS = 500;
+
+/**
+ * CODEX_EXCLUSIVE_WORKERS is both the feature flag and the concurrency knob:
+ * unset/empty/"0" disables the lane entirely (legacy batch path unaffected);
+ * a numeric value enables it clamped 1-4; a non-numeric truthy value (for
+ * example "true") enables it at the default of 3 (A8).
+ */
+export function parseExclusiveWorkerConcurrency(raw: string | undefined): ExclusiveWorkerConcurrency {
+  const value = (raw ?? "").trim();
+  if (!value || value === "0" || /^(false|off|no)$/i.test(value)) {
+    return { enabled: false, concurrency: 0 };
+  }
+  const parsed = Number.parseInt(value, 10);
+  const concurrency = Number.isFinite(parsed) && `${parsed}` === value.replace(/^\+/, "")
+    ? Math.max(
+        EXCLUSIVE_WORKER_MIN_CONCURRENCY,
+        Math.min(EXCLUSIVE_WORKER_MAX_CONCURRENCY, parsed),
+      )
+    : EXCLUSIVE_WORKER_DEFAULT_CONCURRENCY;
+  return { enabled: true, concurrency };
+}
+
+export function resolveExclusiveWorkerConfig(
+  env: NodeJS.ProcessEnv,
+  webRoot: string,
+): ExclusiveWorkerConfig {
+  const { enabled, concurrency } = parseExclusiveWorkerConcurrency(env.CODEX_EXCLUSIVE_WORKERS);
+  const generatedDir = env.GENERATED_DIR?.trim() ?? "";
+  const workerToken = env.CODEX_REMOTE_WORKER_TOKEN?.trim() ?? "";
+  const workerBaseUrl = (
+    env.EXCLUSIVE_WORKER_BASE_URL?.trim() ||
+    env.NEXT_PUBLIC_VIDEO_WORKER_BASE?.trim() ||
+    "http://127.0.0.1:8789"
+  ).replace(/\/+$/, "");
+  if (enabled) {
+    // Fail loudly at boot instead of silently reverting to a compiled-in
+    // default GENERATED_DIR world or claiming without credentials (A10).
+    if (!generatedDir) {
+      throw new Error(
+        "Exclusive worker requires GENERATED_DIR to be explicitly set in the unit environment.",
+      );
+    }
+    if (!path.isAbsolute(generatedDir)) {
+      throw new Error(`Exclusive worker GENERATED_DIR must be absolute (got "${generatedDir}").`);
+    }
+    if (!workerToken) {
+      throw new Error(
+        "Exclusive worker requires CODEX_REMOTE_WORKER_TOKEN to authenticate against the worker claim surface.",
+      );
+    }
+  }
+  const localDir = path.join(webRoot, ".local");
+  const scriptNumberFloorRaw = Number.parseInt(env.EXCLUSIVE_SCRIPT_NUMBER_FLOOR ?? "1", 10);
+  // Server-owned render policy, mirroring the legacy batch defaults
+  // (dapitalClientBatch serverRenderConcurrency / DEFAULT_BASE_URL).
+  const renderConcurrencyRaw = Number(env.EXCLUSIVE_RENDER_CONCURRENCY ?? 1);
+  return {
+    enabled,
+    concurrency,
+    workerBaseUrl,
+    workerToken,
+    workerId: env.EXCLUSIVE_WORKER_ID?.trim() ||
+      `exclusive-node-${os.hostname()}-${process.pid}`,
+    generatedDir,
+    speedMode: env.PARKOURFORGE_SKIP_FINAL_GATE === "1",
+    gateNeutralBackground: env.TWELVELABS_GATE_NEUTRAL_BG !== "0",
+    generateBaseUrl: (env.EXCLUSIVE_BATCH_BASE_URL?.trim() || "http://127.0.0.1:3000")
+      .replace(/\/+$/, ""),
+    renderConcurrency: Number.isInteger(renderConcurrencyRaw)
+      ? Math.max(1, Math.min(4, renderConcurrencyRaw))
+      : 1,
+    webRoot,
+    ledgerPath: env.SCRIPT_GENERATION_LEDGER_PATH?.trim() ||
+      path.join(localDir, "script-ledger.json"),
+    generationLockRoot: path.join(localDir, "exclusive-worker-locks"),
+    scriptNumberStatePath: path.join(localDir, "exclusive-script-numbers.json"),
+    scriptReceiptsDir: path.join(localDir, "exclusive-worker-receipts"),
+    scriptNumberFloor: Number.isFinite(scriptNumberFloorRaw) && scriptNumberFloorRaw > 0
+      ? scriptNumberFloorRaw
+      : 1,
+    claimIntervalMs: 5_000,
+    heartbeatIntervalMs: 30_000,
+    progressThrottleMs: EXCLUSIVE_WORKER_PROGRESS_THROTTLE_MS,
+  };
+}

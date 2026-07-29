@@ -63,13 +63,19 @@ from .backgrounds import background_source_summary, supabase_background_index_ca
 from .db import (
     begin_remix_source_refresh_attempt,
     DirectUploadQuotaError,
+    ExclusiveDailyLimitError,
+    ExclusiveRequestKeyConflictError,
     InsufficientCreditsError,
     RemixSourceAlreadyClaimedError,
     claim_direct_upload_ticket,
     claim_next_queued_job,
+    complete_exclusive_job,
+    create_exclusive_jobs,
     create_jobs_with_debits,
     delete_job,
     estimate_credits_for_video,
+    exclusive_worker_count,
+    fail_exclusive_job,
     finish_remix_source_refresh_attempt,
     get_job_row,
     get_user,
@@ -82,6 +88,8 @@ from .db import (
     list_transactions,
     list_available_remix_sources,
     now_label,
+    touch_processing_job,
+    update_job_progress_if_processing,
     remix_source_catalog_summary,
     remix_source_catalog_entry_for_key,
     remix_source_refresh_summary,
@@ -134,6 +142,7 @@ from .pipeline import committed_creator_sanitized_source, creator_sanitization_p
 from .schemas import (
     BatchVariantsRequest,
     EditorStateRequest,
+    ExclusiveJobsCreateRequest,
     FixSegmentsRequest,
     HardAdUpdateRequest,
     IntakeRequest,
@@ -730,6 +739,30 @@ def _extract_summary_from_row(row) -> dict[str, str]:
         "report": str(report_path or ""),
         "run_dir": str(report_path.parent if report_path else work_dir or ""),
     }
+
+
+def _exclusive_job_is_recently_alive(row) -> bool:
+    """A Node-claimed exclusive job leaves no local process for
+    ``_job_has_live_process`` to find; its liveness proof is a fresh
+    ``updated_at`` (bumped by /progress and the per-job /heartbeat).
+    Requeueing a live one from batch-action 'start' would double-claim — and
+    double-spend — the same job."""
+    if str(_worker_row_value(row, "pipeline", "") or "") != "exclusive":
+        return False
+    raw_updated_at = str(_worker_row_value(row, "updated_at", "") or "").strip()
+    if not raw_updated_at:
+        return False
+    try:
+        normalized = raw_updated_at[:-1] + "+00:00" if raw_updated_at.endswith("Z") else raw_updated_at
+        updated_at = datetime.fromisoformat(normalized)
+        if updated_at.tzinfo is None:
+            updated_at = updated_at.replace(tzinfo=timezone.utc)
+        age_sec = (datetime.now(timezone.utc) - updated_at.astimezone(timezone.utc)).total_seconds()
+    except Exception:
+        # An unreadable timestamp must fail safe: assume the worker is alive
+        # rather than risk a duplicate claim of a paid render.
+        return True
+    return age_sec < 180.0
 
 
 def _job_has_live_process(job_id: str) -> bool:
@@ -1398,13 +1431,28 @@ def worker_claim(
     x_worker_token: str = Header(default="", alias="X-Worker-Token"),
 ) -> dict[str, Any]:
     _require_worker_token(x_worker_token)
-    lane = request.lane if request.lane in {"any", "master", "variant", "soft_ad"} else "any"
+    lane = request.lane if request.lane in {"any", "master", "variant", "soft_ad", "exclusive"} else "any"
+    if lane == "exclusive" and exclusive_worker_count() <= 0:
+        # A8: 0 closes the lane — queued exclusive jobs simply keep waiting.
+        return {"ok": True, "claimed": False, "laneClosed": True, "serverTime": now_iso()}
     job_id = claim_next_queued_job(lane)
     if not job_id:
         return {"ok": True, "claimed": False, "serverTime": now_iso()}
     row = get_job_row(job_id)
     if row is None:
         return {"ok": True, "claimed": False, "serverTime": now_iso()}
+    if str(_worker_row_value(row, "pipeline", "") or "") == "exclusive":
+        # A1: the exclusive worker is a resident Node process on this host.
+        # There is no source video to download or pre-append — the job carries
+        # (or will author) its script/contract, so the remix source machinery
+        # is skipped entirely.
+        update_job(job_id, {"phase": f"Claimed by {request.workerId}", "progress": max(1, int(row["progress"] or 0))})
+        return {
+            "ok": True,
+            "claimed": True,
+            "serverTime": now_iso(),
+            "job": _row_payload(get_job_row(job_id)),
+        }
     source_original_url = ""
     try:
         source_original = _ensure_worker_source_original(row)
@@ -1457,15 +1505,68 @@ def worker_job_progress(
     row = get_job_row(job_id)
     if row is None:
         raise HTTPException(status_code=404, detail="Job not found.")
-    patch: dict[str, Any] = {"status": "PROCESSING"}
-    if request.phase:
-        patch["phase"] = request.phase
-    if request.progress is not None:
-        patch["progress"] = max(0, min(99, int(request.progress)))
-    if request.message:
-        patch["error_message"] = request.message[:1000]
-    update_job(job_id, patch)
-    return {"ok": True}
+    status = str(_worker_row_value(row, "status", ""))
+    # A4: progress may only touch PROCESSING rows. The old unconditional
+    # status='PROCESSING' overwrite let a straggler post resurrect a job the
+    # operator had paused/stopped or that another path had already finalized.
+    # The 409 doubles as the stop/pause signal for the remote exclusive worker,
+    # which aborts its current phase on rejection (A1).
+    if status != "PROCESSING":
+        raise HTTPException(
+            status_code=409,
+            detail=f"Job is {status or 'not processing'}; progress update rejected.",
+        )
+    batch_day_key = str(request.batchDayKey or "").strip() or None
+    # Same contract as the create endpoint: exclusive day grouping is UTC
+    # YYYY-MM-DD everywhere (Q5/A9 — Library exday keys, jobs-page day groups).
+    # A local-timezone date or full timestamp would silently corrupt grouping.
+    if batch_day_key is not None and not re.fullmatch(r"\d{4}-\d{2}-\d{2}", batch_day_key):
+        raise HTTPException(status_code=400, detail="batchDayKey must be a UTC day (YYYY-MM-DD).")
+    applied = update_job_progress_if_processing(
+        job_id,
+        phase=request.phase or None,
+        progress=request.progress,
+        script_json=(
+            json.dumps(request.script, ensure_ascii=False) if request.script is not None else None
+        ),
+        contract_json=(
+            json.dumps(request.contract, ensure_ascii=False) if request.contract is not None else None
+        ),
+        provenance_json=(
+            json.dumps(request.provenance, ensure_ascii=False)
+            if request.provenance is not None
+            else None
+        ),
+        generate_post_intent=bool(request.generatePostIntent),
+        batch_day_key=batch_day_key,
+    )
+    if not applied:
+        raise HTTPException(status_code=409, detail="Job is no longer processing; progress update rejected.")
+    return {"ok": True, "status": "PROCESSING"}
+
+
+@app.post("/api/worker/jobs/{job_id}/heartbeat")
+def worker_job_heartbeat(
+    job_id: str,
+    request: WorkerHeartbeatRequest,
+    x_worker_token: str = Header(default="", alias="X-Worker-Token"),
+) -> dict[str, Any]:
+    """Per-job liveness (A3): bumps ``updated_at`` only, independently of the
+    progress channel, so a worker whose progress posts break does not present
+    as staleness to the worker-lost/requeue sweeps."""
+    _require_worker_token(x_worker_token)
+    row = get_job_row(job_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail="Job not found.")
+    applied = touch_processing_job(job_id)
+    refreshed = get_job_row(job_id)
+    return {
+        "ok": True,
+        "applied": applied,
+        "status": str(_worker_row_value(refreshed, "status", "")),
+        "phase": str(_worker_row_value(refreshed, "phase", "")),
+        "serverTime": now_iso(),
+    }
 
 
 @app.post("/api/worker/jobs/{job_id}/upload")
@@ -1539,6 +1640,46 @@ def worker_runtime_config(
     return {"ok": True, **_worker_runtime_config_payload()}
 
 
+def _complete_exclusive_worker_job(job_id: str, row: Any, request: WorkerCompleteRequest) -> dict[str, Any]:
+    """Exclusive completion (A1): the resident Node worker renders onto this
+    host's filesystem, so completion is a guarded status flip — no uploaded
+    bundle, no remix finalize/contamination machinery, no library remix-sync.
+    Artifact registration is the Node worker's job (render_artifacts store)."""
+    status = str(_worker_row_value(row, "status", ""))
+    if status == "COMPLETED":
+        return {"ok": True, "idempotent": True, "job": row_to_job(row)}
+    if status != "PROCESSING":
+        # Terminal-state guard (A4): FAILED/PAUSED/QUEUED are the operator's
+        # decision surface; a straggler completion must not undo it.
+        raise HTTPException(
+            status_code=409,
+            detail=f"Exclusive job is {status or 'unknown'}; completion rejected.",
+        )
+    final_path_value = str(request.finalPath or "").strip()
+    if not final_path_value:
+        # A COMPLETED exclusive job is "Ready to post" — it must always point at
+        # a real artifact for Node registration/library delivery to consume, so
+        # an omitted finalPath is a worker bug, not an acceptable completion.
+        raise HTTPException(
+            status_code=400,
+            detail="Exclusive completion requires finalPath (server-local absolute path).",
+        )
+    final_path = Path(final_path_value)
+    if not final_path.is_file() or final_path.stat().st_size <= 0:
+        raise HTTPException(
+            status_code=400,
+            detail="Exclusive final video path is missing or empty on the server.",
+        )
+    applied = complete_exclusive_job(
+        job_id,
+        phase=request.phase or "Ready to post",
+        final_path=final_path_value,
+    )
+    if not applied:
+        raise HTTPException(status_code=409, detail="Exclusive job is no longer processing; completion rejected.")
+    return {"ok": True, "idempotent": False, "job": row_to_job(get_job_row(job_id))}
+
+
 @app.post("/api/worker/jobs/{job_id}/complete")
 def worker_job_complete(
     job_id: str,
@@ -1546,6 +1687,9 @@ def worker_job_complete(
     x_worker_token: str = Header(default="", alias="X-Worker-Token"),
 ) -> dict[str, Any]:
     _require_worker_token(x_worker_token)
+    precheck_row = get_job_row(job_id)
+    if precheck_row is not None and str(_worker_row_value(precheck_row, "pipeline", "") or "") == "exclusive":
+        return _complete_exclusive_worker_job(job_id, precheck_row, request)
     with _remote_finalize_guard(job_id):
         row = get_job_row(job_id)
         if row is None:
@@ -1717,6 +1861,16 @@ def worker_job_fail(
         raise HTTPException(status_code=404, detail="Job not found.")
     status = str(_worker_row_value(row, "status", ""))
     phase = str(_worker_row_value(row, "phase", ""))
+    if str(_worker_row_value(row, "pipeline", "") or "") == "exclusive":
+        # Terminal-state guards (A4): COMPLETED/FAILED stay as-is, and an
+        # operator PAUSE outranks a straggler worker failure post. The guarded
+        # UPDATE only moves PROCESSING → FAILED.
+        applied = fail_exclusive_job(
+            job_id,
+            phase=request.phase or "Worker failed",
+            error=request.error[:4000],
+        )
+        return {"ok": True, "ignored": not applied, "status": status, "phase": phase}
     if status in {"COMPLETED", "FAILED"} or _remote_finalize_phase_is_protected(phase):
         return {"ok": True, "ignored": True, "status": status, "phase": phase}
     update_job(
@@ -1735,7 +1889,10 @@ def bootstrap() -> dict[str, Any]:
     # Keep the initial UI load cheap. Disk/job recovery can touch large runtime
     # folders on external volumes, so doing it for every historical job here can
     # block /api/bootstrap and leave the Remix page with only fallback data.
-    jobs = list_jobs()
+    # A5.2 row cap: terminal history is pruned to the newest rows before the
+    # jobs table absorbs 210 exclusive jobs/day; active jobs always survive the
+    # cap so the deploy guard's queueSummary never undercounts.
+    jobs = list_jobs(limit=_env_int("CODEX_BOOTSTRAP_MAX_JOBS", 500, 50, 10_000))
     characters = [
         {
             **item,
@@ -3698,6 +3855,112 @@ def create_jobs(request: JobCreateRequest) -> dict[str, Any]:
     return {"ok": True, "jobs": list_jobs(), "user": get_user(), "transactions": list_transactions()}
 
 
+def _exclusive_job_payload(
+    company_id: str,
+    *,
+    ordinal: int,
+    count: int,
+    title: str,
+    request_key: str | None,
+    batch_day_key: str,
+) -> dict[str, Any]:
+    job_id = f"job_{uuid.uuid4().hex[:8]}"
+    base_title = title or f"{company_id} exclusive"
+    return {
+        "id": job_id,
+        "source_video_id": f"exclusive_{company_id}_{ordinal}",
+        "title": base_title if count <= 1 else f"{base_title} · {ordinal}/{count}",
+        "status": "QUEUED",
+        "phase": "Waiting for slot",
+        "progress": 0,
+        "created_at": now_iso(),
+        "updated_at": now_iso(),
+        # There is no source video: the script phase authors the content and
+        # the duration is unknown until render.
+        "duration_label": "—",
+        "source_type": "exclusive",
+        "source_label": company_id,
+        "poster_seed": f"exclusive:{company_id}:{job_id}",
+        "source_ref": None,
+        "preview_url": None,
+        # Server-owned production: exclusive jobs never debit credits.
+        "credits_cost": 0,
+        "selected_character_ids": "[]",
+        "subtitle_template_id": "none",
+        "subtitle_position": "none",
+        "resolution": "1080x1920",
+        "output_label": "Exclusive · final render",
+        "original_path": None,
+        "work_dir": None,
+        "final_path": None,
+        "error_message": None,
+        "credits_refunded": 0,
+        # ``pipeline`` is the lane discriminator; project_mode keeps its legacy
+        # default so no remix-era switch statement grows a new case.
+        "project_mode": "growth",
+        "video_style_id": "educational",
+        "script_input_mode": "topic",
+        "pipeline": "exclusive",
+        "company_id": company_id,
+        "batch_day_key": batch_day_key,
+        "request_key": request_key,
+        # Ordinal within the request: pairs with request_key in the partial
+        # unique index for idempotent creation (A10/Q6).
+        "variant_index": ordinal,
+        "generate_post_intent": 0,
+    }
+
+
+@app.post("/api/exclusive/jobs")
+def create_exclusive_jobs_endpoint(request: ExclusiveJobsCreateRequest) -> dict[str, Any]:
+    """Create N per-video exclusive jobs (the queue that replaces batch runs).
+
+    Atomic with request_key idempotency: replaying a key returns the original
+    job set. The rolling-24h EXCLUSIVE_DAILY_REQUEST_LIMIT_PER_CLIENT check
+    runs at creation (§4.6). No credits are debited. There is no python lane
+    thread to wake — the resident Node worker polls /api/worker/claim.
+    """
+    company_id = str(request.companyId or "").strip().lower()
+    if not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,63}", company_id):
+        raise HTTPException(status_code=400, detail="companyId must be a short lowercase slug.")
+    count = int(request.count or 1)
+    if count < 1 or count > 500:
+        raise HTTPException(status_code=400, detail="Queue between 1 and 500 exclusive jobs at once.")
+    request_key = str(request.requestKey or "").strip()[:128] or None
+    batch_day_key = (
+        str(request.batchDayKey or "").strip()
+        or datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    )
+    # Exclusive day grouping is UTC everywhere (Q5/A9: Library exday keys).
+    if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", batch_day_key):
+        raise HTTPException(status_code=400, detail="batchDayKey must be a UTC day (YYYY-MM-DD).")
+    payloads = [
+        _exclusive_job_payload(
+            company_id,
+            ordinal=ordinal,
+            count=count,
+            title=str(request.title or "").strip(),
+            request_key=request_key,
+            batch_day_key=batch_day_key,
+        )
+        for ordinal in range(1, count + 1)
+    ]
+    try:
+        jobs, created = create_exclusive_jobs(payloads, company_id=company_id, request_key=request_key)
+    except ExclusiveDailyLimitError as exc:
+        raise HTTPException(status_code=429, detail=str(exc)) from exc
+    except ExclusiveRequestKeyConflictError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    return {
+        "ok": True,
+        "created": created,
+        "companyId": company_id,
+        "requestKey": request_key,
+        "batchDayKey": batch_day_key,
+        "jobs": jobs,
+    }
+
+
 def _retry_job_from_row(row, *, trigger: bool = True) -> dict[str, Any]:
     job_id = str(row["id"])
     user = _require_user()
@@ -3836,7 +4099,7 @@ def batch_job_action(request: JobBatchActionRequest) -> dict[str, Any]:
                     changed.append(job_id)
                     continue
                 if status == "PROCESSING":
-                    if _job_has_live_process(job_id):
+                    if _job_has_live_process(job_id) or _exclusive_job_is_recently_alive(row):
                         skipped.append({"id": job_id, "reason": "job is already processing"})
                         continue
                     update_job(

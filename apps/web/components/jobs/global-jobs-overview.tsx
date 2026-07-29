@@ -4,6 +4,7 @@ import { AlertTriangle, Boxes, ChevronDown, RefreshCw } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 
 import { ExclusiveBatchesPanel } from "@/components/jobs/exclusive-batches-panel";
+import { ExclusiveJobQueuePanel } from "@/components/jobs/exclusive-job-queue-panel";
 import { ProductionLanePanel } from "@/components/jobs/production-lane-panel";
 import { useT } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
@@ -114,7 +115,10 @@ export function GlobalJobsOverview() {
         ))}
       </div>
       {expanded === "exclusive" ? (
-        <div className="mt-3 rounded-[18px] border border-white/[0.08] p-4 [.light_&]:border-black/[0.08]">
+        <div className="mt-3 space-y-4 rounded-[18px] border border-white/[0.08] p-4 [.light_&]:border-black/[0.08]">
+          {/* Renders nothing until the per-video exclusive worker queue emits
+              jobs; the legacy batch panel below is unchanged until then. */}
+          <ExclusiveJobQueuePanel />
           <ExclusiveBatchesPanel />
         </div>
       ) : null}

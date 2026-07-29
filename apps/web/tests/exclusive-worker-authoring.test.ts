@@ -1,0 +1,90 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+
+import {
+  exclusiveQueueBatchKey,
+  exclusiveUtcDayKey,
+  isExclusiveUtcDayKey,
+} from "../lib/exclusiveJobTypes";
+import {
+  exclusiveAvoidHookLedgerEntries,
+  exclusiveHookFamilyIndex,
+  sourceFreeInventoryRetryGuidanceByAngle,
+} from "../lib/scriptGeneration";
+
+describe("A7(c) hook family seeding", () => {
+  it("preserves the legacy attempt-index rotation without a seed", () => {
+    assert.equal(exclusiveHookFamilyIndex({ attempt: 1, hookStyleCount: 7 }), 0);
+    assert.equal(exclusiveHookFamilyIndex({ attempt: 2, hookStyleCount: 7 }), 1);
+    assert.equal(exclusiveHookFamilyIndex({ attempt: 8, hookStyleCount: 7 }), 0);
+  });
+
+  it("spreads fleet-wide attempt 1 across families when seeded by script number", () => {
+    const attemptOneFamilies = [1, 2, 3, 4].map((scriptNumber) =>
+      exclusiveHookFamilyIndex({ attempt: 1, hookStyleCount: 7, scriptNumberSeed: scriptNumber }),
+    );
+    assert.deepEqual(attemptOneFamilies, [0, 1, 2, 3]);
+    // Retries still advance from the seeded start.
+    assert.equal(
+      exclusiveHookFamilyIndex({ attempt: 2, hookStyleCount: 7, scriptNumberSeed: 3 }),
+      3,
+    );
+  });
+});
+
+describe("A7(b) company-scoped avoid window", () => {
+  const ledger = [
+    { companyId: "dapital", hook: "dapital hook" },
+    { companyId: "cluely", hook: "cluely hook" },
+    { companyId: "dapital", hook: "another dapital hook" },
+  ];
+
+  it("keeps the global window for legacy callers", () => {
+    assert.equal(exclusiveAvoidHookLedgerEntries(ledger, "dapital", false).length, 3);
+  });
+
+  it("scopes the window to the job's company for per-job authoring", () => {
+    const scoped = exclusiveAvoidHookLedgerEntries(ledger, "dapital", true);
+    assert.deepEqual(scoped.map((entry) => entry.hook), ["dapital hook", "another dapital hook"]);
+  });
+});
+
+describe("A7(a) hook-clash retry guidance", () => {
+  const clashReason = 'hook too close to an existing hook ("Bro your portfolio is a crime scene")';
+  const rejected = [{ angle: "G01 — test", reasons: [clashReason] }];
+
+  it("echoes the clashing hook text for per-job authoring", () => {
+    const guidance = sourceFreeInventoryRetryGuidanceByAngle(
+      "dapital",
+      rejected,
+      ["G01"],
+      ["ALPHA"],
+      { echoHookClashes: true },
+    );
+    assert.match(guidance, /Bro your portfolio is a crime scene/);
+    assert.match(guidance, /HOOK-DEDUP REJECTION/);
+  });
+
+  it("keeps legacy guidance free of the new hook echo", () => {
+    const guidance = sourceFreeInventoryRetryGuidanceByAngle(
+      "dapital",
+      rejected,
+      ["G01"],
+      ["ALPHA"],
+    );
+    assert.doesNotMatch(guidance, /crime scene/);
+  });
+});
+
+describe("exclusive queue batch key (Q5)", () => {
+  it("derives the bare UTC day the python queue stores", () => {
+    const dayKey = exclusiveUtcDayKey(new Date("2026-07-28T23:59:59.000Z"));
+    assert.equal(dayKey, "2026-07-28");
+    assert.equal(isExclusiveUtcDayKey(dayKey), true);
+    assert.equal(isExclusiveUtcDayKey("dapital:queue:2026-07-28"), false);
+  });
+
+  it("builds the company-scoped composite artifact batchId from the day key", () => {
+    assert.equal(exclusiveQueueBatchKey("dapital", "2026-07-28"), "dapital:queue:2026-07-28");
+  });
+});
