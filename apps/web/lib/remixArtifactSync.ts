@@ -50,6 +50,7 @@ export type RemixWorkerJob = {
   delivery_root_id?: string;
   finalPath?: string;
   final_path?: string;
+  pipeline?: string;
   updatedAt?: string;
   updated_at?: string;
   createdAt?: string;
@@ -486,7 +487,12 @@ export async function syncRemixArtifactsFromJobs(
   for (const job of orderedJobs) {
     const jobId = stringValue(job.id);
     const finalPath = stringValue(job.finalPath, job.final_path);
-    if (!jobId || job.status !== "COMPLETED" || !finalPath) {
+    // Exclusive-queue jobs share the worker jobs table but register their
+    // artifacts directly at render time; importing them here would both
+    // double-register and fail the remix allowed-roots preflight, freezing
+    // the whole batch (preflight-all-then-import semantics).
+    const pipeline = stringValue(job.pipeline);
+    if (!jobId || job.status !== "COMPLETED" || !finalPath || pipeline === "exclusive") {
       summary.skipped += 1;
       continue;
     }

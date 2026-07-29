@@ -75,14 +75,24 @@ describe("Remix artifact authority sync", () => {
         updatedAt: "2026-07-01T01:00:00.000Z",
       },
       { id: "job-running", status: "PROCESSING" },
+      // Exclusive-queue jobs share the worker jobs table but register their
+      // artifacts at render time; the remix sweep must skip them instead of
+      // failing the allowed-roots preflight and freezing the batch.
+      {
+        id: "job-exclusive",
+        status: "COMPLETED",
+        pipeline: "exclusive",
+        finalPath: "/definitely/outside/allowed/roots/cluely-xlsx-1000.mp4",
+      },
     ];
 
     const first = await sync.syncRemixArtifactsFromJobs(jobs);
     assert.deepEqual(
       { scanned: first.scanned, eligible: first.eligible, indexed: first.indexed, unchanged: first.unchanged, skipped: first.skipped },
-      { scanned: 3, eligible: 2, indexed: 2, unchanged: 0, skipped: 1 },
+      { scanned: 4, eligible: 2, indexed: 2, unchanged: 0, skipped: 2 },
     );
     assert.deepEqual(first.errors, []);
+    assert.equal(store.getRenderArtifact("remix:job-exclusive"), null);
 
     const master = store.getRenderArtifact("remix:job-master")!;
     const variant = store.getRenderArtifact("remix:job-variant")!;
