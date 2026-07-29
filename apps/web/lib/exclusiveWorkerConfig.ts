@@ -7,6 +7,7 @@
  * to a compiled-in default (the two-GENERATED_DIR-worlds incident class).
  */
 
+import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
@@ -105,7 +106,16 @@ export function resolveExclusiveWorkerConfig(
       );
     }
   }
-  const localDir = path.join(webRoot, ".local");
+  // Release dirs ship apps/web/.local as a SYMLINK into the persistent
+  // runtime dir. The script-phase state/receipt readers walk components with
+  // O_NOFOLLOW and reject symlinked paths (ENOTDIR), and worker state must
+  // survive release swaps anyway — resolve to the real directory up front.
+  let localDir = path.join(webRoot, ".local");
+  try {
+    localDir = fs.realpathSync(localDir);
+  } catch {
+    // Dev trees have no .local yet; the unresolved path is created on use.
+  }
   const scriptNumberFloorRaw = Number.parseInt(env.EXCLUSIVE_SCRIPT_NUMBER_FLOOR ?? "1", 10);
   // Server-owned render policy, mirroring the legacy batch defaults
   // (dapitalClientBatch serverRenderConcurrency / DEFAULT_BASE_URL).
