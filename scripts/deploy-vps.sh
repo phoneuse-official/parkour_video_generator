@@ -1066,11 +1066,13 @@ if [ "$DEGRADED_WORKER_FEED" != "0" ]; then
   echo "Worker job feed is degraded (remixWorker); an all-zero queue summary cannot prove idleness. Deploy aborted." >&2
   exit 3
 fi
-# queueSummary.paused counts too: paused exclusive queue jobs have no other
-# deploy-visible representation once the batch/scheduler surfaces retire.
+# Paused exclusive jobs stay deploy-visible through their lane (the exclusive
+# lane folds paused into waiting, picked up by the lanes term below). Do NOT
+# count queueSummary.paused here: paused remix rows are inert DB rows, and the
+# operator's pause-the-queue deploy-window pattern depends on them not blocking.
 ACTIVE="$(printf '%s' "$OVERVIEW_JSON" | jq '[
   ((.workload.overall.running // 0) + (.workload.overall.waiting // 0)),
-  ((.queueSummary.processing // 0) + (.queueSummary.queued // 0) + (.queueSummary.paused // 0)),
+  ((.queueSummary.processing // 0) + (.queueSummary.queued // 0)),
   ((.scheduler.running // 0) + (.scheduler.queued // 0) + (.scheduler.paused // 0)),
   ([.workload.lanes[]? | ((.running // 0) + (.waiting // 0))] | add // 0),
   (.activeProductionJobs | length)
@@ -1299,7 +1301,7 @@ if [ "$DEGRADED_WORKER_FEED" != "0" ]; then
 fi
 ACTIVE="$(printf '%s' "$OVERVIEW_JSON" | jq '[
   ((.workload.overall.running // 0) + (.workload.overall.waiting // 0)),
-  ((.queueSummary.processing // 0) + (.queueSummary.queued // 0) + (.queueSummary.paused // 0)),
+  ((.queueSummary.processing // 0) + (.queueSummary.queued // 0)),
   ((.scheduler.running // 0) + (.scheduler.queued // 0) + (.scheduler.paused // 0)),
   ([.workload.lanes[]? | ((.running // 0) + (.waiting // 0))] | add // 0),
   (.activeProductionJobs | length)
