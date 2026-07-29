@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 import re
 import sqlite3
@@ -22,6 +23,15 @@ EXCLUSIVE_PIPELINE = "exclusive"
 # A3: a lost exclusive worker surfaces as a human decision, never an automatic
 # requeue — the render phase spends money exactly once per attempt.
 EXCLUSIVE_WORKER_LOST_PHASE = "Worker lost — human retry"
+
+
+class ExclusiveRetryCooldownError(RuntimeError):
+    def __init__(self, retry_after_seconds: int):
+        self.retry_after_seconds = max(1, int(retry_after_seconds))
+        super().__init__(
+            "The prior Exclusive worker disappeared after declaring paid-generate intent. "
+            f"Wait {self.retry_after_seconds}s before starting a fresh paid attempt."
+        )
 
 
 def _env_int(name: str, default: int, minimum: int = 0, maximum: int = 64) -> int:
@@ -64,6 +74,23 @@ def exclusive_daily_request_limit() -> int:
     never re-throttle); the knob exists for clients, not for cost control.
     """
     return _env_int("EXCLUSIVE_DAILY_REQUEST_LIMIT_PER_CLIENT", 10_000, 1, 1_000_000)
+
+
+def exclusive_generate_retry_cooldown_seconds() -> int:
+    """A3 orphan-spend guard for FAILED exclusive worker-loss retries.
+
+    The generation route's per-variant process lock remains the final
+    authority. This queue-side window prevents an immediate fresh claim from
+    reaching that paid boundary while the lost Node request may still be
+    completing. The default matches the generation lock's 45-minute stale
+    horizon.
+    """
+    return _env_int(
+        "EXCLUSIVE_GENERATE_RETRY_COOLDOWN_SECONDS",
+        45 * 60,
+        1,
+        24 * 60 * 60,
+    )
 
 
 def now_iso() -> str:
@@ -237,8 +264,8 @@ def init_db() -> None:
             ("provenance_json", "TEXT"),
             ("batch_day_key", "TEXT"),
             ("request_key", "TEXT"),
-            # A2.1 durable spend marker: set via /progress before the paid
-            # generate POST; monotonic so crash-after-POST stays decidable.
+            # A2.1 durable per-attempt spend marker: set via /progress before
+            # the paid generate POST; same-attempt recovery is monotonic.
             ("generate_post_intent", "INTEGER NOT NULL DEFAULT 0"),
         ]:
             if name not in columns:
@@ -969,6 +996,80 @@ def update_job(job_id: str, patch: dict[str, Any]) -> None:
         )
 
 
+def retry_failed_exclusive_job(job_id: str) -> bool:
+    """Atomically open a fresh A3 attempt for one FAILED exclusive job.
+
+    A marker on an ordinary, explicitly reported failure is safe to reset:
+    that worker returned from the generation route and reported its terminal
+    result. A worker-lost marker is ambiguous, so it must age past the retry
+    cooldown first. Successful human retry clears the prior attempt's marker;
+    the next worker will set it again immediately before its own paid POST.
+    """
+    current_time = datetime.now(timezone.utc)
+    current_iso = current_time.isoformat(timespec="seconds").replace("+00:00", "Z")
+    with connect() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        row = conn.execute(
+            """
+            SELECT status, phase, updated_at, generate_post_intent,
+                   COALESCE(pipeline, 'remix') AS pipeline
+            FROM jobs
+            WHERE id = ?
+            """,
+            (job_id,),
+        ).fetchone()
+        if row is None or str(row["pipeline"]) != EXCLUSIVE_PIPELINE:
+            return False
+        if str(row["status"]) != "FAILED":
+            return False
+
+        has_spend_intent = int(row["generate_post_intent"] or 0) == 1
+        worker_was_lost = str(row["phase"] or "") == EXCLUSIVE_WORKER_LOST_PHASE
+        if has_spend_intent and worker_was_lost:
+            cooldown = exclusive_generate_retry_cooldown_seconds()
+            try:
+                raw_updated_at = str(row["updated_at"] or "").strip()
+                normalized = (
+                    raw_updated_at[:-1] + "+00:00"
+                    if raw_updated_at.endswith("Z")
+                    else raw_updated_at
+                )
+                failed_at = datetime.fromisoformat(normalized)
+                if failed_at.tzinfo is None:
+                    failed_at = failed_at.replace(tzinfo=timezone.utc)
+                age_seconds = max(
+                    0.0,
+                    (current_time - failed_at.astimezone(timezone.utc)).total_seconds(),
+                )
+            except Exception:
+                # A malformed timestamp has no authority to shorten the
+                # orphan guard. Require the full configured cooldown.
+                age_seconds = 0.0
+            remaining = cooldown - age_seconds
+            if remaining > 0:
+                raise ExclusiveRetryCooldownError(math.ceil(remaining))
+
+        result = conn.execute(
+            """
+            UPDATE jobs
+            SET status = 'QUEUED',
+                phase = 'Waiting for slot',
+                progress = 0,
+                created_at = ?,
+                updated_at = ?,
+                error_message = NULL,
+                final_path = NULL,
+                credits_refunded = 0,
+                resume_attempts = 0,
+                generate_post_intent = 0
+            WHERE id = ? AND status = 'FAILED'
+              AND COALESCE(pipeline, 'remix') = ?
+            """,
+            (current_iso, current_iso, job_id, EXCLUSIVE_PIPELINE),
+        )
+        return int(result.rowcount or 0) == 1
+
+
 def max_resume_attempts() -> int:
     """How many times a stuck PROCESSING job may be auto-requeued before it is
     dead-lettered to FAILED. Without this cap a render that keeps dying mid-flight
@@ -1191,9 +1292,10 @@ def update_job_progress_if_processing(
     states. Returns False when the row is missing or no longer PROCESSING, so
     a straggler post can never resurrect a PAUSED/FAILED/COMPLETED job.
 
-    ``generate_post_intent`` is monotonic (A2.1): once a worker declares intent
-    to issue the paid generate POST it stays declared, so crash-after-POST is
-    decidable on resume instead of inferred.
+    ``generate_post_intent`` is monotonic within one attempt (A2.1): once a
+    worker declares intent to issue the paid generate POST it stays declared,
+    so crash-after-POST is decidable on resume instead of inferred. Only A3's
+    explicit FAILED-job retry transaction may reset it for a fresh attempt.
     """
     sets = ["updated_at = ?"]
     params: list[Any] = [now_iso()]

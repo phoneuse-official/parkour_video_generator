@@ -3,16 +3,24 @@ import "server-only";
 import { mkdir } from "node:fs/promises";
 import path from "node:path";
 
-import { exclusiveVariantId } from "@/lib/exclusiveBatchWorkbook";
+import {
+  exclusiveVariantId,
+  type ExclusiveScriptRow,
+} from "@/lib/exclusiveBatchWorkbook";
 import { acquireExclusiveGenerationLock } from "@/lib/exclusiveGenerationLock";
 import type { ExclusiveJobScript, ExclusiveQueueJob } from "@/lib/exclusiveJobTypes";
+import { currentExclusiveScriptProvenanceIssues } from "@/lib/exclusiveProductionInventory";
 import type { ExclusiveScriptGenerationProvenance } from "@/lib/exclusiveScriptProvenance";
 import {
   readExclusiveSupplyRegularFile,
   writeExclusiveSupplyTextAtomic,
 } from "@/lib/exclusiveSupplyTransaction";
 import type { ExclusiveVisualContract } from "@/lib/exclusiveVisualContract";
-import { generateCompanyScripts } from "@/lib/scriptGeneration";
+import {
+  ensureExclusiveScriptLedgerEntries,
+  generateCompanyScripts,
+  type GeneratedScript,
+} from "@/lib/scriptGeneration";
 
 /**
  * Per-job script authoring phase (A2.2/A6).
@@ -150,13 +158,65 @@ function outputFromReceipt(receipt: AcceptReceipt): ExclusiveScriptPhaseOutput {
   };
 }
 
+function assertReceiptBinding(
+  receipt: AcceptReceipt,
+  job: ExclusiveQueueJob,
+): void {
+  const expectedVariantId = exclusiveVariantId(
+    receipt.scriptNumber,
+    receipt.angle,
+  );
+  if (
+    receipt.companyId !== job.companyId ||
+    receipt.variantId !== expectedVariantId
+  ) {
+    throw new Error(
+      `Accept receipt for job ${job.id} is not bound to its company and derived variantId.`,
+    );
+  }
+}
+
 export type ExclusiveScriptPhaseDeps = {
   generateScripts?: typeof generateCompanyScripts;
+  ensureLedger?: typeof ensureExclusiveScriptLedgerEntries;
+  provenanceIssues?: typeof currentExclusiveScriptProvenanceIssues;
   /** Bounded wait for the shared generation lock. */
   lockWaitMs?: number;
   sleep?: (ms: number) => Promise<void>;
   now?: () => Date;
 };
+
+function outputAsInventoryRow(output: ExclusiveScriptPhaseOutput): ExclusiveScriptRow {
+  return {
+    ...output.script,
+    qualityContract: output.contract,
+    scriptProvenance: output.provenance,
+  };
+}
+
+function assertCurrentProvenance(
+  companyId: string,
+  output: ExclusiveScriptPhaseOutput,
+  provenanceIssues: typeof currentExclusiveScriptProvenanceIssues,
+): ExclusiveScriptPhaseOutput {
+  const issues = provenanceIssues(companyId, outputAsInventoryRow(output));
+  if (issues.length > 0) {
+    throw new Error(
+      `Accepted Exclusive script provenance is no longer valid for the current model route: ${issues.join(" | ")}`,
+    );
+  }
+  return output;
+}
+
+function generatedScriptFromOutput(output: ExclusiveScriptPhaseOutput): GeneratedScript {
+  return {
+    number: output.script.number,
+    angle: output.script.angle,
+    script: output.script.script,
+    qualityContract: output.contract,
+    scriptProvenance: output.provenance,
+  };
+}
 
 export async function runExclusiveScriptPhase(params: {
   job: ExclusiveQueueJob;
@@ -176,37 +236,20 @@ export async function runExclusiveScriptPhase(params: {
 }): Promise<ExclusiveScriptPhaseOutput> {
   const { job } = params;
   const generateScripts = params.deps?.generateScripts ?? generateCompanyScripts;
+  const ensureLedger = params.deps?.ensureLedger ?? ensureExclusiveScriptLedgerEntries;
+  const provenanceIssues =
+    params.deps?.provenanceIssues ?? currentExclusiveScriptProvenanceIssues;
   const sleep = params.deps?.sleep ?? ((ms: number) => new Promise((resolve) => setTimeout(resolve, ms)));
   const now = params.deps?.now ?? (() => new Date());
   const lockWaitMs = params.deps?.lockWaitMs ?? DEFAULT_LOCK_WAIT_MS;
 
-  // Idempotence tier 1: the job row already carries an accepted script from a
-  // prior attempt — the phase is complete, never re-spend.
-  if (job.script && job.contract && job.provenance && job.variantId) {
-    return { script: job.script, contract: job.contract, provenance: job.provenance };
-  }
-
-  // Idempotence tier 2: a durable local accept receipt exists (crash between
-  // accept and job-row persist). Replay the persist; do not regenerate.
   await mkdir(params.scriptReceiptsDir, { recursive: true });
   const jobReceiptPath = receiptPath(params.scriptReceiptsDir, job.id);
-  const existingReceiptRaw = await readExclusiveSupplyRegularFile(jobReceiptPath)
-    .catch((error: unknown) => {
-      if (error && typeof error === "object" && "code" in error &&
-        (error as { code?: unknown }).code === "ENOENT") {
-        return null;
-      }
-      throw error;
-    });
-  if (existingReceiptRaw !== null) {
-    const receipt = parseAcceptReceipt(existingReceiptRaw, job.id);
-    const output = outputFromReceipt(receipt);
-    await params.persistToJobRow(output);
-    return output;
-  }
 
   // Acquire the shared generation lock: the critical section spans
-  // read -> generate -> validate -> append -> job-row persist (A6, A2.2).
+  // read -> generate -> validate -> accept -> append (A6, A2.2). Recovery
+  // also takes this lock so a receipt/job-row-first crash can reconcile the
+  // idempotent ledger entry without racing a new ledger snapshot.
   const waitDeadline = Date.now() + Math.max(LOCK_WAIT_POLL_MS, lockWaitMs);
   let lock = await acquireExclusiveGenerationLock({
     scopedVariantId: GENERATION_LOCK_SCOPE,
@@ -226,14 +269,48 @@ export async function runExclusiveScriptPhase(params: {
   }
 
   try {
-    // Re-check the receipt under the lock: a concurrent attempt for the same
-    // job (staleness requeue race) may have completed while we waited.
+    const reconcileLedger = async (output: ExclusiveScriptPhaseOutput): Promise<void> => {
+      await ensureLedger({
+        companyId: job.companyId,
+        scripts: [generatedScriptFromOutput(output)],
+        variantIdFor: () => output.script.variantId,
+      });
+    };
+
+    // Idempotence tier 1: the job row already carries an accepted script from
+    // a prior attempt. Revalidate its provenance against the current routes
+    // and repair a missing ledger append before declaring the phase complete.
+    if (job.script && job.contract && job.provenance && job.variantId) {
+      const output = assertCurrentProvenance(
+        job.companyId,
+        { script: job.script, contract: job.contract, provenance: job.provenance },
+        provenanceIssues,
+      );
+      await reconcileLedger(output);
+      return output;
+    }
+
+    // Idempotence tier 2: a durable local accept receipt exists (crash
+    // anywhere after durable accept). Revalidate it, replay the authoritative
+    // job-row persist, then reconcile the ledger without another paid request.
     const receiptUnderLock = await readExclusiveSupplyRegularFile(jobReceiptPath)
-      .catch(() => null);
+      .catch((error: unknown) => {
+        if (error && typeof error === "object" && "code" in error &&
+          (error as { code?: unknown }).code === "ENOENT") {
+          return null;
+        }
+        throw error;
+      });
     if (receiptUnderLock !== null) {
       const receipt = parseAcceptReceipt(receiptUnderLock, job.id);
-      const output = outputFromReceipt(receipt);
+      assertReceiptBinding(receipt, job);
+      const output = assertCurrentProvenance(
+        job.companyId,
+        outputFromReceipt(receipt),
+        provenanceIssues,
+      );
       await params.persistToJobRow(output);
+      await reconcileLedger(output);
       return output;
     }
 
@@ -263,11 +340,74 @@ export async function runExclusiveScriptPhase(params: {
       );
     }
 
+    let durablyAcceptedOutput: ExclusiveScriptPhaseOutput | null = null;
     const { accepted, rejected } = await generateScripts({
       companyId: job.companyId,
       count: 1,
       startNumber: allocation.number,
       perJobAuthoring: true,
+      ledgerVariantIdFor: (script) => exclusiveVariantId(script.number, script.angle),
+      beforeLedgerAppend: async (acceptedScripts) => {
+        const acceptedScript = acceptedScripts[0];
+        if (!acceptedScript) {
+          throw new Error(
+            `Script authoring invoked its ledger transaction without an accepted script for job ${job.id}.`,
+          );
+        }
+        // 7/13 authority chain: a dapital/cluely job without a
+        // generator-authored contract and current, SHA-bound provenance must
+        // never reach either the ledger or render phase.
+        if (!acceptedScript.qualityContract ||
+          acceptedScript.qualityContract.approved !== true) {
+          throw new Error(
+            `Accepted script for job ${job.id} is missing an approved quality contract; refusing to queue it for render.`,
+          );
+        }
+        if (!acceptedScript.scriptProvenance) {
+          throw new Error(
+            `Accepted script for job ${job.id} is missing writer/reviewer provenance; refusing to queue it for render.`,
+          );
+        }
+        const output = assertCurrentProvenance(
+          job.companyId,
+          {
+            script: {
+              number: acceptedScript.number,
+              angle: acceptedScript.angle,
+              script: acceptedScript.script,
+              variantId: exclusiveVariantId(
+                acceptedScript.number,
+                acceptedScript.angle,
+              ),
+            },
+            contract: acceptedScript.qualityContract,
+            provenance: acceptedScript.scriptProvenance,
+          },
+          provenanceIssues,
+        );
+        const receipt: AcceptReceipt = {
+          version: 1,
+          jobId: job.id,
+          companyId: job.companyId,
+          scriptNumber: output.script.number,
+          variantId: output.script.variantId,
+          angle: output.script.angle,
+          script: output.script.script,
+          qualityContract: output.contract,
+          scriptProvenance: output.provenance,
+          acceptedAt: now().toISOString(),
+        };
+        // The durable receipt and authoritative job row land before the
+        // idempotent ledger append. If either persist rejects, the generator
+        // must not burn a ghost hook into the dedup horizon.
+        await writeExclusiveSupplyTextAtomic(
+          jobReceiptPath,
+          JSON.stringify(receipt, null, 2),
+          { target: "must-not-exist" },
+        );
+        await params.persistToJobRow(output);
+        durablyAcceptedOutput = output;
+      },
     });
     const first = accepted[0];
     if (!first) {
@@ -279,8 +419,6 @@ export async function runExclusiveScriptPhase(params: {
         `Script authoring produced no accepted script for job ${job.id} (${job.companyId} #${allocation.number}). Last rejections: ${reasons || "none recorded"}`,
       );
     }
-    // 7/13 authority chain: a dapital/cluely job without a generator-authored
-    // contract and full provenance must never reach the render phase.
     if (!first.qualityContract || first.qualityContract.approved !== true) {
       throw new Error(
         `Accepted script for job ${job.id} is missing an approved quality contract; refusing to queue it for render.`,
@@ -291,32 +429,12 @@ export async function runExclusiveScriptPhase(params: {
         `Accepted script for job ${job.id} is missing writer/reviewer provenance; refusing to queue it for render.`,
       );
     }
-
-    const receipt: AcceptReceipt = {
-      version: 1,
-      jobId: job.id,
-      companyId: job.companyId,
-      scriptNumber: first.number,
-      variantId: exclusiveVariantId(first.number, first.angle),
-      angle: first.angle,
-      script: first.script,
-      qualityContract: first.qualityContract,
-      scriptProvenance: first.scriptProvenance,
-      acceptedAt: now().toISOString(),
-    };
-    // Durable accept receipt lands immediately after the ledger append (which
-    // generateCompanyScripts performs on accept at count=1) and before the
-    // lock is released, so a crash after this point replays instead of
-    // regenerating against its own ghost hook.
-    await writeExclusiveSupplyTextAtomic(
-      jobReceiptPath,
-      JSON.stringify(receipt, null, 2),
-      { target: "must-not-exist" },
-    );
-
-    const output = outputFromReceipt(receipt);
-    await params.persistToJobRow(output);
-    return output;
+    if (!durablyAcceptedOutput) {
+      throw new Error(
+        `Script generator returned an accepted script for job ${job.id} without invoking the required pre-ledger durable-accept hook.`,
+      );
+    }
+    return durablyAcceptedOutput;
   } finally {
     await lock.release();
   }

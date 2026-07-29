@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { describe, it } from "node:test";
@@ -8,6 +8,7 @@ import {
   boundExclusiveScriptLedgerEntries,
   bindExclusiveGoldenCandidateAssignment,
   companyScriptsSchema,
+  ensureExclusiveScriptLedgerEntries,
   finalizeCompanyScriptWriterPrompt,
   formatInventoryAngleAssignment,
   generateCompanyScripts,
@@ -3117,6 +3118,45 @@ describe("json workbook input", () => {
 });
 
 describe("script generation ledger authority", () => {
+  it("adds one variant-keyed entry and treats crash reconciliation as idempotent", async () => {
+    const tempRoot = await mkdtemp(path.join(os.tmpdir(), "parkourforge-ledger-idempotency-"));
+    const ledgerPath = path.join(tempRoot, "ledger.json");
+    const originalLedgerPath = process.env.SCRIPT_GENERATION_LEDGER_PATH;
+    try {
+      process.env.SCRIPT_GENERATION_LEDGER_PATH = ledgerPath;
+      await writeFile(ledgerPath, JSON.stringify({
+        entries: [{
+          companyId: "dapital",
+          hook: "Stewie: legacy hook.",
+          shingles: [],
+          createdAt: "2026-07-01T00:00:00.000Z",
+        }],
+      }));
+      const script = {
+        number: 42,
+        angle: "G01 — ledger retry",
+        script: "Stewie: accepted hook.\nPeter: accepted body.",
+      };
+      const reconcile = () => ensureExclusiveScriptLedgerEntries({
+        companyId: "dapital",
+        scripts: [script],
+        variantIdFor: () => "xlsx-042-g01-ledger-retry",
+      });
+      await reconcile();
+      await reconcile();
+
+      const ledger = JSON.parse(await readFile(ledgerPath, "utf8")) as {
+        entries: Array<{ variantId?: string }>;
+      };
+      assert.equal(ledger.entries.length, 2);
+      assert.equal(ledger.entries[1]?.variantId, "xlsx-042-g01-ledger-retry");
+    } finally {
+      if (originalLedgerPath === undefined) delete process.env.SCRIPT_GENERATION_LEDGER_PATH;
+      else process.env.SCRIPT_GENERATION_LEDGER_PATH = originalLedgerPath;
+      await rm(tempRoot, { recursive: true, force: true });
+    }
+  });
+
   it("fails closed on missing, malformed, invalid-shape, and non-file ledgers before any provider request", async () => {
     const tempRoot = await mkdtemp(path.join(os.tmpdir(), "parkourforge-ledger-authority-"));
     const originalLedgerPath = process.env.SCRIPT_GENERATION_LEDGER_PATH;

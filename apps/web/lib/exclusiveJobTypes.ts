@@ -69,11 +69,12 @@ export type ExclusiveQueueJob = {
   script: ExclusiveJobScript | null;
   contract: ExclusiveVisualContract | null;
   provenance: ExclusiveScriptGenerationProvenance | null;
-  /** A2.1 durable spend-intent marker: the job row's monotonic
+  /** A2.1 durable spend-intent marker: the job row's per-attempt monotonic
    * `generate_post_intent` column. The worker posts `generatePostIntent: true`
    * via /progress immediately BEFORE the single, never-retried generate POST
-   * and the queue never clears it, so a claim arriving with the flag already
-   * set proves a PRIOR attempt may already have spent on this job. */
+   * and same-attempt recovery never clears it. A claim arriving with the flag
+   * already set proves that attempt may have spent; explicit human retry
+   * opens a fresh attempt under A3's cooldown and resets the marker. */
   generatePostIntent: boolean;
   /** Bare UTC day, `YYYY-MM-DD` (Q5/A9). The python queue validates and
    * stores exactly this shape (create + /progress 400 anything else); the
@@ -154,7 +155,7 @@ export type RenderOneExclusiveVideoInput = {
   onBeforeGeneratePost?: () => Promise<void>;
   /**
    * A2.3 resume decision, computed by the daemon: a spend-intent marker from a
-   * PRIOR claim attempt exists on the job row. When true the module may only
+   * interrupted attempt exists on the job row. When true the module may only
    * make progress from trusted cached artifacts (preflight + cache-trust
    * check; free QA phases such as the TL gate are re-runnable from persisted
    * outputs) and MUST fail closed before issuing any generate POST — the

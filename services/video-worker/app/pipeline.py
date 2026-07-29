@@ -4476,7 +4476,11 @@ def requeue_inactive_processing_jobs_without_processes(
     if not requeue_ids and not dead_letter_ids and not worker_lost_ids:
         return 0
 
+    # The stale snapshot and these verdict writes are separated by process
+    # liveness checks. Re-check the same cutoff in every UPDATE so a heartbeat
+    # that lands during that window wins the race and keeps the job alive.
     with connect() as conn:
+        actually_dead_lettered_ids: list[str] = []
         if worker_lost_ids:
             placeholders = ", ".join("?" for _ in worker_lost_ids)
             conn.execute(
@@ -4488,13 +4492,14 @@ def requeue_inactive_processing_jobs_without_processes(
                         || 'the worker consults the spend marker before spending again.',
                     updated_at = ?
                 WHERE status = 'PROCESSING'
+                  AND updated_at < ?
                   AND id IN ({placeholders})
                 """,
-                (EXCLUSIVE_WORKER_LOST_PHASE, now_iso(), *worker_lost_ids),
+                (EXCLUSIVE_WORKER_LOST_PHASE, now_iso(), cutoff, *worker_lost_ids),
             )
         if dead_letter_ids:
             placeholders = ", ".join("?" for _ in dead_letter_ids)
-            conn.execute(
+            dead_lettered = conn.execute(
                 f"""
                 UPDATE jobs
                 SET status = 'FAILED',
@@ -4503,10 +4508,15 @@ def requeue_inactive_processing_jobs_without_processes(
                         || ' resume attempts (render process kept dying before completion)',
                     updated_at = ?
                 WHERE status = 'PROCESSING'
+                  AND updated_at < ?
                   AND id IN ({placeholders})
+                RETURNING id
                 """,
-                (now_iso(), *dead_letter_ids),
+                (now_iso(), cutoff, *dead_letter_ids),
             )
+            actually_dead_lettered_ids = [
+                str(row["id"]) for row in dead_lettered.fetchall()
+            ]
         requeued = 0
         if requeue_ids:
             placeholders = ", ".join("?" for _ in requeue_ids)
@@ -4520,13 +4530,14 @@ def requeue_inactive_processing_jobs_without_processes(
                     updated_at = ?,
                     error_message = NULL
                 WHERE status = 'PROCESSING'
+                  AND updated_at < ?
                   AND id IN ({placeholders})
                 """,
-                (now_iso(), *requeue_ids),
+                (now_iso(), cutoff, *requeue_ids),
             )
             requeued = int(result.rowcount or 0)
 
-    for job_id in dead_letter_ids:
+    for job_id in actually_dead_lettered_ids:
         refund_failed_job_credits(job_id, "Refunded dead-lettered job (render process kept dying)")
     return requeued
 

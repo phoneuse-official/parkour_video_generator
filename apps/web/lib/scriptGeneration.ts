@@ -85,6 +85,9 @@ type LedgerEntry = {
   hook: string;
   shingles: string[];
   createdAt: string;
+  /** A2.2 idempotency key for per-job exclusive authoring. Legacy batch
+   * entries predate this field and remain readable/dedup-authoritative. */
+  variantId?: string;
 };
 
 function scriptGenerationLedgerPath(): string {
@@ -1668,11 +1671,17 @@ async function readLedger(allowMissing: boolean): Promise<LedgerEntry[]> {
     const valid = record.entries.every((entry) => {
       if (!entry || typeof entry !== "object" || Array.isArray(entry)) return false;
       const item = entry as Record<string, unknown>;
-      return Object.keys(item).sort().join(",") === "companyId,createdAt,hook,shingles" &&
+      const keys = Object.keys(item).sort().join(",");
+      return (
+        keys === "companyId,createdAt,hook,shingles" ||
+        keys === "companyId,createdAt,hook,shingles,variantId"
+      ) &&
         typeof item.companyId === "string" && /^[a-z0-9][a-z0-9_-]*$/.test(item.companyId) &&
         typeof item.hook === "string" && item.hook.length > 0 &&
         Array.isArray(item.shingles) && item.shingles.every((shingle) => typeof shingle === "string") &&
-        typeof item.createdAt === "string" && Number.isFinite(Date.parse(item.createdAt));
+        typeof item.createdAt === "string" && Number.isFinite(Date.parse(item.createdAt)) &&
+        (item.variantId === undefined ||
+          (typeof item.variantId === "string" && item.variantId.trim().length > 0));
     });
     if (!valid) throw new Error("ledger contains an invalid entry");
     return record.entries as LedgerEntry[];
@@ -1696,6 +1705,78 @@ async function writeLedger(entries: LedgerEntry[]): Promise<void> {
     JSON.stringify({ entries: boundedEntries }, null, 2),
     { target: "regular-or-absent" },
   );
+}
+
+function exclusiveScriptLedgerEntry(
+  companyId: string,
+  script: GeneratedScript,
+  createdAt: string,
+  variantId?: string,
+): LedgerEntry {
+  return {
+    companyId,
+    hook: script.script.split("\n")[0] ?? "",
+    shingles: normalizeForShingles(script.script),
+    createdAt,
+    ...(variantId ? { variantId } : {}),
+  };
+}
+
+function appendIdempotentExclusiveScriptLedgerEntries(params: {
+  persistedLedger: readonly LedgerEntry[];
+  companyId: string;
+  scripts: readonly GeneratedScript[];
+  variantIdFor: (script: GeneratedScript) => string;
+  createdAt: string;
+}): LedgerEntry[] {
+  const entries = [...params.persistedLedger];
+  const existingKeys = new Set(
+    entries
+      .filter((entry) => entry.companyId === params.companyId && entry.variantId)
+      .map((entry) => `${entry.companyId}:${entry.variantId}`),
+  );
+  for (const script of params.scripts) {
+    const variantId = params.variantIdFor(script).trim();
+    if (!variantId) {
+      throw new Error("Exclusive script ledger append requires a non-empty variantId.");
+    }
+    const key = `${params.companyId}:${variantId}`;
+    if (existingKeys.has(key)) continue;
+    entries.push(exclusiveScriptLedgerEntry(
+      params.companyId,
+      script,
+      params.createdAt,
+      variantId,
+    ));
+    existingKeys.add(key);
+  }
+  return entries;
+}
+
+/**
+ * A2.2 crash reconciliation. Callers hold the shared generation lock while
+ * invoking this: it repairs the ledger after a receipt/job-row-first crash,
+ * and the variantId key makes repeated reconciliation a no-op.
+ */
+export async function ensureExclusiveScriptLedgerEntries(params: {
+  companyId: string;
+  scripts: readonly GeneratedScript[];
+  variantIdFor: (script: GeneratedScript) => string;
+}): Promise<void> {
+  if (params.scripts.length === 0) return;
+  const strictSourceFreeCompany =
+    params.companyId === "dapital" || params.companyId === "cluely";
+  const persistedLedger = await readLedger(!strictSourceFreeCompany);
+  const nextLedger = appendIdempotentExclusiveScriptLedgerEntries({
+    persistedLedger,
+    companyId: params.companyId,
+    scripts: params.scripts,
+    variantIdFor: params.variantIdFor,
+    createdAt: new Date().toISOString(),
+  });
+  if (nextLedger.length !== persistedLedger.length) {
+    await writeLedger(nextLedger);
+  }
 }
 
 export type ScriptValidationIssue = string;
@@ -2527,7 +2608,20 @@ export async function generateCompanyScripts(params: {
    * script number instead of the attempt index. Legacy batch callers omit
    * this and keep byte-identical behavior. */
   perJobAuthoring?: boolean;
+  /** A2.2 exclusive-queue transaction hooks. The callback durably accepts
+   * the generated row before the ledger append; the variant key makes the
+   * subsequent append idempotent if recovery has to reconcile it. */
+  beforeLedgerAppend?: (accepted: readonly GeneratedScript[]) => Promise<void>;
+  ledgerVariantIdFor?: (script: GeneratedScript) => string;
 }): Promise<{ accepted: GeneratedScript[]; rejected: RejectedInventoryScript[] }> {
+  if (
+    Boolean(params.beforeLedgerAppend) !==
+      Boolean(params.ledgerVariantIdFor)
+  ) {
+    throw new Error(
+      "Exclusive ledger durable-accept and variantId hooks must be supplied together.",
+    );
+  }
   const company = resolveCompanyConfig(params.companyId as never);
   if (!company) {
     throw new Error(`Unknown company "${params.companyId}" (no config and no playbook).`);
@@ -3248,15 +3342,22 @@ export async function generateCompanyScripts(params: {
     params.persistLedgerOnlyWhenComplete,
   )) {
     const now = new Date().toISOString();
-    await writeLedger([
-      ...persistedLedger,
-      ...accepted.map((script) => ({
-        companyId: params.companyId,
-        hook: script.script.split("\n")[0] ?? "",
-        shingles: normalizeForShingles(script.script),
-        createdAt: now,
-      })),
-    ]);
+    await params.beforeLedgerAppend?.(accepted);
+    const nextLedger = params.ledgerVariantIdFor
+      ? appendIdempotentExclusiveScriptLedgerEntries({
+          persistedLedger,
+          companyId: params.companyId,
+          scripts: accepted,
+          variantIdFor: params.ledgerVariantIdFor,
+          createdAt: now,
+        })
+      : [
+          ...persistedLedger,
+          ...accepted.map((script) =>
+            exclusiveScriptLedgerEntry(params.companyId, script, now)
+          ),
+        ];
+    await writeLedger(nextLedger);
   }
 
   return { accepted, rejected };

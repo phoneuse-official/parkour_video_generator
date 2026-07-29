@@ -16,6 +16,7 @@ sys.path.insert(0, str(WORKER_ROOT))
 
 from app import db  # noqa: E402
 from app import main  # noqa: E402
+from app import pipeline  # noqa: E402
 from app import schemas  # noqa: E402
 
 
@@ -234,6 +235,104 @@ class ExclusiveRequeueTests(ExclusiveQueueDbTestCase):
         self.assertEqual(self._row("job_excl")["status"], "PROCESSING")
         self.assertEqual(self._row("job_remix")["status"], "PROCESSING")
         self.assertEqual(int(self._row("job_remix")["resume_attempts"] or 0), 0)
+
+    def test_three_minute_sweep_rechecks_cutoff_after_liveness_snapshot(self) -> None:
+        db.insert_job(
+            _exclusive_payload(
+                "job_excl",
+                status="PROCESSING",
+                updated_at=_old_iso(120),
+                work_dir=str(Path(self.temp_dir.name) / "work"),
+            )
+        )
+
+        def heartbeat_lands_during_process_check(_path: Path) -> bool:
+            with db.connect() as conn:
+                conn.execute(
+                    "UPDATE jobs SET updated_at = ? WHERE id = ?",
+                    (db.now_iso(), "job_excl"),
+                )
+            return False
+
+        with (
+            mock.patch.object(pipeline, "ACTIVE_JOBS", set()),
+            mock.patch.object(
+                pipeline,
+                "active_processes_file_has_live_group",
+                side_effect=heartbeat_lands_during_process_check,
+            ),
+        ):
+            requeued = pipeline.requeue_inactive_processing_jobs_without_processes(60)
+
+        self.assertEqual(requeued, 0)
+        self.assertEqual(self._row("job_excl")["status"], "PROCESSING")
+
+
+class ExclusiveHumanRetryTests(ExclusiveQueueDbTestCase):
+    def test_worker_lost_spend_marker_enforces_orphan_cooldown(self) -> None:
+        from fastapi import HTTPException
+
+        db.insert_job(
+            _exclusive_payload(
+                "job_retry",
+                status="FAILED",
+                phase=db.EXCLUSIVE_WORKER_LOST_PHASE,
+                generate_post_intent=1,
+            )
+        )
+        with (
+            mock.patch.dict(
+                os.environ,
+                {"EXCLUSIVE_GENERATE_RETRY_COOLDOWN_SECONDS": "300"},
+                clear=False,
+            ),
+            self.assertRaises(HTTPException) as caught,
+        ):
+            main._retry_job_from_row(self._row("job_retry"), trigger=False)
+
+        self.assertEqual(caught.exception.status_code, 409)
+        self.assertEqual(caught.exception.headers.get("Retry-After"), "300")
+        row = self._row("job_retry")
+        self.assertEqual(row["status"], "FAILED")
+        self.assertEqual(int(row["generate_post_intent"]), 1)
+
+    def test_human_retry_opens_fresh_attempt_and_clears_prior_marker(self) -> None:
+        db.insert_job(
+            _exclusive_payload(
+                "job_retry",
+                status="FAILED",
+                phase=db.EXCLUSIVE_WORKER_LOST_PHASE,
+                updated_at=_old_iso(10),
+                generate_post_intent=1,
+                script_json=json.dumps({"number": 9, "angle": "G01", "script": "kept"}),
+            )
+        )
+        with mock.patch.dict(
+            os.environ,
+            {"EXCLUSIVE_GENERATE_RETRY_COOLDOWN_SECONDS": "60"},
+            clear=False,
+        ):
+            main._retry_job_from_row(self._row("job_retry"), trigger=False)
+
+        row = self._row("job_retry")
+        self.assertEqual(row["status"], "QUEUED")
+        self.assertEqual(row["phase"], "Waiting for slot")
+        self.assertEqual(int(row["generate_post_intent"]), 0)
+        self.assertEqual(json.loads(row["script_json"])["script"], "kept")
+
+    def test_same_attempt_paused_resume_keeps_spend_marker_fail_closed(self) -> None:
+        db.insert_job(
+            _exclusive_payload(
+                "job_paused",
+                status="PAUSED",
+                phase="Paused by user",
+                generate_post_intent=1,
+            )
+        )
+        main._retry_job_from_row(self._row("job_paused"), trigger=False)
+        row = self._row("job_paused")
+        self.assertEqual(row["status"], "QUEUED")
+        self.assertEqual(int(row["generate_post_intent"]), 1)
 
 
 class ExclusiveCreateTests(ExclusiveQueueDbTestCase):

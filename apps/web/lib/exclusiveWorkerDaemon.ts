@@ -72,11 +72,11 @@ export async function processExclusiveJob(
       ? job.batchDayKey
       : exclusiveUtcDayKey();
     const batchKey = exclusiveQueueBatchKey(job.companyId, dayKey);
-    // A2.3: the monotonic generate_post_intent flag set at claim time belongs
-    // to a PRIOR attempt (this attempt has not spent yet), so the render
-    // module may not issue a new generate POST for this job — and a human
-    // retry claims with the flag still set, keeping the fail-closed path
-    // until trusted cached artifacts resolve it.
+    // A2.3: a generate_post_intent flag present at claim time belongs to the
+    // same interrupted attempt, so the render module may not issue another
+    // POST and can only recover from trusted cached artifacts. An explicit
+    // human retry of FAILED opens a fresh attempt queue-side after A3's
+    // orphan cooldown and clears the prior marker before this claim.
     const priorSpendIntent = job.generatePostIntent === true;
 
     await http.progress(job.id, {
@@ -109,8 +109,8 @@ export async function processExclusiveJob(
     // A2.1: the durable spend-intent marker (the job row's monotonic
     // generate_post_intent flag) lands immediately BEFORE the single generate
     // POST — the render module awaits this hook at that exact edge. The post
-    // is deliberately unthrottled and must succeed; a prior-attempt flag
-    // makes any new POST a refusal (A2.3 fail-closed, defense in depth
+    // is deliberately unthrottled and must succeed; a same-attempt resume
+    // flag makes any new POST a refusal (A2.3 fail-closed, defense in depth
     // behind resumeWithPriorSpendIntent).
     const onBeforeGeneratePost = async (): Promise<void> => {
       if (priorSpendIntent) {

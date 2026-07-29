@@ -60,20 +60,34 @@ function fakeGenerate(calls: Array<{ startNumber?: number; perJobAuthoring?: boo
     count: number;
     startNumber?: number;
     perJobAuthoring?: boolean;
+    beforeLedgerAppend?: (accepted: readonly [{
+      number: number;
+      angle: string;
+      script: string;
+      qualityContract: ExclusiveVisualContract;
+      scriptProvenance: ExclusiveScriptGenerationProvenance;
+    }]) => Promise<void>;
   }) => {
     calls.push({ startNumber: params.startNumber, perJobAuthoring: params.perJobAuthoring });
-    return {
-      accepted: [{
+    const accepted = [{
         number: params.startNumber ?? 1,
         angle: "G01 — test angle",
         script: "Stewie: line one.",
         qualityContract: CONTRACT,
         scriptProvenance: PROVENANCE,
-      }],
+      }] as const;
+    await params.beforeLedgerAppend?.(accepted);
+    return {
+      accepted: [...accepted],
       rejected: [],
     };
   }) as never;
 }
+
+const TEST_PHASE_DEPS = {
+  ensureLedger: async () => undefined,
+  provenanceIssues: () => [],
+} as const;
 
 describe("script number allocator", () => {
   const emptyState: ExclusiveScriptNumberState = { version: 1, counters: {}, allocations: {} };
@@ -129,7 +143,7 @@ describe("exclusive script phase", () => {
       persistToJobRow: async (out) => {
         persisted.push(out.script.variantId);
       },
-      deps: { generateScripts: fakeGenerate(calls) },
+      deps: { ...TEST_PHASE_DEPS, generateScripts: fakeGenerate(calls) },
     });
     assert.equal(calls.length, 1);
     assert.equal(calls[0]?.startNumber, 42);
@@ -151,7 +165,7 @@ describe("exclusive script phase", () => {
         scriptReceiptsDir: paths.receiptsDir,
         scriptNumberFloor: 1,
         persistToJobRow: async () => undefined,
-        deps: { generateScripts: fakeGenerate(calls) },
+        deps: { ...TEST_PHASE_DEPS, generateScripts: fakeGenerate(calls) },
       });
     const first = await run();
     const second = await run();
@@ -183,10 +197,136 @@ describe("exclusive script phase", () => {
       persistToJobRow: async () => {
         throw new Error("must not re-persist an already-persisted script");
       },
-      deps: { generateScripts: fakeGenerate(calls) },
+      deps: { ...TEST_PHASE_DEPS, generateScripts: fakeGenerate(calls) },
     });
     assert.equal(calls.length, 0);
     assert.equal(output.script.variantId, script.variantId);
+  });
+
+  it("revalidates carried job-row provenance against the current model routes", async () => {
+    const paths = phaseRoot();
+    const script = {
+      number: 9,
+      angle: "G02 — carried",
+      script: "Stewie: carried.",
+      variantId: exclusiveVariantId(9, "G02 — carried"),
+    };
+    await assert.rejects(
+      runExclusiveScriptPhase({
+        job: makeJob({
+          script,
+          contract: CONTRACT,
+          provenance: PROVENANCE,
+          variantId: script.variantId,
+          scriptNumber: 9,
+        }),
+        generationLockRoot: paths.lockRoot,
+        scriptNumberStatePath: paths.statePath,
+        scriptReceiptsDir: paths.receiptsDir,
+        scriptNumberFloor: 1,
+        persistToJobRow: async () => undefined,
+        deps: { ensureLedger: async () => undefined },
+      }),
+      /provenance is no longer valid/,
+    );
+  });
+
+  it("revalidates receipt provenance before replaying it to the job row", async () => {
+    const paths = phaseRoot();
+    const calls: Array<{ startNumber?: number }> = [];
+    await runExclusiveScriptPhase({
+      job: makeJob(),
+      generationLockRoot: paths.lockRoot,
+      scriptNumberStatePath: paths.statePath,
+      scriptReceiptsDir: paths.receiptsDir,
+      scriptNumberFloor: 1,
+      persistToJobRow: async () => undefined,
+      deps: { ...TEST_PHASE_DEPS, generateScripts: fakeGenerate(calls) },
+    });
+    await assert.rejects(
+      runExclusiveScriptPhase({
+        job: makeJob(),
+        generationLockRoot: paths.lockRoot,
+        scriptNumberStatePath: paths.statePath,
+        scriptReceiptsDir: paths.receiptsDir,
+        scriptNumberFloor: 1,
+        persistToJobRow: async () => undefined,
+        deps: { ensureLedger: async () => undefined },
+      }),
+      /provenance is no longer valid/,
+    );
+    assert.equal(calls.length, 1);
+  });
+
+  it("recovers a durable accept when the following ledger append crashes", async () => {
+    const paths = phaseRoot();
+    let generationCalls = 0;
+    let persistCalls = 0;
+    let ledgerRepairs = 0;
+    const crashAfterAccept = (async (params: {
+      startNumber?: number;
+      beforeLedgerAppend?: (accepted: readonly [{
+        number: number;
+        angle: string;
+        script: string;
+        qualityContract: ExclusiveVisualContract;
+        scriptProvenance: ExclusiveScriptGenerationProvenance;
+      }]) => Promise<void>;
+    }) => {
+      generationCalls += 1;
+      const accepted = [{
+        number: params.startNumber ?? 1,
+        angle: "G01 — crash recovery",
+        script: "Stewie: accepted before ledger.",
+        qualityContract: CONTRACT,
+        scriptProvenance: PROVENANCE,
+      }] as const;
+      await params.beforeLedgerAppend?.(accepted);
+      throw new Error("simulated ledger append crash");
+    }) as never;
+
+    await assert.rejects(
+      runExclusiveScriptPhase({
+        job: makeJob(),
+        generationLockRoot: paths.lockRoot,
+        scriptNumberStatePath: paths.statePath,
+        scriptReceiptsDir: paths.receiptsDir,
+        scriptNumberFloor: 1,
+        persistToJobRow: async () => {
+          persistCalls += 1;
+        },
+        deps: {
+          ...TEST_PHASE_DEPS,
+          generateScripts: crashAfterAccept,
+        },
+      }),
+      /simulated ledger append crash/,
+    );
+
+    const recovered = await runExclusiveScriptPhase({
+      job: makeJob(),
+      generationLockRoot: paths.lockRoot,
+      scriptNumberStatePath: paths.statePath,
+      scriptReceiptsDir: paths.receiptsDir,
+      scriptNumberFloor: 1,
+      persistToJobRow: async () => {
+        persistCalls += 1;
+      },
+      deps: {
+        provenanceIssues: () => [],
+        ensureLedger: async () => {
+          ledgerRepairs += 1;
+        },
+        generateScripts: (async () => {
+          throw new Error("paid generation must not replay");
+        }) as never,
+      },
+    });
+
+    assert.equal(recovered.script.script, "Stewie: accepted before ledger.");
+    assert.equal(generationCalls, 1);
+    assert.equal(persistCalls, 2);
+    assert.equal(ledgerRepairs, 1);
   });
 
   it("fails closed when the accepted script lacks contract or provenance (7/13 gate)", async () => {
@@ -207,7 +347,7 @@ describe("exclusive script phase", () => {
         scriptReceiptsDir: paths.receiptsDir,
         scriptNumberFloor: 1,
         persistToJobRow: async () => undefined,
-        deps: { generateScripts: generateWithoutContract },
+        deps: { ...TEST_PHASE_DEPS, generateScripts: generateWithoutContract },
       }),
       /quality contract/,
     );
@@ -217,19 +357,30 @@ describe("exclusive script phase", () => {
     const paths = phaseRoot();
     let inCriticalSection = 0;
     let sawOverlap = false;
-    const slowGenerate = (async (params: { startNumber?: number }) => {
+    const slowGenerate = (async (params: {
+      startNumber?: number;
+      beforeLedgerAppend?: (accepted: readonly [{
+        number: number;
+        angle: string;
+        script: string;
+        qualityContract: ExclusiveVisualContract;
+        scriptProvenance: ExclusiveScriptGenerationProvenance;
+      }]) => Promise<void>;
+    }) => {
       inCriticalSection += 1;
       if (inCriticalSection > 1) sawOverlap = true;
       await new Promise((resolve) => setTimeout(resolve, 50));
       inCriticalSection -= 1;
-      return {
-        accepted: [{
+      const accepted = [{
           number: params.startNumber ?? 1,
           angle: "G01 — test angle",
           script: "Stewie: line one.",
           qualityContract: CONTRACT,
           scriptProvenance: PROVENANCE,
-        }],
+        }] as const;
+      await params.beforeLedgerAppend?.(accepted);
+      return {
+        accepted: [...accepted],
         rejected: [],
       };
     }) as never;
@@ -241,7 +392,12 @@ describe("exclusive script phase", () => {
         scriptReceiptsDir: paths.receiptsDir,
         scriptNumberFloor: 1,
         persistToJobRow: async () => undefined,
-        deps: { generateScripts: slowGenerate, sleep: (ms) => new Promise((r) => setTimeout(r, Math.min(ms, 20))), lockWaitMs: 10_000 },
+        deps: {
+          ...TEST_PHASE_DEPS,
+          generateScripts: slowGenerate,
+          sleep: (ms) => new Promise((r) => setTimeout(r, Math.min(ms, 20))),
+          lockWaitMs: 10_000,
+        },
       });
     const [first, second] = await Promise.all([run("job-a"), run("job-b")]);
     assert.equal(sawOverlap, false);

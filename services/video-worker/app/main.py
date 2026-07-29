@@ -64,6 +64,7 @@ from .db import (
     begin_remix_source_refresh_attempt,
     DirectUploadQuotaError,
     ExclusiveDailyLimitError,
+    ExclusiveRetryCooldownError,
     ExclusiveRequestKeyConflictError,
     InsufficientCreditsError,
     RemixSourceAlreadyClaimedError,
@@ -93,6 +94,7 @@ from .db import (
     remix_source_catalog_summary,
     remix_source_catalog_entry_for_key,
     remix_source_refresh_summary,
+    retry_failed_exclusive_job,
     top_up_wallet,
     update_job,
     update_user_credits,
@@ -3982,6 +3984,35 @@ def _retry_job_from_row(row, *, trigger: bool = True) -> dict[str, Any]:
         )
 
     work_dir = Path(str(row["work_dir"])) if row["work_dir"] else None
+    # A3: retrying a FAILED exclusive row is a deliberate fresh render
+    # attempt. Consult the prior attempt's durable spend marker atomically;
+    # a worker-lost marker must age past the orphan cooldown, then the marker
+    # is cleared so the new worker may declare its own intent before one POST.
+    if (
+        str(_worker_row_value(row, "pipeline", "") or "") == "exclusive"
+        and str(_worker_row_value(row, "status", "") or "") == "FAILED"
+    ):
+        try:
+            retried = retry_failed_exclusive_job(job_id)
+        except ExclusiveRetryCooldownError as exc:
+            raise HTTPException(
+                status_code=409,
+                detail=str(exc),
+                headers={"Retry-After": str(exc.retry_after_seconds)},
+            ) from exc
+        if not retried:
+            raise HTTPException(
+                status_code=409,
+                detail="Exclusive job state changed before the retry could be applied.",
+            )
+        if trigger:
+            trigger_queue()
+        return {
+            "ok": True,
+            "job": next((item for item in list_jobs() if item["id"] == job_id), None),
+            "user": get_user(),
+        }
+
     if resumable_subtitle_base_video_for_row(row, work_dir):
         update_job(
             job_id,
