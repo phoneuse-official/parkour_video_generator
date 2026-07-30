@@ -38,15 +38,24 @@ security definer
 set search_path = public
 as $fn$
 with tagged_posts as (
-  -- One row per post x variant tag. The tag payload is the artifact filename
-  -- without its extension.
+  -- One row per attributed post. Preferred identity is the immutable
+  -- enterprise_social_posts.original_video_filename column (2026-07-29
+  -- attribution contract, views-enterprise PR #3); the content_tags
+  -- 'variant:' tag is kept as a fallback for rows written before the
+  -- column existed. Both normalize to the filename without extension.
   select
     p.id as post_id,
     p.posted_at,
-    substring(tag.value from 'variant:(.*)') as variant_key
+    coalesce(
+      nullif(regexp_replace(p.original_video_filename, '\.mp4$', '', 'i'), ''),
+      substring(tag.value from 'variant:(.*)')
+    ) as variant_key
   from enterprise_social_posts p
-  cross join lateral jsonb_array_elements_text(p.content_tags) as tag(value)
-  where tag.value like 'variant:%'
+  left join lateral (
+    select value from jsonb_array_elements_text(p.content_tags) as t(value)
+    where t.value like 'variant:%' limit 1
+  ) as tag on true
+  where p.original_video_filename is not null or tag.value is not null
 ),
 latest_snapshots as (
   select distinct on (s.post_id)
