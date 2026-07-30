@@ -87,8 +87,28 @@ documented I/O-saturation incident in `process-cover-jobs.ts`.
 lowercase hex shape (malformed jsonb values are dropped, not exported), and emits
 `features.artifact_created_at` (the local registry render-registration time) alongside `phash` for
 the matcher's temporal gate — only alongside phash, so pre-sweep rows stay byte-identical.
+`buildFeatureRow` also propagates `metadata.autoAttribution` (the matcher's accepted-match audit
+stamp) into `features.autoAttribution` so the audit key reaches Supabase on every sync.
 `upsertRenderArtifact` bumps `updated_at`, so the existing `updated_at >=` cursor re-exports the
 row on the next scheduled sync — no backfill flag needed.
+
+**Supabase write path (post-review):** ALL writes into `forge_artifact_features` go through two
+service-role RPCs defined in `docs/selfimprove/forge-rpc.sql` — PostgREST
+`Prefer: resolution=merge-duplicates` REPLACED the `features` jsonb wholesale, so concurrent
+writers destroyed each other's keys. `forge_upsert_artifact_features(rows jsonb)` does the batch
+`INSERT .. ON CONFLICT (artifact_filename) DO UPDATE` with scalar columns replaced and
+`features = coalesce(old,'{}') || coalesce(new,'{}')` merged DB-side (atomic);
+`forge_merge_features(p_filename, p_patch)` is the single-key patcher used by the phash sweep
+(immediate `{phash, phashCoverHex, artifact_created_at}` push after the local stamp, warn-only)
+and by the matcher (`{autoAttribution}` stamp). Every script probes its RPC at startup
+(side-effect-free no-op call; PostgREST 404 = not installed) and exits 0 with
+`RPC not installed — run docs/selfimprove/forge-rpc.sql` pre-installation, so the tick chain
+never breaks. HTTP outcomes are classified (`classifyHttpStatus`): 400/409/422 = permanent row
+error (skip + count, cursor may advance); 401/403/408/429 + all 5xx/network = TRANSIENT (sets
+`transientFailure`, the sync cursor freezes via `shouldAdvanceSyncCursor`); the per-row fallback
+bails after a ~60s global deadline or 3 consecutive transient failures instead of stalling the
+tick chain. `features` keys are consequently add/overwrite-only (a locally deleted key persists in
+Supabase until removed manually).
 
 ## 3. Matcher — flag `PARKOURFORGE_AUTO_ATTRIBUTION=1`, VPS timer
 
@@ -107,19 +127,24 @@ skip post this run. Hash the thumbnail bytes directly with the same sharp dHash 
 **Artifact hash set:** pull `forge_artifact_features` rows where `features.phash` is set (page
 through once per run, cache in memory). Workspace scoping: derive the post's workspace from
 `account_id` via a small static map in the script (`ACCOUNT_WORKSPACE_MAP`, env-overridable JSON:
-account_id → `dapital`|`cluely`); when derivable, restrict candidates to rows whose
-`features.brand`/`features.workspace_slug` matches; when not derivable, match against all rows.
-Compare against both `phash` and `phashCoverHex` per artifact; take the better distance.
+account_id → `dapital`|`cluely`); when derivable, candidates are ONLY strict workspace matches —
+rows with no workspace signal are EXCLUDED (post-review: an unlabeled artifact of the other brand
+matching a mapped post would write a permanent cross-brand attribution; the unlabeled row re-enters
+scope once the exporter syncs its company_id). Workspace-null rows stay candidates only when the
+account is not derivable, where matching runs against all rows. Compare against both `phash` and
+`phashCoverHex` per artifact; take the better distance.
 
 **Accept rule (all four required):** best hamming distance <= T (default 10, env
 `PARKOURFORGE_ATTRIBUTION_MAX_DISTANCE`); at least TWO distinct artifact basenames with finite
 distances (a lone candidate carries zero disambiguation evidence — during partial sweep coverage
 accepting it wires the post to whichever similar artifact was hashed first, permanently, because
 the column is immutable-once-set); `second_best - best >= 6` (margin, distinct artifact basenames
-only); `posted_at >= artifact created_at` using `features.artifact_created_at` (render-registration
-time, exported alongside phash) and falling back to the feature row's `created_at` with 48h slack —
-the row `created_at` is the SYNC export time, which routinely trails a same-day post by a day+.
-Anything else → no write, logged as ambiguous.
+only); temporal gate FAILS CLOSED (post-review): BOTH a parseable `posted_at` AND a parseable
+artifact age signal are REQUIRED with `posted_at >= artifact created_at`, using
+`features.artifact_created_at` (render-registration time, exported alongside phash) and falling
+back to the feature row's `created_at` with 48h slack — the row `created_at` is the SYNC export
+time, which routinely trails a same-day post by a day+; a missing/unparseable timestamp on either
+side rejects (`temporal_signal_missing`). Anything else → no write, logged as ambiguous.
 
 **Known structural limit — cover-hash attribution for exclusive posts:** covers are POOL picks
 (one per brand legacy; 4-6 per brand under diversification), so many artifacts share a
@@ -180,8 +205,20 @@ truthy grammar widened to `{1,true,yes,on}` case-insensitive on both sides (swee
 entrypoint flags remain strict `"1"`); lone-candidate matches reject; cover-hash cannot attribute
 pool-cover exclusive posts (fails safe — documented limit in §3).
 
-**Not in this diff (deploy follow-ups):** the `ExecStartPost` sweep hook in
-`parkourforge-render-scheduler.service` (use the `-` prefix so a sweep failure never fails the
+**External-review fixes (2026-07-29, this worktree):** (1) workspace scoping is STRICT for mapped
+accounts — workspace-null rows are candidates only for unmapped accounts; (2) the temporal gate
+fails CLOSED — both timestamps must parse or the match rejects (`temporal_signal_missing`);
+(3) all `forge_artifact_features` writes moved to the DB-side atomic jsonb-merge RPCs in
+`docs/selfimprove/forge-rpc.sql` (exporter batch RPC; sweep + matcher single-key patch RPC), each
+script probing at startup and exiting 0 with "RPC not installed — run
+docs/selfimprove/forge-rpc.sql" pre-installation; (4) HTTP outcomes classified 400/409/422
+permanent vs 401/403/408/429/5xx/network transient — transient freezes the sync cursor and the
+per-row fallback bails on a ~60s deadline / 3 consecutive transient failures; (5) `buildFeatureRow`
+propagates `metadata.autoAttribution` into `features`.
+
+**Not in this diff (deploy follow-ups):** applying `docs/selfimprove/forge-rpc.sql` to Supabase
+(until then all three scripts warn "RPC not installed" and exit 0); the `ExecStartPost` sweep hook
+in `parkourforge-render-scheduler.service` (use the `-` prefix so a sweep failure never fails the
 tick) and the matcher systemd timer unit; `OPENING_FRAME_FILES_BY_COMPANY` pools are still
 1-file per brand, so flag-on output is unchanged until the extra PNGs ship.
 

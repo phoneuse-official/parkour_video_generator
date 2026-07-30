@@ -26,10 +26,17 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { loadEnvFiles } from "@/lib/_node/loadEnv";
-import { resolveSupabaseTarget } from "@/lib/forgeFeatureSync";
+import {
+  FORGE_MERGE_RPC,
+  FORGE_RPC_NOT_INSTALLED_WARNING,
+  mergeFeaturePatch,
+  probeForgeRpc,
+  resolveSupabaseTarget,
+} from "@/lib/forgeFeatureSync";
 import { computeImageDHash } from "@/lib/perceptualHash";
 import {
   appendAuditLine,
+  buildAutoAttributionPatch,
   readAttributionState,
   resolveAttributionConfig,
   runAttributionSweep,
@@ -95,11 +102,56 @@ async function main() {
     return;
   }
 
+  // Accepted matches stamp features.autoAttribution through the
+  // forge_merge_features RPC (docs/selfimprove/forge-rpc.sql — DB-side jsonb
+  // merge, atomic against the exporter's upsert). Pre-installation the probe
+  // 404s: warn with the documented string and exit 0. Probe errors
+  // (auth/network) run the sweep with the Supabase stamp disabled — the local
+  // metadata stamp still lands and the scheduled sync carries it later.
+  const probe = await probeForgeRpc(target, FORGE_MERGE_RPC);
+  if (probe.status === "missing") {
+    console.warn(`match-attribution: ${FORGE_MERGE_RPC} ${FORGE_RPC_NOT_INSTALLED_WARNING}; skipping run.`);
+    console.log(JSON.stringify({ skipped: true, reason: "forge_merge_features rpc not installed" }));
+    return;
+  }
+  const pushFeatureStamp = probe.status === "installed";
+  if (!pushFeatureStamp) {
+    console.warn(
+      `match-attribution: ${FORGE_MERGE_RPC} probe failed (${probe.detail}); ` +
+        "Supabase feature stamps disabled this run (local stamps + next sync still apply).",
+    );
+  }
+
   const summary = await runAttributionSweep({
     target,
     config,
     hashImage: (bytes) => computeImageDHash(bytes),
-    stampArtifact: stampArtifactMetadata,
+    stampArtifact: async (match) => {
+      // Local metadata stamp and Supabase RPC stamp are independent: a locked
+      // sqlite must not block the RPC push and vice versa. The local stamp is
+      // the durable one (buildFeatureRow re-exports it every sync); the RPC
+      // makes the audit key visible in Supabase immediately.
+      let localError: unknown = null;
+      try {
+        await stampArtifactMetadata(match);
+      } catch (error) {
+        localError = error;
+      }
+      if (pushFeatureStamp) {
+        const patchOutcome = await mergeFeaturePatch(
+          target,
+          match.artifactFilename,
+          buildAutoAttributionPatch(match),
+        );
+        if (patchOutcome.outcome !== "merged") {
+          console.warn(
+            `match-attribution: features stamp ${patchOutcome.outcome} for ${match.artifactFilename}: ` +
+              `${patchOutcome.detail} (the next scheduled sync carries it)`,
+          );
+        }
+      }
+      if (localError) throw localError; // surfaces via the sweep's warn path
+    },
     appendAudit: (entry: AttributionAuditEntry) => appendAuditLine(auditLogPath, entry),
     // Negative cache: rejected posts cool down before their thumbnails are
     // re-downloaded (resolveAttributionConfig.retryCooldownMinutes).

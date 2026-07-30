@@ -262,6 +262,16 @@ export function buildFeatureRow(
   }
   const phashCoverHex = stringOrNull(artifact.metadata?.phashCoverHex);
   if (phashCoverHex && isPerceptualHashHex(phashCoverHex)) features.phashCoverHex = phashCoverHex;
+  // Matcher audit key: match-post-attribution.ts stamps
+  // metadata.autoAttribution = {postId, platform, distance, matchedAt} on the
+  // winning local artifact. Propagate it into features so the audit trail
+  // reaches Supabase on the next scheduled sync even when the matcher's
+  // direct forge_merge_features push failed (external review P2). Non-object
+  // garbage is dropped, mirroring the phash validation posture above.
+  const autoAttribution = artifact.metadata?.autoAttribution;
+  if (autoAttribution && typeof autoAttribution === "object" && !Array.isArray(autoAttribution)) {
+    features.autoAttribution = autoAttribution;
+  }
 
   return {
     artifact_filename: artifactFilename(artifact.filePath),
@@ -318,14 +328,131 @@ export function chunkRows<T>(rows: T[], size: number): T[][] {
 export type ForgeUpsertSummary = {
   exported: number;
   errors: string[];
-  /** Rows Supabase deterministically rejected (4xx even row-by-row). These
-   * are logged and dropped; the cursor may still advance past them because
-   * retrying next tick would fail identically forever. */
+  /** Rows Supabase deterministically rejected (400/409/422 even row-by-row).
+   * These are logged and dropped; the cursor may still advance past them
+   * because retrying next tick would fail identically forever. */
   rejectedRows: number;
-  /** True when any network-level or 5xx failure occurred — the retryable
-   * class. The caller must NOT advance the incremental cursor when set. */
+  /** True when any TRANSIENT failure occurred (401/403/408/429, any 5xx,
+   * thrown network error, or an aborted per-row fallback). The caller must
+   * NOT advance the incremental cursor when set. */
   transientFailure: boolean;
 };
+
+// ---------------------------------------------------------------------------
+// HTTP outcome classification + forge RPC plumbing (external review P1s):
+// every Supabase write to forge_artifact_features goes through the RPCs in
+// docs/selfimprove/forge-rpc.sql so the features jsonb is merged DB-side
+// (old || new) instead of wholesale-replaced by PostgREST merge-duplicates.
+// ---------------------------------------------------------------------------
+
+export const FORGE_UPSERT_RPC = "forge_upsert_artifact_features";
+export const FORGE_MERGE_RPC = "forge_merge_features";
+export const FORGE_RPC_SQL_PATH = "docs/selfimprove/forge-rpc.sql";
+/** The exact operator-facing string every caller must include when the probe
+ * reports the RPC missing — greppable across all three script logs. */
+export const FORGE_RPC_NOT_INSTALLED_WARNING = `RPC not installed — run ${FORGE_RPC_SQL_PATH}`;
+
+export type HttpOutcome = "ok" | "permanent" | "transient";
+
+/**
+ * Failure-class contract (external review):
+ * - 400/409/422: the payload itself is deterministically unacceptable
+ *   (malformed row, conflict, unprocessable) — retrying the identical row
+ *   next tick fails identically forever, so the row is skipped and counted.
+ * - 401/403 (auth outage), 408/429 (timeout/rate limit), and every 5xx or
+ *   thrown network error: TRANSIENT — the rows are fine, the moment is not.
+ *   The caller must freeze the incremental cursor and retry next tick.
+ * - Any other non-2xx (404 schema-cache miss, stray 3xx) is treated as
+ *   transient too: when in doubt, never drop rows.
+ */
+export function classifyHttpStatus(status: number): HttpOutcome {
+  if (status >= 200 && status < 300) return "ok";
+  if (status === 400 || status === 409 || status === 422) return "permanent";
+  return "transient";
+}
+
+/** Cursor advance keys on the FAILURE CLASS: any transient failure freezes
+ * the incremental cursor (frozen rows re-export next tick — the upsert is
+ * idempotent), while deterministic per-row rejections never wedge it. */
+export function shouldAdvanceSyncCursor(summary: Pick<ForgeUpsertSummary, "transientFailure">): boolean {
+  return !summary.transientFailure;
+}
+
+export type ForgeRpcName = typeof FORGE_UPSERT_RPC | typeof FORGE_MERGE_RPC;
+
+export type ForgeRpcProbe =
+  | { status: "installed" }
+  | { status: "missing" }
+  | { status: "error"; detail: string };
+
+/** Documented no-op arguments (forge-rpc.sql probe contract): both functions
+ * return 0 for these inputs without touching the table. */
+const FORGE_RPC_PROBE_BODY: Record<ForgeRpcName, Record<string, unknown>> = {
+  [FORGE_UPSERT_RPC]: { rows: [] },
+  [FORGE_MERGE_RPC]: { p_filename: "", p_patch: {} },
+};
+
+/**
+ * Startup probe: is the RPC installed? PostgREST answers 404 (PGRST202) for
+ * an unknown function — the one outcome that means "run forge-rpc.sql"
+ * rather than "retry later". Callers must warn with
+ * FORGE_RPC_NOT_INSTALLED_WARNING and exit 0 on "missing" so the scheduler
+ * tick chain never breaks pre-installation. Never throws.
+ */
+export async function probeForgeRpc(target: SupabaseTarget, rpc: ForgeRpcName): Promise<ForgeRpcProbe> {
+  const fetchImpl = target.fetchImpl ?? fetch;
+  try {
+    const response = await fetchImpl(`${target.url}/rest/v1/rpc/${rpc}`, {
+      method: "POST",
+      headers: supabaseHeaders(target),
+      body: JSON.stringify(FORGE_RPC_PROBE_BODY[rpc]),
+      signal: AbortSignal.timeout(SUPABASE_REQUEST_TIMEOUT_MS),
+    });
+    if (response.ok) return { status: "installed" };
+    if (response.status === 404) return { status: "missing" };
+    const detail = (await response.text().catch(() => "")).slice(0, 300);
+    return { status: "error", detail: `HTTP ${response.status}: ${detail}` };
+  } catch (error) {
+    return { status: "error", detail: error instanceof Error ? error.message : String(error) };
+  }
+}
+
+export type FeatureMergeOutcome =
+  | { outcome: "merged" }
+  | { outcome: "rejected"; detail: string }
+  | { outcome: "transient"; detail: string };
+
+/**
+ * Single-artifact features patch through forge_merge_features: DB-side
+ * `features = features || patch`, atomic against the exporter's own jsonb
+ * merge — neither writer can wholesale-erase the other's keys. Used by the
+ * phash sweep ({phash, phashCoverHex, artifact_created_at}) and the matcher
+ * ({autoAttribution}). Outcomes carry the classifyHttpStatus failure class;
+ * never throws.
+ */
+export async function mergeFeaturePatch(
+  target: SupabaseTarget,
+  artifactFilename: string,
+  patch: Record<string, unknown>,
+): Promise<FeatureMergeOutcome> {
+  const fetchImpl = target.fetchImpl ?? fetch;
+  try {
+    const response = await fetchImpl(`${target.url}/rest/v1/rpc/${FORGE_MERGE_RPC}`, {
+      method: "POST",
+      headers: supabaseHeaders(target),
+      body: JSON.stringify({ p_filename: artifactFilename, p_patch: patch }),
+      signal: AbortSignal.timeout(SUPABASE_REQUEST_TIMEOUT_MS),
+    });
+    if (response.ok) return { outcome: "merged" };
+    const detail = (await response.text().catch(() => "")).slice(0, 300);
+    const failureClass = classifyHttpStatus(response.status);
+    return failureClass === "permanent"
+      ? { outcome: "rejected", detail: `HTTP ${response.status}: ${detail}` }
+      : { outcome: "transient", detail: `HTTP ${response.status}: ${detail}` };
+  } catch (error) {
+    return { outcome: "transient", detail: error instanceof Error ? error.message : String(error) };
+  }
+}
 
 /**
  * The upsert PK is artifact_filename (basename), but file_path uniqueness in
@@ -353,37 +480,57 @@ export function dedupeArtifactsByFilename(rows: ForgeArtifactSourceRow[]): Forge
  * whole outage. */
 const MAX_CONSECUTIVE_NETWORK_FAILURES = 2;
 
+/** Per-row fallback guards (external review): the serial row loop exists to
+ * isolate a poisoned row out of a permanently-failing batch, not to ride out
+ * an outage one 30s timeout at a time. It bails — with transientFailure set,
+ * freezing the cursor — after this global deadline... */
+export const PER_ROW_FALLBACK_DEADLINE_MS = 60_000;
+/** ...or after this many CONSECUTIVE transient row failures (an auth outage
+ * or rate limit fails every row identically; three in a row is proof enough). */
+export const MAX_CONSECUTIVE_TRANSIENT_ROW_FAILURES = 3;
+
 /**
- * Batch upserts (Prefer: resolution=merge-duplicates, on_conflict PK).
- * - HTTP 5xx: record one error, keep going — transient, next tick retries.
- * - HTTP 4xx: deterministic rejection (poisoned row, statement-level PK
- *   clash). Retried row-by-row so one bad row cannot hold the other 199 —
- *   or the incremental cursor — hostage forever.
- * - Thrown fetch errors (refused/timeout): after
- *   MAX_CONSECUTIVE_NETWORK_FAILURES in a row the remaining batches are
- *   deferred to the next tick instead of serially burning 30s timeouts.
+ * Batch upserts through the forge_upsert_artifact_features RPC
+ * (docs/selfimprove/forge-rpc.sql): INSERT .. ON CONFLICT with a DB-side
+ * atomic `features = old || new` jsonb merge — PostgREST merge-duplicates
+ * replaced the features column wholesale and destroyed concurrent writers'
+ * keys (matcher autoAttribution, sweep phash push).
+ *
+ * Failure handling (classifyHttpStatus):
+ * - transient batch status (401/403/408/429/5xx): record the error, set
+ *   transientFailure, move to the next batch — NEVER per-row-hammer an
+ *   endpoint that is rate-limited or auth-broken.
+ * - permanent batch status (400/409/422): one poisoned row fails the whole
+ *   INSERT statement, so retry row-by-row; permanent row errors are counted
+ *   in rejectedRows and skipped, transient row errors set transientFailure.
+ *   The fallback bails (deadline / consecutive-transient caps above) instead
+ *   of stalling the tick chain; bailing sets transientFailure because the
+ *   unattempted rows were neither exported nor rejected.
+ * - thrown fetch errors: after MAX_CONSECUTIVE_NETWORK_FAILURES in a row the
+ *   remaining batches are deferred to the next tick.
  */
 export async function upsertFeatureRows(
   rows: ForgeFeatureRow[],
   target: SupabaseTarget,
-  options: { batchSize?: number } = {},
+  options: { batchSize?: number; perRowDeadlineMs?: number; now?: () => number } = {},
 ): Promise<ForgeUpsertSummary> {
   const batchSize = options.batchSize ?? 200;
+  const nowMs = options.now ?? Date.now;
+  const perRowDeadlineMs = options.perRowDeadlineMs ?? PER_ROW_FALLBACK_DEADLINE_MS;
+  const deadlineAt = nowMs() + perRowDeadlineMs;
   const fetchImpl = target.fetchImpl ?? fetch;
-  const endpoint = `${target.url}/rest/v1/forge_artifact_features?on_conflict=artifact_filename`;
+  const endpoint = `${target.url}/rest/v1/rpc/${FORGE_UPSERT_RPC}`;
   const summary: ForgeUpsertSummary = { exported: 0, errors: [], rejectedRows: 0, transientFailure: false };
   const post = (payload: ForgeFeatureRow[]) =>
     fetchImpl(endpoint, {
       method: "POST",
-      headers: {
-        ...supabaseHeaders(target),
-        Prefer: "resolution=merge-duplicates,return=minimal",
-      },
-      body: JSON.stringify(payload),
+      headers: supabaseHeaders(target),
+      body: JSON.stringify({ rows: payload }),
       signal: AbortSignal.timeout(SUPABASE_REQUEST_TIMEOUT_MS),
     });
   const batches = chunkRows(rows, batchSize);
   let consecutiveNetworkFailures = 0;
+  let perRowAborted = false;
   for (let index = 0; index < batches.length; index += 1) {
     const batch = batches[index];
     try {
@@ -394,36 +541,68 @@ export async function upsertFeatureRows(
         continue;
       }
       const detail = (await response.text().catch(() => "")).slice(0, 300);
-      if (response.status >= 400 && response.status < 500) {
-        summary.errors.push(
-          `forge_artifact_features batch upsert HTTP ${response.status}, retrying per-row: ${detail}`,
-        );
-        for (const row of batch) {
-          try {
-            const rowResponse = await post([row]);
-            if (rowResponse.ok) {
-              summary.exported += 1;
-              continue;
-            }
-            const rowDetail = (await rowResponse.text().catch(() => "")).slice(0, 300);
-            if (rowResponse.status >= 500) summary.transientFailure = true;
-            else summary.rejectedRows += 1;
-            summary.errors.push(
-              `forge_artifact_features row ${row.artifact_filename} HTTP ${rowResponse.status}: ${rowDetail}`,
-            );
-          } catch (error) {
-            summary.transientFailure = true;
-            summary.errors.push(
-              `forge_artifact_features row ${row.artifact_filename} failed: ${
-                error instanceof Error ? error.message : String(error)
-              }`,
-            );
-          }
-        }
+      if (classifyHttpStatus(response.status) === "transient") {
+        summary.transientFailure = true;
+        summary.errors.push(`forge_artifact_features upsert HTTP ${response.status}: ${detail}`);
         continue;
       }
-      summary.transientFailure = true;
-      summary.errors.push(`forge_artifact_features upsert HTTP ${response.status}: ${detail}`);
+      summary.errors.push(
+        `forge_artifact_features batch upsert HTTP ${response.status}, retrying per-row: ${detail}`,
+      );
+      if (perRowAborted) {
+        // An earlier fallback already hit the deadline / transient cap; do
+        // not start another serial row loop this tick.
+        summary.transientFailure = true;
+        continue;
+      }
+      let consecutiveTransientRows = 0;
+      for (let rowIndex = 0; rowIndex < batch.length; rowIndex += 1) {
+        const row = batch[rowIndex];
+        if (nowMs() > deadlineAt) {
+          summary.transientFailure = true;
+          perRowAborted = true;
+          summary.errors.push(
+            `per-row fallback exceeded the ${perRowDeadlineMs}ms deadline; ` +
+              `${batch.length - rowIndex} rows of this batch deferred to the next tick`,
+          );
+          break;
+        }
+        try {
+          const rowResponse = await post([row]);
+          if (rowResponse.ok) {
+            summary.exported += 1;
+            consecutiveTransientRows = 0;
+            continue;
+          }
+          const rowDetail = (await rowResponse.text().catch(() => "")).slice(0, 300);
+          summary.errors.push(
+            `forge_artifact_features row ${row.artifact_filename} HTTP ${rowResponse.status}: ${rowDetail}`,
+          );
+          if (classifyHttpStatus(rowResponse.status) === "permanent") {
+            summary.rejectedRows += 1;
+            consecutiveTransientRows = 0;
+            continue;
+          }
+          summary.transientFailure = true;
+          consecutiveTransientRows += 1;
+        } catch (error) {
+          summary.transientFailure = true;
+          consecutiveTransientRows += 1;
+          summary.errors.push(
+            `forge_artifact_features row ${row.artifact_filename} failed: ${
+              error instanceof Error ? error.message : String(error)
+            }`,
+          );
+        }
+        if (consecutiveTransientRows >= MAX_CONSECUTIVE_TRANSIENT_ROW_FAILURES) {
+          perRowAborted = true;
+          summary.errors.push(
+            `per-row fallback aborted after ${consecutiveTransientRows} consecutive transient failures; ` +
+              `${batch.length - rowIndex - 1} rows of this batch deferred to the next tick`,
+          );
+          break;
+        }
+      }
     } catch (error) {
       summary.transientFailure = true;
       consecutiveNetworkFailures += 1;

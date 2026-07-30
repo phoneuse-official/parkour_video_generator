@@ -20,14 +20,18 @@ import { fileURLToPath } from "node:url";
 
 import { loadEnvFiles } from "@/lib/_node/loadEnv";
 import {
+  FORGE_RPC_NOT_INSTALLED_WARNING,
+  FORGE_UPSERT_RPC,
   buildFeatureRow,
   buildJobIndex,
   dedupeArtifactsByFilename,
   mapArtifactRow,
   mapJobRow,
   matchJobForArtifact,
+  probeForgeRpc,
   readForgeSyncState,
   resolveSupabaseTarget,
+  shouldAdvanceSyncCursor,
   upsertFeatureRows,
   writeForgeSyncState,
   type ForgeArtifactSourceRow,
@@ -145,16 +149,35 @@ async function main() {
     return;
   }
 
+  // The export writes through the forge_upsert_artifact_features RPC
+  // (DB-side atomic jsonb merge of features; docs/selfimprove/forge-rpc.sql).
+  // Pre-installation the probe 404s: warn clearly, keep the cursor untouched,
+  // exit 0 — the scheduler tick chain must never break on a missing
+  // migration. Probe errors (auth/network) defer the same way.
+  if (featureRows.length > 0) {
+    const probe = await probeForgeRpc(target, FORGE_UPSERT_RPC);
+    if (probe.status !== "installed") {
+      const message = probe.status === "missing"
+        ? `${FORGE_UPSERT_RPC} ${FORGE_RPC_NOT_INSTALLED_WARNING}`
+        : `${FORGE_UPSERT_RPC} probe failed (${probe.detail}); deferring export to the next tick`;
+      console.warn(`forge-sync: ${message}`);
+      summary.errors.push(message);
+      console.log(JSON.stringify(summary));
+      return;
+    }
+  }
+
   const upsert = await upsertFeatureRows(featureRows, target, { batchSize: 200 });
   summary.exported = upsert.exported;
   summary.rejected = upsert.rejectedRows;
   summary.errors.push(...upsert.errors);
 
   // Cursor advance keys on the FAILURE CLASS, not on errors.length: transient
-  // failures (network/5xx) freeze the cursor so the next tick retries, while
-  // deterministic per-row 4xx rejections (already retried row-by-row above)
-  // must not wedge the cursor forever — those rows are logged and dropped.
-  if (!upsert.transientFailure && exportedArtifacts.length > 0) {
+  // failures (401/403/408/429, 5xx, network, aborted per-row fallback) freeze
+  // the cursor so the next tick retries, while deterministic per-row
+  // 400/409/422 rejections (already retried row-by-row above) must not wedge
+  // the cursor forever — those rows are logged and dropped.
+  if (shouldAdvanceSyncCursor(upsert) && exportedArtifacts.length > 0) {
     const lastUpdatedAt = exportedArtifacts.reduce<string | null>(
       (max, artifact) => (artifact.updatedAt && (!max || artifact.updatedAt > max) ? artifact.updatedAt : max),
       state.lastUpdatedAt,

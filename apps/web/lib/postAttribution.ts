@@ -201,10 +201,14 @@ export function mapFeatureRowToCandidate(row: Record<string, unknown>): Artifact
   };
 }
 
-/** Workspace scoping: when the post's account maps to a workspace, restrict
- * candidates to rows with a MATCHING workspace (rows without any workspace
- * signal stay in — a missing label must not hide the true owner). When the
- * account is unknown, match against all rows. */
+/** Workspace scoping — STRICT for mapped accounts (external review P1): when
+ * the post's account maps to a known workspace, candidates are ONLY rows
+ * whose workspace matches. Rows with no workspace signal are excluded — an
+ * unlabeled artifact of the OTHER brand matching a brand-mapped post would
+ * write a permanent (immutable-column) cross-brand attribution, which is
+ * strictly worse than deferring: the unlabeled row re-enters scope as soon as
+ * the exporter syncs its company_id. Workspace-null artifacts stay candidates
+ * ONLY for unmapped accounts, where neither side carries workspace evidence. */
 export function filterCandidatesForPost(
   post: Pick<SocialPostCandidate, "accountId">,
   candidates: ArtifactHashCandidate[],
@@ -212,7 +216,7 @@ export function filterCandidatesForPost(
 ): ArtifactHashCandidate[] {
   const workspace = post.accountId ? accountWorkspaceMap[post.accountId] : undefined;
   if (!workspace) return candidates;
-  return candidates.filter((candidate) => candidate.workspace === null || candidate.workspace === workspace);
+  return candidates.filter((candidate) => candidate.workspace === workspace);
 }
 
 // ---------------------------------------------------------------------------
@@ -224,6 +228,7 @@ export type MatchRejectReason =
   | "distance_above_threshold"
   | "margin_too_small"
   | "single_candidate"
+  | "temporal_signal_missing"
   | "posted_before_artifact";
 
 /** Slack applied to the temporal gate when the artifact age signal is the
@@ -270,9 +275,12 @@ export function candidateDistance(postHash: string, candidate: ArtifactHashCandi
  * 3. second_best - best >= minMargin, where second_best is the best distance
  *    among candidates with a DIFFERENT artifact basename (duplicate rows for
  *    the same file never count against the margin);
- * 4. posted_at >= artifact created_at, with 48h slack when the only age
- *    signal is the sync export time (lenient when either side is missing or
- *    unparseable — the hash gates carry the confidence).
+ * 4. temporal gate, FAIL CLOSED (external review P1): BOTH a parseable
+ *    posted_at AND a parseable artifact created_at are REQUIRED, with
+ *    posted_at >= created_at (48h slack when the only age signal is the sync
+ *    export time). A missing or unparseable timestamp on either side rejects
+ *    (temporal_signal_missing) — absent evidence is not a pass, because the
+ *    write target is an immutable-once-set column.
  * Anything else is rejected (logged as ambiguous by the sweep).
  */
 export function evaluateMatch(
@@ -328,10 +336,22 @@ export function evaluateMatch(
       secondBestDistance,
     };
   }
+  // Temporal gate — FAILS CLOSED. A match requires BOTH timestamps to parse;
+  // a missing/unparseable side means the causality check cannot run, and an
+  // unverifiable match must not be written to an immutable column.
   const postedMs = postedAt ? Date.parse(postedAt) : Number.NaN;
   const createdMs = best.candidate.createdAt ? Date.parse(best.candidate.createdAt) : Number.NaN;
+  if (!Number.isFinite(postedMs) || !Number.isFinite(createdMs)) {
+    return {
+      decision: "rejected",
+      reason: "temporal_signal_missing",
+      bestFilename: best.candidate.filename,
+      bestDistance: best.distance,
+      secondBestDistance,
+    };
+  }
   const temporalSlackMs = best.candidate.createdAtIsSyncTime ? SYNC_CREATED_AT_SLACK_MS : 0;
-  if (Number.isFinite(postedMs) && Number.isFinite(createdMs) && postedMs < createdMs - temporalSlackMs) {
+  if (postedMs < createdMs - temporalSlackMs) {
     return {
       decision: "rejected",
       reason: "posted_before_artifact",
@@ -807,6 +827,22 @@ export type AcceptedAttribution = {
   distance: number;
   matchedAt: string;
 };
+
+/** The features patch an accepted match pushes through the
+ * forge_merge_features RPC (docs/selfimprove/forge-rpc.sql) — the DB-side
+ * jsonb merge keeps the key safe from the exporter's concurrent upsert. The
+ * SAME shape is stamped into local metadata.autoAttribution, which
+ * buildFeatureRow re-exports on every later sync (the durable path). */
+export function buildAutoAttributionPatch(match: AcceptedAttribution): Record<string, unknown> {
+  return {
+    autoAttribution: {
+      postId: match.postId,
+      platform: match.platform,
+      distance: match.distance,
+      matchedAt: match.matchedAt,
+    },
+  };
+}
 
 export type AttributionSweepDeps = {
   target: SupabaseTarget;

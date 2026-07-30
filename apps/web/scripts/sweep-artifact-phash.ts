@@ -4,9 +4,14 @@
  * design §2). When a `<stem>-cover.png` sits beside the render, its hash is
  * stamped as metadata.phashCoverHex too (exclusive posts thumbnail the cover,
  * not frame 0.2s). buildFeatureRow copies both into forge_artifact_features
- * .features on the next scheduled sync — this script never touches Supabase.
+ * .features on the next scheduled sync (the durable path); when Supabase is
+ * configured, freshly stamped hashes are ALSO pushed immediately through the
+ * forge_merge_features RPC (docs/selfimprove/forge-rpc.sql — DB-side atomic
+ * jsonb merge; push failures are warn-only, the sync re-exports regardless).
  *
- * Flag-gated: exits 0 untouched unless PARKOURFORGE_PHASH_SWEEP=1.
+ * Flag-gated: exits 0 untouched unless PARKOURFORGE_PHASH_SWEEP=1. When the
+ * RPC is not installed yet, warns "RPC not installed — run
+ * docs/selfimprove/forge-rpc.sql" and exits 0 without breaking the tick chain.
  *
  * Cursor-less and idempotent: candidates are simply rows where
  * availability='available' AND superseded_by IS NULL AND metadata has no
@@ -39,6 +44,13 @@ import { promisify } from "node:util";
 
 import { isDirectExecution } from "@/lib/_node/directExecution";
 import { loadEnvFiles } from "@/lib/_node/loadEnv";
+import {
+  FORGE_MERGE_RPC,
+  FORGE_RPC_NOT_INSTALLED_WARNING,
+  mergeFeaturePatch,
+  probeForgeRpc,
+  resolveSupabaseTarget,
+} from "@/lib/forgeFeatureSync";
 import { computeImageDHash, isPerceptualHashHex } from "@/lib/perceptualHash";
 
 const execFileAsync = promisify(execFile);
@@ -112,6 +124,8 @@ async function main() {
     coverHashed: 0,
     skipped: 0,
     remaining: 0,
+    featurePatched: 0,
+    featurePatchFailed: 0,
     firstFailures: [] as string[],
   };
   const log = () => console.log(JSON.stringify(summary, null, 2));
@@ -129,6 +143,35 @@ async function main() {
     console.warn("phash-sweep: ffmpeg unavailable; skipping this tick.");
     log();
     return;
+  }
+
+  // Supabase push path: freshly stamped hashes are ALSO patched into
+  // forge_artifact_features.features through the forge_merge_features RPC
+  // (docs/selfimprove/forge-rpc.sql — DB-side jsonb merge, atomic against the
+  // exporter's upsert), so the matcher sees them without waiting for the next
+  // scheduled sync. Local sqlite remains the durable source of truth: every
+  // push failure is warn-only and the sync re-exports the keys regardless.
+  // Pre-installation the probe 404s: warn with the documented string and exit
+  // 0 so the scheduler tick chain never breaks on a missing migration. With
+  // no Supabase target configured at all there is nothing to probe or push —
+  // the sweep runs local-only (dev boxes).
+  const target = resolveSupabaseTarget();
+  let pushFeatures = false;
+  if (target) {
+    const probe = await probeForgeRpc(target, FORGE_MERGE_RPC);
+    if (probe.status === "missing") {
+      console.warn(`phash-sweep: ${FORGE_MERGE_RPC} ${FORGE_RPC_NOT_INSTALLED_WARNING}; skipping this tick.`);
+      log();
+      return;
+    }
+    if (probe.status === "installed") {
+      pushFeatures = true;
+    } else {
+      console.warn(
+        `phash-sweep: ${FORGE_MERGE_RPC} probe failed (${probe.detail}); ` +
+          "hashing locally without the Supabase push this tick.",
+      );
+    }
   }
 
   const limit = numericFlag("--limit", 3);
@@ -222,6 +265,28 @@ async function main() {
         summary.hashed += 1;
         summary.remaining = Math.max(0, summary.remaining - 1);
         if (phashCoverHex) summary.coverHashed += 1;
+
+        if (pushFeatures && target) {
+          // Same key contract as buildFeatureRow: artifact_created_at rides
+          // only alongside phash (always present in this patch) so the
+          // matcher's temporal gate gets the render-registration time, not
+          // the sync export time. Failures are warn-only — the scheduled
+          // sync re-exports these keys from local metadata either way.
+          const patchOutcome = await mergeFeaturePatch(target, path.basename(artifact.filePath), {
+            phash,
+            ...(phashCoverHex ? { phashCoverHex } : {}),
+            ...(artifact.createdAt ? { artifact_created_at: artifact.createdAt } : {}),
+          });
+          if (patchOutcome.outcome === "merged") {
+            summary.featurePatched += 1;
+          } else {
+            summary.featurePatchFailed += 1;
+            console.warn(
+              `phash-sweep: features push ${patchOutcome.outcome} for ${path.basename(artifact.filePath)}: ` +
+                `${patchOutcome.detail}`,
+            );
+          }
+        }
       } catch (error) {
         // Skip and log; never mark missing (the reconciler owns availability).
         // Bump the attempt counter through the same guarded merge so a row

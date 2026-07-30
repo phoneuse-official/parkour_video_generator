@@ -4,6 +4,7 @@ import { describe, it } from "node:test";
 import {
   applyAttribution,
   buildAttributionPatchRequest,
+  buildAutoAttributionPatch,
   buildCandidatePostsUrl,
   candidateDistance,
   candidatePostsFetchLimit,
@@ -220,9 +221,19 @@ describe("filterCandidatesForPost", () => {
     candidate({ filename: "u.mp4", workspace: null, phash: ZEROS }),
   ];
 
-  it("restricts to the mapped workspace but keeps unlabeled rows", () => {
+  it("restricts a mapped account to STRICT workspace matches only (regression: external review P1)", () => {
+    // Workspace-null rows must NOT stay in scope for a brand-mapped post: an
+    // unlabeled artifact of the other brand matching here would write a
+    // permanent cross-brand attribution into the immutable column.
     const filtered = filterCandidatesForPost({ accountId: "acct-1" }, pool, { "acct-1": "dapital" });
-    assert.deepEqual(filtered.map((c) => c.filename), ["d.mp4", "u.mp4"]);
+    assert.deepEqual(filtered.map((c) => c.filename), ["d.mp4"]);
+  });
+
+  it("workspace-null rows are candidates ONLY for unmapped accounts", () => {
+    const mapped = filterCandidatesForPost({ accountId: "acct-1" }, pool, { "acct-1": "dapital" });
+    assert.equal(mapped.some((c) => c.workspace === null), false);
+    const unmapped = filterCandidatesForPost({ accountId: "unknown" }, pool, { "acct-1": "dapital" });
+    assert.equal(unmapped.some((c) => c.workspace === null), true);
   });
 
   it("matches against all rows when the account is not derivable", () => {
@@ -270,9 +281,10 @@ describe("evaluateMatch (confidence gate)", () => {
   });
 
   it("margin only counts DISTINCT basenames — duplicate rows for the winner are ignored", () => {
-    const result = evaluateMatch(ZEROS, null, [
-      candidate({ filename: "a.mp4", phash: hashAtDistance(2) }),
-      candidate({ filename: "a.mp4", phash: hashAtDistance(3) }), // same basename, must not kill the margin
+    const result = evaluateMatch(ZEROS, "2026-07-20T00:00:00Z", [
+      candidate({ filename: "a.mp4", phash: hashAtDistance(2), createdAt: "2026-07-01T00:00:00Z" }),
+      // Same basename, must not kill the margin.
+      candidate({ filename: "a.mp4", phash: hashAtDistance(3), createdAt: "2026-07-01T00:00:00Z" }),
       candidate({ filename: "b.mp4", phash: hashAtDistance(20) }),
     ], gate);
     assert.equal(result.decision, "accepted");
@@ -301,9 +313,14 @@ describe("evaluateMatch (confidence gate)", () => {
   });
 
   it("takes the better of phash and phashCoverHex", () => {
-    const cand = candidate({ filename: "cover.mp4", phash: hashAtDistance(30), phashCoverHex: hashAtDistance(1) });
+    const cand = candidate({
+      filename: "cover.mp4",
+      phash: hashAtDistance(30),
+      phashCoverHex: hashAtDistance(1),
+      createdAt: "2026-07-01T00:00:00Z",
+    });
     assert.equal(candidateDistance(ZEROS, cand), 1);
-    const result = evaluateMatch(ZEROS, null, [
+    const result = evaluateMatch(ZEROS, "2026-07-20T00:00:00Z", [
       cand,
       candidate({ filename: "far.mp4", phash: hashAtDistance(40) }),
     ], gate);
@@ -347,12 +364,36 @@ describe("evaluateMatch (confidence gate)", () => {
     assert.equal(wayEarlier.decision === "rejected" && wayEarlier.reason, "posted_before_artifact");
   });
 
-  it("is lenient when either timestamp is missing", () => {
-    const result = evaluateMatch(ZEROS, null, [
-      candidate({ filename: "no-date.mp4", phash: hashAtDistance(1), createdAt: "2026-07-01T00:00:00Z" }),
-      candidate({ filename: "far.mp4", phash: hashAtDistance(40) }),
+  it("FAILS CLOSED when either timestamp is missing or unparseable (regression: external review P1)", () => {
+    // The temporal gate is evidence, not decoration: an unverifiable
+    // causality check must reject — the write target is immutable-once-set.
+    const winner = { filename: "win.mp4", phash: hashAtDistance(1) };
+    const far = candidate({ filename: "far.mp4", phash: hashAtDistance(40) });
+    const cases: Array<{ postedAt: string | null; createdAt: string | null }> = [
+      { postedAt: null, createdAt: "2026-07-01T00:00:00Z" }, // missing posted_at
+      { postedAt: "not-a-date", createdAt: "2026-07-01T00:00:00Z" }, // unparseable posted_at
+      { postedAt: "2026-07-20T00:00:00Z", createdAt: null }, // missing artifact_created_at
+      { postedAt: "2026-07-20T00:00:00Z", createdAt: "yesterday-ish" }, // unparseable created_at
+      { postedAt: null, createdAt: null }, // both missing
+    ];
+    for (const { postedAt, createdAt } of cases) {
+      const result = evaluateMatch(ZEROS, postedAt, [
+        candidate({ ...winner, createdAt }),
+        far,
+      ], gate);
+      assert.equal(result.decision, "rejected", JSON.stringify({ postedAt, createdAt }));
+      assert.equal(
+        result.decision === "rejected" && result.reason,
+        "temporal_signal_missing",
+        JSON.stringify({ postedAt, createdAt }),
+      );
+    }
+    // Control: the same pool with BOTH timestamps valid accepts.
+    const control = evaluateMatch(ZEROS, "2026-07-20T00:00:00Z", [
+      candidate({ ...winner, createdAt: "2026-07-01T00:00:00Z" }),
+      far,
     ], gate);
-    assert.equal(result.decision, "accepted");
+    assert.equal(control.decision, "accepted");
   });
 
   it("reports no_candidates when every hash is malformed or the pool is empty", () => {
@@ -378,6 +419,27 @@ describe("buildAttributionPatchRequest (PATCH payload shape)", () => {
     assert.equal(request.init.headers.apikey, "service-key");
     assert.equal(request.init.headers.Authorization, "Bearer service-key");
     assert.equal(request.init.headers.Prefer, "return=representation");
+  });
+});
+
+describe("buildAutoAttributionPatch", () => {
+  it("wraps the audit fields under the autoAttribution features key (matcher RPC + sync contract)", () => {
+    const patch = buildAutoAttributionPatch({
+      postId: "post-7",
+      platform: "instagram",
+      artifactFilename: "vid-a.mp4",
+      artifactId: "art-1",
+      distance: 3,
+      matchedAt: "2026-07-29T00:00:00Z",
+    });
+    assert.deepEqual(patch, {
+      autoAttribution: {
+        postId: "post-7",
+        platform: "instagram",
+        distance: 3,
+        matchedAt: "2026-07-29T00:00:00Z",
+      },
+    });
   });
 });
 
@@ -810,6 +872,44 @@ describe("runAttributionSweep", () => {
     });
     assert.equal(summary.attributed, 0);
     assert.equal(summary.ambiguous, 1);
+  });
+
+  it("never attributes a mapped-account post to a workspace-NULL artifact (regression: external review P1)", async () => {
+    // Perfect-distance unlabeled row + a distant labeled row: under the old
+    // fail-open filter the unlabeled row stayed in scope for the mapped
+    // account and would have been written permanently.
+    const patches: string[] = [];
+    const nullWorkspaceFetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (init?.method === "PATCH") {
+        patches.push(url);
+        return jsonResponse([{ id: "x" }]);
+      }
+      if (url.includes("enterprise_social_posts")) return jsonResponse([POSTS[0]]);
+      if (url.includes("forge_artifact_features")) {
+        return jsonResponse([
+          { artifact_filename: "unlabeled.mp4", features: { phash: ZEROS, artifact_id: "art-u" } },
+          {
+            artifact_filename: "dapital-far.mp4",
+            company_id: "dapital",
+            created_at: "2026-07-01T00:00:00Z",
+            features: { phash: ONES, artifact_id: "art-d" },
+          },
+        ]);
+      }
+      return imageResponse(Buffer.from("thumb-bytes"));
+    }) as typeof fetch;
+    const summary = await runAttributionSweep({
+      target: TARGET,
+      config: config({ accountWorkspaceMap: { "acct-1": "dapital" } }),
+      fetchImpl: nullWorkspaceFetch,
+      lookupImpl: PUBLIC_LOOKUP,
+      hashImage: async () => ZEROS, // exact match ONLY for the unlabeled row
+      warn: () => {},
+    });
+    assert.equal(summary.attributed, 0);
+    assert.equal(summary.ambiguous, 1);
+    assert.deepEqual(patches, []);
   });
 
   it("negative cache: cooled-down posts skip WITHOUT a fetch, rejects are recorded, older posts take the slots", async () => {
