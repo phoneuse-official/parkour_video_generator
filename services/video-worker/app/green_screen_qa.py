@@ -63,6 +63,14 @@ SUBTITLE_BAND_TOP = 0.80
 SUBTITLE_RECT_BOTTOM = 0.82
 # Bright-text density inside the band that reads as caption content.
 SUBTITLE_TEXT_DENSITY = 0.045
+# Conservative whole-panel scan for large centered subtitles above the bottom
+# band. UI text is protected by requiring several glyph-like components in
+# one horizontally centered strip across consecutive samples.
+MIDDLE_SUBTITLE_TOP = 0.12
+MIDDLE_SUBTITLE_BOTTOM = 0.80
+MIDDLE_SUBTITLE_TEXT_DENSITY = 0.012
+MIDDLE_SUBTITLE_EDGE_DENSITY = 0.035
+MIDDLE_SUBTITLE_MIN_COMPONENTS = 3
 
 GIANT_KEEP_AREA = 0.62
 GIANT_MIN_CONSECUTIVE = 3
@@ -92,6 +100,7 @@ class GreenQaReport:
     note: str
     leak_spans: list[dict[str, float]] = field(default_factory=list)
     subtitle_spans: list[dict[str, Any]] = field(default_factory=list)
+    middle_subtitle_spans: list[dict[str, Any]] = field(default_factory=list)
     giant_keep_spans: list[dict[str, float]] = field(default_factory=list)
     caption_keep_rects: list[dict[str, Any]] = field(default_factory=list)
     giant_motion_spans: list[dict[str, float]] = field(default_factory=list)
@@ -103,6 +112,7 @@ class GreenQaReport:
             "note": self.note,
             "leak_spans": self.leak_spans,
             "subtitle_spans": self.subtitle_spans,
+            "middle_subtitle_spans": self.middle_subtitle_spans,
             "giant_keep_spans": self.giant_keep_spans,
             "caption_keep_rects": self.caption_keep_rects,
             "giant_motion_spans": self.giant_motion_spans,
@@ -232,6 +242,80 @@ def _caption_like_density(frame: np.ndarray, rect: tuple[float, float, float, fl
     # Glyphs are compact strokes: erode single-pixel noise away first.
     cleaned = cv2.erode(bright.astype(np.uint8), np.ones((2, 2), np.uint8))
     return float(cleaned.mean())
+
+
+def _middle_caption_like_density(
+    frame: np.ndarray,
+    rect: tuple[float, float, float, float],
+) -> float:
+    """Detect a large horizontal subtitle row outside the legacy bottom band."""
+
+    height, width = frame.shape[:2]
+    x, y, w, h = rect
+    x0 = max(0, int(x * width))
+    x1 = min(width, int((x + w) * width))
+    y0 = max(int(MIDDLE_SUBTITLE_TOP * height), int(y * height))
+    y1 = min(int(MIDDLE_SUBTITLE_BOTTOM * height), int((y + h) * height))
+    if x1 - x0 < 40 or y1 - y0 < 20:
+        return 0.0
+    patch = frame[y0:y1, x0:x1]
+    gray = cv2.cvtColor(patch, cv2.COLOR_BGR2GRAY)
+    hsv = cv2.cvtColor(patch, cv2.COLOR_BGR2HSV)
+    white = gray >= 210
+    yellow = (
+        (hsv[:, :, 0] >= 15)
+        & (hsv[:, :, 0] <= 40)
+        & (hsv[:, :, 1] >= 80)
+        & (hsv[:, :, 2] >= 180)
+    )
+    glyphs = (white | yellow).astype(np.uint8)
+    band_height = max(12, min(glyphs.shape[0], int(round(height * 0.09))))
+    band_step = max(4, band_height // 3)
+    best_density = 0.0
+    for top in range(0, max(1, glyphs.shape[0] - band_height + 1), band_step):
+        band = glyphs[top : top + band_height]
+        if band.shape[0] < 8:
+            continue
+        count, labels, stats, _centroids = cv2.connectedComponentsWithStats(
+            band,
+            connectivity=8,
+        )
+        accepted_labels: list[int] = []
+        for label in range(1, count):
+            component_x, _component_y, component_w, component_h, area = stats[label]
+            if (
+                area >= 8
+                and component_w >= 3
+                and component_h >= 3
+                and component_w <= int(band.shape[1] * 0.30)
+                and component_h <= int(band.shape[0] * 0.90)
+            ):
+                accepted_labels.append(label)
+        if len(accepted_labels) < MIDDLE_SUBTITLE_MIN_COMPONENTS:
+            continue
+        accepted = np.isin(labels, accepted_labels)
+        ys, xs = np.where(accepted)
+        if xs.size == 0:
+            continue
+        horizontal_coverage = (int(xs.max()) - int(xs.min()) + 1) / max(
+            1, band.shape[1]
+        )
+        center = (float(xs.min()) + float(xs.max())) / (2.0 * band.shape[1])
+        density = float(accepted.mean())
+        edges = cv2.Canny(
+            gray[top : top + band_height],
+            80,
+            180,
+        )
+        edge_density = float((edges > 0).mean())
+        if (
+            horizontal_coverage >= 0.16
+            and 0.20 <= center <= 0.80
+            and density >= MIDDLE_SUBTITLE_TEXT_DENSITY
+            and edge_density >= MIDDLE_SUBTITLE_EDGE_DENSITY
+        ):
+            best_density = max(best_density, density)
+    return best_density
 
 
 def _rect_iou(a: tuple[float, float, float, float], b: tuple[float, float, float, float]) -> float:
@@ -365,6 +449,7 @@ def detect_green_contamination(
     giant_flags: list[bool] = []
     giant_thumbs: list[np.ndarray | None] = []
     subtitle_hits: list[dict[str, Any]] = []
+    middle_subtitle_hits: list[dict[str, Any]] = []
     sample_log: list[dict[str, Any]] = []
 
     for t in times:
@@ -418,6 +503,23 @@ def detect_green_contamination(
                     "density": round(density, 4),
                 })
                 entry["subtitle_density"] = round(density, 4)
+                break
+        for rect in rects:
+            density = _middle_caption_like_density(frame, rect)
+            if density > 0.0:
+                middle_subtitle_hits.append(
+                    {
+                        "t": t,
+                        "rect": {
+                            "x": rect[0],
+                            "y": rect[1],
+                            "w": rect[2],
+                            "h": rect[3],
+                        },
+                        "density": round(density, 4),
+                    }
+                )
+                entry["middle_subtitle_density"] = round(density, 4)
                 break
         # Verify caption-keep candidates whose window covers this sample.
         for candidate in caption_candidates:
@@ -479,13 +581,40 @@ def detect_green_contamination(
                 "hits": 1,
             })
     subtitle_spans = [s for s in subtitle_spans if s["hits"] >= 2]
+    middle_subtitle_spans: list[dict[str, Any]] = []
+    for hit in middle_subtitle_hits:
+        if (
+            middle_subtitle_spans
+            and hit["t"] - middle_subtitle_spans[-1]["end"] <= step * 1.5
+        ):
+            middle_subtitle_spans[-1]["end"] = hit["t"] + pad
+            middle_subtitle_spans[-1]["hits"] += 1
+        else:
+            middle_subtitle_spans.append(
+                {
+                    "start": max(0.0, hit["t"] - pad),
+                    "end": hit["t"] + pad,
+                    "hits": 1,
+                }
+            )
+    middle_subtitle_spans = [
+        span for span in middle_subtitle_spans if span["hits"] >= 2
+    ]
 
-    contaminated = bool(leak_spans or subtitle_spans or caption_keep_rects or giant_motion_spans)
+    contaminated = bool(
+        leak_spans
+        or subtitle_spans
+        or middle_subtitle_spans
+        or caption_keep_rects
+        or giant_motion_spans
+    )
     parts = []
     if leak_spans:
         parts.append(f"{len(leak_spans)} leak span(s)")
     if subtitle_spans:
         parts.append(f"{len(subtitle_spans)} subtitle-band span(s)")
+    if middle_subtitle_spans:
+        parts.append(f"{len(middle_subtitle_spans)} middle-subtitle span(s)")
     if caption_keep_rects:
         parts.append(f"{len(caption_keep_rects)} caption-keep rect(s)")
     if giant_motion_spans:
@@ -498,6 +627,7 @@ def detect_green_contamination(
         note=note,
         leak_spans=leak_spans,
         subtitle_spans=subtitle_spans,
+        middle_subtitle_spans=middle_subtitle_spans,
         giant_keep_spans=giant_spans,
         caption_keep_rects=caption_keep_rects,
         giant_motion_spans=giant_motion_spans,
@@ -509,6 +639,7 @@ def repair_spans(report: GreenQaReport) -> list[tuple[float, float]]:
     """Spans the dense-audit repair applier should green out (enforced)."""
     spans = [(s["start"], s["end"]) for s in report.leak_spans]
     spans += [(s["start"], s["end"]) for s in report.subtitle_spans]
+    spans += [(s["start"], s["end"]) for s in report.middle_subtitle_spans]
     return spans
 
 

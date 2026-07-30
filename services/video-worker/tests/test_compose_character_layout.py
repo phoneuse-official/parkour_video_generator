@@ -21,6 +21,81 @@ spec.loader.exec_module(compose)
 
 
 class ComposeCharacterLayoutTests(unittest.TestCase):
+    def test_shadow_tracker_records_candidate_without_changing_compose_mode(self) -> None:
+        background = np.full((100, 140, 3), (10, 20, 30), dtype=np.uint8)
+        original = np.full((100, 140, 3), 28, dtype=np.uint8)
+        original[20:71, 30:91] = 220
+        compose.cv2.rectangle(original, (30, 20), (90, 70), (250, 250, 250), 2)
+        region = {
+            "shape": "rect",
+            "x": 24 / 140,
+            "y": 14 / 100,
+            "w": 73 / 140,
+            "h": 63 / 100,
+        }
+        rows = [
+            {
+                "time_sec": 0.0,
+                "action": "keep_regions",
+                "regions_norm": [region],
+            },
+            {
+                "time_sec": 1.0,
+                "action": "keep_regions",
+                "regions_norm": [region],
+            },
+        ]
+        tracker = compose.TemporalRegionTracker(
+            mode="shadow",
+            min_confidence=0.55,
+            max_inset_ratio=0.12,
+        )
+        debug_stats: dict[str, object] = {}
+
+        with mock.patch.object(
+            compose,
+            "trim_confirmed_frame_edge_overhang",
+            side_effect=lambda _frame, x, y, w, h: (x, y, w, h),
+        ):
+            _, accepted = compose.composite_from_plan(
+                background,
+                original,
+                rows,
+                0.5,
+                debug_stats=debug_stats,
+                region_tracker=tracker,
+            )
+
+        self.assertTrue(accepted)
+        self.assertEqual(debug_stats["temporal_region_shadow_candidates"], 1)
+        self.assertNotIn("temporal_region_applied_frames", debug_stats)
+
+    def test_tracking_negative_regions_include_active_subtitle_band(self) -> None:
+        profile = {
+            "character_tracks": [
+                {
+                    "start": 1.0,
+                    "end": 3.0,
+                    "regions_norm": [
+                        {"shape": "rect", "x": 0.7, "y": 0.6, "w": 0.2, "h": 0.3}
+                    ],
+                }
+            ],
+            "subtitle_tracks": [
+                {
+                    "start": 1.0,
+                    "end": 3.0,
+                    "band_norm": {"x": 0.1, "y": 0.8, "w": 0.8, "h": 0.1},
+                }
+            ],
+        }
+
+        regions = compose.active_negative_tracking_regions(profile, 2.0)
+
+        self.assertEqual(len(regions), 2)
+        self.assertEqual(regions[1]["shape"], "rect")
+        self.assertEqual(regions[1]["y"], 0.8)
+
     def test_circle_region_uses_same_pixel_radius_as_case_only_renderer(self) -> None:
         rect = compose._region_rect_px(
             {"shape": "circle", "cx": 0.5, "cy": 0.5, "r": 0.1},
@@ -51,6 +126,186 @@ class ComposeCharacterLayoutTests(unittest.TestCase):
         self.assertTrue(np.array_equal(rendered[60, 100], np.array([0, 0, 255], dtype=np.uint8)))
         self.assertTrue(np.array_equal(rendered[30, 70], np.array([255, 0, 0], dtype=np.uint8)))
         self.assertTrue(np.array_equal(rendered[90, 130], np.array([255, 0, 0], dtype=np.uint8)))
+
+    def test_source_alpha_mask_prevents_rectangle_background_leak(self) -> None:
+        background = np.full((80, 120, 3), (255, 0, 0), dtype=np.uint8)
+        original = np.full((80, 120, 3), (0, 0, 255), dtype=np.uint8)
+        source_alpha = np.zeros((40, 60), dtype=np.uint8)
+        source_alpha[:, :30] = 255
+
+        rendered = compose.paste_source_region(
+            background.copy(),
+            original,
+            background,
+            20,
+            20,
+            60,
+            40,
+            None,
+            None,
+            source_alpha,
+        )
+
+        self.assertTrue(np.array_equal(rendered[40, 30], np.array([0, 0, 255], dtype=np.uint8)))
+        self.assertTrue(np.array_equal(rendered[40, 70], np.array([255, 0, 0], dtype=np.uint8)))
+
+    def test_default_visual_variation_still_cleans_confirmed_edge_overhang(self) -> None:
+        background = np.full((80, 120, 3), (10, 20, 30), dtype=np.uint8)
+        source = np.full((80, 120, 3), (0, 220, 0), dtype=np.uint8)
+        source[20:60, 28:72] = (0, 0, 220)
+
+        rendered = compose.paste_source_region(
+            background.copy(),
+            source,
+            background,
+            20,
+            20,
+            60,
+            40,
+            compose.VisualVariation(),
+        )
+
+        self.assertTrue(np.array_equal(rendered[30, 22], background[30, 22]))
+        self.assertTrue(np.array_equal(rendered[30, 40], source[30, 40]))
+
+    def test_required_source_mask_fails_closed_without_manifest(self) -> None:
+        background = np.full((80, 120, 3), (255, 0, 0), dtype=np.uint8)
+        original = np.full((80, 120, 3), (0, 0, 255), dtype=np.uint8)
+        rows = [
+            {
+                "time_sec": 0.0,
+                "action": "keep_regions",
+                "regions_norm": [
+                    {
+                        "shape": "rect",
+                        "x": 0.1,
+                        "y": 0.1,
+                        "w": 0.5,
+                        "h": 0.5,
+                        "mask_ref": "subject",
+                        "mask_required": True,
+                    }
+                ],
+            }
+        ]
+
+        with self.assertRaises(compose.RequiredSourceMaskMissing):
+            compose.composite_from_plan(background, original, rows, 0.0)
+
+    def test_plan_region_preserves_source_mask_binding(self) -> None:
+        rows = [
+            {
+                "time_sec": 0.0,
+                "action": "keep_regions",
+                "regions_norm": [
+                    {
+                        "shape": "rect",
+                        "x": 0.1,
+                        "y": 0.1,
+                        "w": 0.5,
+                        "h": 0.5,
+                        "mask_ref": "subject",
+                        "mask_required": True,
+                    }
+                ],
+            }
+        ]
+
+        planned = compose.plan_source_regions(rows, 0.0, 120, 80)
+
+        self.assertIsNotNone(planned)
+        assert planned is not None
+        self.assertEqual(planned[0].mask_ref, "subject")
+        self.assertTrue(planned[0].mask_required)
+
+    def test_plan_region_preserves_source_card_presentation(self) -> None:
+        rows = [
+            {
+                "time_sec": 0.0,
+                "action": "keep_regions",
+                "regions_norm": [
+                    {
+                        "shape": "rect",
+                        "x": 0.1,
+                        "y": 0.1,
+                        "w": 0.5,
+                        "h": 0.5,
+                        "presentation": "source_card",
+                    }
+                ],
+            }
+        ]
+
+        planned = compose.plan_source_regions(rows, 0.0, 120, 80)
+
+        self.assertIsNotNone(planned)
+        assert planned is not None
+        self.assertEqual(planned[0].presentation, "source_card")
+
+    def test_source_card_renders_circle_bbox_as_intentional_rectangle(self) -> None:
+        background = np.full((100, 140, 3), (255, 0, 0), dtype=np.uint8)
+        source = np.full((100, 140, 3), (0, 0, 255), dtype=np.uint8)
+
+        rendered = compose.paste_source_region(
+            background.copy(),
+            source,
+            background,
+            30,
+            20,
+            60,
+            60,
+            compose.VisualVariation(),
+            (60, 50, 29),
+            None,
+            "source_card",
+        )
+
+        self.assertTrue(np.array_equal(rendered[30, 40], np.array([0, 0, 255], dtype=np.uint8)))
+
+    def test_source_card_ignores_variant_scale_and_offset(self) -> None:
+        background = np.full((100, 140, 3), (255, 0, 0), dtype=np.uint8)
+        source = np.full((100, 140, 3), (0, 0, 255), dtype=np.uint8)
+        source_rect = (30, 20, 60, 40)
+        variation = compose.VisualVariation(
+            source_scale=1.12,
+            source_x_offset_px=24,
+            source_y_offset_px=-12,
+        )
+
+        destination = compose.source_card_destination_rect(
+            *source_rect,
+            140,
+            100,
+        )
+        with mock.patch.object(
+            compose,
+            "draw_source_border",
+            side_effect=lambda frame, *_args: frame,
+        ):
+            rendered = compose.paste_source_region(
+                background.copy(),
+                source,
+                background,
+                *source_rect,
+                variation,
+                None,
+                None,
+                "source_card",
+            )
+
+        self.assertEqual(destination, source_rect)
+        self.assertTrue(
+            np.array_equal(
+                rendered[40, 40],
+                np.array([0, 0, 255], dtype=np.uint8),
+            )
+        )
+        self.assertTrue(
+            np.array_equal(
+                rendered[40, 95],
+                np.array([255, 0, 0], dtype=np.uint8),
+            )
+        )
 
     def test_explicit_small_circle_plan_renders_without_bbox_suppression(self) -> None:
         background = np.full((120, 200, 3), (255, 0, 0), dtype=np.uint8)
@@ -231,19 +486,38 @@ class ComposeCharacterLayoutTests(unittest.TestCase):
         self.assertTrue(compose.should_flip_peter_on_right("peter", 700, 300, 1080))
         self.assertFalse(compose.should_flip_peter_on_right("stewie", 700, 300, 1080))
 
-    def test_source_destination_rect_applies_variant_offset_inside_frame(self) -> None:
+    def test_source_destination_rect_preserves_size_and_applies_safe_offset(self) -> None:
         variation = compose.VisualVariation(source_scale=0.965, source_x_offset_px=24, source_y_offset_px=-14)
 
         x, y, w, h = compose.source_destination_rect(120, 300, 640, 540, 1080, 1920, variation)
 
-        self.assertEqual(w, 618)
-        self.assertEqual(h, 521)
+        self.assertEqual(w, 640)
+        self.assertEqual(h, 540)
         self.assertGreater(x, 120)
         self.assertLess(y, 300)
         self.assertGreaterEqual(x, 0)
         self.assertGreaterEqual(y, 0)
         self.assertLessEqual(x + w, 1080)
         self.assertLessEqual(y + h, 1920)
+
+    def test_source_destination_rect_ignores_all_legacy_scale_values(self) -> None:
+        for scale in (0.82, 0.965, 1.0, 1.12):
+            with self.subTest(scale=scale):
+                variation = compose.VisualVariation(
+                    source_scale=scale,
+                    source_x_offset_px=0,
+                    source_y_offset_px=0,
+                )
+                destination = compose.source_destination_rect(
+                    120,
+                    300,
+                    640,
+                    540,
+                    1080,
+                    1920,
+                    variation,
+                )
+                self.assertEqual(destination, (120, 300, 640, 540))
 
     def test_character_drift_offset_is_time_based_and_fades_in(self) -> None:
         variation = compose.VisualVariation(
@@ -346,6 +620,41 @@ class ComposeCharacterLayoutTests(unittest.TestCase):
         self.assertEqual(action, "keep_bbox_raw")
         self.assertEqual(resolved_bbox["h"], 0.38)
         self.assertEqual(debug_stats["smoothed_short_full_green_gap_count"], 1)
+
+    def test_plan_rows_preserves_short_safe_fallback_omission(self) -> None:
+        bbox = {"shape": "rect", "x": 0.0, "y": 0.0, "w": 1.0, "h": 0.38}
+        payload = {
+            "segments": [
+                {
+                    "start": 6.0,
+                    "end": 6.42,
+                    "action": "keep_regions",
+                    "regions_keyframes": [{"t": 6.0, "regions_norm": [bbox]}, {"t": 6.42, "regions_norm": [bbox]}],
+                },
+                {
+                    "start": 6.42,
+                    "end": 6.8,
+                    "action": "full_green",
+                    "safe_fallback": "omit",
+                    "reason": "safe fallback omit: subtitle_leak",
+                    "regions_keyframes": [],
+                },
+                {
+                    "start": 6.8,
+                    "end": 7.0,
+                    "action": "keep_regions",
+                    "regions_keyframes": [{"t": 6.8, "regions_norm": [bbox]}, {"t": 7.0, "regions_norm": [bbox]}],
+                },
+            ]
+        }
+        debug_stats: dict[str, object] = {}
+
+        rows = compose.plan_rows_from_payload(payload, debug_stats)
+        action, resolved_bbox = compose.resolve_action(rows, 6.6)
+
+        self.assertEqual(action, "full_green")
+        self.assertIsNone(resolved_bbox)
+        self.assertNotIn("smoothed_short_full_green_gap_count", debug_stats)
 
     def test_plan_rows_keeps_long_full_green_segment(self) -> None:
         bbox = {"shape": "rect", "x": 0.0, "y": 0.0, "w": 1.0, "h": 0.38}

@@ -47,6 +47,42 @@ class V1PreciseGateTests(unittest.TestCase):
             precise_v1.ensure_hard_ad_scope_cache_version(run_dir, stem, 48.0)
             self.assertTrue(current_plan.exists())
 
+    def test_zero_passthrough_policy_invalidates_old_scoped_qa_cache(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            run_dir = Path(tmp_dir)
+            stem = "source"
+            stale_qa = run_dir / "final_qa_v4"
+            stale_qa.mkdir()
+            (stale_qa / "result.json").write_text("{}", encoding="utf-8")
+            (run_dir / ".hard_ad_qa_scope.json").write_text(
+                json.dumps(
+                    {
+                        "version": 1,
+                        "subtitle_passthrough_windows": [
+                            {"start": 0.0, "end": 2.0}
+                        ],
+                    }
+                ),
+                encoding="utf-8",
+            )
+
+            precise_v1.ensure_hard_ad_scope_cache_version(
+                run_dir,
+                stem,
+                None,
+                [],
+            )
+
+            self.assertFalse(stale_qa.exists())
+            marker = json.loads(
+                (run_dir / ".hard_ad_qa_scope.json").read_text(encoding="utf-8")
+            )
+            self.assertEqual(
+                marker["extraction_qa_scope_version"],
+                precise_v1.EXTRACTION_QA_SCOPE_VERSION,
+            )
+            self.assertNotIn("subtitle_passthrough_windows", marker)
+
     def test_fallback_gate_blocks_when_dense_audit_flags_issues(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             negative_profile = Path(tmp_dir) / "negative_profile.json"
@@ -107,6 +143,110 @@ class V1PreciseGateTests(unittest.TestCase):
             self.assertFalse(gate["release_ready"])
             self.assertFalse(gate["forced_delivery"])
             self.assertTrue(gate["creator_identity_blocked"])
+
+    def test_forced_delivery_never_overrides_broll_geometry_failure(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            video = Path(tmp_dir) / "video.mp4"
+            plan = Path(tmp_dir) / "plan.json"
+            video.write_bytes(b"video")
+            plan.write_text("{}", encoding="utf-8")
+
+            gate = precise_v1.forced_delivery_gate(
+                {
+                    "pass": False,
+                    "summary": "Source background remains around the panel.",
+                    "issues": [
+                        {
+                            "type": "background_leak",
+                            "severity": "medium",
+                        }
+                    ],
+                },
+                video=video,
+                plan=plan,
+            )
+
+            self.assertFalse(gate["release_ready"])
+            self.assertFalse(gate["forced_delivery"])
+            self.assertTrue(gate["broll_quality_blocked"])
+
+    def test_safe_fallback_converts_repairable_failure_into_release_ready_delivery(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir)
+            video = root / "video.mp4"
+            plan = root / "plan.json"
+            negative_profile = root / "negative_profile.json"
+            video.write_bytes(b"video")
+            negative_profile.write_text("{}", encoding="utf-8")
+            issue = {
+                "type": "background_leak",
+                "severity": "medium",
+                "start": 0.1,
+                "end": 0.5,
+            }
+            recovered, events = precise_v1.build_safe_fallback_plan(
+                {
+                    "frames": [
+                        {
+                            "time_sec": 0.0,
+                            "action": "keep_regions",
+                            "regions_norm": [
+                                {"shape": "rect", "x": 0.1, "y": 0.1, "w": 0.4, "h": 0.4}
+                            ],
+                        },
+                        {
+                            "time_sec": 1.0,
+                            "action": "keep_regions",
+                            "regions_norm": [
+                                {"shape": "rect", "x": 0.1, "y": 0.1, "w": 0.4, "h": 0.4}
+                            ],
+                        },
+                    ]
+                },
+                [issue],
+            )
+            plan.write_text(json.dumps(recovered), encoding="utf-8")
+            delivery = precise_v1.delivery_qa_after_safe_fallback(
+                {"pass": False, "issues": [issue]},
+                events,
+            )
+
+            gate = precise_v1.forced_delivery_gate(delivery, video=video, plan=plan)
+            gate = precise_v1.constrain_release_gate(
+                gate,
+                qa_payload=delivery,
+                negative_profile_path=negative_profile,
+                dense_payload={"flagged_count": 0, "issues": []},
+                selected_version="v6_safe_fallback",
+            )
+
+            self.assertTrue(delivery["pass"])
+            self.assertTrue(gate["release_ready"])
+            self.assertEqual(events[0]["strategy"], "source_card")
+
+    def test_constrained_gate_cannot_hide_dense_broll_failure_behind_qa_pass(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            negative_profile = Path(tmp_dir) / "negative_profile.json"
+            negative_profile.write_text("{}", encoding="utf-8")
+
+            gate = precise_v1.constrain_release_gate(
+                {"release_ready": True, "reason": "Final QA passed."},
+                qa_payload={"pass": True, "issues": []},
+                negative_profile_path=negative_profile,
+                dense_payload={
+                    "flagged_count": 1,
+                    "issues": [
+                        {
+                            "type": "wrong_region",
+                            "severity": "high",
+                        }
+                    ],
+                },
+                selected_version="v4",
+            )
+
+            self.assertFalse(gate["release_ready"])
+            self.assertTrue(gate["broll_quality_blocked"])
 
     def test_constrained_gate_blocks_creator_identity_even_with_real_qa_pass(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:

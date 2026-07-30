@@ -29,21 +29,48 @@ from app.main import (  # noqa: E402
 
 class JobCreationTests(unittest.TestCase):
     def test_pause_is_a_distinct_non_failure_state(self) -> None:
-        row = {"id": "job_pause", "work_dir": None}
+        row = {
+            "id": "job_pause",
+            "status": "PROCESSING",
+            "updated_at": "2026-07-30T01:02:03Z",
+            "work_dir": None,
+        }
         with (
+            mock.patch(
+                "app.main.pause_job_if_active_snapshot",
+                return_value=True,
+            ) as pause_snapshot,
             mock.patch("app.main.stop_job") as stop,
-            mock.patch("app.main.update_job") as update,
         ):
             self.assertEqual(_stop_job_from_row(row), {"ok": True})
-        stop.assert_called_once_with("job_pause", None)
-        update.assert_called_once_with(
+        pause_snapshot.assert_called_once_with(
             "job_pause",
-            {
-                "status": "PAUSED",
-                "phase": "Paused by user",
-                "error_message": None,
-            },
+            expected_status="PROCESSING",
+            expected_updated_at="2026-07-30T01:02:03Z",
         )
+        stop.assert_called_once_with("job_pause", None)
+
+    def test_stop_does_not_signal_process_when_snapshot_lost_the_race(self) -> None:
+        from fastapi import HTTPException
+
+        row = {
+            "id": "job_stale_stop",
+            "status": "PROCESSING",
+            "updated_at": "2026-07-30T01:02:03Z",
+            "work_dir": None,
+        }
+        with (
+            mock.patch(
+                "app.main.pause_job_if_active_snapshot",
+                return_value=False,
+            ),
+            mock.patch("app.main.stop_job") as stop,
+            self.assertRaises(HTTPException) as caught,
+        ):
+            _stop_job_from_row(row)
+
+        self.assertEqual(caught.exception.status_code, 409)
+        stop.assert_not_called()
 
     def test_job_title_drops_hashtags_and_stays_compact(self) -> None:
         request = JobCreateRequest(

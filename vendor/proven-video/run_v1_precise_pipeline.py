@@ -20,12 +20,24 @@ PROJECT_ROOT = Path(__file__).resolve().parent
 APP_ROOT = PROJECT_ROOT.parents[1]
 CODEX_ROOT = Path(os.getenv("CODEX_VIDEO_ROOT_DIR", APP_ROOT / "services" / "video-worker"))
 FINAL_QA = CODEX_ROOT / "run_full_video_final_qa.py"
+EXTRACTION_QA_SCOPE_VERSION = 2
 if str(CODEX_ROOT) not in sys.path:
     sys.path.insert(0, str(CODEX_ROOT))
 
 from app.creator_contamination import (  # noqa: E402
     normalize_creator_visual_issue_type,
     text_has_creator_visual_identity_leak,
+)
+from app.broll_recovery import (  # noqa: E402
+    build_safe_fallback_plan,
+    choose_best_extraction_candidate,
+    delivery_qa_after_safe_fallback,
+    finalize_safe_fallback_post_qa,
+)
+from app.extraction_release_policy import (  # noqa: E402
+    blocking_broll_issues,
+    broll_quality_block_reason,
+    issue_is_fatal_broll_failure,
 )
 from app.hard_ad_qa_scope import (  # noqa: E402
     HARD_AD_QA_SCOPE_VERSION,
@@ -173,50 +185,6 @@ def write_json(path: Path, payload: dict[str, object]) -> None:
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
 
 
-def derive_subtitle_passthrough_scope(
-    negative_profile_path: Path,
-    run_dir: Path,
-    stem: str,
-) -> Path | None:
-    """Derive default passthrough-scope windows from the negative profile.
-
-    Emits the SOURCE's subtitle-layer zones (time window + band rect) as
-    scope windows for the QA layers. Character tracks are deliberately
-    excluded — source mascots are never passthrough."""
-    try:
-        payload = read_json(negative_profile_path)
-    except Exception:
-        return None
-    windows: list[dict[str, object]] = []
-    for track in payload.get("subtitle_tracks") or []:
-        if not isinstance(track, dict):
-            continue
-        try:
-            confidence = float(track.get("confidence") or 0.0)
-            start = float(track.get("start") or 0.0)
-            end = float(track.get("end") or start)
-        except (TypeError, ValueError):
-            continue
-        if confidence < 50 or end <= start:
-            continue
-        region = None
-        band = track.get("band_norm") if isinstance(track.get("band_norm"), dict) else None
-        if band:
-            try:
-                x, y = float(band.get("x") or 0.0), float(band.get("y") or 0.0)
-                w, h = float(band.get("w") or 0.0), float(band.get("h") or 0.0)
-                if 0.0 <= x <= 1.0 and 0.0 <= y <= 1.0 and 0.0 < w <= 1.0 and 0.0 < h <= 1.0:
-                    region = {"x": x, "y": y, "w": w, "h": h}
-            except (TypeError, ValueError):
-                region = None
-        windows.append({"start": round(start, 3), "end": round(end, 3), "region": region})
-    if not windows:
-        return None
-    scope_path = run_dir / f"{stem}_subtitle_passthrough_scope.json"
-    scope_path.write_text(json.dumps(windows, ensure_ascii=False, indent=2), encoding="utf-8")
-    return scope_path
-
-
 def ensure_hard_ad_scope_cache_version(
     run_dir: Path,
     stem: str,
@@ -224,11 +192,10 @@ def ensure_hard_ad_scope_cache_version(
     subtitle_passthrough_windows: list[dict[str, object]] | None = None,
 ) -> None:
     windows = list(subtitle_passthrough_windows or [])
-    if hard_ad_start_sec is None and not windows:
-        return
     marker = run_dir / ".hard_ad_qa_scope.json"
     expected: dict[str, object] = {
         "version": HARD_AD_QA_SCOPE_VERSION,
+        "extraction_qa_scope_version": EXTRACTION_QA_SCOPE_VERSION,
         "hard_ad_start_sec": round(float(hard_ad_start_sec), 3) if hard_ad_start_sec is not None else None,
     }
     if windows:
@@ -247,6 +214,7 @@ def ensure_hard_ad_scope_cache_version(
         "dense_keep_v5",
         "final_qa_v4",
         "final_qa_v5",
+        "final_qa_v6",
     ):
         shutil.rmtree(run_dir / directory_name, ignore_errors=True)
     for pattern in (
@@ -256,6 +224,9 @@ def ensure_hard_ad_scope_cache_version(
         f"{stem}_full_video_case_v4_precise.plan.json",
         f"{stem}_full_video_case_v5_repaired.mp4",
         f"{stem}_full_video_case_v5_repaired.plan.json",
+        f"{stem}_full_video_case_v6_safe_fallback.mp4",
+        f"{stem}_full_video_case_v6_safe_fallback.plan.json",
+        f"{stem}_full_video_delivery_qa_v6*.json",
         f"{stem}_dense_keep_repair_source_v4.json",
     ):
         for candidate in run_dir.glob(pattern):
@@ -622,6 +593,11 @@ def constrain_release_gate(
     real_qa_pass = qa_pass and not qa_fallback
     fallback_blocked = (qa_fallback or negative_fallback) and not (dense_passed or real_qa_pass)
     dense_blocked = dense_count > 0 and not real_qa_pass
+    blocking_extraction_issues = [
+        *blocking_broll_issues(qa_payload),
+        *blocking_broll_issues(dense_payload or {}),
+    ]
+    broll_quality_blocked = bool(blocking_extraction_issues)
     creator_identity_blocked = (
         bool(gate.get("creator_identity_blocked"))
         or qa_has_creator_identity_leak(qa_payload)
@@ -631,6 +607,7 @@ def constrain_release_gate(
         bool(gate.get("release_ready"))
         and not fallback_blocked
         and not dense_blocked
+        and not broll_quality_blocked
         and not creator_identity_blocked
     )
     reasons = [str(gate.get("reason") or "").strip()]
@@ -640,6 +617,12 @@ def constrain_release_gate(
         reasons.append("Fallback QA/profile state requires either a clean dense audit or a real final-QA pass.")
     if creator_identity_blocked:
         reasons.append("Source-creator identity/profile/follow material remains in the output.")
+    if broll_quality_blocked:
+        reasons.append(
+            broll_quality_block_reason(
+                {"issues": blocking_extraction_issues}
+            )
+        )
     return {
         **gate,
         "release_ready": release_ready,
@@ -651,6 +634,8 @@ def constrain_release_gate(
         "negative_profile_fallback": negative_fallback,
         "fallback_blocked": fallback_blocked,
         "dense_keep_blocked": dense_blocked,
+        "broll_quality_blocked": broll_quality_blocked,
+        "blocking_broll_issue_count": len(blocking_extraction_issues),
         "creator_identity_blocked": creator_identity_blocked,
     }
 
@@ -827,6 +812,16 @@ def forced_delivery_gate(qa_payload: dict[str, object], *, video: Path, plan: Pa
             "forced_delivery": False,
             "creator_identity_blocked": True,
             "reason": "Source-creator identity/profile/follow material remains in the output.",
+        }
+    blocking_issues = blocking_broll_issues(qa_payload)
+    if blocking_issues:
+        return {
+            **gate,
+            "release_ready": False,
+            "forced_delivery": False,
+            "broll_quality_blocked": True,
+            "blocking_broll_issue_count": len(blocking_issues),
+            "reason": broll_quality_block_reason({"issues": blocking_issues}),
         }
     if video.exists() and plan.exists():
         return {
@@ -1072,7 +1067,16 @@ def main() -> int:
     desktop_dir.mkdir(parents=True, exist_ok=True)
 
     stem = original.stem
-    subtitle_windows = load_subtitle_passthrough_windows(args.subtitle_passthrough_windows)
+    # Keep the legacy CLI option parseable for old callers, but zero-tolerance
+    # extraction policy no longer permits any subtitle passthrough scope.
+    if args.subtitle_passthrough_windows:
+        print(
+            "[precise-v1] ignoring legacy --subtitle-passthrough-windows; "
+            "source captions must be removed or omitted",
+            flush=True,
+        )
+    args.subtitle_passthrough_windows = None
+    subtitle_windows: list[dict[str, object]] = []
     ensure_hard_ad_scope_cache_version(run_dir, stem, args.hard_ad_start_sec, subtitle_windows)
     steps: list[dict[str, object]] = []
 
@@ -1102,18 +1106,9 @@ def main() -> int:
             [negative_profile_path],
         )
     )
-    # Self-scope: the negative profile is produced HERE, inside this
-    # orchestrator, so a caller cannot pass --subtitle-passthrough-windows for
-    # a fresh run. When the arg is absent, derive the scope from our own
-    # profile's subtitle tracks so the dense/final QA below treats the
-    # source's caption layer as declared passthrough instead of greening it.
-    # The derived scope shares the profile's run_step_cached lifecycle (same
-    # run_dir), so it is stable across resumes and needs no cache-marker entry.
-    if not args.subtitle_passthrough_windows and negative_profile_path.exists():
-        derived_scope = derive_subtitle_passthrough_scope(negative_profile_path, run_dir, stem)
-        if derived_scope is not None:
-            args.subtitle_passthrough_windows = str(derived_scope)
-            subtitle_windows = load_subtitle_passthrough_windows(args.subtitle_passthrough_windows)
+    # Do not auto-authorize subtitle passthrough from the negative profile.
+    # Source captions are extraction contaminants: dense/final QA must see
+    # them, and an untrimmable interval is omitted rather than exempted.
     steps.append(
         run_step_cached(
             "single_director_plan_v1",
@@ -1331,15 +1326,250 @@ def main() -> int:
         }
     if repair_fallback.get("attempted"):
         steps.extend(repair_fallback["steps"])
-        gate_result = repair_fallback["gate_result"]
-        selected_plan = repair_fallback["plan"]
-        selected_video = repair_fallback["video"]
-        selected_final_qa_path = repair_fallback["final_qa_path"]
-        selected_final_qa_payload = repair_fallback["final_qa_payload"]
-        selected_dense_keep = repair_fallback.get("dense_keep_v5") or dense_keep_v4
-        selected_version = "v5"
     elif repair_fallback.get("steps"):
         steps.extend(repair_fallback["steps"])
+
+    candidates = [
+        {
+            "version": "v4",
+            "repair_round": 0,
+            "plan": plan_v4,
+            "video": video_v4,
+            "final_qa_path": final_qa_path,
+            "qa_payload": final_qa_payload,
+            "dense_keep": dense_keep_v4,
+            "dense_payload": dict(dense_keep_v4.get("payload") or {}),
+            "gate_result": gate_result,
+            "fatal_signal": (
+                qa_has_creator_identity_leak(final_qa_payload)
+                or qa_has_creator_identity_leak(dict(dense_keep_v4.get("payload") or {}))
+            ),
+        }
+    ]
+    if repair_fallback.get("attempted"):
+        dense_keep_v5 = repair_fallback.get("dense_keep_v5") or {}
+        candidates.append(
+            {
+                "version": "v5",
+                "repair_round": 1,
+                "plan": repair_fallback["plan"],
+                "video": repair_fallback["video"],
+                "final_qa_path": repair_fallback["final_qa_path"],
+                "qa_payload": repair_fallback["final_qa_payload"],
+                "dense_keep": dense_keep_v5,
+                "dense_payload": dict(dense_keep_v5.get("payload") or {}),
+                "gate_result": repair_fallback["gate_result"],
+                "fatal_signal": (
+                    qa_has_creator_identity_leak(dict(repair_fallback["final_qa_payload"]))
+                    or qa_has_creator_identity_leak(dict(dense_keep_v5.get("payload") or {}))
+                ),
+            }
+        )
+    best_candidate = choose_best_extraction_candidate(candidates)
+    selected_plan = Path(str(best_candidate["plan"]))
+    selected_video = Path(str(best_candidate["video"]))
+    selected_final_qa_path = Path(str(best_candidate["final_qa_path"]))
+    selected_final_qa_payload = dict(best_candidate.get("qa_payload") or {})
+    selected_dense_keep = dict(best_candidate.get("dense_keep") or {})
+    selected_version = str(best_candidate.get("version") or "v4")
+    gate_result = dict(best_candidate.get("gate_result") or build_gate_result(selected_final_qa_payload))
+    candidate_scores = [
+        {
+            "version": str(candidate.get("version") or ""),
+            "quality_score": float(
+                choose_best_extraction_candidate([candidate])["quality_score"]
+            ),
+            "qa_issue_count": len(list((candidate.get("qa_payload") or {}).get("issues") or [])),
+            "dense_issue_count": len(list((candidate.get("dense_payload") or {}).get("issues") or [])),
+            "selected": str(candidate.get("version") or "") == selected_version,
+        }
+        for candidate in candidates
+    ]
+
+    selected_dense_payload = dict(selected_dense_keep.get("payload") or {})
+    combined_recovery_issues = merge_issues(
+        [
+            *list(selected_final_qa_payload.get("issues") or []),
+            *list(selected_dense_payload.get("issues") or []),
+        ]
+    )
+    if (
+        qa_has_creator_identity_leak(selected_final_qa_payload)
+        or qa_has_creator_identity_leak(selected_dense_payload)
+    ) and not any(
+        normalize_creator_visual_issue_type(issue.get("type")) == "creator_identity_leak"
+        for issue in combined_recovery_issues
+        if isinstance(issue, dict)
+    ):
+        combined_recovery_issues.append(
+            {
+                "type": "creator_identity_leak",
+                "severity": "critical",
+                "start": 0.0,
+                "end": 0.0,
+                "description": "Creator-identity contamination signal remains unresolved.",
+            }
+        )
+    combined_recovery_payload = {
+        **selected_final_qa_payload,
+        "pass": False,
+        "summary": (
+            f"Bounded recovery input from {selected_version}: "
+            f"{len(list(selected_final_qa_payload.get('issues') or []))} final-QA issue(s), "
+            f"{len(list(selected_dense_payload.get('issues') or []))} dense-audit issue(s)."
+        ),
+        "issues": combined_recovery_issues,
+    }
+    fatal_recovery_blocked = any(
+        issue_is_fatal_broll_failure(issue)
+        for issue in list(combined_recovery_payload.get("issues") or [])
+        if isinstance(issue, dict)
+    )
+    if fatal_recovery_blocked:
+        safe_fallback_plan = read_json(selected_plan)
+        safe_fallback_events = []
+    else:
+        safe_fallback_plan, safe_fallback_events = build_safe_fallback_plan(
+            read_json(selected_plan),
+            list(combined_recovery_payload.get("issues") or []),
+        )
+    safe_fallback_plan_path: Path | None = None
+    safe_fallback_video_path: Path | None = None
+    safe_fallback_qa_path: Path | None = None
+    safe_fallback_bookkeeping_path: Path | None = None
+    if safe_fallback_events:
+        safe_fallback_plan_path = run_dir / f"{stem}_full_video_plan_v6_safe_fallback.json"
+        safe_fallback_video_path = run_dir / f"{stem}_full_video_case_v6_safe_fallback.mp4"
+        safe_fallback_bookkeeping_path = run_dir / f"{stem}_full_video_delivery_qa_v6_bookkeeping.json"
+        safe_fallback_qa_dir = run_dir / "final_qa_v6"
+        safe_fallback_qa_path = (
+            safe_fallback_qa_dir
+            / f"{safe_fallback_video_path.stem}_full_video_final_qa.json"
+        )
+        write_json(safe_fallback_plan_path, safe_fallback_plan)
+        steps.append(
+            run_step(
+                "render_v6_safe_fallback",
+                [
+                    PYTHON,
+                    str(CODEX_ROOT / "run_apply_full_video_plan.py"),
+                    "--original",
+                    str(original),
+                    "--full-plan",
+                    str(safe_fallback_plan_path),
+                    "--output",
+                    str(safe_fallback_video_path),
+                ],
+            )
+        )
+        fallback_bookkeeping_payload = delivery_qa_after_safe_fallback(
+            combined_recovery_payload,
+            safe_fallback_events,
+        )
+        write_json(safe_fallback_bookkeeping_path, fallback_bookkeeping_payload)
+        safe_fallback_qa_cmd = [
+            PYTHON,
+            str(FINAL_QA),
+            "--original",
+            str(original),
+            "--plan",
+            str(safe_fallback_video_path.with_suffix(".plan.json")),
+            "--processed",
+            str(safe_fallback_video_path),
+            "--work-dir",
+            str(safe_fallback_qa_dir),
+            "--model",
+            str(args.model),
+            "--fallback-models",
+            str(args.fallback_models),
+            *(
+                ["--hard-ad-start-sec", f"{args.hard_ad_start_sec:.3f}"]
+                if args.hard_ad_start_sec is not None
+                else []
+            ),
+        ]
+        try:
+            steps.append(
+                run_step_cached_with_timeout(
+                    "full_video_final_qa_v6",
+                    safe_fallback_qa_cmd,
+                    [safe_fallback_qa_path],
+                    timeout_sec=final_qa_timeout_sec,
+                )
+            )
+            post_fallback_qa = scope_creator_identity_payload(
+                read_json(safe_fallback_qa_path),
+                args.hard_ad_start_sec,
+            )
+        except TimeoutError as exc:
+            timeout_payload = json.loads(str(exc))
+            timeout_payload["name"] = "full_video_final_qa_v6"
+            timeout_payload["timeout_fallback"] = False
+            timeout_payload["release_blocked"] = True
+            steps.append(timeout_payload)
+            post_fallback_qa = write_timeout_blocking_final_qa(
+                safe_fallback_qa_path,
+                int(final_qa_timeout_sec or 0),
+                "v6 post-render review timed out",
+            )
+        except Exception as exc:
+            steps.append(
+                {
+                    "name": "full_video_final_qa_v6",
+                    "cmd": safe_fallback_qa_cmd,
+                    "seconds": 0.0,
+                    "returncode": 1,
+                    "stdout": "",
+                    "stderr": str(exc),
+                    "release_blocked": True,
+                }
+            )
+            post_fallback_qa = {
+                "overall_score": None,
+                "pass": False,
+                "summary": "Final QA v6 execution failed; release remains blocked.",
+                "issues": [
+                    {
+                        "start": 0.0,
+                        "end": 0.0,
+                        "severity": "high",
+                        "type": "qa_timeout_risky_fallback",
+                        "description": f"v6 post-render review failed: {exc}",
+                        "safe_to_apply": False,
+                        "suggested_action": "manual_review",
+                    }
+                ],
+                "meta": {"execution_error": str(exc)},
+            }
+        selected_final_qa_payload = finalize_safe_fallback_post_qa(
+            fallback_bookkeeping_payload,
+            post_fallback_qa,
+        )
+        write_json(safe_fallback_qa_path, selected_final_qa_payload)
+        selected_plan = safe_fallback_plan_path
+        selected_video = safe_fallback_video_path
+        selected_final_qa_path = safe_fallback_qa_path
+        selected_version = "v6_safe_fallback"
+        selected_dense_keep = {
+            **selected_dense_keep,
+            "payload": {
+                "pass": bool(selected_final_qa_payload.get("pass")),
+                "flagged_count": len(blocking_broll_issues(selected_final_qa_payload)),
+                "issues": blocking_broll_issues(selected_final_qa_payload),
+                "safe_fallback": selected_final_qa_payload.get("safe_fallback"),
+            },
+        }
+        gate_result = {
+            **forced_delivery_gate(
+                selected_final_qa_payload,
+                video=selected_video,
+                plan=selected_plan,
+            ),
+            "safe_fallback_applied": True,
+            "safe_fallback_count": len(safe_fallback_events),
+            "recovery_budget_exhausted": True,
+        }
+
     gate_result = constrain_release_gate(
         gate_result,
         qa_payload=selected_final_qa_payload,
@@ -1410,6 +1640,19 @@ def main() -> int:
             "selected_plan": str(selected_plan),
             "selected_final_qa": str(selected_final_qa_path),
             "release_ready": bool(gate_result.get("release_ready")),
+        },
+        "candidate_selection": {
+            "selected_version": selected_version,
+            "candidates": candidate_scores,
+        },
+        "safe_fallback": {
+            "applied": bool(safe_fallback_events),
+            "fatal_recovery_blocked": fatal_recovery_blocked,
+            "events": safe_fallback_events,
+            "plan": str(safe_fallback_plan_path or ""),
+            "video": str(safe_fallback_video_path or ""),
+            "delivery_qa": str(safe_fallback_qa_path or ""),
+            "bookkeeping_qa": str(safe_fallback_bookkeeping_path or ""),
         },
     }
     report_path = run_dir / f"{stem}_{tag}_v1_precise_report.json"

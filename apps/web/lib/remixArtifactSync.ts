@@ -23,6 +23,7 @@ import {
   upsertRenderArtifact,
   withRenderArtifactTransaction,
 } from "@/lib/renderArtifactStore";
+import type { TwelveLabsGateIssue } from "@/lib/types";
 import { compactVideoTitle } from "@/lib/videoTitles";
 import {
   WORKER_PROXY_HEADER,
@@ -55,6 +56,12 @@ export type RemixWorkerJob = {
   updated_at?: string;
   createdAt?: string;
   created_at?: string;
+  brollQa?: {
+    version?: number;
+    reportPath?: string;
+    releaseReady?: boolean;
+    issues?: unknown[];
+  };
 };
 
 export type RemixArtifactSyncSummary = {
@@ -136,6 +143,60 @@ function stringValue(...values: unknown[]): string | undefined {
     if (typeof value === "string" && value.trim()) return value.trim();
   }
   return undefined;
+}
+
+const EXTRACTION_ISSUE_TYPES = new Set<TwelveLabsGateIssue["type"]>([
+  "background_leak",
+  "subtitle_leak",
+  "character_leak",
+  "creator_identity_leak",
+  "wrong_region",
+  "overtrimmed",
+  "undertrimmed",
+  "missing_material",
+]);
+const GATE_ACTIONS = new Set<TwelveLabsGateIssue["suggestedAction"]>([
+  "replace_broll",
+  "rewrite_line",
+  "adjust_captions",
+  "adjust_music",
+  "manual_review",
+  "none",
+]);
+
+function normalizedWorkerBrollQa(job: RemixWorkerJob): {
+  reportPath?: string;
+  releaseReady: boolean;
+  issues: TwelveLabsGateIssue[];
+} | undefined {
+  if (!job.brollQa || !Array.isArray(job.brollQa.issues)) return undefined;
+  const issues: TwelveLabsGateIssue[] = [];
+  for (const raw of job.brollQa.issues.slice(0, 64)) {
+    if (!raw || typeof raw !== "object") continue;
+    const value = raw as Record<string, unknown>;
+    const type = String(value.type ?? "").trim().toLowerCase() as TwelveLabsGateIssue["type"];
+    if (!EXTRACTION_ISSUE_TYPES.has(type)) continue;
+    const startSec = Number(value.startSec ?? 0);
+    const endSec = Number(value.endSec ?? startSec);
+    const severityValue = String(value.severity ?? "medium").trim().toLowerCase();
+    const severity: TwelveLabsGateIssue["severity"] =
+      severityValue === "low" || severityValue === "high" ? severityValue : "medium";
+    const actionValue = String(value.suggestedAction ?? "manual_review").trim().toLowerCase() as
+      TwelveLabsGateIssue["suggestedAction"];
+    issues.push({
+      startSec: Number.isFinite(startSec) ? Math.max(0, startSec) : 0,
+      endSec: Number.isFinite(endSec) ? Math.max(Number.isFinite(startSec) ? startSec : 0, endSec) : Math.max(0, startSec),
+      type,
+      severity,
+      evidence: String(value.evidence ?? "Historical Remix extraction QA issue.").slice(0, 800),
+      suggestedAction: GATE_ACTIONS.has(actionValue) ? actionValue : "manual_review",
+    });
+  }
+  return {
+    reportPath: stringValue(job.brollQa.reportPath),
+    releaseReady: job.brollQa.releaseReady === true,
+    issues,
+  };
 }
 
 function parentJobId(job: RemixWorkerJob): string | undefined {
@@ -479,6 +540,7 @@ export async function syncRemixArtifactsFromJobs(
     deliveryRoot: string;
     index?: number;
     title: string;
+    brollQa?: ReturnType<typeof normalizedWorkerBrollQa>;
   }> = [];
 
   // Phase 1 is read-only with respect to SQLite. Snapshot files are
@@ -499,6 +561,7 @@ export async function syncRemixArtifactsFromJobs(
     summary.eligible += 1;
     try {
       const semanticId = remixArtifactId(jobId);
+      const brollQa = normalizedWorkerBrollQa(job);
       // A deliverable the retention janitor already reclaimed is a known,
       // benign state — not an import fault. Treating it as an error made the
       // all-or-nothing gate below refuse the whole batch, so a few hundred
@@ -546,6 +609,23 @@ export async function syncRemixArtifactsFromJobs(
         if ((sourceKey && current.sourceKey !== sourceKey) || current.deliveryRootId !== deliveryRoot) {
           current = upsertRenderArtifact({ ...current, sourceKey, deliveryRootId: deliveryRoot });
         }
+        if (
+          brollQa &&
+          JSON.stringify(current.metadata.extractionGateIssues ?? []) !== JSON.stringify(brollQa.issues)
+        ) {
+          current = upsertRenderArtifact({
+            ...current,
+            ...(current.gateScore === undefined
+              ? { gateIssues: brollQa.issues, gateReportPath: brollQa.reportPath }
+              : {}),
+            metadata: {
+              ...current.metadata,
+              extractionGateIssues: brollQa.issues,
+              extractionGateReportPath: brollQa.reportPath,
+              extractionReleaseReady: brollQa.releaseReady,
+            },
+          });
+        }
         enqueueRenderCoverJob({ deliveryId: deliveryRoot, artifactId: current.id, pipeline: "remix", sourceKey });
         summary.artifacts.push(current);
         summary.unchanged += 1;
@@ -576,6 +656,7 @@ export async function syncRemixArtifactsFromJobs(
         deliveryRoot,
         index,
         title,
+        brollQa,
       });
     } catch (error) {
       summary.errors.push(`${jobId}: ${error instanceof Error ? error.message : String(error)}`);
@@ -599,6 +680,7 @@ export async function syncRemixArtifactsFromJobs(
         deliveryRoot,
         index,
         title,
+        brollQa,
       } = staged;
       const previous = getRenderArtifact(semanticId);
       const parentCurrent = parentId ? getRenderArtifact(remixArtifactId(parentId)) : null;
@@ -617,6 +699,8 @@ export async function syncRemixArtifactsFromJobs(
         filePath: snapshot.authorityPath,
         sizeBytes: snapshot.size,
         qaStatus: "unscored",
+        gateIssues: brollQa?.issues ?? [],
+        gateReportPath: brollQa?.reportPath,
         readyToPost: false,
         repairRound: previous ? previous.repairRound + 1 : 0,
         metadata: {
@@ -643,6 +727,11 @@ export async function syncRemixArtifactsFromJobs(
             ? { workerUpdatedAt: stringValue(job.updatedAt, job.updated_at) }
             : {}),
           remixGroupTitle: aliasGroupTitle,
+          ...(brollQa ? {
+            extractionGateIssues: brollQa.issues,
+            extractionGateReportPath: brollQa.reportPath,
+            extractionReleaseReady: brollQa.releaseReady,
+          } : {}),
         },
       });
       let current = inserted.artifact;
@@ -655,8 +744,8 @@ export async function syncRemixArtifactsFromJobs(
           qaStatus: "unscored",
           gateScore: undefined,
           gateDecision: undefined,
-          gateIssues: [],
-          gateReportPath: undefined,
+          gateIssues: brollQa?.issues ?? [],
+          gateReportPath: brollQa?.reportPath,
           readyToPost: false,
           supersededBy: undefined,
           metadata: { ...current.metadata, reactivatedByWorkerJobId: jobId },

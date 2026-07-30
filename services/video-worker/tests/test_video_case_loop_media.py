@@ -36,6 +36,30 @@ class FakeCapture:
 
 
 class VideoCaseLoopMediaTests(unittest.TestCase):
+    def test_normalize_region_preserves_compositor_metadata(self) -> None:
+        normalized = video_case_loop.normalize_region(
+            {
+                "shape": "rect",
+                "x": 0.1,
+                "y": 0.2,
+                "w": 0.3,
+                "h": 0.4,
+                "presentation": "source_card",
+                "mask_ref": "subject",
+                "mask_required": True,
+                "safe_fallback_id": "fallback-1",
+            },
+            720,
+            1280,
+        )
+
+        self.assertIsNotNone(normalized)
+        assert normalized is not None
+        self.assertEqual(normalized["presentation"], "source_card")
+        self.assertEqual(normalized["mask_ref"], "subject")
+        self.assertTrue(normalized["mask_required"])
+        self.assertEqual(normalized["safe_fallback_id"], "fallback-1")
+
     def test_video_duration_prefers_ffprobe_stream_duration(self) -> None:
         payload = {
             "streams": [

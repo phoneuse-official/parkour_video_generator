@@ -54,11 +54,11 @@ VOICE_VARIATION_CYCLE = [
 
 SOURCE_TRANSFORM_CYCLE = [
     {"scale": 1.000, "x": 0, "y": 0, "brightness": 0.000, "contrast": 1.000, "saturation": 1.000, "border": "none"},
-    {"scale": 0.965, "x": 24, "y": -14, "brightness": 0.014, "contrast": 1.025, "saturation": 1.035, "border": "soft_shadow"},
-    {"scale": 1.035, "x": -22, "y": 12, "brightness": -0.010, "contrast": 1.045, "saturation": 0.965, "border": "thin_outline"},
-    {"scale": 0.940, "x": -18, "y": -18, "brightness": 0.020, "contrast": 0.985, "saturation": 1.055, "border": "soft_shadow"},
-    {"scale": 1.020, "x": 20, "y": 16, "brightness": -0.016, "contrast": 1.035, "saturation": 1.020, "border": "thin_outline"},
-    {"scale": 0.980, "x": -28, "y": 8, "brightness": 0.006, "contrast": 1.055, "saturation": 0.985, "border": "none"},
+    {"scale": 1.000, "x": 24, "y": -14, "brightness": 0.014, "contrast": 1.025, "saturation": 1.035, "border": "soft_shadow"},
+    {"scale": 1.000, "x": -22, "y": 12, "brightness": -0.010, "contrast": 1.045, "saturation": 0.965, "border": "thin_outline"},
+    {"scale": 1.000, "x": -18, "y": -18, "brightness": 0.020, "contrast": 0.985, "saturation": 1.055, "border": "soft_shadow"},
+    {"scale": 1.000, "x": 20, "y": 16, "brightness": -0.016, "contrast": 1.035, "saturation": 1.020, "border": "thin_outline"},
+    {"scale": 1.000, "x": -28, "y": 8, "brightness": 0.006, "contrast": 1.055, "saturation": 0.985, "border": "none"},
 ]
 
 BACKGROUND_GRADE_CYCLE = [
@@ -213,7 +213,7 @@ def profile_compose_args(profile: dict[str, Any] | None) -> list[str]:
         "--peter-scale",
         f"{float(profile.get('peter_scale') or 1.0):.3f}",
         "--source-scale",
-        f"{float(source_transform.get('scale') or 1.0):.3f}",
+        "1.000",
         "--source-x-offset-px",
         str(int(source_transform.get("x") or 0)),
         "--source-y-offset-px",

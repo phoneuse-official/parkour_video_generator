@@ -57,13 +57,16 @@ from .creator_contamination import (
     CreatorContaminationError,
     assert_segments_have_no_forbidden_source_author_mentions,
     build_creator_contamination_manifest,
-    classify_creator_cta,
     complement_timeline_spans,
     filter_and_remap_segments,
-    find_source_author_mentions,
     normalize_creator_visual_issue_type,
     text_has_creator_visual_identity_leak,
 )
+from .extraction_release_policy import (
+    blocking_broll_issues,
+    broll_quality_block_reason,
+)
+from .broll_recovery import build_safe_fallback_plan
 from .backgrounds import (
     ensure_minecraft_background_candidate,
     minecraft_background_candidates,
@@ -2546,6 +2549,14 @@ def _plan_keep_rows(plan: dict) -> list[dict[str, object]]:
     return rows
 
 
+def residue_candidate_regions(regions: list[dict[str, object]]) -> list[dict[str, object]]:
+    return [
+        region
+        for region in regions
+        if str(region.get("presentation") or "").strip().lower() != "source_card"
+    ]
+
+
 def detect_background_residue_in_composite(
     case_plan: Path,
     original_video: Path,
@@ -2596,19 +2607,28 @@ def detect_background_residue_in_composite(
 
     import numpy as _np
 
-    def measure_at(t_sec: float, regions: list) -> list[dict[str, object]]:
+    def measure_at(
+        t_sec: float,
+        all_regions: list,
+        residue_candidates: list,
+    ) -> list[dict[str, object]]:
         gray_a, color_a = read_gray_at(t_sec)
         gray_b, _ = read_gray_at(t_sec + 0.33)
         if gray_a is None or gray_b is None:
             return []
         keep_mask = _np.zeros(gray_a.shape, dtype=bool)
-        boxes = []
-        for region in regions:
+        for region in all_regions:
             box = rect_px(region) if isinstance(region, dict) else None
             if box is None:
                 continue
             x, y, w, h = box
             keep_mask[y:y + h, x:x + w] = True
+        boxes = []
+        for region in residue_candidates:
+            box = rect_px(region) if isinstance(region, dict) else None
+            if box is None:
+                continue
+            x, y, w, h = box
             boxes.append(box)
         if not boxes or keep_mask.all():
             return []
@@ -2673,9 +2693,12 @@ def detect_background_residue_in_composite(
     step = max(1, len(keep_rows) // 60)
     for row in keep_rows[::step][:60]:
         regions = row["regions"]
+        residue_candidates = residue_candidate_regions(regions)
+        if not residue_candidates:
+            continue
         start = float(row["start"]); end = max(float(row["end"]), start + 0.2)
         t_mid = start + 0.5 * (end - start)
-        for reading in measure_at(t_mid, regions):
+        for reading in measure_at(t_mid, regions, residue_candidates):
             samples.append({
                 "time_sec": round(t_mid, 2),
                 "row_start": round(start, 2),
@@ -2698,10 +2721,9 @@ def detect_background_residue_in_composite(
         "sampled": len(samples),
         "repair_spans": [[float(item["row_start"]), float(item["row_end"])] for item in repairable],
     }
-    # Advisory by design: real residue and legitimate panels overlap at the
-    # heuristic margins (a rect inside a larger uniform panel is boundary-
-    # continuous too), so the hard gate is the LLM final QA — this signal
-    # repairs the unambiguous rows and surfaces the rest as a warning.
+    # Ambiguous matches remain advisory. The narrower repair-grade subset is
+    # enforced after the final composite so known source-background residue
+    # cannot be delivered.
     if flagged:
         times = ", ".join(str(item["time_sec"]) for item in flagged[:8])
         return True, (
@@ -2709,6 +2731,25 @@ def detect_background_residue_in_composite(
             f"gameplay background (t={times}s; {len(repairable)} repair-grade)"
         ), payload
     return True, f"residue check ok (0/{len(samples)} flagged)", payload
+
+
+def apply_final_composite_residue_gate(
+    compose_ok: bool,
+    compose_note: str,
+    residue_note: str,
+    residue_payload: dict[str, object],
+) -> tuple[bool, str]:
+    repair_grade = int(residue_payload.get("repair_grade") or 0)
+    notes = [str(compose_note or "").strip()]
+    if repair_grade > 0:
+        compose_ok = False
+        notes.append(
+            f"final composite gate: {repair_grade} repair-grade "
+            "source-background residue sample(s) remain"
+        )
+    if "warning" in str(residue_note or "").lower():
+        notes.append(str(residue_note).strip())
+    return compose_ok, " | ".join(note for note in notes if note)
 
 
 def apply_green_qa_rect_removals_to_plan(case_plan: Path, removals: list[dict[str, Any]]) -> int:
@@ -3047,52 +3088,6 @@ def _suppression_sidecar_path(work_dir: Path) -> Path:
     return work_dir / "subtitle_suppression_windows.json"
 
 
-def _suppress_windows_args(sidecar: Path) -> list[str]:
-    """burn_subtitles --suppress-windows args, only when the sidecar has entries."""
-    try:
-        if sidecar.exists() and json.loads(sidecar.read_text(encoding="utf-8")):
-            return ["--suppress-windows", str(sidecar)]
-    except Exception:
-        pass
-    return []
-
-
-def _subtitle_scope_windows_from_profile(profile_path: Path) -> list[dict[str, Any]]:
-    """QA-scope windows from the SOURCE's subtitle layer tracks.
-
-    These are plan-independent (known before planning), so they can be passed
-    into the extract subprocess whose internal QA runs before the final clamp
-    declares exact passthrough windows. Any subtitle finding inside these
-    zones is by definition the source's own caption layer — either trimmed
-    away (no finding) or an intended passthrough.
-    """
-    profile = load_negative_profile(profile_path)
-    windows: list[dict[str, Any]] = []
-    for track in profile.get("subtitle_tracks") or []:
-        if not isinstance(track, dict):
-            continue
-        try:
-            confidence = float(track.get("confidence") or 0.0)
-            start = float(track.get("start") or 0.0)
-            end = float(track.get("end") or start)
-        except (TypeError, ValueError):
-            continue
-        if confidence < 50 or end <= start:
-            continue
-        band = track.get("band_norm") if isinstance(track.get("band_norm"), dict) else None
-        region = None
-        if band:
-            try:
-                x, y = float(band.get("x") or 0.0), float(band.get("y") or 0.0)
-                w, h = float(band.get("w") or 0.0), float(band.get("h") or 0.0)
-                if 0.0 <= x <= 1.0 and 0.0 <= y <= 1.0 and 0.0 < w <= 1.0 and 0.0 < h <= 1.0:
-                    region = {"x": x, "y": y, "w": w, "h": h}
-            except (TypeError, ValueError):
-                region = None
-        windows.append({"start": round(start, 3), "end": round(end, 3), "region": region})
-    return windows
-
-
 def _rect_of(region: dict[str, Any]) -> tuple[float, float, float, float] | None:
     if not isinstance(region, dict):
         return None
@@ -3325,14 +3320,7 @@ def _apply_subtitle_passthrough_identity_policy(
     work_dir: Path,
     negative_profile_path: Path | None = None,
 ) -> tuple[int, int]:
-    """Split declared passthrough windows by creator-identity content.
-
-    Generic caption text passes through as-is (source caption visible, our
-    karaoke suppressed there). A window whose caption text mentions a
-    protected handle or reads as a creator CTA is converted to a blur window
-    instead — the compositor blurs the caption band and our karaoke still
-    renders. For protected sources a window with no matching track text fails
-    closed to blur. Returns (passthrough_count, blur_count)."""
+    """Eliminate legacy subtitle passthrough windows by omitting their spans."""
     try:
         plan = json.loads(case_plan.read_text(encoding="utf-8"))
     except Exception:
@@ -3342,77 +3330,36 @@ def _apply_subtitle_passthrough_identity_policy(
     if not windows:
         sidecar.unlink(missing_ok=True)
         return (0, 0)
-    handles = source_identity_handles(row) if row is not None else []
-    segments: list[dict[str, Any]] = []
-    try:
-        track_payload = json.loads(subtitle_track_path_for_job(work_dir).read_text(encoding="utf-8"))
-        segments = list(track_payload.get("segments") or [])
-    except Exception:
-        segments = []
-
-    def window_text(start: float, end: float) -> str:
-        parts: list[str] = []
-        for seg in segments:
-            try:
-                s = float(seg.get("start") or 0.0)
-                e = float(seg.get("end") or s)
-            except (TypeError, ValueError):
-                continue
-            if start - 0.25 <= (s + e) / 2.0 <= end + 0.25:
-                parts.append(str(seg.get("text") or ""))
-        return " ".join(parts).strip()
-
-    passthrough: list[dict[str, Any]] = []
-    blur: list[dict[str, Any]] = []
+    issues: list[dict[str, Any]] = []
     for win in windows:
         try:
             w_start = float(win.get("start") or 0.0)
             w_end = float(win.get("end") or w_start)
         except (TypeError, ValueError):
-            passthrough.append(win)
             continue
-        if handles:
-            text = window_text(w_start, w_end)
-            if not text:
-                blur.append(win)
-                continue
-            if find_source_author_mentions(text, handles=handles) or classify_creator_cta(text, handles=handles).contaminated:
-                blur.append(win)
-                continue
-        passthrough.append(win)
-
-    plan["subtitle_passthrough_windows"] = passthrough
-    if blur:
-        plan["subtitle_blur_windows"] = list(plan.get("subtitle_blur_windows") or []) + blur
-    case_plan.write_text(json.dumps(plan, ensure_ascii=False, indent=2), encoding="utf-8")
-
-    # Karaoke suppression = every moment the source caption rides a kept
-    # panel (geometric spans from the final plan), plus the declared
-    # passthrough windows, minus blurred windows (blurred captions are
-    # unreadable, so OUR karaoke must speak there).
-    def _mid_in_blur(span_start: Any, span_end: Any) -> bool:
-        try:
-            mid = (float(span_start) + float(span_end)) / 2.0
-        except (TypeError, ValueError):
-            return False
-        return any(
-            float(b.get("start") or 0.0) - 0.01 <= mid <= float(b.get("end") or 0.0) + 0.01
-            for b in blur
+        issues.append(
+            {
+                "type": "subtitle_leak",
+                "severity": "high",
+                "start": max(0.0, w_start),
+                "end": max(w_start + 0.12, w_end),
+                "description": "Legacy subtitle passthrough window removed by zero-tolerance policy.",
+                "safe_to_apply": True,
+                "suggested_action": "full_green",
+            }
         )
-
-    suppression: list[dict[str, Any]] = [
-        {"start": win.get("start"), "end": win.get("end")}
-        for win in passthrough
-        if not _mid_in_blur(win.get("start"), win.get("end"))
-    ]
-    for span in _geometric_suppression_spans(plan, negative_profile_path):
-        if not _mid_in_blur(span["start"], span["end"]):
-            suppression.append(span)
-    if suppression:
-        sidecar.write_text(json.dumps(suppression, ensure_ascii=False), encoding="utf-8")
-    else:
-        sidecar.unlink(missing_ok=True)
-    return (len(passthrough), len(blur))
+    recovered, events = build_safe_fallback_plan(plan, issues)
+    recovered.pop("subtitle_passthrough_windows", None)
+    recovered["legacy_subtitle_passthrough_removed"] = {
+        "window_count": len(windows),
+        "omission_count": len(events),
+    }
+    case_plan.write_text(
+        json.dumps(recovered, ensure_ascii=False, indent=2),
+        encoding="utf-8",
+    )
+    sidecar.unlink(missing_ok=True)
+    return (0, len(events))
 
 
 def apply_final_negative_profile_clamp_to_plan(
@@ -3443,17 +3390,15 @@ def apply_final_negative_profile_clamp_to_plan(
         "residual_count": len(residuals),
         "warning_count": len(warnings),
     }
-    # Un-clampable residuals no longer block the render (operator policy:
-    # 只修不挡 — fix, never block). SUBTITLE residuals become declared
-    # "subtitle passthrough windows": the keep region renders whole and the
-    # source caption shows for those seconds (our karaoke suppresses there;
-    # QA scoping exempts them). CHARACTER residuals never pass through — the
-    # source's mascot must not ship — so their region is dropped from the
-    # affected rows instead.
+    # Un-clampable subtitle residuals are omitted, never passed through. This
+    # preserves throughput without authorizing source captions to ship.
+    # CHARACTER residuals also never pass through: the affected region is
+    # dropped from the plan.
     if residuals:
         char_residuals = [item for item in residuals if item.get("type") == "character"]
         sub_residuals = [item for item in residuals if item.get("type") != "character"]
         dropped = 0
+        subtitle_omit_events: list[dict[str, object]] = []
         if char_residuals:
             frames = updated.get("frames")
             if isinstance(frames, list):
@@ -3479,35 +3424,50 @@ def apply_final_negative_profile_clamp_to_plan(
                             frame["action"] = "full_green"
                             frame["regions_norm"] = []
                             frame["bbox_norm"] = None
-        seen: set[tuple[Any, ...]] = set()
-        windows: list[dict[str, Any]] = []
+        seen_spans: set[tuple[float, float]] = set()
+        subtitle_issues: list[dict[str, Any]] = []
         for item in sub_residuals:
-            key = (item.get("start"), item.get("end"), item.get("regionIndex"))
-            if key in seen:
+            try:
+                start = round(max(0.0, float(item.get("start") or 0.0)), 3)
+                end = round(max(start + 0.12, float(item.get("end") or start)), 3)
+            except (TypeError, ValueError):
                 continue
-            seen.add(key)
-            windows.append({
-                "type": item.get("type"),
-                "start": item.get("start"),
-                "end": item.get("end"),
-                "regionIndex": item.get("regionIndex"),
-                "region": item.get("region"),
-                "layerBox": item.get("layerBox"),
-            })
-        if windows:
-            updated["subtitle_passthrough_windows"] = windows
-            payload["subtitle_passthrough_windows"] = windows
+            key = (start, end)
+            if key in seen_spans:
+                continue
+            seen_spans.add(key)
+            subtitle_issues.append(
+                {
+                    "type": "subtitle_leak",
+                    "severity": "high",
+                    "start": start,
+                    "end": end,
+                    "description": "Negative-profile subtitle band could not be cropped safely.",
+                    "safe_to_apply": True,
+                    "suggested_action": "full_green",
+                }
+            )
+        if subtitle_issues:
+            updated, subtitle_omit_events = build_safe_fallback_plan(
+                updated,
+                subtitle_issues,
+            )
+            updated.pop("subtitle_passthrough_windows", None)
+            payload["subtitle_omit_issues"] = subtitle_issues
+            payload["subtitle_omit_events"] = subtitle_omit_events
+            payload["subtitle_omit_count"] = len(subtitle_omit_events)
         payload["character_regions_dropped"] = dropped
         preview = ", ".join(f"{item.get('type')}@{item.get('start')}-{item.get('end')}" for item in residuals[:5])
         payload["note"] = (
-            f"negative-profile clamp: {len(sub_residuals)} subtitle residual(s) -> passthrough windows, "
+            f"negative-profile clamp: {len(sub_residuals)} subtitle residual(s) -> "
+            f"{len(subtitle_omit_events)} omission window(s), "
             f"{len(char_residuals)} character residual(s) -> region drops ({preview})"
         )
     if events or residuals:
         updated["negative_profile_final_clamp"] = {
             "event_count": len(events),
             "warning_count": len(warnings),
-            "passthrough_window_count": len(updated.get("subtitle_passthrough_windows") or []),
+            "subtitle_omit_count": int(payload.get("subtitle_omit_count") or 0),
         }
         backup = case_plan.with_suffix(".pre_negative_profile_clamp.json")
         if not backup.exists():
@@ -3519,7 +3479,7 @@ def apply_final_negative_profile_clamp_to_plan(
     if residuals:
         return len(events), (
             f"negative-profile final clamp: {len(events)} repair(s), "
-            f"{len(residuals)} residual(s) declared as passthrough windows"
+            f"{len(residuals)} residual(s) removed from delivery"
         ), payload
     if events:
         return len(events), f"negative-profile final clamp applied {len(events)} region repair(s)", payload
@@ -3550,6 +3510,30 @@ def final_qa_has_creator_identity_leak(qa_payload: Any) -> bool:
         ):
             return True
     return False
+
+
+def apply_non_extraction_release_compatibility(
+    gate_result: dict[str, Any],
+    warning: str,
+    *,
+    broll_quality_blocked: bool,
+    creator_identity_blocked: bool,
+) -> dict[str, Any]:
+    """Keep legacy fallback/dense warnings deliverable without weakening B-roll safety."""
+
+    if (
+        bool(gate_result.get("release_ready"))
+        or broll_quality_blocked
+        or creator_identity_blocked
+    ):
+        return dict(gate_result)
+    return {
+        **dict(gate_result),
+        "release_ready": True,
+        "forced_delivery": True,
+        "legacy_quality_warning": True,
+        "warning": warning,
+    }
 
 
 def run_proven_extract(
@@ -3596,13 +3580,9 @@ def run_proven_extract(
     )
     if hard_ad_start_sec is not None:
         command.extend(["--hard-ad-start-sec", f"{hard_ad_start_sec:.3f}"])
-    # The source's subtitle-layer zones are derived downstream by
-    # run_v1_precise_pipeline.derive_subtitle_passthrough_scope, which is the
-    # only script that accepts --subtitle-passthrough-windows. Passing the
-    # flag here sent it to run_proven_pipeline.py, which rejects unknown
-    # arguments — and because the negative profile only exists after a first
-    # attempt, EVERY retry of an interrupted job crashed with an argparse
-    # usage error. Leave the scope to the script that owns it.
+    # Do not pass subtitle exception windows. The precise orchestrator keeps
+    # the legacy flag parseable but normalizes it away under zero-tolerance
+    # extraction policy.
     stdout = run_process(
         command,
         on_heartbeat=lambda: heartbeat_proven_extract(job_id, run_dir, original_path.stem),
@@ -3644,34 +3624,13 @@ def run_proven_extract(
         report_path.write_text(json.dumps(report_payload, ensure_ascii=False, indent=2), encoding="utf-8")
     except Exception:
         pass
-    # Passthrough scope: the source's own subtitle-layer zones must not be
-    # greened by green-qa — those keeps survive to the final clamp, which
-    # declares them as passthrough windows (面板整取 + 局部放行). Background
-    # leaks and giant-motion rows stay enforced everywhere.
-    passthrough_scope = (
-        _subtitle_scope_windows_from_profile(negative_profile) if negative_profile.exists() else []
-    )
-
-    def _in_passthrough_scope(span_start: Any, span_end: Any) -> bool:
-        try:
-            mid = (float(span_start) + float(span_end)) / 2.0
-        except (TypeError, ValueError):
-            return False
-        return any(
-            float(win.get("start") or 0.0) - 0.05 <= mid <= float(win.get("end") or 0.0) + 0.05
-            for win in passthrough_scope
-        )
-
-    green_spans = [
-        span for span in green_repair_spans(green_report) if not _in_passthrough_scope(span[0], span[1])
-    ]
+    # Source subtitles are zero-tolerance extraction contaminants. Do not
+    # suppress green-QA findings merely because the negative profile already
+    # recognized a caption band.
+    green_spans = green_repair_spans(green_report)
     # Rect-level surgery first (caption keeps / moving giant keeps) — the
     # span pipe below would green legitimate panels sharing those windows.
-    green_removals = [
-        removal
-        for removal in green_rect_removals(green_report)
-        if removal.get("rect") is None or not _in_passthrough_scope(removal.get("start"), removal.get("end"))
-    ]
+    green_removals = green_rect_removals(green_report)
     rect_removed = apply_green_qa_rect_removals_to_plan(case_plan, green_removals)
     if rect_removed:
         print(f"[proven-extract] removed {rect_removed} caption/giant-motion keep row(s) from plan (green-qa)", flush=True)
@@ -3698,13 +3657,13 @@ def run_proven_extract(
     )
     if final_clamp_count or "warning" in final_clamp_note:
         print(f"[proven-extract] {final_clamp_note}", flush=True)
-    passthrough_count, blur_count = _apply_subtitle_passthrough_identity_policy(
+    passthrough_count, subtitle_omission_count = _apply_subtitle_passthrough_identity_policy(
         case_plan, row, work_dir, negative_profile if negative_profile.exists() else None
     )
-    if passthrough_count or blur_count:
+    if passthrough_count or subtitle_omission_count:
         print(
-            f"[proven-extract] subtitle passthrough: {passthrough_count} window(s) shown as-is, "
-            f"{blur_count} identity window(s) blurred",
+            f"[proven-extract] subtitle zero-tolerance: "
+            f"{subtitle_omission_count} legacy passthrough window(s) omitted",
             flush=True,
         )
     final_qa_summary = report_payload.get("final_qa_summary") or report_payload.get("final_qa_v4_summary") or {}
@@ -3712,6 +3671,11 @@ def run_proven_extract(
         "release_ready": bool(final_qa_summary.get("pass")),
         "reason": str(final_qa_summary.get("summary") or "").strip(),
     }
+    blocking_extraction_issues = blocking_broll_issues(final_qa_summary)
+    broll_quality_blocked = bool(
+        gate_result.get("broll_quality_blocked")
+        or blocking_extraction_issues
+    )
     creator_identity_blocked = final_qa_has_creator_identity_leak(final_qa_summary) or bool(
         gate_result.get("creator_identity_blocked")
     )
@@ -3735,18 +3699,26 @@ def run_proven_extract(
         issues = list(final_qa_summary.get("issues") or [])
         reason = str(gate_result.get("reason") or final_qa_summary.get("summary") or "").strip()
         qa_warning = reason or f"Final QA gate reported {len(issues)} issue(s)."
-        hard_gate_blocked = bool(gate_result.get("fallback_blocked") or gate_result.get("dense_keep_blocked"))
-        if not hard_gate_blocked:
-            try:
-                report_payload["gate_result"] = {
-                    **dict(gate_result),
-                    "release_ready": True,
-                    "forced_delivery": True,
-                    "warning": qa_warning,
-                }
-                report_path.write_text(json.dumps(report_payload, ensure_ascii=False, indent=2), encoding="utf-8")
-            except Exception:
-                pass
+        gate_result = apply_non_extraction_release_compatibility(
+            dict(gate_result),
+            qa_warning,
+            broll_quality_blocked=broll_quality_blocked,
+            creator_identity_blocked=creator_identity_blocked,
+        )
+        try:
+            report_payload["gate_result"] = gate_result
+            report_path.write_text(json.dumps(report_payload, ensure_ascii=False, indent=2), encoding="utf-8")
+        except Exception:
+            pass
+    if broll_quality_blocked:
+        reason = str(gate_result.get("reason") or "").strip() or broll_quality_block_reason(
+            {"issues": blocking_extraction_issues}
+        )
+        raise RuntimeError(reason or "B-roll extraction QA blocked release.")
+    if not bool(gate_result.get("release_ready")):
+        raise RuntimeError(
+            str(gate_result.get("reason") or qa_warning or "Precise extraction QA blocked release.")
+        )
     return {
         "report": str(report_path),
         "original": str(original_path),
@@ -3875,7 +3847,6 @@ def render_subtitles(
             "--position",
             subtitle_position,
         ]
-        + _suppress_windows_args(_suppression_sidecar_path(work_dir))
     )
     return output_path
 
@@ -4250,6 +4221,9 @@ def process_queued_job(job_id: str) -> None:
             "--peter-template",
             str(ORIGINAL_PETER_TEMPLATE),
         ]
+        source_mask_manifest = work_dir / "source_mask_manifest.json"
+        if source_mask_manifest.exists():
+            compose_args.extend(["--mask-manifest", str(source_mask_manifest)])
         compose_args.extend(profile_compose_args(variant_profile))
         if speaker_track.exists():
             compose_args.extend(["--speaker-track", str(speaker_track)])
@@ -4271,8 +4245,12 @@ def process_queued_job(job_id: str) -> None:
             compose_ok, compose_note, validation_payload = validate_composite_preserves_material(case_plan, case_video, compose_output)
             _, residue_note, residue_payload = detect_background_residue_in_composite(case_plan, Path(str(summary["original"])))
             validation_payload = {**validation_payload, "background_residue": residue_payload}
-            if "warning" in residue_note:
-                compose_note = f"{compose_note} | {residue_note}".strip(" |")
+            compose_ok, compose_note = apply_final_composite_residue_gate(
+                compose_ok,
+                compose_note,
+                residue_note,
+                residue_payload,
+            )
             compose_validation_payload["attempts"].append(
                 {
                     "attempt": attempt,
@@ -5685,13 +5663,6 @@ def render_batch_variant_job(variant_job_id: str) -> None:
                 variant_frames = subtitle_frames_dir_for_job(work_dir)
                 if not variant_frames.exists():
                     shutil.copytree(str(parent_frames), str(variant_frames))
-            # Variants re-composite from the parent's case plan, so the
-            # parent's passthrough suppression windows apply verbatim.
-            parent_suppression = _suppression_sidecar_path(parent_work_dir)
-            variant_suppression = _suppression_sidecar_path(work_dir)
-            if parent_suppression.exists() and not variant_suppression.exists():
-                shutil.copy2(str(parent_suppression), str(variant_suppression))
-
             if payload.get("segments"):
                 update_job(variant_job_id, {"progress": 90, "phase": "Subtitle Render"})
                 output_path = subtitled_video_path_for_job(work_dir, variant_job_id, template_id)
@@ -5714,8 +5685,7 @@ def render_batch_variant_job(variant_job_id: str) -> None:
                         template_id,
                         "--position",
                         subtitle_position,
-                    ]
-                    + _suppress_windows_args(variant_suppression),
+                    ],
                     on_heartbeat=lambda: _advance_job_progress(variant_job_id, 98, 1, "Subtitle Render"),
                 )
                 final_output = output_path
@@ -6235,7 +6205,7 @@ def run_fix_segments_job(job_id: str, segments: list[dict], force_recompose: boo
                     "--output", str(subtitled),
                     "--template", template_id,
                     "--position", subtitle_position,
-                ] + _suppress_windows_args(_suppression_sidecar_path(work_dir)))
+                ])
                 if not subtitled.exists():
                     raise RuntimeError("fixed subtitle output was not produced")
                 final_output = subtitled

@@ -13,7 +13,11 @@ import numpy as np
 WORKER_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(WORKER_ROOT))
 
-from app.pipeline import validate_composite_preserves_material  # noqa: E402
+from app.pipeline import (  # noqa: E402
+    apply_final_composite_residue_gate,
+    residue_candidate_regions,
+    validate_composite_preserves_material,
+)
 
 
 def write_solid_video(path: Path, color_bgr: tuple[int, int, int], frames: int = 4) -> None:
@@ -34,6 +38,46 @@ def write_solid_video(path: Path, color_bgr: tuple[int, int, int], frames: int =
 
 
 class CompositeValidationTests(unittest.TestCase):
+    def test_residue_gate_does_not_treat_intentional_source_card_as_dirty_cutout(self) -> None:
+        regions = [
+            {
+                "shape": "rect",
+                "x": 0.1,
+                "y": 0.1,
+                "w": 0.3,
+                "h": 0.3,
+                "presentation": "source_card",
+            },
+            {"shape": "rect", "x": 0.5, "y": 0.1, "w": 0.3, "h": 0.3},
+        ]
+
+        candidates = residue_candidate_regions(regions)
+
+        self.assertEqual(candidates, [regions[1]])
+
+    def test_final_residue_gate_blocks_repair_grade_samples(self) -> None:
+        ok, note = apply_final_composite_residue_gate(
+            True,
+            "material preserved",
+            "residue warning: 1/4 flagged",
+            {"repair_grade": 1},
+        )
+
+        self.assertFalse(ok)
+        self.assertIn("final composite gate", note)
+        self.assertIn("residue warning", note)
+
+    def test_final_residue_gate_keeps_clean_composite_result(self) -> None:
+        ok, note = apply_final_composite_residue_gate(
+            True,
+            "material preserved",
+            "residue check ok (0/4 flagged)",
+            {"repair_grade": 0},
+        )
+
+        self.assertTrue(ok)
+        self.assertEqual(note, "material preserved")
+
     def test_allows_transformed_non_green_composite_regions(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             root = Path(tmp_dir)

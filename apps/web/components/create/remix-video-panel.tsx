@@ -66,19 +66,10 @@ import {
 import { useAppStore } from "@/stores/app-store";
 import type { Character, Job, SourceVideo } from "@/types";
 
-type RemixPreflightResult = Awaited<
-  ReturnType<typeof videoWorkerApi.preflightRemix>
->;
-type RemixBootstrapPayload = Awaited<
-  ReturnType<typeof videoWorkerApi.bootstrap>
->;
-type RefreshJobsOptions = {
-  freshAfterInflight?: boolean;
-};
-
-type RemixVideoPanelProps = {
-  view?: "create" | "jobs";
-};
+type RemixPreflightResult = Awaited<ReturnType<typeof videoWorkerApi.preflightRemix>>;
+type RemixBootstrapPayload = Awaited<ReturnType<typeof videoWorkerApi.bootstrap>>;
+type RefreshJobsOptions = { freshAfterInflight?: boolean };
+type RemixVideoPanelProps = { view?: "create" | "jobs" };
 
 const WIZARD_STEP_QUERY: Record<RemixWizardStep, string> = {
   1: "source",

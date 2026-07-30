@@ -1,0 +1,300 @@
+from __future__ import annotations
+
+import sys
+import unittest
+from pathlib import Path
+
+
+WORKER_ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(WORKER_ROOT))
+
+from app.broll_recovery import (  # noqa: E402
+    MAX_SAFE_FALLBACK_SPANS,
+    build_safe_fallback_plan,
+    choose_best_extraction_candidate,
+    delivery_qa_after_safe_fallback,
+    finalize_safe_fallback_post_qa,
+)
+
+
+class BrollRecoveryTests(unittest.TestCase):
+    def test_candidate_selection_keeps_v4_when_repair_is_worse(self) -> None:
+        selected = choose_best_extraction_candidate(
+            [
+                {
+                    "version": "v4",
+                    "repair_round": 0,
+                    "qa_payload": {
+                        "pass": False,
+                        "overall_score": 75,
+                        "issues": [{"type": "background_leak"}],
+                    },
+                    "dense_payload": {"flagged_count": 0, "issues": []},
+                },
+                {
+                    "version": "v5",
+                    "repair_round": 1,
+                    "qa_payload": {
+                        "pass": False,
+                        "overall_score": 80,
+                        "issues": [
+                            {"type": "background_leak"},
+                            {"type": "missing_material"},
+                        ],
+                    },
+                    "dense_payload": {"flagged_count": 1, "issues": [{"type": "undertrimmed"}]},
+                },
+            ]
+        )
+
+        self.assertEqual(selected["version"], "v4")
+
+    def test_candidate_selection_prefers_clean_repair(self) -> None:
+        selected = choose_best_extraction_candidate(
+            [
+                {
+                    "version": "v4",
+                    "repair_round": 0,
+                    "qa_payload": {"pass": False, "issues": [{"type": "background_leak"}]},
+                    "dense_payload": {"flagged_count": 1, "issues": [{"type": "background_leak"}]},
+                },
+                {
+                    "version": "v5",
+                    "repair_round": 1,
+                    "qa_payload": {"pass": True, "overall_score": 90, "issues": []},
+                    "dense_payload": {"flagged_count": 0, "issues": []},
+                },
+            ]
+        )
+
+        self.assertEqual(selected["version"], "v5")
+
+    def test_candidate_selection_penalizes_untyped_fatal_signal(self) -> None:
+        selected = choose_best_extraction_candidate(
+            [
+                {
+                    "version": "v4",
+                    "repair_round": 0,
+                    "fatal_signal": True,
+                    "qa_payload": {"pass": True, "overall_score": 95, "issues": []},
+                    "dense_payload": {"flagged_count": 0, "issues": []},
+                },
+                {
+                    "version": "v5",
+                    "repair_round": 1,
+                    "qa_payload": {
+                        "pass": False,
+                        "overall_score": 70,
+                        "issues": [{"type": "background_leak"}],
+                    },
+                    "dense_payload": {"flagged_count": 0, "issues": []},
+                },
+            ]
+        )
+
+        self.assertEqual(selected["version"], "v5")
+
+    def test_background_leak_uses_source_card_fallback_for_frame_plan(self) -> None:
+        plan = {
+            "frames": [
+                {
+                    "time_sec": 0.0,
+                    "action": "keep_regions",
+                    "regions_norm": [
+                        {"shape": "rect", "x": 0.1, "y": 0.2, "w": 0.3, "h": 0.2}
+                    ],
+                },
+                {
+                    "time_sec": 1.0,
+                    "action": "keep_regions",
+                    "regions_norm": [
+                        {"shape": "rect", "x": 0.1, "y": 0.2, "w": 0.3, "h": 0.2}
+                    ],
+                },
+            ]
+        }
+        issue = {"type": "background_leak", "start": 0.2, "end": 0.6}
+
+        recovered, events = build_safe_fallback_plan(plan, [issue])
+
+        self.assertEqual(len(events), 1)
+        self.assertEqual(events[0]["strategy"], "source_card")
+        card_rows = [
+            row
+            for row in recovered["frames"]
+            if row.get("safe_fallback") == "source_card"
+        ]
+        self.assertTrue(card_rows)
+        self.assertEqual(
+            card_rows[0]["regions_norm"][0]["presentation"],
+            "source_card",
+        )
+
+    def test_subtitle_leak_uses_omission_fallback(self) -> None:
+        plan = {
+            "segments": [
+                {
+                    "start": 0.0,
+                    "end": 2.0,
+                    "action": "keep_regions",
+                    "regions_keyframes": [
+                        {
+                            "t": 0.0,
+                            "regions_norm": [
+                                {"shape": "rect", "x": 0.1, "y": 0.2, "w": 0.3, "h": 0.2}
+                            ],
+                        },
+                        {
+                            "t": 2.0,
+                            "regions_norm": [
+                                {"shape": "rect", "x": 0.1, "y": 0.2, "w": 0.3, "h": 0.2}
+                            ],
+                        },
+                    ],
+                }
+            ]
+        }
+        issue = {"type": "subtitle_leak", "start": 0.5, "end": 1.0}
+
+        recovered, events = build_safe_fallback_plan(plan, [issue])
+
+        self.assertEqual(events[0]["strategy"], "omit")
+        omitted = [
+            segment
+            for segment in recovered["segments"]
+            if segment.get("safe_fallback") == "omit"
+        ]
+        self.assertEqual(len(omitted), 1)
+        self.assertEqual(omitted[0]["action"], "full_green")
+        self.assertLess(float(omitted[0]["start"]), 0.5)
+        self.assertGreater(float(omitted[0]["end"]), 1.0)
+
+    def test_full_frame_background_leak_is_omitted_instead_of_carded(self) -> None:
+        plan = {
+            "frames": [
+                {
+                    "time_sec": 0.0,
+                    "action": "keep_regions",
+                    "regions_norm": [
+                        {"shape": "rect", "x": 0.0, "y": 0.0, "w": 1.0, "h": 1.0}
+                    ],
+                },
+                {
+                    "time_sec": 1.0,
+                    "action": "keep_regions",
+                    "regions_norm": [
+                        {"shape": "rect", "x": 0.0, "y": 0.0, "w": 1.0, "h": 1.0}
+                    ],
+                },
+            ]
+        }
+
+        recovered, events = build_safe_fallback_plan(
+            plan,
+            [{"type": "background_leak", "start": 0.0, "end": 0.5}],
+        )
+
+        self.assertEqual(events[0]["strategy"], "omit")
+        self.assertEqual(recovered["frames"][0]["action"], "full_green")
+
+    def test_fatal_wrong_region_is_not_hidden_by_safe_fallback(self) -> None:
+        plan = {"frames": []}
+        issue = {"type": "wrong_region", "start": 0.0, "end": 1.0}
+
+        _recovered, events = build_safe_fallback_plan(plan, [issue])
+        delivery = delivery_qa_after_safe_fallback(
+            {"pass": False, "issues": [issue]},
+            events,
+        )
+
+        self.assertEqual(events, [])
+        self.assertFalse(delivery["pass"])
+        self.assertEqual(delivery["issues"], [issue])
+
+    def test_delivery_qa_keeps_uncovered_fatal_issue_visible(self) -> None:
+        background = {"type": "background_leak", "start": 0.0, "end": 0.5}
+        fatal = {"type": "wrong_region", "start": 1.0, "end": 1.5}
+        plan = {
+            "frames": [
+                {
+                    "time_sec": 0.0,
+                    "action": "keep_regions",
+                    "regions_norm": [
+                        {"shape": "rect", "x": 0.1, "y": 0.2, "w": 0.3, "h": 0.2}
+                    ],
+                }
+            ]
+        }
+        _recovered, events = build_safe_fallback_plan(plan, [background, fatal])
+
+        delivery = delivery_qa_after_safe_fallback(
+            {"pass": False, "issues": [background, fatal]},
+            events,
+        )
+
+        self.assertFalse(delivery["pass"])
+        self.assertEqual(delivery["issues"], [fatal])
+
+    def test_safe_fallback_span_budget_is_bounded(self) -> None:
+        plan = {
+            "frames": [
+                {
+                    "time_sec": float(index),
+                    "action": "keep_regions",
+                    "regions_norm": [
+                        {"shape": "rect", "x": 0.1, "y": 0.2, "w": 0.3, "h": 0.2}
+                    ],
+                }
+                for index in range(MAX_SAFE_FALLBACK_SPANS + 3)
+            ]
+        }
+        issues = [
+            {
+                "type": "subtitle_leak",
+                "start": float(index),
+                "end": float(index) + 0.2,
+            }
+            for index in range(MAX_SAFE_FALLBACK_SPANS + 1)
+        ]
+
+        _recovered, events = build_safe_fallback_plan(plan, issues)
+        delivery = delivery_qa_after_safe_fallback(
+            {"pass": False, "issues": issues},
+            events,
+        )
+
+        self.assertEqual(len(events), MAX_SAFE_FALLBACK_SPANS)
+        self.assertTrue(delivery["pass"])
+        self.assertEqual(delivery["issues"], [])
+        self.assertEqual(events[-1]["id"], "broll-fallback-overflow")
+        self.assertEqual(events[-1]["issue_type"], "safe_fallback_overflow")
+
+    def test_post_render_qa_overrides_bookkeeping_pass(self) -> None:
+        merged = finalize_safe_fallback_post_qa(
+            {
+                "pass": True,
+                "summary": "Issue timestamps were covered by omission.",
+                "issues": [],
+                "safe_fallback": {"events": [{"id": "broll-fallback-1"}]},
+            },
+            {
+                "pass": False,
+                "summary": "Subtitle still visible after the omitted span.",
+                "issues": [
+                    {
+                        "type": "subtitle_leak",
+                        "start": 1.08,
+                        "end": 1.22,
+                    }
+                ],
+            },
+        )
+
+        self.assertFalse(merged["pass"])
+        self.assertEqual(merged["issues"][0]["type"], "subtitle_leak")
+        self.assertTrue(merged["safe_fallback"]["post_render_reviewed"])
+        self.assertTrue(merged["safe_fallback"]["bookkeeping_pass"])
+
+
+if __name__ == "__main__":
+    unittest.main()

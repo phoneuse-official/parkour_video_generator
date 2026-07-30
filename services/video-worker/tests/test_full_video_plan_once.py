@@ -12,6 +12,7 @@ sys.modules.setdefault("cv2", types.SimpleNamespace())
 
 import run_full_video_plan_once as planner  # noqa: E402
 from app.video_case_loop import normalize_plan_row  # noqa: E402
+from app.adaptive_sampling import augment_times_near_scene_cuts  # noqa: E402
 
 
 def full_green(time_sec: float) -> dict[str, object]:
@@ -53,6 +54,31 @@ class FullVideoPlanOnceTests(unittest.TestCase):
     def test_sample_cadence_caps_coarse_requests(self) -> None:
         self.assertEqual(planner.choose_effective_sample_every(69.567, 4.0), 1.0)
         self.assertEqual(planner.choose_effective_sample_every(69.567, 0.5), 0.5)
+
+    def test_scene_cuts_add_dense_samples_without_replacing_base_cadence(self) -> None:
+        times = augment_times_near_scene_cuts(
+            [0.0, 1.0, 2.0, 3.0],
+            [1.6],
+            duration=3.2,
+            dense_step_sec=0.25,
+            radius_sec=0.5,
+        )
+
+        self.assertTrue({0.0, 1.0, 2.0, 3.0}.issubset(set(times)))
+        self.assertTrue({1.1, 1.35, 1.6, 1.85, 2.1}.issubset(set(times)))
+        self.assertEqual(times, sorted(set(times)))
+
+    def test_scene_cut_samples_are_clamped_to_safe_video_range(self) -> None:
+        times = augment_times_near_scene_cuts(
+            [0.0],
+            [0.1, 1.95],
+            duration=2.0,
+            dense_step_sec=0.25,
+            radius_sec=0.5,
+        )
+
+        self.assertGreaterEqual(min(times), 0.0)
+        self.assertLessEqual(max(times), 1.88)
 
     def test_conservative_prune_keeps_reviewer_approved_material(self) -> None:
         rows = [

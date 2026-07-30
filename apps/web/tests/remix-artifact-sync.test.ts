@@ -73,6 +73,19 @@ describe("Remix artifact authority sync", () => {
         sourceVideoId: "source-one",
         createdAt: "2026-07-01T00:00:00.000Z",
         updatedAt: "2026-07-01T01:00:00.000Z",
+        brollQa: {
+          version: 1,
+          reportPath: path.join(root, "job-master-v1-precise-report.json"),
+          releaseReady: true,
+          issues: [{
+            startSec: 1.2,
+            endSec: 2.4,
+            type: "background_leak",
+            severity: "high",
+            evidence: "Panel background remains.",
+            suggestedAction: "manual_review",
+          }],
+        },
       },
       { id: "job-running", status: "PROCESSING" },
       // Exclusive-queue jobs share the worker jobs table but register their
@@ -105,6 +118,11 @@ describe("Remix artifact authority sync", () => {
     assert.equal(master.metadata.workerJobId, "job-master");
     assert.equal(master.metadata.workerFinalPath, await realpath(masterPath));
     assert.equal(master.metadata.workerUpdatedAt, "2026-07-01T01:00:00.000Z");
+    assert.equal(master.gateIssues[0]?.type, "background_leak");
+    assert.equal(
+      (master.metadata.extractionGateIssues as Array<{ type?: string }>)[0]?.type,
+      "background_leak",
+    );
     assert.equal(path.dirname(master.filePath), path.join(root, "history", "remix-artifacts"));
     assert.deepEqual(await readFile(master.filePath), masterBytes);
     const authorityMtimeMs = (await stat(master.filePath)).mtimeMs;

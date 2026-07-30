@@ -269,6 +269,114 @@ class ExclusiveRequeueTests(ExclusiveQueueDbTestCase):
 
 
 class ExclusiveHumanRetryTests(ExclusiveQueueDbTestCase):
+    def test_stale_stop_cannot_rewrite_worker_failure_as_paused(self) -> None:
+        from fastapi import HTTPException
+
+        db.insert_job(
+            _exclusive_payload(
+                "job_stop_loses",
+                status="PROCESSING",
+                phase="Rendering",
+            )
+        )
+        stale_stop_snapshot = self._row("job_stop_loses")
+
+        self.assertTrue(
+            db.fail_exclusive_job(
+                "job_stop_loses",
+                phase="QA gate failed",
+                error="render failed",
+            )
+        )
+        with (
+            mock.patch.object(main, "stop_job") as stop,
+            self.assertRaises(HTTPException) as caught,
+        ):
+            main._stop_job_from_row(stale_stop_snapshot)
+
+        self.assertEqual(caught.exception.status_code, 409)
+        stop.assert_not_called()
+        row = self._row("job_stop_loses")
+        self.assertEqual(row["status"], "FAILED")
+        self.assertEqual(row["phase"], "QA gate failed")
+
+    def test_operator_pause_wins_when_it_commits_before_worker_failure(self) -> None:
+        db.insert_job(
+            _exclusive_payload(
+                "job_stop_wins",
+                status="PROCESSING",
+                phase="Rendering",
+            )
+        )
+
+        with mock.patch.object(main, "stop_job") as stop:
+            self.assertEqual(
+                main._stop_job_from_row(self._row("job_stop_wins")),
+                {"ok": True},
+            )
+
+        stop.assert_called_once_with("job_stop_wins", None)
+        self.assertFalse(
+            db.fail_exclusive_job(
+                "job_stop_wins",
+                phase="QA gate failed",
+                error="late worker failure",
+            )
+        )
+        row = self._row("job_stop_wins")
+        self.assertEqual(row["status"], "PAUSED")
+        self.assertEqual(row["phase"], "Paused by user")
+
+    def test_batch_stop_reports_stale_failure_race_as_skipped(self) -> None:
+        db.insert_job(
+            _exclusive_payload(
+                "job_batch_stop_loses",
+                status="PROCESSING",
+                phase="Rendering",
+            )
+        )
+
+        def failure_and_replacement_land_before_stop(job_id: str, **snapshot) -> bool:
+            self.assertEqual(job_id, "job_batch_stop_loses")
+            self.assertTrue(
+                db.fail_exclusive_job(
+                    job_id,
+                    phase="Render failed",
+                    error="worker failure won the race",
+                )
+            )
+            db.insert_job(_exclusive_payload("job_replacement"))
+            return db.pause_job_if_active_snapshot(job_id, **snapshot)
+
+        with (
+            mock.patch.object(
+                main,
+                "pause_job_if_active_snapshot",
+                side_effect=failure_and_replacement_land_before_stop,
+            ),
+            mock.patch.object(main, "stop_job") as stop,
+        ):
+            result = main.batch_job_action(
+                schemas.JobBatchActionRequest(
+                    jobIds=["job_batch_stop_loses"],
+                    action="stop",
+                )
+            )
+
+        self.assertEqual(result["changed"], [])
+        self.assertEqual(
+            result["skipped"],
+            [
+                {
+                    "id": "job_batch_stop_loses",
+                    "reason": "Job state changed before the stop could be applied.",
+                }
+            ],
+        )
+        stop.assert_not_called()
+        self.assertEqual(self._row("job_batch_stop_loses")["status"], "FAILED")
+        self.assertEqual(self._row("job_replacement")["status"], "QUEUED")
+
     def test_worker_lost_spend_marker_enforces_orphan_cooldown(self) -> None:
         from fastapi import HTTPException
 

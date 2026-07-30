@@ -51,6 +51,21 @@ def caption_panel_frame() -> np.ndarray:
     return frame
 
 
+def middle_caption_panel_frame() -> np.ndarray:
+    frame = green_frame()
+    frame[int(0.2 * H):int(0.75 * H), int(0.1 * W):int(0.9 * W)] = (45, 45, 45)
+    text_y = int(0.48 * H)
+    for cx in range(int(0.25 * W), int(0.75 * W), 18):
+        cv2.rectangle(
+            frame,
+            (cx, text_y),
+            (cx + 10, text_y + 15),
+            (255, 255, 255),
+            -1,
+        )
+    return frame
+
+
 def plan_row(t, action="keep_regions", rect=(0.2, 0.1, 0.6, 0.3)):
     row = {"time_sec": t, "action": action, "regions_norm": []}
     if action == "keep_regions":
@@ -97,6 +112,17 @@ class GreenScreenQaTests(unittest.TestCase):
         rows = [plan_row(0.0, rect=(0.1, 0.55, 0.8, 0.4))]
         report = self.run_case(frames, rows)
         self.assertTrue(report.subtitle_spans, report.note)
+
+    def test_large_long_lived_middle_caption_is_flagged(self):
+        frames = [middle_caption_panel_frame() for _ in range(FPS * 4)]
+        rows = [plan_row(0.0, rect=(0.1, 0.2, 0.8, 0.55))]
+
+        report = self.run_case(frames, rows)
+
+        self.assertFalse(report.ok, report.note)
+        self.assertTrue(report.middle_subtitle_spans, report.note)
+        spans = repair_spans(report)
+        self.assertTrue(any(start <= 2.0 <= end for start, end in spans), spans)
 
     def test_giant_keep_is_advisory_only(self):
         frames = [panel_frame(rect=(0.02, 0.02, 0.96, 0.7), fill=(120, 90, 60)) for _ in range(FPS * 3)]

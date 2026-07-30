@@ -873,12 +873,25 @@ export function recordArtifactGate(params: {
   const qaStatus = gate.status === "pass" && params.additionalReadyCondition === false
     ? (params.additionalFailureStatus ?? "manual_review")
     : gate.status;
+  const extractionIssues = Array.isArray(current.metadata.extractionGateIssues)
+    ? current.metadata.extractionGateIssues.filter((issue): issue is TwelveLabsGateIssue =>
+        Boolean(issue) && typeof issue === "object" && typeof (issue as { type?: unknown }).type === "string")
+    : [];
+  const mergedIssues = [...extractionIssues, ...(params.report?.issues ?? [])].filter(
+    (issue, index, issues) => issues.findIndex((candidate) =>
+      candidate.type === issue.type &&
+      candidate.startSec === issue.startSec &&
+      candidate.endSec === issue.endSec &&
+      candidate.evidence === issue.evidence) === index,
+  );
   return upsertRenderArtifact({
     ...current,
     qaStatus,
     gateScore: gate.score ?? undefined,
     gateDecision: params.report?.decision,
-    gateIssues: params.report?.issues ?? [],
+    // Extraction QA and the semantic publish gate answer different questions.
+    // Preserve both in the historical gate issue ledger.
+    gateIssues: mergedIssues,
     readyToPost: qaStatus === "pass" && gate.readyToPost && params.additionalReadyCondition !== false,
     metadata: { ...current.metadata, ...params.metadata, publishGateReasons: gate.reasons },
   });
@@ -926,6 +939,12 @@ export function invalidateRenderArtifactAuthorityByFilePath(
       UPDATE render_artifacts
       SET qa_status='unscored', gate_score=NULL, gate_decision=NULL,
           gate_issues_json='[]', gate_report_path=NULL, ready_to_post=0,
+          metadata_json=json_remove(
+            metadata_json,
+            '$.extractionGateIssues',
+            '$.extractionGateReportPath',
+            '$.extractionReleaseReady'
+          ),
           updated_at=?
       WHERE id IN (${idPlaceholders})
         AND (

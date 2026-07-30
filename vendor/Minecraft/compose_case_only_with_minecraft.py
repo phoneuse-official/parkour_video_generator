@@ -20,6 +20,11 @@ import numpy as np
 
 from material_window_refiner import bbox_to_pixels, is_false_positive_window, resolve_material_window
 from plan_action_utils import action_uses_refiner, bbox_for_action, is_keep_action, merged_keep_action
+from source_mask_provider import RequiredSourceMaskMissing, SourceMaskProvider
+from temporal_region_tracker import (
+    RegionTrackRequest,
+    TemporalRegionTracker,
+)
 
 CHARACTER_SAFE_BOTTOM_RATIO = 0.68
 SHORT_FULL_GREEN_GAP_MAX_SEC = 0.6
@@ -100,6 +105,9 @@ class PlannedSourceRegion:
     w: int
     h: int
     circle: tuple[int, int, int] | None = None
+    mask_ref: str = ""
+    mask_required: bool = False
+    presentation: str = ""
 
 
 @dataclass
@@ -115,6 +123,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--original", required=True)
     parser.add_argument("--case-only", required=True)
     parser.add_argument("--plan", help="Optional case-only plan JSON; when provided, composite directly from original without green intermediate")
+    parser.add_argument("--mask-manifest", help="Optional v1 source-mask manifest for per-frame alpha compositing")
     parser.add_argument("--negative-profile", help="Optional negative profile JSON used to exclude template character regions during compose")
     parser.add_argument("--overrides", help="Optional manual override JSON for case-only compositing")
     parser.add_argument("--minecraft", required=True)
@@ -372,6 +381,21 @@ def _replace_background_edges(
     max_blocks: int = 4,
 ) -> np.ndarray:
     fh, fw = out.shape[:2]
+    core = original_frame[
+        y + h // 3 : y + max(h // 3 + 1, (2 * h) // 3),
+        x + w // 3 : x + max(w // 3 + 1, (2 * w) // 3),
+    ]
+    outside_samples = [
+        original_frame[y : y + h, max(0, x - block_size) : x],
+        original_frame[y : y + h, x + w : min(fw, x + w + block_size)],
+        original_frame[max(0, y - block_size) : y, x : x + w],
+        original_frame[y + h : min(fh, y + h + block_size), x : x + w],
+    ]
+    outside_samples = [sample for sample in outside_samples if sample.size]
+    if not outside_samples or all(
+        _similarity_to_outside(core, sample) >= 0.8 for sample in outside_samples
+    ):
+        return out
 
     def replace_block(x0: int, y0: int, x1: int, y1: int) -> None:
         out[y0:y1, x0:x1] = fill_frame[y0:y1, x0:x1]
@@ -649,6 +673,13 @@ def _append_reason_tag(value: object, tag: str) -> str:
     return f"{text} | {tag}".strip(" |")
 
 
+def _is_deliberate_full_green_removal(payload: dict[str, object]) -> bool:
+    if str(payload.get("safe_fallback") or "").strip().lower() == "omit":
+        return True
+    note = f"{payload.get('notes') or ''} {payload.get('reason') or ''}".lower()
+    return any(token in note for token in ("repair", "dense audit", "safe fallback"))
+
+
 def _short_gap_sample(
     start: float,
     end: float,
@@ -680,6 +711,9 @@ def smooth_short_full_green_segments(
         end = float(segment.get("end") or start)
         duration = max(0.0, end - start)
         if action != "full_green" or duration <= 0.0 or duration > SHORT_FULL_GREEN_GAP_MAX_SEC or index <= 0 or index + 1 >= len(ordered):
+            smoothed.append(segment)
+            continue
+        if _is_deliberate_full_green_removal(segment):
             smoothed.append(segment)
             continue
 
@@ -734,8 +768,7 @@ def smooth_short_full_green_rows(
         # background_leak splits are 0.16-0.6s full_green slices, exactly the
         # size this pass was re-filling with the previous keep bbox — which
         # silently resurrected the leaked background the repair removed.
-        row_note = f"{row.get('notes') or ''} {row.get('reason') or ''}".lower()
-        if "repair" in row_note or "dense audit" in row_note:
+        if _is_deliberate_full_green_removal(row):
             continue
         start = float(row["time_sec"])
         end = float(smoothed[index + 1]["time_sec"])
@@ -802,8 +835,7 @@ def bridge_single_row_dropouts(
         row = bridged[index]
         # Deliberate repairs must survive bridging (same guard as smoothing):
         # re-filling them would resurrect the leaked background they removed.
-        row_note = f"{row.get('notes') or ''} {row.get('reason') or ''}".lower()
-        if "repair" in row_note or "dense audit" in row_note:
+        if _is_deliberate_full_green_removal(row):
             continue
         prev_row = bridged[index - 1]
         next_row = bridged[index + 1]
@@ -866,7 +898,11 @@ def lock_keep_run_rects(
             row["bbox_norm"] = dict(median)
             regions = row.get("regions_norm")
             if isinstance(regions, list) and len(regions) == 1 and isinstance(regions[0], dict):
-                if str(regions[0].get("shape") or "rect").lower() != "circle":
+                if (
+                    str(regions[0].get("shape") or "rect").lower() != "circle"
+                    and not str(regions[0].get("mask_ref") or "").strip()
+                    and not str(regions[0].get("presentation") or "").strip()
+                ):
                     row["regions_norm"] = [_rect_region_from_bbox(median)]
         if changed_rows:
             _debug_increment(debug_stats, "rect_locked_runs")
@@ -1049,7 +1085,19 @@ def plan_source_regions(
                 max(1, int(round(float(region["r"]) * min(fw, fh)))),
             )
         x, y, w, h = rect
-        planned.append(PlannedSourceRegion(shape, x, y, w, h, circle))
+        planned.append(
+            PlannedSourceRegion(
+                shape,
+                x,
+                y,
+                w,
+                h,
+                circle,
+                str(region.get("mask_ref") or "").strip(),
+                bool(region.get("mask_required")),
+                str(region.get("presentation") or "").strip(),
+            )
+        )
     return planned or None
 
 
@@ -1265,6 +1313,8 @@ def plan_rows_from_payload(
                         "action": action,
                         "bbox_norm": bbox,
                         "regions_norm": regions,
+                        "notes": str(segment.get("notes") or segment.get("reason") or ""),
+                        "safe_fallback": str(segment.get("safe_fallback") or ""),
                     }
                 )
             continue
@@ -1273,7 +1323,15 @@ def plan_rows_from_payload(
         end = float(segment.get("end") or start)
         bbox = normalize_bbox(segment.get("bbox_norm"))
         for t in (start, end):
-            rows.append({"time_sec": t, "action": action, "bbox_norm": bbox})
+            rows.append(
+                {
+                    "time_sec": t,
+                    "action": action,
+                    "bbox_norm": bbox,
+                    "notes": str(segment.get("notes") or segment.get("reason") or ""),
+                    "safe_fallback": str(segment.get("safe_fallback") or ""),
+                }
+            )
 
     return _finalize_plan_rows(rows, debug_stats)
 
@@ -2233,7 +2291,10 @@ def grade_bgr(image: np.ndarray, *, brightness: float = 0.0, contrast: float = 1
 
 def variation_from_args(args: argparse.Namespace) -> VisualVariation:
     return VisualVariation(
-        source_scale=max(0.82, min(1.12, float(args.source_scale or 1.0))),
+        # Production invariant (2026-07-16): the adapted B-roll crop is always
+        # rendered at its original pixel size. Keep accepting the legacy CLI
+        # option for compatibility, but never apply its scale.
+        source_scale=1.0,
         source_x_offset_px=max(-80, min(80, int(args.source_x_offset_px or 0))),
         source_y_offset_px=max(-80, min(80, int(args.source_y_offset_px or 0))),
         source_brightness=max(-0.10, min(0.10, float(args.source_brightness or 0.0))),
@@ -2295,15 +2356,34 @@ def source_destination_rect(
 ) -> tuple[int, int, int, int]:
     if variation is None:
         return x, y, w, h
-    scale = max(0.82, min(1.12, float(variation.source_scale or 1.0)))
-    dst_w = max(2, min(frame_width, int(round(w * scale))))
-    dst_h = max(2, min(frame_height, int(round(h * scale))))
+    # Production invariant (2026-07-16): preserve the adapted crop's exact
+    # pixel size and aspect ratio. Legacy scale values are intentionally
+    # ignored; shrinking can break the original framing just like enlarging.
+    dst_w = max(2, min(frame_width, int(w)))
+    dst_h = max(2, min(frame_height, int(h)))
     center_x = x + w / 2.0 + float(variation.source_x_offset_px or 0)
     center_y = y + h / 2.0 + float(variation.source_y_offset_px or 0)
     dst_x = int(round(center_x - dst_w / 2.0))
     dst_y = int(round(center_y - dst_h / 2.0))
     dst_x = max(0, min(frame_width - dst_w, dst_x))
     dst_y = max(0, min(frame_height - dst_h, dst_y))
+    return dst_x, dst_y, dst_w, dst_h
+
+
+def source_card_destination_rect(
+    x: int,
+    y: int,
+    w: int,
+    h: int,
+    frame_width: int,
+    frame_height: int,
+) -> tuple[int, int, int, int]:
+    """Keep fallback cards at the source crop's exact size and aspect ratio."""
+
+    dst_x = max(0, min(frame_width - 2, int(x)))
+    dst_y = max(0, min(frame_height - 2, int(y)))
+    dst_w = max(2, min(frame_width - dst_x, int(w)))
+    dst_h = max(2, min(frame_height - dst_y, int(h)))
     return dst_x, dst_y, dst_w, dst_h
 
 
@@ -2389,6 +2469,7 @@ def paste_circle_source_region(
     destination_rect: tuple[int, int, int, int],
     source_circle: tuple[int, int, int],
     border_style: str,
+    source_alpha: np.ndarray | None = None,
 ) -> np.ndarray:
     dst_x, dst_y, dst_w, dst_h = destination_rect
     resized = (
@@ -2421,7 +2502,15 @@ def paste_circle_source_region(
         -1,
         cv2.LINE_AA,
     )
-    alpha = mask[:, :, None].astype(np.float32) / 255.0
+    alpha = mask.astype(np.float32) / 255.0
+    if source_alpha is not None:
+        resized_source_alpha = (
+            source_alpha
+            if source_alpha.shape[:2] == (dst_h, dst_w)
+            else cv2.resize(source_alpha, (dst_w, dst_h), interpolation=cv2.INTER_LINEAR)
+        )
+        alpha *= resized_source_alpha.astype(np.float32) / 255.0
+    alpha = alpha[:, :, None]
     destination = out[dst_y : dst_y + dst_h, dst_x : dst_x + dst_w].astype(np.float32)
     blended = resized.astype(np.float32) * alpha + destination * (1.0 - alpha)
     out[dst_y : dst_y + dst_h, dst_x : dst_x + dst_w] = blended.astype(np.uint8)
@@ -2438,11 +2527,40 @@ def paste_source_region(
     h: int,
     variation: VisualVariation | None,
     source_circle: tuple[int, int, int] | None = None,
+    source_alpha: np.ndarray | None = None,
+    source_presentation: str = "",
 ) -> np.ndarray:
     source_rect = (x, y, w, h)
     region = original_frame[y : y + h, x : x + w]
     if region.size == 0:
         return out
+    if str(source_presentation or "").strip().lower() == "source_card":
+        card_variation = variation or VisualVariation()
+        card_region = grade_bgr(
+            region,
+            brightness=card_variation.source_brightness,
+            contrast=card_variation.source_contrast,
+            saturation=card_variation.source_saturation,
+        )
+        # Source-card fallback is a presentation change, not authorization to
+        # scale the source. Variant scale/offset must never enlarge or move it.
+        dst_x, dst_y, dst_w, dst_h = source_card_destination_rect(
+            x,
+            y,
+            w,
+            h,
+            out.shape[1],
+            out.shape[0],
+        )
+        out = draw_source_border(out, dst_x, dst_y, dst_w, dst_h, "soft_shadow")
+        if card_region.shape[:2] != (dst_h, dst_w):
+            card_region = cv2.resize(
+                card_region,
+                (dst_w, dst_h),
+                interpolation=cv2.INTER_AREA,
+            )
+        out[dst_y : dst_y + dst_h, dst_x : dst_x + dst_w] = card_region
+        return draw_source_border(out, dst_x, dst_y, dst_w, dst_h, "thin_outline")
     if variation is None:
         if source_circle is not None:
             return paste_circle_source_region(
@@ -2452,7 +2570,20 @@ def paste_source_region(
                 source_rect,
                 source_circle,
                 "none",
+                source_alpha,
             )
+        if source_alpha is not None:
+            alpha = source_alpha.astype(np.float32) / 255.0
+            if alpha.shape[:2] != (h, w):
+                alpha = cv2.resize(alpha, (w, h), interpolation=cv2.INTER_LINEAR)
+            alpha_3 = alpha[:, :, None]
+            destination = out[y : y + h, x : x + w].astype(np.float32)
+            blended = (
+                region.astype(np.float32) * alpha_3
+                + destination * (1.0 - alpha_3)
+            )
+            out[y : y + h, x : x + w] = blended.astype(np.uint8)
+            return out
         out[y : y + h, x : x + w] = original_frame[y : y + h, x : x + w]
         return _replace_background_edges(out, original_frame, background, x, y, w, h)
     region = grade_bgr(
@@ -2470,10 +2601,39 @@ def paste_source_region(
             (dst_x, dst_y, dst_w, dst_h),
             source_circle,
             variation.source_border_style,
+            source_alpha,
         )
     out = draw_source_border(out, dst_x, dst_y, dst_w, dst_h, variation.source_border_style)
     resized = cv2.resize(region, (dst_w, dst_h), interpolation=cv2.INTER_AREA)
-    out[dst_y : dst_y + dst_h, dst_x : dst_x + dst_w] = resized
+    if source_alpha is None:
+        out[dst_y : dst_y + dst_h, dst_x : dst_x + dst_w] = resized
+        geometry_is_identity = (
+            abs(float(variation.source_scale) - 1.0) < 1e-6
+            and int(variation.source_x_offset_px) == 0
+            and int(variation.source_y_offset_px) == 0
+        )
+        if geometry_is_identity:
+            out = _replace_background_edges(
+                out,
+                original_frame,
+                background,
+                x,
+                y,
+                w,
+                h,
+            )
+        return out
+    resized_alpha = cv2.resize(
+        source_alpha,
+        (dst_w, dst_h),
+        interpolation=cv2.INTER_LINEAR,
+    ).astype(np.float32) / 255.0
+    alpha_3 = resized_alpha[:, :, None]
+    destination = out[dst_y : dst_y + dst_h, dst_x : dst_x + dst_w].astype(np.float32)
+    out[dst_y : dst_y + dst_h, dst_x : dst_x + dst_w] = (
+        resized.astype(np.float32) * alpha_3
+        + destination * (1.0 - alpha_3)
+    ).astype(np.uint8)
     return out
 
 
@@ -2489,6 +2649,22 @@ def active_negative_character_regions(
         end = float(track.get("end", start))
         if start <= t <= end:
             regions.extend(list(track.get("regions_norm") or []))
+    return regions
+
+
+def active_negative_tracking_regions(
+    negative_profile: dict[str, object] | None,
+    t: float,
+) -> list[dict[str, object]]:
+    regions = active_negative_character_regions(negative_profile, t)
+    if not negative_profile:
+        return regions
+    for track in list(negative_profile.get("subtitle_tracks") or []):
+        start = float(track.get("start", 0.0))
+        end = float(track.get("end", start))
+        band = track.get("band_norm")
+        if start <= t <= end and isinstance(band, dict):
+            regions.append({"shape": "rect", **band})
     return regions
 
 
@@ -2845,6 +3021,9 @@ def composite_from_plan(
     raw_keep_check_state: dict[str, object] | None = None,
     transition_state: dict[str, object] | None = None,
     debug_stats: dict[str, object] | None = None,
+    mask_provider: SourceMaskProvider | None = None,
+    region_tracker: TemporalRegionTracker | None = None,
+    frame_index: int = 0,
 ) -> tuple[np.ndarray, bool]:
     out = background.copy()
     override = resolve_override(override_rows or [], t)
@@ -2858,11 +3037,14 @@ def composite_from_plan(
     keep_requested = is_keep_action(action)
     rejection_reason = ""
     frame_height, frame_width = original_frame.shape[:2]
+    active_negative_regions = active_negative_character_regions(negative_profile, t)
     planned_regions = None if override is not None else plan_source_regions(rows, t, frame_width, frame_height)
     if planned_regions is not None:
-        for planned in planned_regions:
+        prepared_regions: list[tuple[PlannedSourceRegion, int, int, int, int, str]] = []
+        tracking_requests: list[RegionTrackRequest] = []
+        for index, planned in enumerate(planned_regions):
             px, py, pw, ph = planned.x, planned.y, planned.w, planned.h
-            if planned.shape != "circle":
+            if planned.shape != "circle" and planned.presentation != "source_card":
                 px, py, pw, ph = trim_confirmed_frame_edge_overhang(
                     original_frame,
                     px,
@@ -2870,6 +3052,98 @@ def composite_from_plan(
                     pw,
                     ph,
                 )
+            track_key = (
+                f"{index}:{planned.shape}:{planned.mask_ref}:"
+                f"{planned.presentation}"
+            )
+            allow_refine = (
+                planned.shape != "circle"
+                and not planned.mask_ref
+                and planned.presentation != "source_card"
+            )
+            prepared_regions.append((planned, px, py, pw, ph, track_key))
+            tracking_requests.append(
+                RegionTrackRequest(
+                    key=track_key,
+                    rect=(px, py, pw, ph),
+                    allow_refine=allow_refine,
+                )
+            )
+        tracked_results = {}
+        if region_tracker is not None:
+            negative_rects = [
+                rect
+                for rect in (
+                    _region_rect_px(region, frame_width, frame_height)
+                    for region in active_negative_tracking_regions(negative_profile, t)
+                    if isinstance(region, dict)
+                )
+                if rect is not None
+            ]
+            tracked_results = region_tracker.update(
+                original_frame,
+                tracking_requests,
+                negative_rects=negative_rects,
+            )
+        for planned, px, py, pw, ph, track_key in prepared_regions:
+            tracked = tracked_results.get(track_key)
+            if tracked is not None:
+                if tracked.applied:
+                    px, py, pw, ph = tracked.rect
+                    _debug_increment(debug_stats, "temporal_region_applied_frames")
+                    if tracked.negative_clamped:
+                        _debug_increment(debug_stats, "temporal_region_negative_clamps")
+                    _debug_append_sample(
+                        debug_stats,
+                        "temporal_region_samples",
+                        {
+                            "time_sec": round(float(t), 3),
+                            "key": track_key,
+                            "rect": [px, py, pw, ph],
+                            "confidence": tracked.confidence,
+                            "edge_confidence": tracked.edge_confidence,
+                            "flow_confidence": tracked.flow_confidence,
+                            "negative_clamped": tracked.negative_clamped,
+                        },
+                    )
+                elif tracked.would_apply:
+                    _debug_increment(debug_stats, "temporal_region_shadow_candidates")
+                    if tracked.negative_clamped:
+                        _debug_increment(debug_stats, "temporal_region_shadow_negative_clamps")
+                    _debug_append_sample(
+                        debug_stats,
+                        "temporal_region_shadow_samples",
+                        {
+                            "time_sec": round(float(t), 3),
+                            "key": track_key,
+                            "candidate_rect": list(tracked.candidate_rect or tracked.rect),
+                            "plan_rect": [px, py, pw, ph],
+                            "confidence": tracked.confidence,
+                            "edge_confidence": tracked.edge_confidence,
+                            "flow_confidence": tracked.flow_confidence,
+                            "negative_clamped": tracked.negative_clamped,
+                        },
+                    )
+                elif tracked.confidence < 0.5:
+                    _debug_increment(debug_stats, "temporal_region_plan_fallback_frames")
+            source_alpha: np.ndarray | None = None
+            if planned.mask_ref:
+                if mask_provider is None:
+                    if planned.mask_required:
+                        raise RequiredSourceMaskMissing(
+                            f"Region requires source-mask track {planned.mask_ref}, "
+                            "but no --mask-manifest was provided."
+                        )
+                else:
+                    full_alpha = mask_provider.alpha_for(
+                        planned.mask_ref,
+                        frame_index,
+                        (frame_height, frame_width),
+                        required=planned.mask_required,
+                    )
+                    if full_alpha is not None:
+                        source_alpha = full_alpha[py : py + ph, px : px + pw]
+                        _debug_increment(debug_stats, "masked_source_region_frames")
             out = paste_source_region(
                 out,
                 original_frame,
@@ -2879,13 +3153,19 @@ def composite_from_plan(
                 pw,
                 ph,
                 variation,
-                planned.circle,
+                None if planned.presentation == "source_card" else planned.circle,
+                source_alpha,
+                planned.presentation,
             )
+            if planned.presentation == "source_card":
+                _debug_increment(debug_stats, "safe_fallback_source_cards")
         if len(planned_regions) > 1:
             _debug_increment(debug_stats, "multi_region_paste_frames")
         _debug_increment(debug_stats, "shape_accurate_plan_paste_frames")
-        out = apply_negative_character_regions(out, background, active_negative_character_regions(negative_profile, t))
+        out = apply_negative_character_regions(out, background, active_negative_regions)
         return out, bool(planned_regions)
+    if region_tracker is not None:
+        region_tracker.update(original_frame, [])
 
     if keep_requested:
         if bbox is None:
@@ -2984,7 +3264,7 @@ def composite_from_plan(
         hold_state["frames_left"] = 0
 
     if accepted:
-        out = apply_negative_character_regions(out, background, active_negative_character_regions(negative_profile, t))
+        out = apply_negative_character_regions(out, background, active_negative_regions)
     return out, accepted
 
 
@@ -3033,6 +3313,9 @@ def main() -> int:
         plan_payload = json.loads(Path(args.plan).read_text(encoding="utf-8"))
         plan_rows = plan_rows_from_payload(plan_payload, compose_debug_stats)
         subtitle_blur_windows = parse_subtitle_blur_windows(plan_payload)
+    mask_provider: SourceMaskProvider | None = None
+    if args.mask_manifest:
+        mask_provider = SourceMaskProvider(args.mask_manifest)
     negative_profile: dict[str, object] | None = None
     if args.negative_profile:
         negative_profile = json.loads(Path(args.negative_profile).read_text(encoding="utf-8"))
@@ -3127,6 +3410,7 @@ def main() -> int:
     hold_state: dict[str, object] = {"rect": None, "frames_left": 0}
     raw_keep_check_state: dict[str, object] = {}
     transition_snap_state: dict[str, object] = {}
+    region_tracker = TemporalRegionTracker() if plan_rows is not None else None
     max_hold_frames = min(3, max(1, int(round(fps * 0.1))))
     last_time_sec = -1.0
     last_bg_frame: np.ndarray | None = None
@@ -3168,6 +3452,9 @@ def main() -> int:
                 raw_keep_check_state=raw_keep_check_state,
                 transition_state=transition_snap_state,
                 debug_stats=compose_debug_stats,
+                mask_provider=mask_provider,
+                region_tracker=region_tracker,
+                frame_index=frame_index,
             )
             if accepted:
                 accepted_plan_frames += 1
@@ -3222,6 +3509,48 @@ def main() -> int:
             "subtitle_track": args.subtitle_track,
             "plan_row_count": len(plan_rows or []),
             "accepted_plan_frames": accepted_plan_frames,
+            "source_mask_manifest": args.mask_manifest,
+            "masked_source_region_frames": int(
+                compose_debug_stats.get("masked_source_region_frames", 0) or 0
+            ),
+            "safe_fallback_source_card_frames": int(
+                compose_debug_stats.get("safe_fallback_source_cards", 0) or 0
+            ),
+            "source_card_geometry_policy": "original_pixels_no_scale_or_offset",
+            "temporal_region_tracking": {
+                "enabled": bool(region_tracker and region_tracker.enabled),
+                "mode": region_tracker.mode if region_tracker is not None else "off",
+                "analysis_max_dimension": (
+                    region_tracker.analysis_max_dimension
+                    if region_tracker is not None
+                    else None
+                ),
+                "min_confidence": (
+                    region_tracker.min_confidence if region_tracker is not None else None
+                ),
+                "max_inset_ratio": (
+                    region_tracker.max_inset_ratio if region_tracker is not None else None
+                ),
+                "applied_frames": int(
+                    compose_debug_stats.get("temporal_region_applied_frames", 0) or 0
+                ),
+                "plan_fallback_frames": int(
+                    compose_debug_stats.get("temporal_region_plan_fallback_frames", 0) or 0
+                ),
+                "negative_clamps": int(
+                    compose_debug_stats.get("temporal_region_negative_clamps", 0) or 0
+                ),
+                "samples": compose_debug_stats.get("temporal_region_samples", []),
+                "shadow_candidates": int(
+                    compose_debug_stats.get("temporal_region_shadow_candidates", 0) or 0
+                ),
+                "shadow_negative_clamps": int(
+                    compose_debug_stats.get("temporal_region_shadow_negative_clamps", 0) or 0
+                ),
+                "shadow_samples": compose_debug_stats.get(
+                    "temporal_region_shadow_samples", []
+                ),
+            },
             "max_source_hold_frames": max_hold_frames if plan_rows is not None else 0,
             "short_full_green_gap_count": int(compose_debug_stats.get("short_full_green_gap_count", 0) or 0),
             "short_full_green_gaps": compose_debug_stats.get("short_full_green_gaps", []),

@@ -89,6 +89,7 @@ from .db import (
     list_transactions,
     list_available_remix_sources,
     now_label,
+    pause_job_if_active_snapshot,
     touch_processing_job,
     update_job_progress_if_processing,
     remix_source_catalog_summary,
@@ -4052,15 +4053,17 @@ def _retry_job_from_row(row, *, trigger: bool = True) -> dict[str, Any]:
 def _stop_job_from_row(row) -> dict[str, Any]:
     job_id = str(row["id"])
     work_dir = Path(str(row["work_dir"])) if row["work_dir"] else None
-    stop_job(job_id, work_dir)
-    update_job(
+    paused = pause_job_if_active_snapshot(
         job_id,
-        {
-            "status": "PAUSED",
-            "phase": "Paused by user",
-            "error_message": None,
-        },
+        expected_status=str(row["status"] or ""),
+        expected_updated_at=str(row["updated_at"] or ""),
     )
+    if not paused:
+        raise HTTPException(
+            status_code=409,
+            detail="Job state changed before the stop could be applied.",
+        )
+    stop_job(job_id, work_dir)
     return {"ok": True}
 
 

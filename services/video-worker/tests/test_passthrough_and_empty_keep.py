@@ -6,7 +6,12 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from app.pipeline import apply_final_negative_profile_clamp_to_plan, validate_case_only_not_empty
+from app.pipeline import (
+    _apply_subtitle_passthrough_identity_policy,
+    apply_final_negative_profile_clamp_to_plan,
+    apply_non_extraction_release_compatibility,
+    validate_case_only_not_empty,
+)
 
 
 def _write_case_video(path: Path, *, seconds: float = 3.0, fps: int = 5) -> None:
@@ -25,7 +30,7 @@ def _write_case_video(path: Path, *, seconds: float = 3.0, fps: int = 5) -> None
 
 
 class FinalClampPassthroughTests(unittest.TestCase):
-    def test_residuals_become_passthrough_windows_instead_of_raising(self):
+    def test_residuals_become_omission_windows_instead_of_passthrough(self):
         with tempfile.TemporaryDirectory() as tmp:
             case_plan = Path(tmp) / "case.plan.json"
             profile_path = Path(tmp) / "negative_profile.json"
@@ -53,17 +58,111 @@ class FinalClampPassthroughTests(unittest.TestCase):
 
             count, note, payload = apply_final_negative_profile_clamp_to_plan(case_plan, profile_path)
 
-            self.assertIn("passthrough", note)
-            windows = payload.get("subtitle_passthrough_windows") or []
-            self.assertEqual(len(windows), 2)
-            self.assertEqual(windows[0]["type"], "subtitle")
-            self.assertIn("region", windows[0])
-            self.assertIn("layerBox", windows[0])
-            # The plan must be written back even with zero clamp events, or
-            # downstream steps would never see the declared windows.
+            self.assertIn("removed from delivery", note)
+            events = payload.get("subtitle_omit_events") or []
+            self.assertEqual(len(events), 2)
+            self.assertTrue(
+                all(event["issue_type"] == "subtitle_leak" for event in events)
+            )
+            self.assertTrue(all(event["strategy"] == "omit" for event in events))
             on_disk = json.loads(case_plan.read_text(encoding="utf-8"))
-            self.assertEqual(len(on_disk.get("subtitle_passthrough_windows") or []), 2)
+            self.assertFalse(on_disk.get("subtitle_passthrough_windows"))
+            omitted = [
+                row
+                for row in on_disk["frames"]
+                if row.get("safe_fallback") == "omit"
+            ]
+            self.assertTrue(omitted)
             self.assertTrue(case_plan.with_suffix(".pre_negative_profile_clamp.json").exists())
+
+    def test_legacy_passthrough_windows_are_omitted_and_suppression_is_removed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            case_plan = root / "case.plan.json"
+            work_dir = root / "work"
+            work_dir.mkdir()
+            (work_dir / "subtitle_suppression_windows.json").write_text(
+                '[{"start":0,"end":1}]',
+                encoding="utf-8",
+            )
+            case_plan.write_text(
+                json.dumps(
+                    {
+                        "frames": [
+                            {
+                                "time_sec": 0.0,
+                                "action": "keep_regions",
+                                "regions_norm": [
+                                    {
+                                        "shape": "rect",
+                                        "x": 0.1,
+                                        "y": 0.1,
+                                        "w": 0.5,
+                                        "h": 0.5,
+                                    }
+                                ],
+                            },
+                            {
+                                "time_sec": 1.0,
+                                "action": "keep_regions",
+                                "regions_norm": [
+                                    {
+                                        "shape": "rect",
+                                        "x": 0.1,
+                                        "y": 0.1,
+                                        "w": 0.5,
+                                        "h": 0.5,
+                                    }
+                                ],
+                            },
+                        ],
+                        "subtitle_passthrough_windows": [
+                            {"start": 0.2, "end": 0.6}
+                        ],
+                    }
+                ),
+                encoding="utf-8",
+            )
+
+            passthrough, omitted = _apply_subtitle_passthrough_identity_policy(
+                case_plan,
+                None,
+                work_dir,
+            )
+
+            self.assertEqual(passthrough, 0)
+            self.assertEqual(omitted, 1)
+            on_disk = json.loads(case_plan.read_text(encoding="utf-8"))
+            self.assertFalse(on_disk.get("subtitle_passthrough_windows"))
+            self.assertFalse((work_dir / "subtitle_suppression_windows.json").exists())
+
+    def test_fallback_and_dense_warnings_remain_deliverable(self):
+        gate = apply_non_extraction_release_compatibility(
+            {
+                "release_ready": False,
+                "fallback_blocked": True,
+                "dense_keep_blocked": True,
+                "reason": "legacy quality warning",
+            },
+            "legacy quality warning",
+            broll_quality_blocked=False,
+            creator_identity_blocked=False,
+        )
+
+        self.assertTrue(gate["release_ready"])
+        self.assertTrue(gate["forced_delivery"])
+        self.assertTrue(gate["legacy_quality_warning"])
+
+    def test_extraction_failure_is_never_compatibility_forced(self):
+        gate = apply_non_extraction_release_compatibility(
+            {"release_ready": False, "reason": "subtitle leak"},
+            "subtitle leak",
+            broll_quality_blocked=True,
+            creator_identity_blocked=False,
+        )
+
+        self.assertFalse(gate["release_ready"])
+        self.assertFalse(gate.get("forced_delivery", False))
 
 
 class EmptyKeepDowngradeTests(unittest.TestCase):

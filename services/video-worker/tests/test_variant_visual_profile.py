@@ -137,6 +137,21 @@ class VariantVisualProfileTests(unittest.TestCase):
                 f"variant {index} and {index + 5} share a full visual profile",
             )
 
+    def test_source_transform_cycle_never_scales_broll(self) -> None:
+        self.assertTrue(SOURCE_TRANSFORM_CYCLE)
+        self.assertEqual(
+            {float(item["scale"]) for item in SOURCE_TRANSFORM_CYCLE},
+            {1.0},
+        )
+
+    def test_compose_args_ignore_legacy_source_scale_profiles(self) -> None:
+        for scale in (0.9, 1.0, 1.2):
+            with self.subTest(scale=scale):
+                args = profile_compose_args(
+                    {"source_transform": {"scale": scale, "x": 0, "y": 0}}
+                )
+                self.assertEqual(args[args.index("--source-scale") + 1], "1.000")
+
     def test_mirror_flags_default_false_for_parent(self) -> None:
         parent = build_variant_visual_profile(job_id="job_demo", variant_index=None)
 

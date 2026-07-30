@@ -171,6 +171,18 @@ def clamp_circle(region: dict[str, float] | None, width: int | None = None, heig
 
 
 def normalize_region(region: dict[str, object], width: int, height: int) -> dict[str, object] | None:
+    metadata: dict[str, object] = {}
+    for key in (
+        "mask_ref",
+        "presentation",
+        "safe_fallback_id",
+        "safe_fallback_reason",
+    ):
+        value = str(region.get(key) or "").strip()
+        if value:
+            metadata[key] = value
+    if "mask_required" in region:
+        metadata["mask_required"] = bool(region.get("mask_required"))
     shape = str(region.get("shape") or "").strip().lower()
     if not shape:
         if all(key in region for key in ("x", "y", "w", "h")):
@@ -181,12 +193,12 @@ def normalize_region(region: dict[str, object], width: int, height: int) -> dict
         rect = clamp_bbox(region, width, height)
         if not rect or rect["w"] <= 0.0 or rect["h"] <= 0.0:
             return None
-        return {"shape": "rect", **rect}
+        return {"shape": "rect", **rect, **metadata}
     if shape == "circle":
         circle = clamp_circle(region, width, height)
         if not circle or circle["r"] <= 0.0:
             return None
-        return {"shape": "circle", **circle}
+        return {"shape": "circle", **circle, **metadata}
     return None
 
 

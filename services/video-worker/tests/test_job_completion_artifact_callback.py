@@ -1,5 +1,7 @@
 import json
+import tempfile
 import unittest
+from pathlib import Path
 from unittest import mock
 
 from app import job_completion
@@ -57,6 +59,68 @@ class JobCompletionArtifactCallbackTests(unittest.TestCase):
         with mock.patch.dict("os.environ", {"RENDER_ARTIFACT_CALLBACK_URL": ""}, clear=False):
             result = job_completion._sync_render_artifact_index({"id": "remix-finished"})
         self.assertTrue(result["skipped"])
+
+    def test_callback_includes_historical_extraction_qa_flags(self):
+        captured = {}
+
+        def open_request(request, timeout):
+            captured["payload"] = json.loads(request.data.decode("utf-8"))
+            return _Response()
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            work_dir = Path(temp_dir)
+            report = work_dir / "sample_v1_precise_report.json"
+            report.write_text(
+                json.dumps(
+                    {
+                        "final_qa_v4_summary": {
+                            "issues": [
+                                {
+                                    "type": "background_leak",
+                                    "start": 1.2,
+                                    "end": 2.4,
+                                    "severity": "high",
+                                    "description": "Panel background remains.",
+                                }
+                            ]
+                        },
+                        "dense_keep_v4_summary": {
+                            "issues": [{"type": "subtitle_leak", "start": 3, "end": 4}]
+                        },
+                        "gate_result": {"release_ready": True},
+                    }
+                ),
+                encoding="utf-8",
+            )
+            row = {"id": "remix-finished", "work_dir": str(work_dir)}
+            with (
+                mock.patch.dict(
+                    "os.environ",
+                    {
+                        "RENDER_ARTIFACT_CALLBACK_URL": "http://127.0.0.1:3000/api/library/remix-sync",
+                    },
+                    clear=False,
+                ),
+                mock.patch.object(
+                    job_completion,
+                    "row_to_job",
+                    return_value={"id": "remix-finished", "status": "COMPLETED"},
+                ),
+                mock.patch.object(
+                    job_completion.urllib_request,
+                    "urlopen",
+                    side_effect=open_request,
+                ),
+            ):
+                result = job_completion._sync_render_artifact_index(row)
+
+        self.assertTrue(result["ok"])
+        broll_qa = captured["payload"]["job"]["brollQa"]
+        self.assertTrue(broll_qa["releaseReady"])
+        self.assertEqual(
+            [issue["type"] for issue in broll_qa["issues"]],
+            ["background_leak", "subtitle_leak"],
+        )
 
     def test_callback_serialization_failure_never_fails_completed_job(self):
         row = {"id": "remix-finished", "final_path": ""}

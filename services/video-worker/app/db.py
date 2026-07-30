@@ -996,6 +996,44 @@ def update_job(job_id: str, patch: dict[str, Any]) -> None:
         )
 
 
+def pause_job_if_active_snapshot(
+    job_id: str,
+    *,
+    expected_status: str,
+    expected_updated_at: str,
+) -> bool:
+    """Pause exactly the active job revision observed by the operator.
+
+    Batch actions work from a previously-read row. A worker may claim, fail,
+    or complete that row before the stop write arrives, so a generic
+    ``update_job`` here can resurrect a terminal job as PAUSED. The status and
+    timestamp predicates make the operator snapshot the write authority.
+    """
+    normalized_status = str(expected_status or "").strip().upper()
+    if normalized_status not in {"QUEUED", "PROCESSING"}:
+        return False
+    with connect() as conn:
+        result = conn.execute(
+            """
+            UPDATE jobs
+            SET status = 'PAUSED',
+                phase = 'Paused by user',
+                error_message = NULL,
+                updated_at = ?
+            WHERE id = ?
+              AND status = ?
+              AND updated_at = ?
+            """,
+            (
+                now_iso(),
+                job_id,
+                normalized_status,
+                str(expected_updated_at or ""),
+            ),
+        )
+        return int(result.rowcount or 0) == 1
+
+
 def retry_failed_exclusive_job(job_id: str) -> bool:
     """Atomically open a fresh A3 attempt for one FAILED exclusive job.
 

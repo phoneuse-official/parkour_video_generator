@@ -623,6 +623,14 @@ export type TwelveLabsGateIssueType =
   | "audio_desync"
   | "background_distracting"
   | "brand_mismatch"
+  | "background_leak"
+  | "subtitle_leak"
+  | "character_leak"
+  | "creator_identity_leak"
+  | "wrong_region"
+  | "overtrimmed"
+  | "undertrimmed"
+  | "missing_material"
   | "other";
 
 export type TwelveLabsGateSuggestedAction =

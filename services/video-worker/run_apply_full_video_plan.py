@@ -55,6 +55,7 @@ def main() -> int:
                 "regions_norm": regions,
                 "bbox_norm": bbox_from_regions(regions),
                 "notes": str(row.get("notes") or row.get("reason") or ""),
+                "safe_fallback": str(row.get("safe_fallback") or ""),
             }
     else:
         for segment in segments:
@@ -71,6 +72,7 @@ def main() -> int:
                     "regions_norm": [],
                     "bbox_norm": None,
                     "notes": reason,
+                    "safe_fallback": str(segment.get("safe_fallback") or ""),
                 }
                 rows_by_time[end] = {
                     "time_sec": end,
@@ -79,6 +81,7 @@ def main() -> int:
                     "regions_norm": [],
                     "bbox_norm": None,
                     "notes": reason,
+                    "safe_fallback": str(segment.get("safe_fallback") or ""),
                 }
                 continue
 
@@ -94,6 +97,7 @@ def main() -> int:
                     "regions_norm": regions,
                     "bbox_norm": bbox,
                     "notes": reason,
+                    "safe_fallback": str(segment.get("safe_fallback") or ""),
                 }
             rows_by_time.setdefault(
                 end,
@@ -104,6 +108,7 @@ def main() -> int:
                     "regions_norm": [],
                     "bbox_norm": None,
                     "notes": f"segment boundary after {reason}",
+                    "safe_fallback": "",
                 },
             )
 

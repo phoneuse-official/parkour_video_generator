@@ -1,0 +1,498 @@
+from __future__ import annotations
+
+import copy
+import math
+from typing import Any
+
+from .extraction_release_policy import (
+    broll_safe_fallback_strategy,
+    blocking_broll_issues,
+    issue_is_fatal_broll_failure,
+    normalize_extraction_issue_type,
+)
+
+
+SAFE_FALLBACK_VERSION = 1
+SAFE_FALLBACK_PAD_SEC = 0.08
+MAX_SAFE_FALLBACK_SPANS = 12
+SOURCE_CARD_PRESENTATION = "source_card"
+
+
+def _finite_float(value: object, default: float = 0.0) -> float:
+    try:
+        parsed = float(value)
+    except (TypeError, ValueError):
+        return default
+    return parsed if math.isfinite(parsed) else default
+
+
+def issue_key(issue: dict[str, Any]) -> str:
+    issue_type = normalize_extraction_issue_type(issue.get("type")) or "unknown"
+    start = round(_finite_float(issue.get("start")), 3)
+    end = round(_finite_float(issue.get("end"), start), 3)
+    return f"{issue_type}:{start:.3f}:{end:.3f}"
+
+
+def candidate_quality_score(
+    qa_payload: dict[str, object],
+    dense_payload: dict[str, object] | None = None,
+    *,
+    repair_round: int = 0,
+) -> float:
+    qa_blockers = blocking_broll_issues(qa_payload)
+    dense_blockers = blocking_broll_issues(dense_payload or {})
+    fatal_count = sum(issue_is_fatal_broll_failure(issue) for issue in qa_blockers)
+    fatal_count += sum(issue_is_fatal_broll_failure(issue) for issue in dense_blockers)
+    score = 2000.0 if bool(qa_payload.get("pass")) else 0.0
+    score -= fatal_count * 10000.0
+    score -= len(qa_blockers) * 500.0
+    score -= len(dense_blockers) * 300.0
+    score -= _finite_float((dense_payload or {}).get("flagged_count")) * 25.0
+    meta = qa_payload.get("meta") if isinstance(qa_payload.get("meta"), dict) else {}
+    if qa_payload.get("fallback") or meta.get("timeout_fallback"):
+        score -= 150.0
+    score += max(0.0, min(100.0, _finite_float(qa_payload.get("overall_score"))))
+    score += max(0, min(2, int(repair_round))) * 0.01
+    return round(score, 3)
+
+
+def choose_best_extraction_candidate(
+    candidates: list[dict[str, object]],
+) -> dict[str, object]:
+    if not candidates:
+        raise ValueError("At least one extraction candidate is required.")
+    scored: list[dict[str, object]] = []
+    for candidate in candidates:
+        qa_payload = dict(candidate.get("qa_payload") or {})
+        dense_payload = dict(candidate.get("dense_payload") or {})
+        quality_score = candidate_quality_score(
+            qa_payload,
+            dense_payload,
+            repair_round=int(candidate.get("repair_round") or 0),
+        )
+        if bool(candidate.get("fatal_signal")):
+            quality_score -= 10000.0
+        scored.append(
+            {
+                **candidate,
+                "quality_score": round(quality_score, 3),
+            }
+        )
+    return max(
+        scored,
+        key=lambda candidate: (
+            float(candidate["quality_score"]),
+            int(candidate.get("repair_round") or 0),
+        ),
+    )
+
+
+def _append_note(payload: dict[str, object], note: str) -> None:
+    existing = str(payload.get("notes") or payload.get("reason") or "").strip()
+    payload["notes"] = f"{existing} | {note}".strip(" |")
+
+
+def _card_regions(regions: object, fallback_id: str, issue_type: str) -> list[dict[str, object]]:
+    carded: list[dict[str, object]] = []
+    for region in regions if isinstance(regions, list) else []:
+        if not isinstance(region, dict):
+            continue
+        updated = copy.deepcopy(region)
+        updated.pop("mask_ref", None)
+        updated.pop("mask_required", None)
+        updated["presentation"] = SOURCE_CARD_PRESENTATION
+        updated["safe_fallback_id"] = fallback_id
+        updated["safe_fallback_reason"] = issue_type
+        carded.append(updated)
+    return carded
+
+
+def _regions_are_card_safe(regions: object) -> bool:
+    if not isinstance(regions, list) or not regions:
+        return False
+    total_area = 0.0
+    for region in regions:
+        if not isinstance(region, dict):
+            return False
+        if str(region.get("shape") or "rect").strip().lower() == "circle":
+            radius = max(0.0, _finite_float(region.get("r")))
+            total_area += math.pi * radius * radius
+            continue
+        width = max(0.0, _finite_float(region.get("w")))
+        height = max(0.0, _finite_float(region.get("h")))
+        if width >= 0.92 and height >= 0.92:
+            return False
+        total_area += width * height
+    return 0.0 < total_area <= 0.72
+
+
+def _nearest_frame(rows: list[dict[str, object]], target: float) -> dict[str, object]:
+    if not rows:
+        return {
+            "time_sec": round(target, 3),
+            "action": "full_green",
+            "regions_norm": [],
+            "bbox_norm": None,
+        }
+    return copy.deepcopy(
+        min(
+            rows,
+            key=lambda row: (
+                abs(_finite_float(row.get("time_sec")) - target),
+                _finite_float(row.get("time_sec")),
+            ),
+        )
+    )
+
+
+def _apply_issue_to_frames(
+    frames: list[dict[str, object]],
+    issue: dict[str, Any],
+    strategy: str,
+    fallback_id: str,
+) -> tuple[list[dict[str, object]], int, str]:
+    rows_by_time = {
+        round(_finite_float(row.get("time_sec")), 3): copy.deepcopy(row)
+        for row in frames
+        if isinstance(row, dict)
+    }
+    current = [rows_by_time[key] for key in sorted(rows_by_time)]
+    if not current:
+        return current, 0, strategy
+    start = max(0.0, _finite_float(issue.get("start")) - SAFE_FALLBACK_PAD_SEC)
+    raw_end = _finite_float(issue.get("end"), start)
+    end = max(start + 0.12, raw_end + SAFE_FALLBACK_PAD_SEC)
+    plan_start = min(rows_by_time)
+    plan_end = max(rows_by_time) + (1.0 if len(rows_by_time) == 1 else 0.0)
+    if end <= plan_start or start >= plan_end:
+        return current, 0, strategy
+    start = max(plan_start, start)
+    end = min(plan_end, end)
+    restore = _nearest_frame(current, end)
+    restore["time_sec"] = round(end, 3)
+    patch_times = {
+        key for key in rows_by_time if start - 1e-6 <= key < end - 1e-6
+    }
+    patch_times.add(round(start, 3))
+    if not patch_times:
+        return current, 0, strategy
+
+    effective_strategy = strategy
+    if strategy == SOURCE_CARD_PRESENTATION:
+        for time_sec in patch_times:
+            row = rows_by_time.get(time_sec) or _nearest_frame(current, time_sec)
+            regions = row.get("regions_norm")
+            if (
+                "keep" not in str(row.get("action") or "")
+                or not _regions_are_card_safe(regions)
+            ):
+                effective_strategy = "omit"
+                break
+
+    changed = 0
+    issue_type = normalize_extraction_issue_type(issue.get("type"))
+    for time_sec in sorted(patch_times):
+        row = rows_by_time.get(time_sec) or _nearest_frame(current, time_sec)
+        updated = copy.deepcopy(row)
+        updated["time_sec"] = round(time_sec, 3)
+        if effective_strategy == SOURCE_CARD_PRESENTATION:
+            updated["regions_norm"] = _card_regions(
+                updated.get("regions_norm"),
+                fallback_id,
+                issue_type,
+            )
+            updated["safe_fallback"] = SOURCE_CARD_PRESENTATION
+            _append_note(updated, f"safe fallback card: {issue_type}")
+        else:
+            updated["action"] = "full_green"
+            updated["regions_norm"] = []
+            updated["bbox_norm"] = None
+            updated["safe_fallback"] = "omit"
+            _append_note(updated, f"safe fallback omit: {issue_type}")
+        if rows_by_time.get(time_sec) != updated:
+            rows_by_time[time_sec] = updated
+            changed += 1
+    if round(end, 3) not in rows_by_time:
+        rows_by_time[round(end, 3)] = restore
+        changed += 1
+    return [rows_by_time[key] for key in sorted(rows_by_time)], changed, effective_strategy
+
+
+def _regions_at(segment: dict[str, object], target: float) -> list[dict[str, object]]:
+    keyframes = [
+        item
+        for item in list(segment.get("regions_keyframes") or [])
+        if isinstance(item, dict)
+    ]
+    if keyframes:
+        nearest = min(
+            keyframes,
+            key=lambda item: abs(_finite_float(item.get("t"), target) - target),
+        )
+        return copy.deepcopy(list(nearest.get("regions_norm") or []))
+    return copy.deepcopy(list(segment.get("regions_norm") or []))
+
+
+def _slice_segment(
+    segment: dict[str, object],
+    start: float,
+    end: float,
+    *,
+    strategy: str = "",
+    fallback_id: str = "",
+    issue_type: str = "",
+) -> dict[str, object] | None:
+    if end - start <= 1e-6:
+        return None
+    sliced = copy.deepcopy(segment)
+    sliced["start"] = round(start, 3)
+    sliced["end"] = round(end, 3)
+    if strategy == "omit":
+        sliced["action"] = "full_green"
+        sliced["regions_keyframes"] = []
+        sliced["safe_fallback"] = "omit"
+        _append_note(sliced, f"safe fallback omit: {issue_type}")
+        return sliced
+    if "keep" not in str(sliced.get("action") or ""):
+        return sliced
+    start_regions = _regions_at(segment, start)
+    end_regions = _regions_at(segment, end)
+    if strategy == SOURCE_CARD_PRESENTATION:
+        start_regions = _card_regions(start_regions, fallback_id, issue_type)
+        end_regions = _card_regions(end_regions, fallback_id, issue_type)
+        sliced["safe_fallback"] = SOURCE_CARD_PRESENTATION
+        _append_note(sliced, f"safe fallback card: {issue_type}")
+    sliced["regions_keyframes"] = [
+        {"t": round(start, 3), "regions_norm": start_regions},
+        {"t": round(end, 3), "regions_norm": end_regions},
+    ]
+    return sliced
+
+
+def _apply_issue_to_segments(
+    segments: list[dict[str, object]],
+    issue: dict[str, Any],
+    strategy: str,
+    fallback_id: str,
+) -> tuple[list[dict[str, object]], int, str]:
+    start = max(0.0, _finite_float(issue.get("start")) - SAFE_FALLBACK_PAD_SEC)
+    raw_end = _finite_float(issue.get("end"), start)
+    end = max(start + 0.12, raw_end + SAFE_FALLBACK_PAD_SEC)
+    issue_type = normalize_extraction_issue_type(issue.get("type"))
+    effective_strategy = strategy
+    if strategy == SOURCE_CARD_PRESENTATION:
+        overlapping = [
+            segment
+            for segment in segments
+            if min(_finite_float(segment.get("end")), end)
+            - max(_finite_float(segment.get("start")), start)
+            > 1e-6
+        ]
+        if not overlapping or any(
+            "keep" not in str(segment.get("action") or "")
+            or not _regions_are_card_safe(
+                _regions_at(segment, max(start, _finite_float(segment.get("start"))))
+            )
+            for segment in overlapping
+        ):
+            effective_strategy = "omit"
+
+    rebuilt: list[dict[str, object]] = []
+    changed = 0
+    for segment in segments:
+        seg_start = _finite_float(segment.get("start"))
+        seg_end = _finite_float(segment.get("end"), seg_start)
+        overlap_start = max(seg_start, start)
+        overlap_end = min(seg_end, end)
+        if overlap_end - overlap_start <= 1e-6:
+            rebuilt.append(copy.deepcopy(segment))
+            continue
+        before = _slice_segment(segment, seg_start, overlap_start)
+        middle = _slice_segment(
+            segment,
+            overlap_start,
+            overlap_end,
+            strategy=effective_strategy,
+            fallback_id=fallback_id,
+            issue_type=issue_type,
+        )
+        after = _slice_segment(segment, overlap_end, seg_end)
+        rebuilt.extend(part for part in (before, middle, after) if part is not None)
+        changed += 1
+    return rebuilt, changed, effective_strategy
+
+
+def build_safe_fallback_plan(
+    plan_payload: dict[str, object],
+    issues: list[dict[str, Any]],
+) -> tuple[dict[str, object], list[dict[str, object]]]:
+    recovered = copy.deepcopy(plan_payload)
+    events: list[dict[str, object]] = []
+    eligible_issues = sorted(
+        (
+            (index, issue)
+            for index, issue in enumerate(issues)
+            if broll_safe_fallback_strategy(issue)
+        ),
+        key=lambda pair: (
+            0 if broll_safe_fallback_strategy(pair[1]) == "omit" else 1,
+            _finite_float(pair[1].get("start")),
+        ),
+    )
+    if len(eligible_issues) > MAX_SAFE_FALLBACK_SPANS:
+        direct_budget = MAX_SAFE_FALLBACK_SPANS - 1
+        budgeted_issues = eligible_issues[:direct_budget]
+        overflow = eligible_issues[direct_budget:]
+        overflow_issue: dict[str, Any] = {
+            "type": "safe_fallback_overflow",
+            "severity": "high",
+            "start": min(_finite_float(issue.get("start")) for _index, issue in overflow),
+            "end": max(
+                _finite_float(issue.get("end"), _finite_float(issue.get("start")))
+                for _index, issue in overflow
+            ),
+            "description": (
+                f"Safe-fallback overflow: omit {len(overflow)} additional "
+                "repairable spans within one bounded interval."
+            ),
+            "_covered_issue_keys": [issue_key(issue) for _index, issue in overflow],
+        }
+        budgeted_issues.append((-1, overflow_issue))
+    else:
+        budgeted_issues = eligible_issues
+    ordered_issues = sorted(
+        budgeted_issues,
+        key=lambda pair: (
+            0 if broll_safe_fallback_strategy(pair[1]) == SOURCE_CARD_PRESENTATION else 1,
+            _finite_float(pair[1].get("start")),
+        ),
+    )
+    for issue_index, issue in ordered_issues:
+        strategy = broll_safe_fallback_strategy(issue)
+        if not strategy:
+            continue
+        fallback_id = (
+            "broll-fallback-overflow"
+            if issue_index < 0
+            else f"broll-fallback-{issue_index + 1}"
+        )
+        if isinstance(recovered.get("frames"), list) and recovered.get("frames"):
+            frames, changed, effective_strategy = _apply_issue_to_frames(
+                list(recovered["frames"]),
+                issue,
+                strategy,
+                fallback_id,
+            )
+            recovered["frames"] = frames
+        else:
+            segments, changed, effective_strategy = _apply_issue_to_segments(
+                [
+                    segment
+                    for segment in list(recovered.get("segments") or [])
+                    if isinstance(segment, dict)
+                ],
+                issue,
+                strategy,
+                fallback_id,
+            )
+            recovered["segments"] = segments
+        if changed <= 0:
+            continue
+        events.append(
+            {
+                "id": fallback_id,
+                "issue_key": issue_key(issue),
+                "issue_type": normalize_extraction_issue_type(issue.get("type")),
+                "start": round(_finite_float(issue.get("start")), 3),
+                "end": round(_finite_float(issue.get("end"), _finite_float(issue.get("start"))), 3),
+                "strategy": effective_strategy,
+                "changed_units": changed,
+                "covered_issue_keys": list(issue.get("_covered_issue_keys") or []),
+            }
+        )
+    recovered["safe_fallback"] = {
+        "version": SAFE_FALLBACK_VERSION,
+        "bounded": True,
+        "events": events,
+    }
+    return recovered, events
+
+
+def delivery_qa_after_safe_fallback(
+    qa_payload: dict[str, object],
+    events: list[dict[str, object]],
+) -> dict[str, object]:
+    covered_keys = {
+        str(event.get("issue_key") or "")
+        for event in events
+        if int(event.get("changed_units") or 0) > 0
+    }
+    for event in events:
+        if int(event.get("changed_units") or 0) <= 0:
+            continue
+        covered_keys.update(
+            str(key)
+            for key in list(event.get("covered_issue_keys") or [])
+            if str(key)
+        )
+    issues = [
+        issue
+        for issue in list(qa_payload.get("issues") or [])
+        if isinstance(issue, dict)
+    ]
+    uncovered = [issue for issue in issues if issue_key(issue) not in covered_keys]
+    unresolved_blockers = blocking_broll_issues({"issues": uncovered})
+    return {
+        **qa_payload,
+        "pass": not unresolved_blockers,
+        "summary": (
+            f"Bounded B-roll recovery applied {len(events)} safe fallback span(s); "
+            f"{len(unresolved_blockers)} blocking issue(s) remain."
+        ),
+        "issues": uncovered,
+        "safe_fallback": {
+            "version": SAFE_FALLBACK_VERSION,
+            "applied": bool(events),
+            "events": events,
+            "source_summary": str(qa_payload.get("summary") or ""),
+            "source_issue_count": len(issues),
+            "uncovered_issue_count": len(uncovered),
+        },
+    }
+
+
+def finalize_safe_fallback_post_qa(
+    bookkeeping_payload: dict[str, object],
+    post_qa_payload: dict[str, object],
+) -> dict[str, object]:
+    """Make the rendered v6 review authoritative while retaining recovery provenance."""
+
+    safe_fallback = (
+        dict(bookkeeping_payload.get("safe_fallback") or {})
+        if isinstance(bookkeeping_payload.get("safe_fallback"), dict)
+        else {}
+    )
+    return {
+        **post_qa_payload,
+        "safe_fallback": {
+            **safe_fallback,
+            "post_render_reviewed": True,
+            "bookkeeping_pass": bool(bookkeeping_payload.get("pass")),
+            "bookkeeping_summary": str(bookkeeping_payload.get("summary") or ""),
+            "post_render_pass": bool(post_qa_payload.get("pass")),
+            "post_render_summary": str(post_qa_payload.get("summary") or ""),
+        },
+    }
+
+
+__all__ = [
+    "SAFE_FALLBACK_VERSION",
+    "MAX_SAFE_FALLBACK_SPANS",
+    "SOURCE_CARD_PRESENTATION",
+    "build_safe_fallback_plan",
+    "candidate_quality_score",
+    "choose_best_extraction_candidate",
+    "delivery_qa_after_safe_fallback",
+    "finalize_safe_fallback_post_qa",
+    "issue_key",
+]

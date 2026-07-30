@@ -188,6 +188,53 @@ class FullVideoQaRepairTests(unittest.TestCase):
             self.assertEqual(sidecar["frames"][0]["regions_norm"], regions)
             apply_plan.assert_called_once()
 
+    def test_apply_full_video_plan_preserves_source_card_metadata(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir)
+            plan_path = root / "safe_fallback.json"
+            output_path = root / "fixed_case.mp4"
+            original_path = root / "original.mp4"
+            region = {
+                "shape": "rect",
+                "x": 0.1,
+                "y": 0.2,
+                "w": 0.4,
+                "h": 0.3,
+                "presentation": "source_card",
+                "safe_fallback_id": "broll-fallback-1",
+                "safe_fallback_reason": "background_leak",
+            }
+            plan_path.write_text(
+                json.dumps(
+                    {
+                        "frames": [
+                            {
+                                "time_sec": 0.0,
+                                "action": "keep_regions",
+                                "regions_norm": [region],
+                                "bbox_norm": None,
+                                "safe_fallback": "source_card",
+                            }
+                        ]
+                    }
+                ),
+                encoding="utf-8",
+            )
+            args = argparse.Namespace(
+                original=str(original_path),
+                full_plan=str(plan_path),
+                output=str(output_path),
+            )
+
+            with mock.patch.object(apply_full_plan, "parse_args", return_value=args), mock.patch.object(
+                apply_full_plan, "apply_plan"
+            ):
+                self.assertEqual(apply_full_plan.main(), 0)
+
+            sidecar = json.loads(output_path.with_suffix(".plan.json").read_text(encoding="utf-8"))
+            self.assertEqual(sidecar["frames"][0]["regions_norm"], [region])
+            self.assertEqual(sidecar["frames"][0]["safe_fallback"], "source_card")
+
     def test_apply_full_video_plan_preserves_bbox_only_frame(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             root = Path(tmp_dir)

@@ -11,6 +11,11 @@ import time
 from pathlib import Path
 
 from app.case_learning import build_learning_prompt_block
+from app.adaptive_sampling import (
+    adaptive_scene_sampling_enabled,
+    augment_times_near_scene_cuts,
+    detect_scene_cut_times,
+)
 from app.config import CASE_LEARNING_MEMORY, ENV_FILE
 from app.extraction_policy import must_cut_policy_block, preserve_policy_block
 from app.hard_ad_qa_scope import hard_ad_creator_exception_block
@@ -755,7 +760,21 @@ def run_full_video_plan_segmented(
     hard_ad_start_sec: float | None = None,
 ) -> tuple[Path, Path]:
     effective_sample_every_sec = choose_effective_sample_every(duration, sample_every_sec)
-    times = sample_times(duration, effective_sample_every_sec)
+    base_times = sample_times(duration, effective_sample_every_sec)
+    scene_cut_times: list[float] = []
+    if adaptive_scene_sampling_enabled():
+        try:
+            scene_cut_times = detect_scene_cut_times(
+                original,
+                duration=duration,
+            )
+        except Exception as exc:
+            print(f"[planner] adaptive scene sampling unavailable: {exc}", flush=True)
+    times = augment_times_near_scene_cuts(
+        base_times,
+        scene_cut_times,
+        duration=duration,
+    )
     time_batches = chunk_sample_times(times, timeline_chunk_sec)
     samples_dir = work_dir / "segmented_plan_samples"
     planner_raw_dir = work_dir / "segmented_plan_planner_raw"
@@ -978,6 +997,10 @@ def run_full_video_plan_segmented(
         "conservative_pruning": True,
         "sample_every_sec": effective_sample_every_sec,
         "requested_sample_every_sec": sample_every_sec,
+        "adaptive_scene_sampling": adaptive_scene_sampling_enabled(),
+        "scene_cut_times": scene_cut_times,
+        "base_sample_count": len(base_times),
+        "adaptive_sample_count": len(times),
         "clip_radius_sec": clip_radius_sec,
         "timeline_chunk_sec": timeline_chunk_sec,
     }
@@ -1003,6 +1026,10 @@ def run_full_video_plan_segmented(
         "conservative_prune_count": len(conservative_prune_events),
         "conservative_prune_events": conservative_prune_events,
         "sample_count": len(times),
+        "base_sample_count": len(base_times),
+        "adaptive_scene_sampling": adaptive_scene_sampling_enabled(),
+        "scene_cut_count": len(scene_cut_times),
+        "scene_cut_times": scene_cut_times,
         "planner_batch_count": len(time_batches),
         "planner_batch_sizes": [len(batch) for batch in time_batches],
         "sample_every_sec": effective_sample_every_sec,
