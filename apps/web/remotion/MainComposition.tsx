@@ -118,6 +118,7 @@ export const MainComposition: React.FC<MainCompositionInputProps> = ({
   companyId,
   companyAssetFolder,
   openingFrameFile,
+  diversifyOpening,
   visualStyle,
   musicBed,
   sfxEvents,
@@ -194,6 +195,7 @@ export const MainComposition: React.FC<MainCompositionInputProps> = ({
             stewieAssetVariant={visualStyle?.stewieAssetVariant}
             stewieAssetFile={visualStyle?.stewieAssetFile}
             assetBaseUrl={assetBaseUrl}
+            motionFingerprint={diversifyOpening ? visualStyle?.creativeFingerprint : undefined}
           />
           <CaptionLayer groups={seg.captionGroups} />
         </Sequence>

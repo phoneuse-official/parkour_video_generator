@@ -69,6 +69,7 @@ import {
   type ExclusiveVisualContract,
   type ExclusiveVisualContractAuthority,
 } from "./exclusiveVisualContract";
+import { pickOpeningFrameFile } from "./openingDiversification";
 import type { GenerateResponse, MainCompositionInputProps, TwelveLabsGateReport } from "./types";
 import { getCompanyScopedVariantId } from "./variant";
 import { internalWorkerProxyHeaders } from "./workerProxyAccess";
@@ -159,6 +160,7 @@ const MONO_48K =
 
 const WEB_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const PUBLIC_DIR = path.join(WEB_ROOT, "public");
+const OPENING_FRAME_DIR = path.join(PUBLIC_DIR, "assets", "opening-frame");
 
 export function rewriteGeneratedAssetUrls(
   props: CliRenderProps,
@@ -1189,6 +1191,12 @@ export type ExclusiveRenderJobInput = {
   deliverDir?: string;
   /** Resolved cover PNG path, or null/undefined to skip covers. */
   coverSource?: string | null;
+  /** PARKOURFORGE_DIVERSIFY_OPENING=1, resolved by the caller (map A10 — no
+   * env reads in here). When set: the opening frame is a seeded pool pick
+   * (fnv1a64(variantId), auto-attribution design §1.1) and coverSource is
+   * overridden to the picked file so `<scopedId>-cover.png` == frame 0.
+   * Absent/false = legacy byte-identical behavior. */
+  diversifyOpening?: boolean;
   /** Recorded verbatim as artifact metadata.workbook (legacy --xlsx path;
    * workers may pass a job reference or leave it undefined). */
   workbookPath?: string;
@@ -1617,15 +1625,56 @@ export async function renderOneExclusiveVideo(
         `[${item.number}] deterministic QA warning line ${warning.lineNumber}: ${warning.message}`,
       );
     }
-    if (!(props as { openingFrameFile?: string }).openingFrameFile) {
+    // The playbook openingFrameFile is resolved BEFORE any fill so the
+    // diversify pick below can distinguish "props already carried a file"
+    // (resume pin / explicit caller value) from "the playbook default would
+    // fill it". Passing the playbook fill into the pick as a pin was the bug
+    // that made the seeded pool permanently dead (openingFrameFile is a
+    // REQUIRED playbook key, so the pool always collapsed to one file).
+    const propsWithOpening = props as { openingFrameFile?: string; diversifyOpening?: boolean };
+    const explicitOpeningFrame = propsWithOpening.openingFrameFile ?? null;
+    let playbookOpeningFrame: string | null = null;
+    let playbookOpeningPinned = false;
+    if (!explicitOpeningFrame) {
       try {
         const { loadBrandPlaybook } = await import("@/lib/brandPlaybook");
         const playbook = loadBrandPlaybook(companyId);
-        if (playbook?.openingFrameFile) {
-          (props as { openingFrameFile?: string }).openingFrameFile = playbook.openingFrameFile;
-        }
+        playbookOpeningFrame = playbook?.openingFrameFile ?? null;
+        playbookOpeningPinned = playbook?.openingFramePinned === true;
       } catch {
       }
+    }
+    // PARKOURFORGE_DIVERSIFY_OPENING (auto-attribution design §1.1): seeded
+    // opening-frame pool pick, deterministic per variantId (idempotent on
+    // resume — the persisted pick pins, so a pool change between attempts can
+    // never desync the cover from the already-rendered frame 0). The cover
+    // MUST follow the pick here, not in the callers' env defaults, so the
+    // delivered `<scopedId>-cover.png` always equals the composition's frame 0.
+    let effectiveCoverSource = coverSource;
+    if (input.diversifyOpening) {
+      const pickedOpeningFrame = pickOpeningFrameFile(
+        companyId,
+        explicitOpeningFrame ?? (playbookOpeningPinned ? playbookOpeningFrame : null),
+        playbookOpeningFrame,
+        variantId,
+      );
+      propsWithOpening.openingFrameFile = pickedOpeningFrame;
+      // Serialize the flag into the persisted props (design §1.2): the
+      // composition's motion-seed lever must be reproducible from props
+      // alone, even when the generate server ran without the flag.
+      propsWithOpening.diversifyOpening = true;
+      const pickedCoverPath = path.join(OPENING_FRAME_DIR, pickedOpeningFrame);
+      if (existsSync(pickedCoverPath)) {
+        effectiveCoverSource = pickedCoverPath;
+      } else if (coverSource) {
+        console.warn(
+          `[${item.number}] diversify-opening: picked frame ${pickedOpeningFrame} missing under ${OPENING_FRAME_DIR}; keeping caller coverSource`,
+        );
+      }
+    } else if (!explicitOpeningFrame && playbookOpeningFrame) {
+      // Flag OFF: the pre-existing playbook fill, byte-identical to the
+      // legacy path (props unset -> playbook openingFrameFile).
+      propsWithOpening.openingFrameFile = playbookOpeningFrame;
     }
     if (!resumeFreeGates) {
       // Persist the exact props object handed to Remotion. Cache integrity
@@ -1653,9 +1702,9 @@ export async function renderOneExclusiveVideo(
       await buildAudioWav(props, generatedPaths.GENERATED_DIR, wavPath);
     }
 
-    if (coverSource) {
+    if (effectiveCoverSource) {
       await copyFile(
-        coverSource,
+        effectiveCoverSource,
         path.join(path.dirname(finalPath), `${scopedId}-cover.png`),
       );
     }

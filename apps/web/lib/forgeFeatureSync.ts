@@ -18,6 +18,8 @@
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import path from "node:path";
 
+import { isPerceptualHashHex } from "@/lib/perceptualHash";
+
 /** render_artifacts row projection (SELECT * mapped defensively — dev DBs may
  * predate additive columns like duration_sec/source_id/superseded_by). */
 export type ForgeArtifactSourceRow = {
@@ -34,6 +36,9 @@ export type ForgeArtifactSourceRow = {
   metadata: Record<string, unknown> | null;
   sourceId: string | null;
   supersededBy: string | null;
+  /** Local registry row created_at — the render-registration time, exported
+   * (as features.artifact_created_at) only alongside a phash. */
+  createdAt: string | null;
   updatedAt: string | null;
 };
 
@@ -240,6 +245,23 @@ export function buildFeatureRow(
   if (contractDigest) features.contract_digest = contractDigest;
   const workerJobId = stringOrNull(artifact.metadata?.workerJobId) ?? (job ? job.id : null);
   if (workerJobId) features.worker_job_id = workerJobId;
+  // Perceptual hashes stamped by sweep-artifact-phash.ts (auto-attribution).
+  // Key names are the design contract the social-post matcher reads — keep
+  // them verbatim. Absent metadata means the sweep flag is off: the exported
+  // row is byte-identical to pre-phash builds. Values are validated as
+  // 16-char hex here so a malformed jsonb value never reaches Supabase.
+  const phash = stringOrNull(artifact.metadata?.phash);
+  if (phash && isPerceptualHashHex(phash)) {
+    features.phash = phash;
+    // The matcher's temporal gate needs the artifact's render-registration
+    // time; the Supabase row created_at is the SYNC export time, which can
+    // trail a same-day post by a day+ and falsely reject true matches.
+    // Emitted only alongside phash so pre-sweep rows stay byte-identical.
+    const createdAt = stringOrNull(artifact.createdAt);
+    if (createdAt) features.artifact_created_at = createdAt;
+  }
+  const phashCoverHex = stringOrNull(artifact.metadata?.phashCoverHex);
+  if (phashCoverHex && isPerceptualHashHex(phashCoverHex)) features.phashCoverHex = phashCoverHex;
 
   return {
     artifact_filename: artifactFilename(artifact.filePath),
@@ -554,6 +576,7 @@ export function mapArtifactRow(row: Record<string, unknown>): ForgeArtifactSourc
     metadata: parseJsonRecord(row.metadata_json),
     sourceId: stringOrNull(row.source_id),
     supersededBy: stringOrNull(row.superseded_by),
+    createdAt: stringOrNull(row.created_at),
     updatedAt: stringOrNull(row.updated_at),
   };
 }

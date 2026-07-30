@@ -65,6 +65,11 @@ export const CharacterLayer: React.FC<{
   stewieAssetVariant?: StewieAssetVariantId;
   stewieAssetFile?: string;
   assetBaseUrl?: string;
+  /** PARKOURFORGE_DIVERSIFY_OPENING: extra per-video term (the visualStyle
+   * creativeFingerprint) mixed into the float-motion seed so identical
+   * speaker/preset setups no longer share frame-0 float phases. Undefined
+   * (flag off) keeps the legacy seed byte-identical. */
+  motionFingerprint?: string;
 }> = ({
   speaker,
   companyAssetFolder,
@@ -72,6 +77,7 @@ export const CharacterLayer: React.FC<{
   stewieAssetVariant = "stewie_clean",
   stewieAssetFile,
   assetBaseUrl,
+  motionFingerprint,
 }) => {
   const frame = useCurrentFrame();
   const [assetCandidateState, setAssetCandidateState] = useState({ key: "", index: 0 });
@@ -137,7 +143,7 @@ export const CharacterLayer: React.FC<{
     extrapolateRight: "clamp",
   });
   const translateY = (1 - enter) * 28;
-  const motionSeed = `${speaker}:${companyAssetFolder}:${preset}:${onRight ? "right" : "left"}`;
+  const motionSeed = `${speaker}:${companyAssetFolder}:${preset}:${onRight ? "right" : "left"}${motionFingerprint ? `:${motionFingerprint}` : ""}`;
   const phaseX = stableMotionUnit(`${motionSeed}:x`) * Math.PI * 2;
   const phaseY = stableMotionUnit(`${motionSeed}:y`) * Math.PI * 2;
   const phaseDrift = stableMotionUnit(`${motionSeed}:drift`) * Math.PI * 2;

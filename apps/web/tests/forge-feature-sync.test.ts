@@ -38,6 +38,7 @@ function exclusiveArtifact(overrides: Partial<ForgeArtifactSourceRow> = {}): For
     metadata: { scriptNumber: 1035, angle: "G15 Pricing tricks", contractDigest: "abc123" },
     sourceId: null,
     supersededBy: null,
+    createdAt: "2026-07-28T09:00:00.000Z",
     updatedAt: "2026-07-28T10:00:00.000Z",
     ...overrides,
   };
@@ -163,6 +164,54 @@ describe("forge feature row building", () => {
     assert.equal(row.character_ids, null);
     assert.equal(row.remix_source_key, null);
     assert.equal(row.batch_day_key, "2026-07-28");
+  });
+
+  it("copies sweep-stamped perceptual hashes into features verbatim", () => {
+    // Key names (phash / phashCoverHex) are the auto-attribution matcher's
+    // read contract — renaming them breaks match-social-posts silently.
+    const artifact = exclusiveArtifact({
+      metadata: {
+        ...exclusiveArtifact().metadata,
+        phash: "00c0ffee00c0ffee",
+        phashCoverHex: "8000000000000001",
+      },
+    });
+    const row = buildFeatureRow(artifact, exclusiveJob());
+    assert.equal(row.features.phash, "00c0ffee00c0ffee");
+    assert.equal(row.features.phashCoverHex, "8000000000000001");
+    // The matcher's temporal gate reads the render-registration time, not the
+    // Supabase row created_at (which is the sync export time).
+    assert.equal(row.features.artifact_created_at, "2026-07-28T09:00:00.000Z");
+  });
+
+  it("omits phash keys entirely when the sweep has not stamped them (flag-off parity)", () => {
+    const row = buildFeatureRow(exclusiveArtifact(), exclusiveJob());
+    assert.equal("phash" in row.features, false);
+    assert.equal("phashCoverHex" in row.features, false);
+    // artifact_created_at rides WITH phash only — pre-sweep rows must stay
+    // byte-identical to pre-phash builds.
+    assert.equal("artifact_created_at" in row.features, false);
+    // Non-string garbage must not leak into the export either.
+    const poisoned = buildFeatureRow(
+      exclusiveArtifact({ metadata: { phash: 42, phashCoverHex: { nope: true } } }),
+      null,
+    );
+    assert.equal("phash" in poisoned.features, false);
+    assert.equal("phashCoverHex" in poisoned.features, false);
+    assert.equal("artifact_created_at" in poisoned.features, false);
+  });
+
+  it("drops malformed hash strings instead of exporting them verbatim", () => {
+    const row = buildFeatureRow(
+      exclusiveArtifact({
+        metadata: { phash: "not-a-hash", phashCoverHex: "00C0FFEE00C0FFEE" },
+      }),
+      null,
+    );
+    assert.equal("phash" in row.features, false);
+    assert.equal("artifact_created_at" in row.features, false);
+    // Uppercase hex is not the canonical 16-char lowercase form either.
+    assert.equal("phashCoverHex" in row.features, false);
   });
 
   it("normalizes batch day keys by extracting a trailing date", () => {

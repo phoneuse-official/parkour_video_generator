@@ -18,9 +18,11 @@
     "artifacts:backfill-source-keys": "node --conditions=react-server --import tsx scripts/backfill-artifact-source-keys.ts",
     "artifacts:backfill-posters": "node --conditions=react-server --import tsx scripts/backfill-artifact-posters.ts",
     "artifacts:cover-jobs": "node --conditions=react-server --import tsx scripts/process-cover-jobs.ts",
+    "artifacts:phash-sweep": "node --conditions=react-server --import tsx scripts/sweep-artifact-phash.ts",
     "twelvelabs:samples": "node --conditions=react-server --import tsx scripts/process-twelvelabs-samples.ts",
     "forge:sync-features": "node --conditions=react-server --import tsx scripts/sync-forge-features.ts",
     "forge:pull-weights": "node --conditions=react-server --import tsx scripts/pull-forge-weights.ts",
+    "forge:match-attribution": "node --conditions=react-server --import tsx scripts/match-post-attribution.ts",
     "worker:exclusive": "node --conditions=react-server --import tsx scripts/exclusive-worker.ts",
     "studio": "remotion studio remotion/index.ts",
     "render": "remotion render remotion/index.ts Main out.mp4"
