@@ -5,6 +5,7 @@ import os
 import re
 import sqlite3
 import threading
+import uuid
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from typing import Any
@@ -21,7 +22,11 @@ INSTAGRAM_MEDIA_PATH_RE = re.compile(r"/(?:reels?|p|tv)/([^/?#]+)/?")
 EXCLUSIVE_PIPELINE = "exclusive"
 # A3: a lost exclusive worker surfaces as a human decision, never an automatic
 # requeue — the render phase spends money exactly once per attempt.
-EXCLUSIVE_WORKER_LOST_PHASE = "Worker lost — human retry"
+EXCLUSIVE_WORKER_LOST_PHASE = "Worker lost — attempt failed"
+EXCLUSIVE_WORKER_LOST_ERROR = (
+    "Exclusive worker lost contact mid-job. This attempt remains failed. "
+    "A managed success goal creates a fresh replacement; legacy jobs require manual retry."
+)
 
 
 def _env_int(name: str, default: int, minimum: int = 0, maximum: int = 64) -> int:
@@ -30,6 +35,22 @@ def _env_int(name: str, default: int, minimum: int = 0, maximum: int = 64) -> in
         return default
     try:
         value = int(raw)
+    except ValueError:
+        return default
+    return min(maximum, max(minimum, value))
+
+
+def _env_float(
+    name: str,
+    default: float,
+    minimum: float = 0.0,
+    maximum: float = 1.0,
+) -> float:
+    raw = os.getenv(name)
+    if raw is None:
+        return default
+    try:
+        value = float(raw)
     except ValueError:
         return default
     return min(maximum, max(minimum, value))
@@ -240,9 +261,35 @@ def init_db() -> None:
             # A2.1 durable spend marker: set via /progress before the paid
             # generate POST; monotonic so crash-after-POST stays decidable.
             ("generate_post_intent", "INTEGER NOT NULL DEFAULT 0"),
+            # Success-goal metadata is copied onto each attempt so the capped
+            # bootstrap feed can render target progress without a second
+            # request. The request-level row below remains authoritative.
+            ("goal_target", "INTEGER"),
+            ("goal_status", "TEXT"),
+            ("goal_circuit_reason", "TEXT"),
+            ("replacement_for_job_id", "TEXT"),
         ]:
             if name not in columns:
                 conn.execute(f"ALTER TABLE jobs ADD COLUMN {name} {ddl}")
+
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS exclusive_job_goals (
+              request_key TEXT PRIMARY KEY,
+              company_id TEXT NOT NULL,
+              batch_day_key TEXT NOT NULL,
+              base_title TEXT NOT NULL,
+              target_completed INTEGER NOT NULL,
+              max_attempts INTEGER NOT NULL,
+              failure_rate_limit REAL NOT NULL,
+              failure_rate_min_samples INTEGER NOT NULL,
+              status TEXT NOT NULL,
+              circuit_reason TEXT,
+              created_at TEXT NOT NULL,
+              updated_at TEXT NOT NULL
+            )
+            """
+        )
 
         # Request-level idempotency (A10/Q6): one job set per request_key.
         # variant_index carries the ordinal within the request, so replaying a
@@ -820,6 +867,18 @@ def row_to_job(row: sqlite3.Row) -> dict[str, Any]:
         "generatePostIntent": bool(
             row["generate_post_intent"] if "generate_post_intent" in row.keys() else 0
         ),
+        "goalTarget": row["goal_target"] if "goal_target" in row.keys() else None,
+        "goalStatus": row["goal_status"] if "goal_status" in row.keys() else None,
+        "goalCircuitReason": (
+            row["goal_circuit_reason"]
+            if "goal_circuit_reason" in row.keys()
+            else None
+        ),
+        "replacementForJobId": (
+            row["replacement_for_job_id"]
+            if "replacement_for_job_id" in row.keys()
+            else None
+        ),
         "script": _row_json_value(row, "script_json"),
         "contract": _row_json_value(row, "contract_json"),
         "provenance": _row_json_value(row, "provenance_json"),
@@ -877,8 +936,9 @@ JOB_INSERT_SQL = """
       target_audience, cta_text, editor_state_json, hard_ad_id, parent_job_id, variant_index,
       remix_source_key, source_identity_json, contamination_manifest_path, delivery_root_id,
       pipeline, company_id, script_json, contract_json, provenance_json, batch_day_key,
-      request_key, generate_post_intent
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      request_key, generate_post_intent, goal_target, goal_status, goal_circuit_reason,
+      replacement_for_job_id
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 """
 
 
@@ -901,6 +961,9 @@ def _job_insert_params(payload: dict[str, Any]) -> tuple[Any, ...]:
         payload.get("pipeline"), payload.get("company_id"), payload.get("script_json"),
         payload.get("contract_json"), payload.get("provenance_json"), payload.get("batch_day_key"),
         payload.get("request_key"), payload.get("generate_post_intent", 0),
+        payload.get("goal_target"), payload.get("goal_status"),
+        payload.get("goal_circuit_reason"),
+        payload.get("replacement_for_job_id"),
     )
 
 
@@ -988,7 +1051,8 @@ def requeue_processing_jobs(stale_after_minutes: int = 60, job_is_live=None) -> 
 
     Exclusive jobs are never auto-requeued (A3): their render phase spends
     money exactly once per attempt, so a lost worker surfaces as FAILED with
-    ``EXCLUSIVE_WORKER_LOST_PHASE`` for a human retry, never back to QUEUED.
+    ``EXCLUSIVE_WORKER_LOST_PHASE``, never back to QUEUED. A managed success
+    goal may create a distinct replacement; legacy jobs remain human-retry.
     """
     cutoff = (
         datetime.now(timezone.utc) - timedelta(minutes=max(1, stale_after_minutes))
@@ -1024,20 +1088,16 @@ def requeue_processing_jobs(stale_after_minutes: int = 60, job_is_live=None) -> 
         # every UPDATE re-checks ``updated_at < cutoff``: a job whose worker
         # heartbeat/progress landed in the window is alive and must be spared.
         with connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
             if worker_lost:
-                placeholders = ", ".join("?" for _ in worker_lost)
-                conn.execute(
-                    f"""
-                    UPDATE jobs
-                    SET status = 'FAILED',
-                        phase = ?,
-                        error_message = 'Exclusive worker lost contact mid-job. Retry manually — '
-                            || 'the worker consults the spend marker before spending again.',
-                        updated_at = ?
-                    WHERE status = 'PROCESSING' AND updated_at < ? AND id IN ({placeholders})
-                    """,
-                    (EXCLUSIVE_WORKER_LOST_PHASE, now_iso(), cutoff, *worker_lost),
-                )
+                for job_id in worker_lost:
+                    _fail_exclusive_job_in_conn(
+                        conn,
+                        job_id,
+                        phase=EXCLUSIVE_WORKER_LOST_PHASE,
+                        error=EXCLUSIVE_WORKER_LOST_ERROR,
+                        updated_before=cutoff,
+                    )
             if dead_lettered:
                 placeholders = ", ".join("?" for _ in dead_lettered)
                 conn.execute(
@@ -1237,10 +1297,349 @@ def touch_processing_job(job_id: str) -> bool:
         return int(result.rowcount or 0) == 1
 
 
+def _exclusive_goal_max_attempts(target: int) -> int:
+    multiplier = _env_int(
+        "EXCLUSIVE_GOAL_MAX_ATTEMPTS_MULTIPLIER",
+        2,
+        1,
+        10,
+    )
+    return max(target, target * multiplier)
+
+
+def _exclusive_goal_summary_from_conn(
+    conn: sqlite3.Connection,
+    request_key: str,
+) -> dict[str, Any] | None:
+    goal = conn.execute(
+        "SELECT * FROM exclusive_job_goals WHERE request_key = ?",
+        (request_key,),
+    ).fetchone()
+    if goal is None:
+        return None
+    counts = conn.execute(
+        f"""
+        SELECT
+          COUNT(*) AS attempts,
+          SUM(CASE WHEN status = 'COMPLETED' THEN 1 ELSE 0 END) AS completed,
+          SUM(CASE WHEN status = 'FAILED' THEN 1 ELSE 0 END) AS failed,
+          SUM(CASE WHEN status = 'PROCESSING' THEN 1 ELSE 0 END) AS processing,
+          SUM(CASE WHEN status = 'QUEUED' THEN 1 ELSE 0 END) AS queued,
+          SUM(CASE WHEN status = 'PAUSED' THEN 1 ELSE 0 END) AS paused
+        FROM jobs
+        WHERE pipeline = '{EXCLUSIVE_PIPELINE}' AND request_key = ?
+        """,
+        (request_key,),
+    ).fetchone()
+    completed = int(counts["completed"] or 0)
+    target = int(goal["target_completed"])
+    return {
+        "requestKey": str(goal["request_key"]),
+        "companyId": str(goal["company_id"]),
+        "batchDayKey": str(goal["batch_day_key"]),
+        "baseTitle": str(goal["base_title"]),
+        "targetCompleted": target,
+        "completed": completed,
+        "remaining": max(0, target - completed),
+        "failed": int(counts["failed"] or 0),
+        "processing": int(counts["processing"] or 0),
+        "queued": int(counts["queued"] or 0),
+        "paused": int(counts["paused"] or 0),
+        "attempts": int(counts["attempts"] or 0),
+        "maxAttempts": int(goal["max_attempts"]),
+        "failureRateLimit": float(goal["failure_rate_limit"]),
+        "failureRateMinSamples": int(goal["failure_rate_min_samples"]),
+        "status": str(goal["status"]),
+        "circuitReason": goal["circuit_reason"],
+    }
+
+
+def get_exclusive_goal_summary(request_key: str | None) -> dict[str, Any] | None:
+    clean_key = str(request_key or "").strip()
+    if not clean_key:
+        return None
+    with connect() as conn:
+        return _exclusive_goal_summary_from_conn(conn, clean_key)
+
+
+def _set_exclusive_goal_status(
+    conn: sqlite3.Connection,
+    request_key: str,
+    *,
+    status: str,
+    reason: str | None,
+) -> None:
+    updated_at = now_iso()
+    conn.execute(
+        """
+        UPDATE exclusive_job_goals
+        SET status = ?, circuit_reason = ?, updated_at = ?
+        WHERE request_key = ?
+        """,
+        (status, reason, updated_at, request_key),
+    )
+    conn.execute(
+        """
+        UPDATE jobs
+        SET goal_status = ?, goal_circuit_reason = ?
+        WHERE request_key = ?
+        """,
+        (status, reason, request_key),
+    )
+
+
+def _exclusive_replacement_payload(
+    failed_row: sqlite3.Row,
+    goal: sqlite3.Row,
+    *,
+    ordinal: int,
+    replacement_for_job_id: str,
+) -> dict[str, Any]:
+    """Create a fresh attempt without copying any authored or paid state.
+
+    A3 forbids requeueing the failed row. A replacement therefore receives a
+    new job identity and later a new script/variant allocation; the failed
+    row's spend marker and artifacts remain untouched for audit.
+    """
+    company_id = str(goal["company_id"])
+    target = int(goal["target_completed"])
+    job_id = f"job_{uuid.uuid4().hex[:12]}"
+    payload = dict(failed_row)
+    payload.update(
+        {
+            "id": job_id,
+            "source_video_id": f"exclusive_{company_id}_{ordinal}",
+            "title": f"{str(goal['base_title'])} · replacement {ordinal} (target {target})",
+            "status": "QUEUED",
+            "phase": "Waiting for slot",
+            "progress": 0,
+            "created_at": now_iso(),
+            "updated_at": now_iso(),
+            "duration_label": "—",
+            "poster_seed": f"exclusive:{company_id}:{job_id}",
+            "source_ref": None,
+            "preview_url": None,
+            "original_path": None,
+            "work_dir": None,
+            "final_path": None,
+            "contamination_manifest_path": None,
+            "delivery_root_id": None,
+            "remix_source_key": None,
+            "source_identity_json": None,
+            "error_message": None,
+            "credits_refunded": 0,
+            "editor_state_json": None,
+            "fix_state_json": None,
+            "resume_attempts": 0,
+            "script_json": None,
+            "contract_json": None,
+            "provenance_json": None,
+            "variant_index": ordinal,
+            "generate_post_intent": 0,
+            "goal_target": target,
+            "goal_status": "active",
+            "goal_circuit_reason": None,
+            "replacement_for_job_id": replacement_for_job_id,
+        }
+    )
+    return payload
+
+
+def _reconcile_exclusive_goal(
+    conn: sqlite3.Connection,
+    request_key: str | None,
+    *,
+    replacement_for_job_id: str,
+) -> dict[str, Any] | None:
+    clean_key = str(request_key or "").strip()
+    if not clean_key:
+        return None
+    goal = conn.execute(
+        "SELECT * FROM exclusive_job_goals WHERE request_key = ?",
+        (clean_key,),
+    ).fetchone()
+    if goal is None:
+        # Pre-upgrade requests intentionally stay legacy. Automatically
+        # adopting every historical request would enqueue replacements for
+        # old failed batches during deploy.
+        return None
+
+    summary = _exclusive_goal_summary_from_conn(conn, clean_key)
+    assert summary is not None
+    target = int(summary["targetCompleted"])
+    if int(summary["completed"]) >= target:
+        if summary["status"] != "completed":
+            _set_exclusive_goal_status(
+                conn,
+                clean_key,
+                status="completed",
+                reason=None,
+            )
+        return _exclusive_goal_summary_from_conn(conn, clean_key)
+    if summary["status"] != "active":
+        return summary
+
+    attempts = int(summary["attempts"])
+    max_attempts = int(summary["maxAttempts"])
+    terminal = int(summary["completed"]) + int(summary["failed"])
+    if (
+        terminal >= int(summary["failureRateMinSamples"])
+        and terminal > 0
+        and int(summary["failed"]) / terminal >= float(summary["failureRateLimit"])
+    ):
+        failure_rate = int(summary["failed"]) / terminal
+        _set_exclusive_goal_status(
+            conn,
+            clean_key,
+            status="circuit_open",
+            reason=(
+                f"Failure-rate circuit opened at {failure_rate:.1%} "
+                f"({int(summary['failed'])}/{terminal} terminal attempts)."
+            ),
+        )
+        return _exclusive_goal_summary_from_conn(conn, clean_key)
+
+    live_coverage = (
+        int(summary["processing"])
+        + int(summary["queued"])
+        + int(summary["paused"])
+    )
+    needed = max(0, target - int(summary["completed"]) - live_coverage)
+    if needed == 0:
+        return summary
+
+    if attempts >= max_attempts:
+        _set_exclusive_goal_status(
+            conn,
+            clean_key,
+            status="circuit_open",
+            reason=f"Maximum attempt budget reached ({attempts}/{max_attempts}).",
+        )
+        return _exclusive_goal_summary_from_conn(conn, clean_key)
+    capacity = max_attempts - attempts
+    insert_count = min(needed, capacity)
+    if insert_count <= 0:
+        _set_exclusive_goal_status(
+            conn,
+            clean_key,
+            status="circuit_open",
+            reason=f"Maximum attempt budget reached ({attempts}/{max_attempts}).",
+        )
+        return _exclusive_goal_summary_from_conn(conn, clean_key)
+
+    max_ordinal_row = conn.execute(
+        "SELECT COALESCE(MAX(variant_index), 0) AS value FROM jobs WHERE request_key = ?",
+        (clean_key,),
+    ).fetchone()
+    max_ordinal = int(max_ordinal_row["value"] or 0)
+    failed_row = conn.execute(
+        "SELECT * FROM jobs WHERE id = ?",
+        (replacement_for_job_id,),
+    ).fetchone()
+    if failed_row is None:
+        return summary
+    for offset in range(1, insert_count + 1):
+        payload = _exclusive_replacement_payload(
+            failed_row,
+            goal,
+            ordinal=max_ordinal + offset,
+            replacement_for_job_id=replacement_for_job_id,
+        )
+        conn.execute(JOB_INSERT_SQL, _job_insert_params(payload))
+
+    if insert_count < needed:
+        _set_exclusive_goal_status(
+            conn,
+            clean_key,
+            status="circuit_open",
+            reason=(
+                f"Maximum attempt budget cannot cover the remaining target "
+                f"({attempts + insert_count}/{max_attempts} attempts allocated)."
+            ),
+        )
+    return _exclusive_goal_summary_from_conn(conn, clean_key)
+
+
+def _fail_exclusive_job_in_conn(
+    conn: sqlite3.Connection,
+    job_id: str,
+    *,
+    phase: str,
+    error: str,
+    updated_before: str | None = None,
+) -> bool:
+    stale_clause = " AND updated_at < ?" if updated_before else ""
+    params: tuple[Any, ...] = (
+        (phase, error, now_iso(), job_id, updated_before)
+        if updated_before
+        else (phase, error, now_iso(), job_id)
+    )
+    result = conn.execute(
+        f"""
+        UPDATE jobs
+        SET status = 'FAILED',
+            phase = ?,
+            error_message = ?,
+            updated_at = ?
+        WHERE id = ?
+          AND status = 'PROCESSING'
+          AND pipeline = '{EXCLUSIVE_PIPELINE}'
+          {stale_clause}
+        """,
+        params,
+    )
+    applied = int(result.rowcount or 0) == 1
+    if not applied:
+        return False
+    row = conn.execute(
+        "SELECT request_key FROM jobs WHERE id = ?",
+        (job_id,),
+    ).fetchone()
+    _reconcile_exclusive_goal(
+        conn,
+        row["request_key"] if row is not None else None,
+        replacement_for_job_id=job_id,
+    )
+    return True
+
+
+def fail_stale_exclusive_jobs(
+    job_ids: list[str],
+    *,
+    updated_before: str,
+    phase: str = EXCLUSIVE_WORKER_LOST_PHASE,
+    error: str = EXCLUSIVE_WORKER_LOST_ERROR,
+) -> int:
+    """Atomically fail stale exclusive attempts and reconcile their goals.
+
+    The stale cutoff is re-checked in the write transaction, so a heartbeat
+    landing after the sweep snapshot wins. Multiple stale rows share one
+    BEGIN IMMEDIATE transaction, preventing replacement-budget races.
+    """
+    clean_ids = list(dict.fromkeys(str(job_id or "").strip() for job_id in job_ids))
+    clean_ids = [job_id for job_id in clean_ids if job_id]
+    if not clean_ids:
+        return 0
+    failed = 0
+    with connect() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        for job_id in clean_ids:
+            if _fail_exclusive_job_in_conn(
+                conn,
+                job_id,
+                phase=phase,
+                error=error,
+                updated_before=updated_before,
+            ):
+                failed += 1
+    return failed
+
+
 def complete_exclusive_job(job_id: str, *, phase: str, final_path: str | None) -> bool:
     """Terminal-state-guarded completion for exclusive rows: only a PROCESSING
     job may complete, so a straggler cannot undo an operator stop/retry."""
     with connect() as conn:
+        conn.execute("BEGIN IMMEDIATE")
         result = conn.execute(
             f"""
             UPDATE jobs
@@ -1254,23 +1653,99 @@ def complete_exclusive_job(job_id: str, *, phase: str, final_path: str | None) -
             """,
             (phase, final_path, now_iso(), job_id),
         )
-        return int(result.rowcount or 0) == 1
+        applied = int(result.rowcount or 0) == 1
+        if applied:
+            row = conn.execute(
+                "SELECT request_key FROM jobs WHERE id = ?",
+                (job_id,),
+            ).fetchone()
+            _reconcile_exclusive_goal(
+                conn,
+                row["request_key"] if row is not None else None,
+                replacement_for_job_id=job_id,
+            )
+        return applied
 
 
 def fail_exclusive_job(job_id: str, *, phase: str, error: str) -> bool:
     """Terminal-state-guarded failure for exclusive rows (PROCESSING only):
     COMPLETED/FAILED stay as-is and an operator PAUSE wins over the worker."""
     with connect() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        return _fail_exclusive_job_in_conn(
+            conn,
+            job_id,
+            phase=phase,
+            error=error,
+        )
+
+
+def requeue_processing_job_if_unchanged(
+    job_id: str,
+    *,
+    expected_updated_at: str,
+) -> bool:
+    """Human restart CAS for a stale PROCESSING row.
+
+    A completion/failure/heartbeat landing after the caller's snapshot must
+    win over batch-action start; otherwise an unconditional update can
+    resurrect a terminal paid attempt.
+    """
+    with connect() as conn:
         result = conn.execute(
-            f"""
+            """
             UPDATE jobs
-            SET status = 'FAILED',
-                phase = ?,
-                error_message = ?,
+            SET status = 'QUEUED',
+                phase = 'Waiting for slot',
+                progress = 0,
+                error_message = NULL,
+                resume_attempts = 0,
                 updated_at = ?
-            WHERE id = ? AND status = 'PROCESSING' AND pipeline = '{EXCLUSIVE_PIPELINE}'
+            WHERE id = ?
+              AND status = 'PROCESSING'
+              AND updated_at = ?
             """,
-            (phase, error, now_iso(), job_id),
+            (now_iso(), job_id, expected_updated_at),
+        )
+        return int(result.rowcount or 0) == 1
+
+
+def pause_job_if_active_snapshot(
+    job_id: str,
+    *,
+    expected_status: str,
+    expected_updated_at: str,
+) -> bool:
+    """Pause exactly the active job revision observed by the operator.
+
+    Batch actions work from a previously-read row. A worker may claim, fail,
+    or complete that row before the stop write arrives, so a generic
+    ``update_job`` here can resurrect a terminal job as PAUSED — for a
+    managed-goal original that laundering would let it replay alongside its
+    replacement. The status and timestamp predicates make the operator
+    snapshot the write authority.
+    """
+    normalized_status = str(expected_status or "").strip().upper()
+    if normalized_status not in {"QUEUED", "PROCESSING"}:
+        return False
+    with connect() as conn:
+        result = conn.execute(
+            """
+            UPDATE jobs
+            SET status = 'PAUSED',
+                phase = 'Paused by user',
+                error_message = NULL,
+                updated_at = ?
+            WHERE id = ?
+              AND status = ?
+              AND updated_at = ?
+            """,
+            (
+                now_iso(),
+                job_id,
+                normalized_status,
+                str(expected_updated_at or ""),
+            ),
         )
         return int(result.rowcount or 0) == 1
 
@@ -1378,16 +1853,18 @@ def create_exclusive_jobs(
     company_id: str,
     request_key: str | None,
 ) -> tuple[list[dict[str, Any]], bool]:
-    """Atomically create N exclusive job rows (no credits are debited —
-    exclusive production is server-owned).
+    """Atomically create an exclusive successful-artifact goal and its initial
+    N attempts (no credits are debited — exclusive production is server-owned).
 
     Idempotent per ``request_key`` (A10/Q6): replaying the same key returns the
-    original job set without inserting. The rolling-24h per-company request
-    limit (§4.6) is enforced inside the same immediate transaction so two
+    full attempt set without inserting. The rolling-24h per-company request
+    limit (§4.6) counts requested success targets, not automatic replacement
+    attempts, and is enforced inside the same immediate transaction so two
     concurrent creates cannot overshoot it. Returns ``(jobs, created)``.
     """
     if not payloads:
         raise ValueError("At least one exclusive job payload is required.")
+    target = len(payloads)
     limit = exclusive_daily_request_limit()
     cutoff = (
         datetime.now(timezone.utc) - timedelta(hours=24)
@@ -1405,21 +1882,111 @@ def create_exclusive_jobs(
                         raise ExclusiveRequestKeyConflictError(
                             "This request key was already used for a different company."
                         )
+                goal = conn.execute(
+                    "SELECT * FROM exclusive_job_goals WHERE request_key = ?",
+                    (request_key,),
+                ).fetchone()
+                if goal is not None and int(goal["target_completed"]) != target:
+                    raise ExclusiveRequestKeyConflictError(
+                        "This request key was already used for a different success target."
+                    )
+                if goal is not None:
+                    requested_day = str(payloads[0].get("batch_day_key") or "")
+                    requested_title = str(
+                        payloads[0].get("goal_title")
+                        or f"{company_id} exclusive"
+                    ).strip()
+                    if (
+                        str(goal["batch_day_key"]) != requested_day
+                        or str(goal["base_title"]) != requested_title
+                    ):
+                        raise ExclusiveRequestKeyConflictError(
+                            "This request key was already used for different batch metadata."
+                        )
                 return [row_to_job(row) for row in existing], False
-        recent = conn.execute(
-            f"""
-            SELECT COUNT(*) AS total
-            FROM jobs
-            WHERE pipeline = '{EXCLUSIVE_PIPELINE}' AND company_id = ? AND created_at >= ?
+            orphan_goal = conn.execute(
+                "SELECT 1 FROM exclusive_job_goals WHERE request_key = ?",
+                (request_key,),
+            ).fetchone()
+            if orphan_goal is not None:
+                raise ExclusiveRequestKeyConflictError(
+                    "This request key is already bound to an exclusive success goal."
+                )
+        managed_recent = conn.execute(
+            """
+            SELECT COALESCE(SUM(target_completed), 0) AS total
+            FROM exclusive_job_goals
+            WHERE company_id = ? AND created_at >= ?
             """,
             (company_id, cutoff),
         ).fetchone()
-        if int(recent["total"] or 0) + len(payloads) > limit:
+        legacy_recent = conn.execute(
+            f"""
+            SELECT COUNT(*) AS total
+            FROM jobs AS candidate
+            WHERE candidate.pipeline = '{EXCLUSIVE_PIPELINE}'
+              AND candidate.company_id = ?
+              AND candidate.created_at >= ?
+              AND NOT EXISTS (
+                SELECT 1
+                FROM exclusive_job_goals AS goal
+                WHERE goal.request_key = candidate.request_key
+              )
+            """,
+            (company_id, cutoff),
+        ).fetchone()
+        recent_total = int(managed_recent["total"] or 0) + int(legacy_recent["total"] or 0)
+        if recent_total + target > limit:
             raise ExclusiveDailyLimitError(
                 f"Rolling 24h exclusive request limit for {company_id} is {limit}; "
-                f"{int(recent['total'] or 0)} already requested."
+                f"{recent_total} already requested."
+            )
+        if request_key:
+            created_at = now_iso()
+            max_attempts = _exclusive_goal_max_attempts(target)
+            failure_rate_limit = _env_float(
+                "EXCLUSIVE_GOAL_FAILURE_RATE_LIMIT",
+                0.5,
+                0.01,
+                1.0,
+            )
+            failure_rate_min_samples = _env_int(
+                "EXCLUSIVE_GOAL_FAILURE_RATE_MIN_SAMPLES",
+                20,
+                1,
+                10_000,
+            )
+            base_title = str(
+                payloads[0].get("goal_title")
+                or f"{company_id} exclusive"
+            ).strip()
+            batch_day_key = str(payloads[0].get("batch_day_key") or "")
+            conn.execute(
+                """
+                INSERT INTO exclusive_job_goals (
+                  request_key, company_id, batch_day_key, base_title,
+                  target_completed, max_attempts, failure_rate_limit,
+                  failure_rate_min_samples, status, circuit_reason,
+                  created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'active', NULL, ?, ?)
+                """,
+                (
+                    request_key,
+                    company_id,
+                    batch_day_key,
+                    base_title,
+                    target,
+                    max_attempts,
+                    failure_rate_limit,
+                    failure_rate_min_samples,
+                    created_at,
+                    created_at,
+                ),
             )
         for payload in payloads:
+            if request_key:
+                payload["goal_target"] = target
+                payload["goal_status"] = "active"
             conn.execute(JOB_INSERT_SQL, _job_insert_params(payload))
         placeholders = ", ".join("?" for _ in payloads)
         rows = conn.execute(

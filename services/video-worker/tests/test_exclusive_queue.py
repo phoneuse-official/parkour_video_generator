@@ -16,6 +16,7 @@ sys.path.insert(0, str(WORKER_ROOT))
 
 from app import db  # noqa: E402
 from app import main  # noqa: E402
+from app import pipeline  # noqa: E402
 from app import schemas  # noqa: E402
 
 
@@ -109,8 +110,17 @@ class ExclusiveSchemaTests(ExclusiveQueueDbTestCase):
             "batch_day_key",
             "request_key",
             "generate_post_intent",
+            "goal_target",
+            "goal_status",
+            "goal_circuit_reason",
+            "replacement_for_job_id",
         ):
             self.assertIn(name, columns)
+        with db.connect() as conn:
+            goal_table = conn.execute(
+                "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'exclusive_job_goals'"
+            ).fetchone()
+        self.assertIsNotNone(goal_table)
 
         db.insert_job(_exclusive_payload("job_uidx_1", request_key="key-1", variant_index=1))
         with self.assertRaises(sqlite3.IntegrityError):
@@ -127,6 +137,10 @@ class ExclusiveSchemaTests(ExclusiveQueueDbTestCase):
                 batch_day_key="2026-07-28",
                 script_json=json.dumps({"hook": "hi"}),
                 generate_post_intent=1,
+                goal_target=120,
+                goal_status="active",
+                goal_circuit_reason="test circuit",
+                replacement_for_job_id="job_old",
             )
         )
         remix = db.row_to_job(self._row("job_remix"))
@@ -138,6 +152,10 @@ class ExclusiveSchemaTests(ExclusiveQueueDbTestCase):
         self.assertEqual(exclusive["batchDayKey"], "2026-07-28")
         self.assertEqual(exclusive["script"], {"hook": "hi"})
         self.assertTrue(exclusive["generatePostIntent"])
+        self.assertEqual(exclusive["goalTarget"], 120)
+        self.assertEqual(exclusive["goalStatus"], "active")
+        self.assertEqual(exclusive["goalCircuitReason"], "test circuit")
+        self.assertEqual(exclusive["replacementForJobId"], "job_old")
 
 
 class ExclusiveWorkerCountTests(unittest.TestCase):
@@ -190,7 +208,7 @@ class ExclusiveClaimTests(ExclusiveQueueDbTestCase):
 
 
 class ExclusiveRequeueTests(ExclusiveQueueDbTestCase):
-    def test_stale_exclusive_processing_fails_for_human_retry_never_requeues(self) -> None:
+    def test_stale_exclusive_processing_fails_attempt_never_requeues(self) -> None:
         db.insert_job(_exclusive_payload("job_excl"))
         db.insert_job(_job_payload("job_remix"))
         self._set_status("job_excl", "PROCESSING", updated_at=_old_iso(120))
@@ -269,6 +287,17 @@ class ExclusiveCreateTests(ExclusiveQueueDbTestCase):
             db.create_exclusive_jobs(
                 self._payloads("k1", 1, company="cluely"), company_id="cluely", request_key="k1"
             )
+        with self.assertRaises(db.ExclusiveRequestKeyConflictError):
+            db.create_exclusive_jobs(
+                self._payloads("k1", 2), company_id="dapital", request_key="k1"
+            )
+        different_day = self._payloads("k1", 3)
+        for payload in different_day:
+            payload["batch_day_key"] = "2026-07-29"
+        with self.assertRaises(db.ExclusiveRequestKeyConflictError):
+            db.create_exclusive_jobs(
+                different_day, company_id="dapital", request_key="k1"
+            )
 
         user_after = db.get_user()
         assert user_before is not None and user_after is not None
@@ -289,6 +318,450 @@ class ExclusiveCreateTests(ExclusiveQueueDbTestCase):
             db.create_exclusive_jobs(
                 self._payloads("k3", 2, company="cluely"), company_id="cluely", request_key="k3"
             )
+
+
+class ExclusiveSuccessGoalTests(ExclusiveQueueDbTestCase):
+    def _create(self, count: int = 3, key: str = "goal-1") -> list[dict]:
+        payloads = [
+            _exclusive_payload(
+                f"job_{key}_{ordinal}",
+                company_id="dapital",
+                request_key=key,
+                variant_index=ordinal,
+                batch_day_key="2026-07-30",
+            )
+            for ordinal in range(1, count + 1)
+        ]
+        jobs, created = db.create_exclusive_jobs(
+            payloads,
+            company_id="dapital",
+            request_key=key,
+        )
+        self.assertTrue(created)
+        return jobs
+
+    def test_pre_and_post_spend_failures_get_fresh_replacements(self) -> None:
+        jobs = self._create()
+        first_id = jobs[0]["id"]
+        second_id = jobs[1]["id"]
+        self._set_status(first_id, "PROCESSING")
+        self.assertTrue(
+            db.fail_exclusive_job(first_id, phase="Script rejected", error="no accepted script")
+        )
+        with db.connect() as conn:
+            conn.execute(
+                "UPDATE jobs SET status = 'PROCESSING', generate_post_intent = 1 WHERE id = ?",
+                (second_id,),
+            )
+        self.assertTrue(
+            db.fail_exclusive_job(second_id, phase="Render failed", error="paid attempt failed")
+        )
+
+        with db.connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM jobs WHERE request_key = 'goal-1' ORDER BY variant_index"
+            ).fetchall()
+        self.assertEqual(len(rows), 5)
+        self.assertEqual([row["variant_index"] for row in rows], [1, 2, 3, 4, 5])
+        self.assertEqual(rows[0]["status"], "FAILED")
+        self.assertEqual(int(rows[0]["generate_post_intent"]), 0)
+        self.assertEqual(rows[1]["status"], "FAILED")
+        self.assertEqual(int(rows[1]["generate_post_intent"]), 1)
+        replacements = rows[3:]
+        self.assertEqual(
+            [row["replacement_for_job_id"] for row in replacements],
+            [first_id, second_id],
+        )
+        self.assertTrue(all(row["status"] == "QUEUED" for row in replacements))
+        self.assertTrue(all(int(row["generate_post_intent"]) == 0 for row in replacements))
+        self.assertTrue(all(row["script_json"] is None for row in replacements))
+        self.assertNotIn(first_id, [row["id"] for row in replacements])
+        self.assertNotIn(second_id, [row["id"] for row in replacements])
+
+        summary = db.get_exclusive_goal_summary("goal-1")
+        assert summary is not None
+        self.assertEqual(summary["targetCompleted"], 3)
+        self.assertEqual(summary["attempts"], 5)
+        self.assertEqual(summary["failed"], 2)
+        self.assertEqual(summary["queued"], 3)
+        self.assertEqual(summary["status"], "active")
+
+        # A duplicate/straggler fail cannot create a second replacement.
+        self.assertFalse(
+            db.fail_exclusive_job(first_id, phase="late", error="duplicate")
+        )
+        self.assertEqual(db.get_exclusive_goal_summary("goal-1")["attempts"], 5)
+
+    def test_goal_completes_only_after_target_successes(self) -> None:
+        jobs = self._create(count=2)
+        first_id = jobs[0]["id"]
+        self._set_status(first_id, "PROCESSING")
+        self.assertTrue(db.fail_exclusive_job(first_id, phase="failed", error="failed"))
+        rows = [
+            row
+            for row in db.list_jobs()
+            if row["requestKey"] == "goal-1" and row["status"] == "QUEUED"
+        ]
+        self.assertEqual(len(rows), 2)
+        for row in rows:
+            self._set_status(row["id"], "PROCESSING")
+            self.assertTrue(
+                db.complete_exclusive_job(
+                    row["id"],
+                    phase="Ready to post",
+                    final_path=f"/tmp/{row['id']}.mp4",
+                )
+            )
+        summary = db.get_exclusive_goal_summary("goal-1")
+        assert summary is not None
+        self.assertEqual(summary["completed"], 2)
+        self.assertEqual(summary["remaining"], 0)
+        self.assertEqual(summary["status"], "completed")
+        goal_jobs = [row for row in db.list_jobs() if row["requestKey"] == "goal-1"]
+        self.assertTrue(all(row["goalStatus"] == "completed" for row in goal_jobs))
+
+    def test_max_attempt_budget_opens_circuit_without_replaying(self) -> None:
+        with mock.patch.dict(
+            os.environ,
+            {"EXCLUSIVE_GOAL_MAX_ATTEMPTS_MULTIPLIER": "1"},
+            clear=False,
+        ):
+            jobs = self._create(count=2)
+            sibling_updated_at = _old_iso(30)
+            self._set_status(
+                jobs[1]["id"],
+                "QUEUED",
+                updated_at=sibling_updated_at,
+            )
+            self._set_status(jobs[0]["id"], "PROCESSING")
+            self.assertTrue(
+                db.fail_exclusive_job(jobs[0]["id"], phase="failed", error="failed")
+            )
+        summary = db.get_exclusive_goal_summary("goal-1")
+        assert summary is not None
+        self.assertEqual(summary["attempts"], 2)
+        self.assertEqual(summary["status"], "circuit_open")
+        self.assertIn("Maximum attempt budget", summary["circuitReason"])
+        circuit_jobs = [job for job in db.list_jobs() if job["requestKey"] == "goal-1"]
+        self.assertTrue(all("Maximum attempt budget" in job["goalCircuitReason"] for job in circuit_jobs))
+        self.assertEqual(self._row(jobs[1]["id"])["updated_at"], sibling_updated_at)
+
+    def test_full_live_coverage_does_not_trip_attempt_budget_early(self) -> None:
+        with mock.patch.dict(
+            os.environ,
+            {"EXCLUSIVE_GOAL_MAX_ATTEMPTS_MULTIPLIER": "1"},
+            clear=False,
+        ):
+            jobs = self._create(count=2)
+            self._set_status(jobs[0]["id"], "PROCESSING")
+            self.assertTrue(
+                db.complete_exclusive_job(
+                    jobs[0]["id"],
+                    phase="Ready to post",
+                    final_path="/tmp/goal-coverage.mp4",
+                )
+            )
+        summary = db.get_exclusive_goal_summary("goal-1")
+        assert summary is not None
+        self.assertEqual(summary["attempts"], 2)
+        self.assertEqual(summary["completed"], 1)
+        self.assertEqual(summary["queued"], 1)
+        self.assertEqual(summary["status"], "active")
+
+    def test_daily_request_limit_caps_targets_not_replacement_attempts(self) -> None:
+        with mock.patch.dict(
+            os.environ,
+            {"EXCLUSIVE_DAILY_REQUEST_LIMIT_PER_CLIENT": "3"},
+            clear=False,
+        ):
+            jobs = self._create(count=2)
+            self._set_status(jobs[0]["id"], "PROCESSING")
+            self.assertTrue(
+                db.fail_exclusive_job(jobs[0]["id"], phase="failed", error="failed")
+            )
+            second_payload = _exclusive_payload(
+                "job_goal_2_1",
+                request_key="goal-2",
+                variant_index=1,
+                batch_day_key="2026-07-30",
+            )
+            second_jobs, second_created = db.create_exclusive_jobs(
+                [second_payload],
+                company_id="dapital",
+                request_key="goal-2",
+            )
+            self.assertTrue(second_created)
+            self.assertEqual(len(second_jobs), 1)
+        summary = db.get_exclusive_goal_summary("goal-1")
+        assert summary is not None
+        self.assertEqual(summary["attempts"], 3)
+        self.assertEqual(summary["status"], "active")
+
+    def test_abnormal_failure_rate_opens_circuit(self) -> None:
+        with mock.patch.dict(
+            os.environ,
+            {
+                "EXCLUSIVE_GOAL_FAILURE_RATE_LIMIT": "0.5",
+                "EXCLUSIVE_GOAL_FAILURE_RATE_MIN_SAMPLES": "2",
+            },
+            clear=False,
+        ):
+            jobs = self._create(count=10)
+            for job in jobs[:2]:
+                self._set_status(job["id"], "PROCESSING")
+                self.assertTrue(
+                    db.fail_exclusive_job(job["id"], phase="failed", error="failed")
+                )
+        summary = db.get_exclusive_goal_summary("goal-1")
+        assert summary is not None
+        # The first failure gets one replacement. The second trips the breaker
+        # before another attempt can be inserted.
+        self.assertEqual(summary["attempts"], 11)
+        self.assertEqual(summary["status"], "circuit_open")
+        self.assertIn("Failure-rate circuit", summary["circuitReason"])
+
+    def test_stale_worker_failure_also_creates_a_fresh_replacement(self) -> None:
+        jobs = self._create(count=2)
+        lost_id = jobs[0]["id"]
+        self._set_status(lost_id, "PROCESSING", updated_at=_old_iso(120))
+        self.assertEqual(db.requeue_processing_jobs(stale_after_minutes=60), 0)
+        summary = db.get_exclusive_goal_summary("goal-1")
+        assert summary is not None
+        self.assertEqual(summary["attempts"], 3)
+        self.assertEqual(summary["failed"], 1)
+        replacement = next(
+            row
+            for row in db.list_jobs()
+            if row["replacementForJobId"] == lost_id
+        )
+        self.assertEqual(replacement["status"], "QUEUED")
+        self.assertEqual(self._row(lost_id)["status"], "FAILED")
+
+    def test_fast_worker_lost_sweep_uses_goal_reconciliation(self) -> None:
+        jobs = self._create(count=2)
+        lost_id = jobs[0]["id"]
+        self._set_status(lost_id, "PROCESSING", updated_at=_old_iso(10))
+        with mock.patch.object(pipeline, "ACTIVE_JOBS", {}):
+            self.assertEqual(
+                pipeline.requeue_inactive_processing_jobs_without_processes(
+                    stale_after_sec=180
+                ),
+                0,
+            )
+        summary = db.get_exclusive_goal_summary("goal-1")
+        assert summary is not None
+        self.assertEqual(summary["attempts"], 3)
+        self.assertEqual(summary["failed"], 1)
+        replacement = next(
+            row
+            for row in db.list_jobs()
+            if row["replacementForJobId"] == lost_id
+        )
+        self.assertEqual(replacement["status"], "QUEUED")
+        self.assertEqual(self._row(lost_id)["error_message"], db.EXCLUSIVE_WORKER_LOST_ERROR)
+
+    def test_fast_sweep_heartbeat_after_snapshot_wins(self) -> None:
+        jobs = self._create(count=2)
+        lost_id = jobs[0]["id"]
+        self._set_status(lost_id, "PROCESSING", updated_at=_old_iso(10))
+        original_fail_stale = db.fail_stale_exclusive_jobs
+
+        def heartbeat_then_fail(job_ids, **kwargs):
+            self._set_status(lost_id, "PROCESSING", updated_at=db.now_iso())
+            return original_fail_stale(job_ids, **kwargs)
+
+        with (
+            mock.patch.object(pipeline, "ACTIVE_JOBS", {}),
+            mock.patch.object(
+                pipeline,
+                "fail_stale_exclusive_jobs",
+                side_effect=heartbeat_then_fail,
+            ),
+        ):
+            self.assertEqual(
+                pipeline.requeue_inactive_processing_jobs_without_processes(
+                    stale_after_sec=180
+                ),
+                0,
+            )
+        self.assertEqual(self._row(lost_id)["status"], "PROCESSING")
+        summary = db.get_exclusive_goal_summary("goal-1")
+        assert summary is not None
+        self.assertEqual(summary["attempts"], 2)
+        self.assertEqual(summary["failed"], 0)
+
+    def test_worker_fail_wins_race_with_fast_sweep_without_double_replacement(self) -> None:
+        jobs = self._create(count=2)
+        lost_id = jobs[0]["id"]
+        self._set_status(lost_id, "PROCESSING", updated_at=_old_iso(10))
+        self.assertTrue(
+            db.fail_exclusive_job(
+                lost_id,
+                phase="Worker failed",
+                error="worker reported first",
+            )
+        )
+        self.assertEqual(
+            db.fail_stale_exclusive_jobs(
+                [lost_id],
+                updated_before=db.now_iso(),
+            ),
+            0,
+        )
+        summary = db.get_exclusive_goal_summary("goal-1")
+        assert summary is not None
+        self.assertEqual(summary["attempts"], 3)
+        self.assertEqual(summary["failed"], 1)
+        self.assertEqual(
+            len(
+                [
+                    row
+                    for row in db.list_jobs()
+                    if row["replacementForJobId"] == lost_id
+                ]
+            ),
+            1,
+        )
+
+    def test_batch_start_cannot_resurrect_goal_attempt_failed_mid_action(self) -> None:
+        jobs = self._create(count=2)
+        lost_id = jobs[0]["id"]
+        self._set_status(lost_id, "PROCESSING", updated_at=_old_iso(10))
+
+        def worker_fail_lands(_job_id: str) -> bool:
+            self.assertTrue(
+                db.fail_exclusive_job(
+                    lost_id,
+                    phase="Worker failed",
+                    error="failure raced with operator start",
+                )
+            )
+            return False
+
+        with mock.patch.object(
+            main,
+            "_job_has_live_process",
+            side_effect=worker_fail_lands,
+        ):
+            result = main.batch_job_action(
+                schemas.JobBatchActionRequest(
+                    jobIds=[lost_id],
+                    action="start",
+                )
+            )
+        self.assertEqual(result["changed"], [])
+        self.assertEqual(result["skipped"][0]["id"], lost_id)
+        self.assertEqual(self._row(lost_id)["status"], "FAILED")
+        summary = db.get_exclusive_goal_summary("goal-1")
+        assert summary is not None
+        self.assertEqual(summary["attempts"], 3)
+        self.assertEqual(summary["failed"], 1)
+        self.assertEqual(summary["queued"], 2)
+
+    def test_batch_stop_cannot_launder_goal_attempt_failed_mid_action(self) -> None:
+        # /fail (spawning a replacement) commits between the batch-stop
+        # snapshot and its write. The unguarded legacy write would flip the
+        # FAILED goal original to PAUSED, from where "start" could replay it
+        # alongside its replacement. The stop CAS must lose the race.
+        jobs = self._create(count=2)
+        lost_id = jobs[0]["id"]
+        self._set_status(lost_id, "PROCESSING", updated_at=_old_iso(10))
+        row_snapshot = self._row(lost_id)
+        self.assertTrue(
+            db.fail_exclusive_job(
+                lost_id,
+                phase="Worker failed",
+                error="failure raced with operator stop",
+            )
+        )
+
+        with mock.patch.object(main, "get_job_row", return_value=row_snapshot):
+            result = main.batch_job_action(
+                schemas.JobBatchActionRequest(
+                    jobIds=[lost_id],
+                    action="stop",
+                )
+            )
+        self.assertEqual(result["changed"], [])
+        self.assertEqual(result["skipped"][0]["id"], lost_id)
+        self.assertEqual(self._row(lost_id)["status"], "FAILED")
+        summary = db.get_exclusive_goal_summary("goal-1")
+        assert summary is not None
+        self.assertEqual(summary["failed"], 1)
+        self.assertEqual(summary["queued"], 2)
+
+    def test_stop_cas_pauses_only_the_observed_active_revision(self) -> None:
+        jobs = self._create(count=1)
+        job_id = jobs[0]["id"]
+        self._set_status(job_id, "PROCESSING", updated_at=_old_iso(10))
+        row = self._row(job_id)
+        self.assertTrue(
+            db.pause_job_if_active_snapshot(
+                job_id,
+                expected_status=str(row["status"]),
+                expected_updated_at=str(row["updated_at"]),
+            )
+        )
+        self.assertEqual(self._row(job_id)["status"], "PAUSED")
+        # A second stop against the stale snapshot must miss.
+        self.assertFalse(
+            db.pause_job_if_active_snapshot(
+                job_id,
+                expected_status="PROCESSING",
+                expected_updated_at=str(row["updated_at"]),
+            )
+        )
+
+    def test_managed_failed_attempt_cannot_be_replayed_over_its_replacement(self) -> None:
+        from fastapi import HTTPException
+
+        jobs = self._create(count=2)
+        failed_id = jobs[0]["id"]
+        self._set_status(failed_id, "PROCESSING")
+        self.assertTrue(
+            db.fail_exclusive_job(failed_id, phase="failed", error="failed")
+        )
+        with self.assertRaises(HTTPException) as caught:
+            main.retry_job(failed_id)
+        self.assertEqual(caught.exception.status_code, 409)
+        self.assertIn("cannot be replayed", str(caught.exception.detail))
+        summary = db.get_exclusive_goal_summary("goal-1")
+        assert summary is not None
+        self.assertEqual(summary["attempts"], 3)
+        self.assertEqual(summary["queued"], 2)
+
+    def test_managed_attempt_cannot_be_deleted_out_of_goal_accounting(self) -> None:
+        from fastapi import HTTPException
+
+        jobs = self._create(count=1)
+        with self.assertRaises(HTTPException) as caught:
+            main.remove_job(jobs[0]["id"])
+        self.assertEqual(caught.exception.status_code, 409)
+        self.assertIsNotNone(db.get_job_row(jobs[0]["id"]))
+        summary = db.get_exclusive_goal_summary("goal-1")
+        assert summary is not None
+        self.assertEqual(summary["attempts"], 1)
+
+    def test_pre_upgrade_request_is_not_adopted_during_failure(self) -> None:
+        db.insert_job(
+            _exclusive_payload(
+                "job_legacy_goal",
+                request_key="legacy-key",
+                variant_index=1,
+            )
+        )
+        self._set_status("job_legacy_goal", "PROCESSING")
+        self.assertTrue(
+            db.fail_exclusive_job("job_legacy_goal", phase="failed", error="failed")
+        )
+        self.assertEqual(
+            len([job for job in db.list_jobs() if job["requestKey"] == "legacy-key"]),
+            1,
+        )
+        self.assertIsNone(db.get_exclusive_goal_summary("legacy-key"))
+        retry = main.retry_job("job_legacy_goal")
+        self.assertTrue(retry["ok"])
+        self.assertEqual(self._row("job_legacy_goal")["status"], "QUEUED")
 
 
 class BootstrapRowCapTests(ExclusiveQueueDbTestCase):
@@ -523,6 +996,8 @@ class ExclusiveWorkerEndpointTests(ExclusiveQueueDbTestCase):
         )
         self.assertTrue(result["created"])
         self.assertEqual(result["companyId"], "dapital")
+        self.assertEqual(result["goal"]["targetCompleted"], 2)
+        self.assertEqual(result["goal"]["status"], "active")
         self.assertEqual(len(result["jobs"]), 2)
         for job in result["jobs"]:
             self.assertEqual(job["status"], "QUEUED")
@@ -531,6 +1006,8 @@ class ExclusiveWorkerEndpointTests(ExclusiveQueueDbTestCase):
             self.assertEqual(job["companyId"], "dapital")
             self.assertEqual(job["batchDayKey"], "2026-07-28")
             self.assertEqual(int(job["creditsCost"]), 0)
+            self.assertEqual(job["goalTarget"], 2)
+            self.assertEqual(job["goalStatus"], "active")
 
         replay = main.create_exclusive_jobs_endpoint(
             schemas.ExclusiveJobsCreateRequest(
@@ -542,6 +1019,40 @@ class ExclusiveWorkerEndpointTests(ExclusiveQueueDbTestCase):
             [job["id"] for job in replay["jobs"]],
             [job["id"] for job in result["jobs"]],
         )
+
+    def test_idempotent_replay_reuses_original_utc_day_across_midnight(self) -> None:
+        original = main.create_exclusive_jobs_endpoint(
+            schemas.ExclusiveJobsCreateRequest(
+                companyId="cluely",
+                count=1,
+                requestKey="overnight-1",
+                title="Overnight goal",
+                batchDayKey="2026-07-29",
+            )
+        )
+        replay = main.create_exclusive_jobs_endpoint(
+            schemas.ExclusiveJobsCreateRequest(
+                companyId="cluely",
+                count=1,
+                requestKey="overnight-1",
+            )
+        )
+        self.assertFalse(replay["created"])
+        self.assertEqual(replay["batchDayKey"], "2026-07-29")
+        self.assertEqual(replay["goal"]["baseTitle"], "Overnight goal")
+        self.assertEqual(replay["jobs"][0]["id"], original["jobs"][0]["id"])
+
+    def test_create_endpoint_generates_goal_key_when_client_omits_one(self) -> None:
+        result = main.create_exclusive_jobs_endpoint(
+            schemas.ExclusiveJobsCreateRequest(
+                companyId="cluely",
+                count=1,
+                batchDayKey="2026-07-30",
+            )
+        )
+        self.assertRegex(result["requestKey"], r"^exclusive:cluely:[0-9a-f]{32}$")
+        self.assertEqual(result["goal"]["targetCompleted"], 1)
+        self.assertEqual(result["jobs"][0]["requestKey"], result["requestKey"])
 
 
 if __name__ == "__main__":
