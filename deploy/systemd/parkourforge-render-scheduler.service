@@ -24,6 +24,11 @@ ExecStartPost=-/opt/parkourforge-current/.runtime/node-bin/pnpm --filter @parkou
 # Observational only: one leased sample per singleton scheduler tick. Reports
 # go to .twelvelabs-sample.json and never mutate publish readiness.
 ExecStartPost=-/opt/parkourforge-current/.runtime/node-bin/pnpm --filter @parkourforge/web twelvelabs:samples
+# Self-improve loop: export artifact features to Supabase, then refresh the
+# local generation-weights cache. Both scripts exit 0 on any Supabase failure
+# by contract; the '-' prefix additionally shields the tick chain from crashes.
+ExecStartPost=-/opt/parkourforge-current/.runtime/node-bin/pnpm --filter @parkourforge/web forge:sync-features -- --scheduled
+ExecStartPost=-/opt/parkourforge-current/.runtime/node-bin/pnpm --filter @parkourforge/web forge:pull-weights -- --scheduled
 Nice=5
 IOSchedulingClass=idle
 OOMScoreAdjust=700
