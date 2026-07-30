@@ -108,6 +108,13 @@ export interface Job {
   /** Exclusive pipeline only: UTC day key (YYYY-MM-DD) stamped by the worker
    * feed when available; grouping falls back to the createdAt UTC day. */
   batchDayKey?: string;
+  /** Exclusive success-goal identity and target. Replacement attempts share
+   * the request key but do not increase goalTarget. */
+  requestKey?: string;
+  goalTarget?: number;
+  goalStatus?: "active" | "completed" | "circuit_open";
+  goalCircuitReason?: string;
+  replacementForJobId?: string;
   createdAt: string;
   updatedAt: string;
 }

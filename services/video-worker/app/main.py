@@ -78,6 +78,7 @@ from .db import (
     exclusive_worker_count,
     fail_exclusive_job,
     finish_remix_source_refresh_attempt,
+    get_exclusive_goal_summary,
     get_job_row,
     get_user,
     init_db,
@@ -85,6 +86,8 @@ from .db import (
     insert_transaction,
     row_to_job,
     now_iso,
+    requeue_processing_job_if_unchanged,
+    pause_job_if_active_snapshot,
     list_jobs,
     list_transactions,
     list_available_remix_sources,
@@ -3907,6 +3910,7 @@ def _exclusive_job_payload(
         "company_id": company_id,
         "batch_day_key": batch_day_key,
         "request_key": request_key,
+        "goal_title": base_title,
         # Ordinal within the request: pairs with request_key in the partial
         # unique index for idempotent creation (A10/Q6).
         "variant_index": ordinal,
@@ -3916,12 +3920,14 @@ def _exclusive_job_payload(
 
 @app.post("/api/exclusive/jobs")
 def create_exclusive_jobs_endpoint(request: ExclusiveJobsCreateRequest) -> dict[str, Any]:
-    """Create N per-video exclusive jobs (the queue that replaces batch runs).
+    """Create a goal of N successful exclusive artifacts.
 
-    Atomic with request_key idempotency: replaying a key returns the original
-    job set. The rolling-24h EXCLUSIVE_DAILY_REQUEST_LIMIT_PER_CLIENT check
-    runs at creation (§4.6). No credits are debited. There is no python lane
-    thread to wake — the resident Node worker polls /api/worker/claim.
+    N initial attempts are queued atomically with request_key idempotency.
+    Failed attempts remain terminal and managed goals add fresh replacements.
+    The rolling-24h EXCLUSIVE_DAILY_REQUEST_LIMIT_PER_CLIENT check counts
+    requested successes at creation (§4.6), not replacement attempts. No
+    credits are debited. There is no python lane thread to wake — the resident
+    Node worker polls /api/worker/claim.
     """
     company_id = str(request.companyId or "").strip().lower()
     if not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,63}", company_id):
@@ -3929,10 +3935,19 @@ def create_exclusive_jobs_endpoint(request: ExclusiveJobsCreateRequest) -> dict[
     count = int(request.count or 1)
     if count < 1 or count > 500:
         raise HTTPException(status_code=400, detail="Queue between 1 and 500 exclusive jobs at once.")
-    request_key = str(request.requestKey or "").strip()[:128] or None
+    request_key = (
+        str(request.requestKey or "").strip()[:128]
+        or f"exclusive:{company_id}:{uuid.uuid4().hex}"
+    )
+    existing_goal = get_exclusive_goal_summary(request_key)
     batch_day_key = (
         str(request.batchDayKey or "").strip()
+        or str((existing_goal or {}).get("batchDayKey") or "").strip()
         or datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    )
+    base_title = (
+        str(request.title or "").strip()
+        or str((existing_goal or {}).get("baseTitle") or "").strip()
     )
     # Exclusive day grouping is UTC everywhere (Q5/A9: Library exday keys).
     if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", batch_day_key):
@@ -3942,7 +3957,7 @@ def create_exclusive_jobs_endpoint(request: ExclusiveJobsCreateRequest) -> dict[
             company_id,
             ordinal=ordinal,
             count=count,
-            title=str(request.title or "").strip(),
+            title=base_title,
             request_key=request_key,
             batch_day_key=batch_day_key,
         )
@@ -3960,12 +3975,32 @@ def create_exclusive_jobs_endpoint(request: ExclusiveJobsCreateRequest) -> dict[
         "companyId": company_id,
         "requestKey": request_key,
         "batchDayKey": batch_day_key,
+        "goal": get_exclusive_goal_summary(request_key),
         "jobs": jobs,
     }
 
 
+def _is_managed_exclusive_goal_row(row: Any) -> bool:
+    return (
+        str(_worker_row_value(row, "pipeline", "") or "") == "exclusive"
+        and int(_worker_row_value(row, "goal_target", 0) or 0) > 0
+    )
+
+
 def _retry_job_from_row(row, *, trigger: bool = True) -> dict[str, Any]:
     job_id = str(row["id"])
+    if (
+        _is_managed_exclusive_goal_row(row)
+        and str(_worker_row_value(row, "status", "")) in {"FAILED", "COMPLETED"}
+    ):
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                "This job belongs to a successful-artifact goal and cannot be replayed. "
+                "Failed attempts receive fresh replacement jobs; an open circuit requires "
+                "operator review."
+            ),
+        )
     user = _require_user()
     credits_cost = int(row["credits_cost"] or 0)
     credits_refunded = int(row["credits_refunded"] or 0)
@@ -4053,6 +4088,10 @@ def _retry_job_from_row(row, *, trigger: bool = True) -> dict[str, Any]:
 def _stop_job_from_row(row) -> dict[str, Any]:
     job_id = str(row["id"])
     work_dir = Path(str(row["work_dir"])) if row["work_dir"] else None
+    # CAS first, kill after: a /fail (goal reconcile spawns a replacement) or
+    # completion landing between the caller's snapshot and this write must
+    # win — an unconditional PAUSED write would launder a terminal goal
+    # original into a replayable state next to its replacement.
     paused = pause_job_if_active_snapshot(
         job_id,
         expected_status=str(row["status"] or ""),
@@ -4136,17 +4175,24 @@ def batch_job_action(request: JobBatchActionRequest) -> dict[str, Any]:
                     if _job_has_live_process(job_id) or _exclusive_job_is_recently_alive(row):
                         skipped.append({"id": job_id, "reason": "job is already processing"})
                         continue
-                    update_job(
+                    if _is_managed_exclusive_goal_row(row):
+                        skipped.append(
+                            {
+                                "id": job_id,
+                                "reason": (
+                                    "managed success-goal attempts cannot be restarted in place; "
+                                    "worker loss creates a fresh replacement"
+                                ),
+                            }
+                        )
+                        continue
+                    applied = requeue_processing_job_if_unchanged(
                         job_id,
-                        {
-                            "status": "QUEUED",
-                            "phase": "Waiting for slot",
-                            "progress": 0,
-                            "error_message": None,
-                            # Human explicitly restarted — fresh resume budget.
-                            "resume_attempts": 0,
-                        },
+                        expected_updated_at=str(row["updated_at"] or ""),
                     )
+                    if not applied:
+                        skipped.append({"id": job_id, "reason": "job state changed"})
+                        continue
                     changed.append(job_id)
                     continue
                 if status == "COMPLETED":
@@ -4229,6 +4275,14 @@ def remove_job(job_id: str) -> dict[str, Any]:
         raise HTTPException(status_code=404, detail="Job not found.")
     if row["status"] == "PROCESSING":
         raise HTTPException(status_code=400, detail="Stop the job before removing it.")
+    if _is_managed_exclusive_goal_row(row):
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                "Jobs owned by a successful-artifact goal cannot be removed because "
+                "their audit rows are part of target accounting. Clean completed cache instead."
+            ),
+        )
     storage = remove_job_storage(row)
     delete_job(job_id)
     return {"ok": True, "storage": storage}

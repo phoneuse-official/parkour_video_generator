@@ -7,6 +7,7 @@ import { companyIdErrorMessage } from "@/config/brand";
 import { resolveCompanyConfig } from "@/lib/playbookCompanyConfig";
 import { BACKGROUND_VIDEOS } from "@/config/backgroundVideos";
 import { selectRandomBackgroundVideo, selectStandardBackgroundVideo } from "@/lib/backgroundSelection";
+import { isOpeningDiversificationEnabled } from "@/lib/openingDiversification";
 import { parseScript, ScriptParseError, normalizeForMatch } from "@/lib/parseScript";
 import { synthesizeSpeechDetailed } from "@/lib/elevenlabs";
 import { padMp3TrailingSilence } from "@/lib/_node/audioPadding";
@@ -1696,6 +1697,12 @@ async function post(req: Request) {
           visualDiversityWarnings: visualDiversity.visualDiversityWarnings,
         };
         const preferredSeries = activeBrandPlaybook?.backgroundSeries;
+        // PARKOURFORGE_DIVERSIFY_OPENING (auto-attribution design §1): seeds
+        // the previously random background tie-breaks with the variantId and
+        // stamps the flag into the persisted props so the composition's
+        // motion-seed lever is reproducible from props alone. Flag off =
+        // byte-identical props and legacy random tie-breaks.
+        const diversifyOpening = isOpeningDiversificationEnabled();
         response.background = useCreativeDiversity && visualProfile
           ? selectRandomBackgroundVideo({
               companyId: company.id,
@@ -1704,6 +1711,7 @@ async function post(req: Request) {
               profileSlot: visualProfile.profileSlot,
               recentUsage: recentCreativeUsage,
               preferredSeries,
+              ...(diversifyOpening ? { diversifySeedKey: variantId } : {}),
             })
           : selectStandardBackgroundVideo({
               companyId: company.id,
@@ -1736,6 +1744,7 @@ async function post(req: Request) {
           ...frameProps,
           background: response.background,
           visualStyle: response.visualStyle,
+          ...(diversifyOpening ? { diversifyOpening: true } : {}),
         };
         renderProps = await applyExclusiveBeatPipeline({
           companyId: company.id,

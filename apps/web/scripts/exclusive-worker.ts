@@ -69,6 +69,7 @@ async function buildRenderAdapter(config: ExclusiveWorkerConfig): Promise<Render
       autoRepairGate: input.company === "dapital",
       repairRounds: 1,
       ...(coverImagePath ? { coverSource: coverImagePath } : {}),
+      ...(config.diversifyOpening ? { diversifyOpening: true } : {}),
       workbookPath: `exclusive-queue:${input.job.id}`,
       generatedPaths,
       artifactStore,

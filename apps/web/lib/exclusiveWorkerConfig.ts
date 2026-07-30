@@ -11,6 +11,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
+import { isOpeningDiversificationEnabled } from "@/lib/openingDiversification";
+
 export type ExclusiveWorkerConcurrency = {
   enabled: boolean;
   /** Jobs in flight; clamp 1-4, default 3 when enabled without a count (A8). */
@@ -29,6 +31,10 @@ export type ExclusiveWorkerConfig = {
   generatedDir: string;
   /** PARKOURFORGE_SKIP_FINAL_GATE=1 semantics (§4.4). */
   speedMode: boolean;
+  /** PARKOURFORGE_DIVERSIFY_OPENING=1 (auto-attribution design §1): seeded
+   * opening-frame diversification, resolved once at boot like speedMode.
+   * Default off — render behavior is byte-identical when unset. */
+  diversifyOpening: boolean;
   /** TWELVELABS_GATE_NEUTRAL_BG !== "0" (§4.4), resolved once at boot. */
   gateNeutralBackground: boolean;
   /** Local Next server for preflight + the single generate POST. */
@@ -129,6 +135,9 @@ export function resolveExclusiveWorkerConfig(
       `exclusive-node-${os.hostname()}-${process.pid}`,
     generatedDir,
     speedMode: env.PARKOURFORGE_SKIP_FINAL_GATE === "1",
+    diversifyOpening: isOpeningDiversificationEnabled(
+      env as Record<string, string | undefined>,
+    ),
     gateNeutralBackground: env.TWELVELABS_GATE_NEUTRAL_BG !== "0",
     generateBaseUrl: (env.EXCLUSIVE_BATCH_BASE_URL?.trim() || "http://127.0.0.1:3000")
       .replace(/\/+$/, ""),

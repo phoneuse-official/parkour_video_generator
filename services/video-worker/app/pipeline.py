@@ -72,7 +72,20 @@ from .backgrounds import (
     minecraft_background_candidates,
     select_minecraft_background,
 )
-from .db import EXCLUSIVE_PIPELINE, EXCLUSIVE_WORKER_LOST_PHASE, claim_next_queued_job, connect, get_job_row, max_resume_attempts, now_iso, refund_failed_job_credits, requeue_processing_jobs, update_job
+from .db import (
+    EXCLUSIVE_PIPELINE,
+    EXCLUSIVE_WORKER_LOST_ERROR,
+    EXCLUSIVE_WORKER_LOST_PHASE,
+    claim_next_queued_job,
+    connect,
+    fail_stale_exclusive_jobs,
+    get_job_row,
+    max_resume_attempts,
+    now_iso,
+    refund_failed_job_credits,
+    requeue_processing_jobs,
+    update_job,
+)
 from .hard_ads import (
     append_hard_ad_to_video,
     get_hard_ad,
@@ -93,6 +106,7 @@ from .job_completion import handle_job_completed
 from .variant_uniqueness import write_variant_uniqueness_report
 from .variant_visual_profile import (
     build_variant_visual_profile,
+    diversify_opening_enabled,
     profile_compose_args,
     profile_subtitle_position,
     profile_subtitle_template,
@@ -4439,8 +4453,9 @@ def requeue_inactive_processing_jobs_without_processes(
         # A3: exclusive jobs run in the resident Node worker, which proves
         # liveness by bumping updated_at over /progress and the per-job
         # /heartbeat. A stale exclusive row therefore means the worker is
-        # gone — fail it for a human retry, never auto-requeue (the render
-        # phase spends money exactly once per attempt).
+        # gone — fail this attempt and let a managed success goal atomically
+        # create a fresh replacement. The original paid attempt is never
+        # requeued; legacy jobs remain available for human retry.
         if str(row["pipeline"]) == EXCLUSIVE_PIPELINE:
             worker_lost_ids.append(job_id)
             continue
@@ -4454,27 +4469,20 @@ def requeue_inactive_processing_jobs_without_processes(
     if not requeue_ids and not dead_letter_ids and not worker_lost_ids:
         return 0
 
-    # The stale snapshot and these verdict writes are separated by process
-    # liveness checks. Re-check the same cutoff in every UPDATE so a heartbeat
-    # that lands during that window wins the race and keeps the job alive.
+    # Worker-lost exclusive rows go through the goal-reconciling fail path:
+    # one BEGIN IMMEDIATE per batch, stale-cutoff recheck inside every UPDATE
+    # (a heartbeat landing after the snapshot wins), and managed success goals
+    # atomically spawn their replacement attempts.
+    if worker_lost_ids:
+        fail_stale_exclusive_jobs(
+            worker_lost_ids,
+            updated_before=cutoff,
+            phase=EXCLUSIVE_WORKER_LOST_PHASE,
+            error=EXCLUSIVE_WORKER_LOST_ERROR,
+        )
+
     with connect() as conn:
         actually_dead_lettered_ids: list[str] = []
-        if worker_lost_ids:
-            placeholders = ", ".join("?" for _ in worker_lost_ids)
-            conn.execute(
-                f"""
-                UPDATE jobs
-                SET status = 'FAILED',
-                    phase = ?,
-                    error_message = 'Exclusive worker lost contact mid-job. Retry manually — '
-                        || 'the worker consults the spend marker before spending again.',
-                    updated_at = ?
-                WHERE status = 'PROCESSING'
-                  AND updated_at < ?
-                  AND id IN ({placeholders})
-                """,
-                (EXCLUSIVE_WORKER_LOST_PHASE, now_iso(), cutoff, *worker_lost_ids),
-            )
         if dead_letter_ids:
             placeholders = ", ".join("?" for _ in dead_letter_ids)
             dead_lettered = conn.execute(
@@ -4587,6 +4595,24 @@ def _background_seed(*parts: object) -> int:
     return int.from_bytes(hashlib.sha256(seed_material).digest()[:8], "big") & 0x7FFFFFFF
 
 
+def _fnv1a64(text: str) -> int:
+    """FNV-1a 64 over UTF-8 bytes — the opening-diversification seed source
+    mandated by docs/selfimprove/auto-attribution-design.md (§1: seeded over
+    f"{job_id}:{variant_index}" for remix renders; no random, no re-rolls)."""
+    value = 0xCBF29CE484222325
+    for byte in text.encode("utf-8"):
+        value ^= byte
+        value = (value * 0x100000001B3) & 0xFFFFFFFFFFFFFFFF
+    return value
+
+
+def _seeded_background_hue_deg(seed: int) -> float:
+    """PARKOURFORGE_DIVERSIFY_OPENING: bounded ±3° hue term for mosaic
+    segments (design §1 remix lever 3). Deterministic from the segment seed
+    (which _background_seed clamps to 31 bits — stay in the low bits)."""
+    return -3.0 + ((seed >> 11) % 6001) / 1000.0
+
+
 # Series whose clips show a THIRD-PERSON HUMAN/humanoid character. Mid-motion
 # with blur the figure reads exactly like a keying-residue ghost behind the
 # panel (operator complaints: Steep snowboarder root-caused to
@@ -4639,10 +4665,19 @@ def _background_start_sec(
     pool_size: int,
     background_duration_sec: float,
     target_duration_sec: float,
+    wide_jitter_seed: int | None = None,
 ) -> float:
     max_start = max(0.0, float(background_duration_sec) - max(0.0, float(target_duration_sec)) - 0.05)
     if max_start <= 0:
         return 0.0
+    if wide_jitter_seed is not None:
+        # PARKOURFORGE_DIVERSIFY_OPENING (design §1 remix lever 1), FIRST
+        # mosaic segment only: widen the jitter from within-one-bucket to the
+        # full usable range so frame 0 varies across renders that land on the
+        # same clip. Deterministic — mixes the fnv1a64 job/variant seed with
+        # the per-segment seed; no random, no re-rolls.
+        unit = ((int(wide_jitter_seed) ^ (int(seed) << 13)) % 1_000_003) / 1_000_003.0
+        return min(max_start, unit * max_start)
     bucket_count = min(11, max(3, int(max_start // max(20.0, float(target_duration_sec) or 30.0)) + 1))
     bucket_index = ((zero_based_index // max(1, pool_size)) + ((seed >> 8) % bucket_count)) % bucket_count
     bucket_span = max_start / bucket_count
@@ -4758,7 +4793,7 @@ def _even(value: float) -> int:
     return max(2, int(round(value)) // 2 * 2)
 
 
-def _mosaic_segment_filter(seed: int) -> tuple[str, dict[str, float]]:
+def _mosaic_segment_filter(seed: int, hue_deg: float = 0.0) -> tuple[str, dict[str, float]]:
     zoom = 1.015 + ((seed >> 4) % 9000) / 9000.0 * 0.075
     pan_x = ((seed >> 17) % 1_000_000) / 1_000_000.0
     pan_y = ((seed >> 29) % 1_000_000) / 1_000_000.0
@@ -4767,6 +4802,10 @@ def _mosaic_segment_filter(seed: int) -> tuple[str, dict[str, float]]:
     saturation = 0.965 + ((seed >> 23) % 10_000) / 10_000.0 * 0.095
     width = _even(1080 * zoom)
     height = _even(1920 * zoom)
+    # PARKOURFORGE_DIVERSIFY_OPENING (design §1 remix lever 3): bounded seeded
+    # hue term beside the eq grade. hue_deg=0.0 (flag off) leaves the filter
+    # graph byte-identical.
+    hue_term = f",hue=h={hue_deg:.2f}" if abs(float(hue_deg or 0.0)) >= 0.01 else ""
     vf = (
         "scale=1080:1920:force_original_aspect_ratio=increase,"
         "crop=1080:1920,"
@@ -4774,6 +4813,7 @@ def _mosaic_segment_filter(seed: int) -> tuple[str, dict[str, float]]:
         f"crop=1080:1920:(iw-1080)*{pan_x:.5f}:(ih-1920)*{pan_y:.5f},"
         "fps=30,setsar=1,format=yuv420p,"
         f"eq=brightness={brightness:.5f}:contrast={contrast:.5f}:saturation={saturation:.5f}"
+        f"{hue_term}"
     )
     return vf, {
         "zoom": round(zoom, 4),
@@ -4782,6 +4822,7 @@ def _mosaic_segment_filter(seed: int) -> tuple[str, dict[str, float]]:
         "brightness": round(brightness, 4),
         "contrast": round(contrast, 4),
         "saturation": round(saturation, 4),
+        **({"hueDeg": round(float(hue_deg), 2)} if hue_term else {}),
     }
 
 
@@ -4959,6 +5000,12 @@ def _build_background_mosaic(
     variant_offset = variant_cursor % len(backgrounds)
     pool_cycle = variant_cursor // len(backgrounds)
     cursor = variant_cursor
+    # PARKOURFORGE_DIVERSIFY_OPENING (design §1 remix): deterministic seed for
+    # the first-segment opening jitter, fnv1a64 over f"{job_id}:{variant_index}".
+    # None (flag off) keeps every downstream path byte-identical.
+    opening_jitter_seed = (
+        _fnv1a64(f"{job_id}:{int(variant_index)}") if diversify_opening_enabled() else None
+    )
     elapsed = 0.0
     segments: list[dict[str, Any]] = []
     chunk_paths: list[Path] = []
@@ -5001,6 +5048,7 @@ def _build_background_mosaic(
             pool_size=len(backgrounds),
             background_duration_sec=source_duration,
             target_duration_sec=segment_duration,
+            wide_jitter_seed=opening_jitter_seed if segment_index == 0 else None,
         )
         fast_local_concat = allow_fast_local_concat and _can_fast_concat_local_mosaic_segment(
             candidate=candidate,
@@ -5015,8 +5063,58 @@ def _build_background_mosaic(
             used_fast_local_concat = True
             start_sec = 0.0
             segment_duration = source_duration
+            if opening_jitter_seed is not None and segment_index == 0:
+                # Design §1 remix lever 1: exempt only the FIRST chunk from the
+                # start_sec=0.0 pin so frame 0 varies. The trim is a stream
+                # copy of the same source (no re-encode), so the later fast
+                # chunks and the `-c copy` concat stay codec-homogeneous. Any
+                # failure falls back to the pinned whole-clip fast path.
+                trim_sec = _background_start_sec(
+                    seed=segment_seed,
+                    zero_based_index=candidate_index,
+                    pool_size=len(backgrounds),
+                    background_duration_sec=source_duration,
+                    target_duration_sec=2.5,
+                    wide_jitter_seed=opening_jitter_seed,
+                )
+                if trim_sec > 0.25:
+                    trimmed_chunk = chunks_dir / f"chunk_{segment_index:03d}.mp4"
+                    try:
+                        run_process(
+                            [
+                                "ffmpeg",
+                                "-y",
+                                "-ss",
+                                f"{trim_sec:.3f}",
+                                "-i",
+                                str(source_path),
+                                "-c",
+                                "copy",
+                                "-avoid_negative_ts",
+                                "make_zero",
+                                "-movflags",
+                                "+faststart",
+                                str(trimmed_chunk),
+                            ],
+                            on_heartbeat=lambda: None,
+                        )
+                    except Exception:
+                        trimmed_chunk = None
+                    if trimmed_chunk is not None and trimmed_chunk.exists() and trimmed_chunk.stat().st_size > 1024:
+                        trimmed_duration = _safe_video_duration(trimmed_chunk)
+                        if trimmed_duration >= 1.0:
+                            chunk_path = trimmed_chunk
+                            start_sec = trim_sec
+                            segment_duration = trimmed_duration
+                            visual_variation = {
+                                "fastLocalConcat": True,
+                                "openingTrimSec": round(trim_sec, 3),
+                            }
         else:
-            vf, visual_variation = _mosaic_segment_filter(segment_seed)
+            segment_hue_deg = (
+                _seeded_background_hue_deg(segment_seed) if opening_jitter_seed is not None else 0.0
+            )
+            vf, visual_variation = _mosaic_segment_filter(segment_seed, hue_deg=segment_hue_deg)
             chunk_path = chunks_dir / f"chunk_{segment_index:03d}.mp4"
             run_process(
                 [

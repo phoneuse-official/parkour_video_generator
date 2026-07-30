@@ -48,6 +48,13 @@ export type BrandPlaybook = {
   playbackRates: Record<string, number>;
   /** Opening cover frame filename under public/assets/opening-frame/. */
   openingFrameFile: string;
+  /** Explicit operator pin for the opening frame. When true, the playbook's
+   * openingFrameFile is used for EVERY render even under
+   * PARKOURFORGE_DIVERSIFY_OPENING (the seeded pool pick is bypassed). When
+   * absent/false, the playbook file is only the pool's default index-0 member
+   * and diversification may pick any pool entry. Flag-off renders always use
+   * openingFrameFile regardless of this field. */
+  openingFramePinned?: boolean;
   /** Extra [dir, file] asset pairs to sync into render bundles (logos etc.). */
   bundleAssets?: Array<[string, string]>;
   /** Brand-reference fallback image (public path) for product slots post-reveal. */

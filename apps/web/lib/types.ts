@@ -715,6 +715,12 @@ export type MainCompositionInputProps = {
   /** Playbook cover frame filename (under assets/opening-frame/), resolved
    * server-side because the composition bundle cannot read playbooks. */
   openingFrameFile?: string;
+  /** PARKOURFORGE_DIVERSIFY_OPENING (auto-attribution design §1): serialized
+   * into props — not read from env in the composition — so renders stay
+   * reproducible from the persisted props alone. Absent/false = legacy
+   * byte-identical behavior. Currently gates the creativeFingerprint term in
+   * the character float-motion seed. */
+  diversifyOpening?: boolean;
   assetBaseUrl?: string;
   disableAudio?: boolean;
   disableSfx?: boolean;

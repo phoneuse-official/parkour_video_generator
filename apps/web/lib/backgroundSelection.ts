@@ -10,6 +10,7 @@ import {
   type CreativeUsageRecord,
 } from "@/lib/creativeDiversity";
 import { getCompositionDurationFrames } from "@/lib/compositionTiming";
+import { seededIndex } from "@/lib/openingDiversification";
 import type {
   FrameSegment,
   SelectedBackgroundClip,
@@ -92,6 +93,18 @@ function randomItem<T>(items: T[]): T {
   return items[Math.floor(Math.random() * items.length)];
 }
 
+/** PARKOURFORGE_DIVERSIFY_OPENING (auto-attribution design §1.3): with a seed
+ * key the previously unseeded tie-breaks become deterministic — same
+ * variantId, same pick, no re-rolls. Without one (flag off) this is the
+ * legacy Math.random path, byte-identical. All penalty/blacklist/freshness
+ * machinery upstream of the tie-break is untouched. */
+function pickTieBreak<T>(items: T[], seedKey: string | undefined, label: string): T {
+  if (seedKey) {
+    return items[seededIndex(`${seedKey}:${label}`, items.length)];
+  }
+  return randomItem(items);
+}
+
 function backgroundSourceId(backgroundId: string): string {
   return /^background-\d{3}-\d{3}$/.test(backgroundId)
     ? backgroundId.slice(0, "background-000".length)
@@ -155,6 +168,8 @@ function buildBackgroundClipSequence(params: {
   firstBackground: BackgroundVideo;
   requiredSec: number;
   recentClipIds?: Set<string>;
+  /** Seeded tie-break key (see pickTieBreak); undefined = legacy random. */
+  diversifySeedKey?: string;
 }): SelectedBackgroundClip[] {
   const clips = [toSelectedBackgroundClip(params.firstBackground)];
   let totalDurationSec = clips[0].durationSec;
@@ -188,7 +203,7 @@ function buildBackgroundClipSequence(params: {
       break;
     }
 
-    const background = randomItem(pool);
+    const background = pickTieBreak(pool, params.diversifySeedKey, `clip-${clips.length}`);
     const clip = toSelectedBackgroundClip(background);
     clips.push(clip);
     totalDurationSec += clip.durationSec;
@@ -242,6 +257,9 @@ export function selectRandomBackgroundVideo(params: {
   recentUsage?: CreativeUsageRecord[];
   /** Playbook backgroundSeries preference; soft filter (full pool when no match). */
   preferredSeries?: string[];
+  /** PARKOURFORGE_DIVERSIFY_OPENING: variantId, passed by the caller only
+   * when the flag is on. Seeds the two tie-breaks that were Math.random. */
+  diversifySeedKey?: string;
 }): SelectedBackgroundVideo | null {
   const allBackgrounds = backgroundPool();
   if (allBackgrounds.length === 0) {
@@ -307,12 +325,17 @@ export function selectRandomBackgroundVideo(params: {
 
   const lowestPenalty = Math.min(...sampled.map((item) => item.penalty));
   const bestCandidates = sampled.filter((item) => item.penalty === lowestPenalty);
-  const { background, penalty } = randomItem(bestCandidates);
+  const { background, penalty } = pickTieBreak(
+    bestCandidates,
+    params.diversifySeedKey,
+    "first-background",
+  );
   const clips = buildBackgroundClipSequence({
     eligibleBackgrounds,
     firstBackground: background,
     requiredSec,
     recentClipIds: recentlyUsedClipIds,
+    diversifySeedKey: params.diversifySeedKey,
   });
   const clipDurationSec = clips.reduce((sum, clip) => sum + clip.durationSec, 0);
 

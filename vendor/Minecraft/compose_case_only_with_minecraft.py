@@ -86,6 +86,7 @@ class VisualVariation:
     background_brightness: float = 0.0
     background_contrast: float = 1.0
     background_saturation: float = 1.0
+    background_hue_deg: float = 0.0
     peter_x_offset_px: int = 0
     stewie_x_offset_px: int = 0
     character_y_offset_px: int = 0
@@ -152,6 +153,10 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--background-brightness", type=float, default=0.0)
     parser.add_argument("--background-contrast", type=float, default=1.0)
     parser.add_argument("--background-saturation", type=float, default=1.0)
+    # PARKOURFORGE_DIVERSIFY_OPENING (auto-attribution design §1 lever 3):
+    # bounded seeded hue term; only emitted by profile_compose_args when
+    # nonzero, so legacy command lines and output are byte-identical.
+    parser.add_argument("--background-hue", type=float, default=0.0)
     parser.add_argument("--peter-x-offset-px", type=int, default=0)
     parser.add_argument("--stewie-x-offset-px", type=int, default=0)
     parser.add_argument("--character-y-offset-px", type=int, default=0)
@@ -2271,20 +2276,27 @@ def alpha_blend(base: np.ndarray, overlay_rgba: np.ndarray, x: int, y: int, opac
     base[y0:y1, x0:x1] = blended.astype(np.uint8)
 
 
-def _is_noop_grade(brightness: float, contrast: float, saturation: float) -> bool:
-    return abs(float(brightness or 0.0)) < 0.0001 and abs(float(contrast or 1.0) - 1.0) < 0.0001 and abs(float(saturation or 1.0) - 1.0) < 0.0001
+def _is_noop_grade(brightness: float, contrast: float, saturation: float, hue_deg: float = 0.0) -> bool:
+    return abs(float(brightness or 0.0)) < 0.0001 and abs(float(contrast or 1.0) - 1.0) < 0.0001 and abs(float(saturation or 1.0) - 1.0) < 0.0001 and abs(float(hue_deg or 0.0)) < 0.01
 
 
-def grade_bgr(image: np.ndarray, *, brightness: float = 0.0, contrast: float = 1.0, saturation: float = 1.0) -> np.ndarray:
-    if _is_noop_grade(brightness, contrast, saturation):
+def grade_bgr(image: np.ndarray, *, brightness: float = 0.0, contrast: float = 1.0, saturation: float = 1.0, hue_deg: float = 0.0) -> np.ndarray:
+    if _is_noop_grade(brightness, contrast, saturation, hue_deg):
         return image
     contrast = max(0.75, min(1.25, float(contrast or 1.0)))
     brightness = max(-0.10, min(0.10, float(brightness or 0.0)))
     saturation = max(0.75, min(1.25, float(saturation or 1.0)))
+    # PARKOURFORGE_DIVERSIFY_OPENING: bounded hue shift beside the existing
+    # grade. 0.0 (every legacy caller) keeps the pixel math byte-identical.
+    hue_deg = max(-3.0, min(3.0, float(hue_deg or 0.0)))
     adjusted = cv2.convertScaleAbs(image, alpha=contrast, beta=brightness * 255.0)
-    if abs(saturation - 1.0) >= 0.0001:
+    if abs(saturation - 1.0) >= 0.0001 or abs(hue_deg) >= 0.01:
         hsv = cv2.cvtColor(adjusted, cv2.COLOR_BGR2HSV).astype(np.float32)
-        hsv[:, :, 1] = np.clip(hsv[:, :, 1] * saturation, 0, 255)
+        if abs(saturation - 1.0) >= 0.0001:
+            hsv[:, :, 1] = np.clip(hsv[:, :, 1] * saturation, 0, 255)
+        if abs(hue_deg) >= 0.01:
+            # OpenCV uint8 hue is 0-179 in 2° steps; wrap instead of clipping.
+            hsv[:, :, 0] = (hsv[:, :, 0] + hue_deg / 2.0) % 180.0
         adjusted = cv2.cvtColor(hsv.astype(np.uint8), cv2.COLOR_HSV2BGR)
     return adjusted
 
@@ -2304,6 +2316,7 @@ def variation_from_args(args: argparse.Namespace) -> VisualVariation:
         background_brightness=max(-0.10, min(0.10, float(args.background_brightness or 0.0))),
         background_contrast=max(0.75, min(1.25, float(args.background_contrast or 1.0))),
         background_saturation=max(0.75, min(1.25, float(args.background_saturation or 1.0))),
+        background_hue_deg=max(-3.0, min(3.0, float(args.background_hue or 0.0))),
         peter_x_offset_px=max(-80, min(80, int(args.peter_x_offset_px or 0))),
         stewie_x_offset_px=max(-80, min(80, int(args.stewie_x_offset_px or 0))),
         character_y_offset_px=max(-80, min(80, int(args.character_y_offset_px or 0))),
@@ -3428,6 +3441,7 @@ def main() -> int:
                 brightness=visual_variation.background_brightness,
                 contrast=visual_variation.background_contrast,
                 saturation=visual_variation.background_saturation,
+                hue_deg=visual_variation.background_hue_deg,
             )
             last_bg_frame = bg_frame
         elif last_bg_frame is not None:
@@ -3589,6 +3603,13 @@ def main() -> int:
                 "brightness": visual_variation.background_brightness,
                 "contrast": visual_variation.background_contrast,
                 "saturation": visual_variation.background_saturation,
+                # Key only present under PARKOURFORGE_DIVERSIFY_OPENING so
+                # flag-off debug artifacts stay byte-identical.
+                **(
+                    {"hueDeg": visual_variation.background_hue_deg}
+                    if abs(visual_variation.background_hue_deg) >= 0.01
+                    else {}
+                ),
             },
             "character_offset": {
                 "peterXOffsetPx": visual_variation.peter_x_offset_px,

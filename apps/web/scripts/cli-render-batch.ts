@@ -43,6 +43,7 @@ import { fileURLToPath } from "node:url";
 import { isCompanyId } from "../config/brand";
 import { isDirectExecution } from "../lib/_node/directExecution";
 import { isPlaybookCompany } from "../lib/brandPlaybook";
+import { isOpeningDiversificationEnabled } from "../lib/openingDiversification";
 import { loadEnvFiles } from "../lib/_node/loadEnv";
 import {
   exclusiveVariantId,
@@ -394,6 +395,9 @@ async function main(): Promise<number> {
       repairRounds: args.repairRounds,
       deliverDir: args.deliverDir,
       coverSource,
+      // PARKOURFORGE_DIVERSIFY_OPENING (auto-attribution design §1): env
+      // resolved here after loadEnvFiles, never inside the render module.
+      diversifyOpening: isOpeningDiversificationEnabled(process.env),
       workbookPath: args.xlsxPath,
       generatedPaths,
       artifactStore,

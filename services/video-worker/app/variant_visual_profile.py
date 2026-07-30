@@ -2,8 +2,20 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 from pathlib import Path
 from typing import Any
+
+
+# Opening-frame diversification flag (auto-attribution design §1, component 1).
+# Strict opt-in: only explicit truthy values enable it, so an empty var in a
+# deploy env file cannot flip production behavior. Default OFF = byte-identical
+# profiles/args.
+DIVERSIFY_OPENING_ENV = "PARKOURFORGE_DIVERSIFY_OPENING"
+
+
+def diversify_opening_enabled() -> bool:
+    return str(os.environ.get(DIVERSIFY_OPENING_ENV, "")).strip().lower() in {"1", "true", "yes", "on"}
 
 
 BUILTIN_STEWIE_POSE_IDS = [
@@ -69,6 +81,14 @@ BACKGROUND_GRADE_CYCLE = [
     {"brightness": 0.014, "contrast": 1.015, "saturation": 0.955},
     {"brightness": -0.006, "contrast": 0.995, "saturation": 1.060},
 ]
+
+# PARKOURFORGE_DIVERSIFY_OPENING only (design §1 remix lever 3): seeded
+# background hue term, bounded ±3°, applied beside the existing eq grade via
+# --background-hue. Zero is intentionally absent — when the flag is on every
+# render gets a nonzero (still imperceptible-per-frame) hue shift so frame-0
+# pixel hashes separate; when off the key is never written and the compose
+# command line is unchanged.
+BACKGROUND_HUE_CYCLE = [-3.0, -2.0, -1.0, 1.0, 2.0, 3.0]
 
 CHARACTER_OFFSET_CYCLE = [
     {"peter_x": 0, "stewie_x": 0, "y": 0},
@@ -152,10 +172,19 @@ def build_variant_visual_profile(
     subtitle_template_id: str = "signal-yellow",
     subtitle_position: str = "bottom",
     subtitle_variant_already_selected: bool = False,
+    diversify_opening: bool | None = None,
 ) -> dict[str, Any]:
     index = _variant_index(variant_index)
     seed = f"{parent_job_id or job_id}:{index}"
     is_variant = index > 0
+    # PARKOURFORGE_DIVERSIFY_OPENING (design §1 remix lever 2): masters get a
+    # seeded profile for the MILD dimensions only — character offset cycle,
+    # per-character scale cycles, background grade (+ the hue term below).
+    # Layout swap, mirror, subtitle rotation, hard-ad mode, voice and source
+    # transform stay variant-only. None = resolve from env (call sites keep
+    # their signatures); tests pass an explicit bool.
+    diversify = diversify_opening_enabled() if diversify_opening is None else bool(diversify_opening)
+    seeded_mild = is_variant or diversify
     if is_variant and subtitle_variant_already_selected:
         selected_subtitle_template_id = str(subtitle_template_id or "signal-yellow")
         selected_subtitle_position = str(subtitle_position or "bottom")
@@ -171,6 +200,16 @@ def build_variant_visual_profile(
             seed,
         )
 
+    background_grade = dict(
+        BACKGROUND_GRADE_CYCLE[_seed_cycle_index(seed, "background_grade", len(BACKGROUND_GRADE_CYCLE))]
+        if seeded_mild
+        else BACKGROUND_GRADE_CYCLE[0]
+    )
+    if diversify:
+        background_grade["hue"] = BACKGROUND_HUE_CYCLE[
+            _seed_cycle_index(seed, "background_hue", len(BACKGROUND_HUE_CYCLE))
+        ]
+
     return {
         "version": 3,
         "job_id": str(job_id),
@@ -180,8 +219,8 @@ def build_variant_visual_profile(
         "seed": seed,
         "character_layout": "swapped" if is_variant and _seed_cycle_index(seed, "layout", 2) else "normal",
         "character_scale": CHARACTER_SCALE_CYCLE[_seed_cycle_index(seed, "character_scale", len(CHARACTER_SCALE_CYCLE))] if is_variant else 0.78,
-        "stewie_scale": STEWIE_SCALE_CYCLE[_seed_cycle_index(seed, "stewie_scale", len(STEWIE_SCALE_CYCLE))] if is_variant else 0.86,
-        "peter_scale": PETER_SCALE_CYCLE[_seed_cycle_index(seed, "peter_scale", len(PETER_SCALE_CYCLE))] if is_variant else 0.88,
+        "stewie_scale": STEWIE_SCALE_CYCLE[_seed_cycle_index(seed, "stewie_scale", len(STEWIE_SCALE_CYCLE))] if seeded_mild else 0.86,
+        "peter_scale": PETER_SCALE_CYCLE[_seed_cycle_index(seed, "peter_scale", len(PETER_SCALE_CYCLE))] if seeded_mild else 0.88,
         "peter_mirror": bool(_seed_cycle_index(seed, "peter_mirror", 2)) if is_variant else False,
         "stewie_mirror": bool(_seed_cycle_index(seed, "stewie_mirror", 2)) if is_variant else False,
         "base_subtitle_template_id": str(subtitle_template_id or "signal-yellow"),
@@ -191,9 +230,10 @@ def build_variant_visual_profile(
         "hard_ad_mode": HARD_AD_VARIANT_MODES[(index - 1) % len(HARD_AD_VARIANT_MODES)] if is_variant else "original",
         "voice_variation": VOICE_VARIATION_CYCLE[(index - 1) % len(VOICE_VARIATION_CYCLE)] if is_variant else {"id": "natural", "semitones": 0.0},
         "source_transform": SOURCE_TRANSFORM_CYCLE[_seed_cycle_index(seed, "source_transform", len(SOURCE_TRANSFORM_CYCLE))] if is_variant else SOURCE_TRANSFORM_CYCLE[0],
-        "background_grade": BACKGROUND_GRADE_CYCLE[_seed_cycle_index(seed, "background_grade", len(BACKGROUND_GRADE_CYCLE))] if is_variant else BACKGROUND_GRADE_CYCLE[0],
-        "character_offset": CHARACTER_OFFSET_CYCLE[_seed_cycle_index(seed, "character_offset", len(CHARACTER_OFFSET_CYCLE))] if is_variant else CHARACTER_OFFSET_CYCLE[0],
+        "background_grade": background_grade,
+        "character_offset": CHARACTER_OFFSET_CYCLE[_seed_cycle_index(seed, "character_offset", len(CHARACTER_OFFSET_CYCLE))] if seeded_mild else CHARACTER_OFFSET_CYCLE[0],
         "character_motion": CHARACTER_MOTION_CYCLE[_seed_cycle_index(seed, "character_motion", len(CHARACTER_MOTION_CYCLE))] if is_variant else CHARACTER_MOTION_DEFAULT,
+        **({"diversify_opening": True} if diversify else {}),
     }
 
 
@@ -203,6 +243,13 @@ def profile_compose_args(profile: dict[str, Any] | None) -> list[str]:
     background_grade = dict(profile.get("background_grade") or BACKGROUND_GRADE_CYCLE[0])
     character_offset = dict(profile.get("character_offset") or CHARACTER_OFFSET_CYCLE[0])
     character_motion = dict(profile.get("character_motion") or CHARACTER_MOTION_DEFAULT)
+    # PARKOURFORGE_DIVERSIFY_OPENING: the hue key only exists on flag-on
+    # profiles, and the arg is only emitted for a nonzero hue — flag-off
+    # compose command lines stay byte-identical.
+    try:
+        background_hue = float(background_grade.get("hue") or 0.0)
+    except (TypeError, ValueError):
+        background_hue = 0.0
     return [
         "--character-layout",
         str(profile.get("character_layout") or "normal"),
@@ -232,6 +279,7 @@ def profile_compose_args(profile: dict[str, Any] | None) -> list[str]:
         f"{float(background_grade.get('contrast') or 1.0):.4f}",
         "--background-saturation",
         f"{float(background_grade.get('saturation') or 1.0):.4f}",
+        *(["--background-hue", f"{background_hue:.2f}"] if abs(background_hue) >= 0.01 else []),
         "--peter-x-offset-px",
         str(int(character_offset.get("peter_x") or 0)),
         "--stewie-x-offset-px",
