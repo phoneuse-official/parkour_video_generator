@@ -25,6 +25,7 @@ const statusChip: Record<string, string> = {
 };
 
 function groupStatus(group: RemixJobGroup): string {
+  if (group.goalStatus === "circuit_open") return "failed";
   if (group.processingCount > 0) return "running";
   if (group.queuedCount > 0) return "queued";
   if (group.pausedCount > 0) return "paused";
@@ -96,7 +97,8 @@ export function ExclusiveJobQueuePanel() {
           {day.groups.map((group) => {
             const items = buildExclusiveRackItems(group.jobs);
             const done = group.completedJobs.length;
-            const total = group.jobs.length;
+            const total = group.goalTarget ?? group.jobs.length;
+            const attempts = group.jobs.length;
             const status = groupStatus(group);
             const selectedJobId = selected[group.id];
             const selectedJob = selectedJobId
@@ -113,15 +115,23 @@ export function ExclusiveJobQueuePanel() {
                     <span className="text-xs tabular-nums text-muted-foreground">
                       {t("{completed}/{total} complete", { completed: done, total })}
                       {group.failedCount > 0 ? ` · ${t("{n} failed", { n: group.failedCount })}` : ""}
+                      {attempts > total ? ` · ${t("{n} attempts", { n: attempts })}` : ""}
                     </span>
                     <span className={`rounded-full border px-2 py-0.5 text-[11px] capitalize ${statusChip[status] ?? "border-border/70 text-muted-foreground"}`}>
                       {t(status)}
                     </span>
                   </span>
                 </div>
+                {group.goalStatus === "circuit_open" ? (
+                  <p className="mt-2 text-[11px] leading-4 text-[#F5A0A6] [.light_&]:text-[#B53A45]">
+                    {t("Replacement circuit open: {reason}", {
+                      reason: group.goalCircuitReason || t("manual review required"),
+                    })}
+                  </p>
+                ) : null}
                 {total > 0 ? (
                   <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-white/[0.07] [.light_&]:bg-black/[0.07]">
-                    <div className="h-full rounded-full bg-[#35B982] transition-[width]" style={{ width: `${Math.round((done / total) * 100)}%` }} />
+                    <div className="h-full rounded-full bg-[#35B982] transition-[width]" style={{ width: `${Math.min(100, Math.round((done / total) * 100))}%` }} />
                   </div>
                 ) : null}
                 <BatchStatusRack

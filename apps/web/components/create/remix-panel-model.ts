@@ -312,6 +312,20 @@ export function normalizeJob(raw: unknown): Job {
     pipeline: optionalString(field(job, "pipeline")),
     companyId: optionalString(field(job, "companyId", "company_id")),
     batchDayKey: optionalString(field(job, "batchDayKey", "batch_day_key")),
+    requestKey: optionalString(field(job, "requestKey", "request_key")),
+    goalTarget: optionalNumber(field(job, "goalTarget", "goal_target")),
+    goalStatus:
+      field(job, "goalStatus", "goal_status") === "active" ||
+      field(job, "goalStatus", "goal_status") === "completed" ||
+      field(job, "goalStatus", "goal_status") === "circuit_open"
+        ? (field(job, "goalStatus", "goal_status") as Job["goalStatus"])
+        : undefined,
+    goalCircuitReason: optionalString(
+      field(job, "goalCircuitReason", "goal_circuit_reason"),
+    ),
+    replacementForJobId: optionalString(
+      field(job, "replacementForJobId", "replacement_for_job_id"),
+    ),
     createdAt: stringValue(job.createdAt, new Date().toISOString()),
     updatedAt: stringValue(job.updatedAt, new Date().toISOString()),
   };
@@ -329,6 +343,10 @@ export type RemixJobGroup = {
   pausedCount: number;
   failedCount: number;
   variantCount: number;
+  /** Successful artifacts requested. Replacement attempts do not inflate it. */
+  goalTarget?: number;
+  goalStatus?: Job["goalStatus"];
+  goalCircuitReason?: string;
   createdAt: string;
   latestUpdatedAt: string;
   /** Set only on exclusive company/day groups (pipeline === "exclusive"). */
@@ -495,6 +513,23 @@ function earliestCreatedAt(jobs: Job[], fallback: string | undefined): string {
   );
 }
 
+function exclusiveGroupGoalTarget(jobs: Job[]): number {
+  const requests = new Map<string, { target?: number; attempts: number }>();
+  for (const job of jobs) {
+    const key = job.requestKey || `legacy:${job.id}`;
+    const current = requests.get(key) ?? { attempts: 0 };
+    current.attempts += 1;
+    if (job.goalTarget && job.goalTarget > 0) {
+      current.target = Math.max(current.target ?? 0, job.goalTarget);
+    }
+    requests.set(key, current);
+  }
+  return Array.from(requests.values()).reduce(
+    (total, request) => total + (request.target ?? request.attempts),
+    0,
+  );
+}
+
 function compareGroupsByCreatedAt(
   left: RemixJobGroup,
   right: RemixJobGroup,
@@ -548,6 +583,15 @@ export function buildRemixJobGroups(jobs: Job[]): RemixJobGroup[] {
       ).length;
       const createdAt = earliestCreatedAt(sortedJobs, primaryJob.createdAt);
       const exclusive = isExclusiveJob(primaryJob);
+      const goalStatus: Job["goalStatus"] = sortedJobs.some(
+        (job) => job.goalStatus === "circuit_open",
+      )
+        ? "circuit_open"
+        : sortedJobs.some((job) => job.goalStatus === "active")
+          ? "active"
+          : sortedJobs.some((job) => job.goalStatus === "completed")
+            ? "completed"
+            : undefined;
       return {
         id,
         title: exclusive
@@ -577,6 +621,11 @@ export function buildRemixJobGroups(jobs: Job[]): RemixJobGroup[] {
               pipeline: "exclusive" as const,
               companyId: primaryJob.companyId,
               dayKey: exclusiveJobDayKey(primaryJob),
+              goalTarget: exclusiveGroupGoalTarget(sortedJobs),
+              goalStatus,
+              goalCircuitReason: sortedJobs.find(
+                (job) => job.goalCircuitReason,
+              )?.goalCircuitReason,
             }
           : {}),
       };

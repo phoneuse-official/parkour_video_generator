@@ -69,7 +69,20 @@ from .backgrounds import (
     minecraft_background_candidates,
     select_minecraft_background,
 )
-from .db import EXCLUSIVE_PIPELINE, EXCLUSIVE_WORKER_LOST_PHASE, claim_next_queued_job, connect, get_job_row, max_resume_attempts, now_iso, refund_failed_job_credits, requeue_processing_jobs, update_job
+from .db import (
+    EXCLUSIVE_PIPELINE,
+    EXCLUSIVE_WORKER_LOST_ERROR,
+    EXCLUSIVE_WORKER_LOST_PHASE,
+    claim_next_queued_job,
+    connect,
+    fail_stale_exclusive_jobs,
+    get_job_row,
+    max_resume_attempts,
+    now_iso,
+    refund_failed_job_credits,
+    requeue_processing_jobs,
+    update_job,
+)
 from .hard_ads import (
     append_hard_ad_to_video,
     get_hard_ad,
@@ -4462,8 +4475,9 @@ def requeue_inactive_processing_jobs_without_processes(
         # A3: exclusive jobs run in the resident Node worker, which proves
         # liveness by bumping updated_at over /progress and the per-job
         # /heartbeat. A stale exclusive row therefore means the worker is
-        # gone — fail it for a human retry, never auto-requeue (the render
-        # phase spends money exactly once per attempt).
+        # gone — fail this attempt and let a managed success goal atomically
+        # create a fresh replacement. The original paid attempt is never
+        # requeued; legacy jobs remain available for human retry.
         if str(row["pipeline"]) == EXCLUSIVE_PIPELINE:
             worker_lost_ids.append(job_id)
             continue
@@ -4477,22 +4491,15 @@ def requeue_inactive_processing_jobs_without_processes(
     if not requeue_ids and not dead_letter_ids and not worker_lost_ids:
         return 0
 
+    if worker_lost_ids:
+        fail_stale_exclusive_jobs(
+            worker_lost_ids,
+            updated_before=cutoff,
+            phase=EXCLUSIVE_WORKER_LOST_PHASE,
+            error=EXCLUSIVE_WORKER_LOST_ERROR,
+        )
+
     with connect() as conn:
-        if worker_lost_ids:
-            placeholders = ", ".join("?" for _ in worker_lost_ids)
-            conn.execute(
-                f"""
-                UPDATE jobs
-                SET status = 'FAILED',
-                    phase = ?,
-                    error_message = 'Exclusive worker lost contact mid-job. Retry manually — '
-                        || 'the worker consults the spend marker before spending again.',
-                    updated_at = ?
-                WHERE status = 'PROCESSING'
-                  AND id IN ({placeholders})
-                """,
-                (EXCLUSIVE_WORKER_LOST_PHASE, now_iso(), *worker_lost_ids),
-            )
         if dead_letter_ids:
             placeholders = ", ".join("?" for _ in dead_letter_ids)
             conn.execute(

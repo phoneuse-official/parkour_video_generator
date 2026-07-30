@@ -33,27 +33,47 @@ function exclusiveJob(overrides: Partial<Job> & { id: string }): Job {
 }
 
 describe("normalizeJob exclusive fields", () => {
-  it("parses camelCase pipeline, companyId, and batchDayKey", () => {
+  it("parses camelCase pipeline, companyId, batchDayKey, and success-goal fields", () => {
     const parsed = normalizeJob({
       id: "job_1",
       pipeline: "exclusive",
       companyId: "dapital",
       batchDayKey: "2026-07-27",
+      requestKey: "request-1",
+      goalTarget: 120,
+      goalStatus: "active",
+      goalCircuitReason: "test circuit",
+      replacementForJobId: "job_failed",
     });
     assert.equal(parsed.pipeline, "exclusive");
     assert.equal(parsed.companyId, "dapital");
     assert.equal(parsed.batchDayKey, "2026-07-27");
+    assert.equal(parsed.requestKey, "request-1");
+    assert.equal(parsed.goalTarget, 120);
+    assert.equal(parsed.goalStatus, "active");
+    assert.equal(parsed.goalCircuitReason, "test circuit");
+    assert.equal(parsed.replacementForJobId, "job_failed");
   });
 
-  it("parses snake_case company_id and batch_day_key from the worker feed", () => {
+  it("parses snake_case company_id, batch_day_key, and success-goal fields from the worker feed", () => {
     const parsed = normalizeJob({
       id: "job_1",
       pipeline: "exclusive",
       company_id: "cluely",
       batch_day_key: "2026-07-27",
+      request_key: "request-2",
+      goal_target: 60,
+      goal_status: "circuit_open",
+      goal_circuit_reason: "too many failures",
+      replacement_for_job_id: "job_old",
     });
     assert.equal(parsed.companyId, "cluely");
     assert.equal(parsed.batchDayKey, "2026-07-27");
+    assert.equal(parsed.requestKey, "request-2");
+    assert.equal(parsed.goalTarget, 60);
+    assert.equal(parsed.goalStatus, "circuit_open");
+    assert.equal(parsed.goalCircuitReason, "too many failures");
+    assert.equal(parsed.replacementForJobId, "job_old");
   });
 
   it("leaves the fields undefined on legacy remix rows", () => {
@@ -133,6 +153,44 @@ describe("exclusive company/day grouping", () => {
     assert.equal(dayGroups[0]?.failedCount, 1);
     assert.equal(dayGroups[0]?.completedCount, 1);
     assert.equal(dayGroups[0]?.processingCount, 1);
+  });
+
+  it("uses successful-artifact targets without counting replacements twice", () => {
+    const groups = buildRemixJobGroups([
+      exclusiveJob({
+        id: "req1_done",
+        requestKey: "req-1",
+        goalTarget: 2,
+        goalStatus: "active",
+        status: "COMPLETED",
+      }),
+      exclusiveJob({
+        id: "req1_failed",
+        requestKey: "req-1",
+        goalTarget: 2,
+        goalStatus: "active",
+        status: "FAILED",
+      }),
+      exclusiveJob({
+        id: "req1_replacement",
+        requestKey: "req-1",
+        goalTarget: 2,
+        goalStatus: "active",
+        replacementForJobId: "req1_failed",
+      }),
+      exclusiveJob({
+        id: "req2_queued",
+        requestKey: "req-2",
+        goalTarget: 1,
+        goalStatus: "circuit_open",
+        goalCircuitReason: "too many failures",
+      }),
+    ]);
+    assert.equal(groups.length, 1);
+    assert.equal(groups[0]?.jobs.length, 4);
+    assert.equal(groups[0]?.goalTarget, 3);
+    assert.equal(groups[0]?.goalStatus, "circuit_open");
+    assert.equal(groups[0]?.goalCircuitReason, "too many failures");
   });
 });
 
