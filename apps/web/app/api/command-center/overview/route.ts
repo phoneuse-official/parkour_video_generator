@@ -766,9 +766,13 @@ async function buildExclusiveLane(workerJobs: WorkerJob[]): Promise<WorkloadLane
 
   const completed = runsCompleted + jobCounts.completed;
   const total = runsTotal + jobCounts.total;
-  // Paused queue jobs count as waiting so the deploy-guard idle proof keeps
-  // seeing them (A5.1): a paused exclusive job must block deploys.
-  const waiting = runsWaiting + jobCounts.queued + jobCounts.paused;
+  // Paused queue rows are inert DB state: the stop CAS pauses only rows the
+  // operator observed, the Node worker aborts on progress rejection, and the
+  // deploy guard separately proves zero live render processes. Folding paused
+  // into waiting (original A5.1 belt-and-suspenders) made the operator's
+  // pause-the-queue deploy-window pattern impossible for exclusive work, so
+  // paused stays visible in the lane detail but no longer blocks deploys.
+  const waiting = runsWaiting + jobCounts.queued;
   const running = runningRuns.length + jobCounts.processing;
   const legacyDetail =
     activeRuns.length > 0
