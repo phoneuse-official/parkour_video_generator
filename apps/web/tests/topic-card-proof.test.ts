@@ -4,6 +4,8 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, it } from "node:test";
 
+import { manifestsBySlotFor } from "../lib/dapitalBrollLibrary";
+
 import {
   PROOF_MIN_BYTES,
   PROOF_MIN_WIDTH,
@@ -12,6 +14,7 @@ import {
   pngDimensions,
   proofAssetRelativePath,
   proofManifestRelativePath,
+  proofPageSupportsFact,
   renderProofManifestBlock,
   topicProofAssetId,
   validateProofScreenshot,
@@ -57,9 +60,45 @@ describe("proof screenshots: deterministic validation", () => {
     assert.equal(proofAssetRelativePath("dapital", "2026-07-31", id), `topic-proof/dapital/2026-07-31/${id}.png`);
     assert.equal(proofManifestRelativePath("cluely"), "manifests/topic-proof-cluely.yaml");
   });
+
+  it("does not mistake a large block/error screenshot for factual proof", () => {
+    assert.equal(proofPageSupportsFact({
+      pageText: "Coinbase reports weak quarterly revenue of $1.2 billion and Wall Street debates recovery timing.",
+      headline: "Coinbase's weak quarter leaves Wall Street split",
+      claim: "Coinbase reported quarterly revenue of $1.2 billion",
+      excerpt: "quarterly revenue was $1.2 billion",
+    }), true);
+    assert.equal(proofPageSupportsFact({
+      pageText: "Checking your browser before accessing this website. Enable cookies to continue.",
+      headline: "Coinbase's weak quarter leaves Wall Street split",
+      claim: "Coinbase reported quarterly revenue of $1.2 billion",
+      excerpt: "quarterly revenue was $1.2 billion",
+    }), false);
+    assert.equal(proofPageSupportsFact({
+      pageText: "Coinbase reports weak quarterly revenue of $900 million.",
+      headline: "Coinbase's weak quarter leaves Wall Street split",
+      claim: "Coinbase reported quarterly revenue of $1.2 billion",
+      excerpt: "quarterly revenue was $1.2 billion",
+    }), false);
+    assert.equal(proofPageSupportsFact({
+      pageText: "GRVT fell 9% during the last 24h.",
+      headline: "GRVT fell 16.1% in 24h",
+      claim: "GRVT fell 16.1% in 24h",
+      excerpt: "price change percentage 24h: -16.1%",
+    }), false, "a generic 24h token must not hide the wrong percentage");
+  });
 });
 
 describe("proof screenshots: manifest block compatibility", () => {
+  it("registers each generated proof manifest in its brand playbook", () => {
+    assert.ok(
+      manifestsBySlotFor("dapital").proof_source.includes("manifests/topic-proof-dapital.yaml"),
+    );
+    assert.ok(
+      manifestsBySlotFor("cluely").proof_source.includes("manifests/topic-proof-cluely.yaml"),
+    );
+  });
+
   // These regexes are copied from dapitalBrollLibrary.ts's manifest parser —
   // the block must keep parsing there (registration in the playbook's
   // manifestsBySlot for slot proof_source is the rollout config step).

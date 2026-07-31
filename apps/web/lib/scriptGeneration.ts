@@ -41,7 +41,10 @@ import {
   exclusiveScriptSha256,
   type ExclusiveScriptGenerationProvenance,
 } from "@/lib/exclusiveScriptProvenance";
-import { sourceFreeInventoryLexicalIssues } from "@/lib/exclusiveSourceFreeLexical";
+import {
+  sourceFreeInventoryLexicalIssues,
+  sourceFreeInventoryThirdPartyNameIssues,
+} from "@/lib/exclusiveSourceFreeLexical";
 import { resolveCompanyConfig } from "@/lib/playbookCompanyConfig";
 import { openaiStructuredOutput } from "@/lib/openai";
 import {
@@ -50,6 +53,7 @@ import {
 } from "@/lib/exclusiveSupplyTransaction";
 import {
   applyExclusiveTopicCardAssignments,
+  validateTopicBoundScriptFacts,
   type ExclusiveTopicAssignmentBinding,
 } from "@/lib/topicCardAuthoring";
 
@@ -1022,6 +1026,10 @@ export function finalizeCompanyScriptWriterPrompt(
     visualPalettes: readonly ExclusiveVisualPalette[];
     allowedCtas?: readonly string[];
     retryGuidance?: string;
+    /** Topic-card L3 scoped exception, deliberately placed after the legacy
+     * source-free checklist so the writer does not obey the old global
+     * "no real company/no external facts" sentence over a trusted Gxx card. */
+    postChecklistAuthority?: string;
   },
   buildVisualChecklist: ExclusiveVisualWriterChecklistBuilder = exclusiveVisualWriterChecklist,
 ): string {
@@ -1036,7 +1044,44 @@ export function finalizeCompanyScriptWriterPrompt(
     ...sections,
     params.strictSourceFreeCompany ? buildVisualChecklist(params.visualPalettes) : "",
     finalHardChecklist,
+    params.postChecklistAuthority?.trim() ?? "",
   ].filter(Boolean).join("\n\n");
+}
+
+export function topicCardWriterAuthorityPrompt(
+  assignments: readonly InventoryAngleAssignment[],
+  bindings: ReadonlyMap<number, ExclusiveTopicAssignmentBinding>,
+): string {
+  const trusted = assignments.flatMap((assignment) => {
+    if (assignment.number === undefined) return [];
+    const topic = bindings.get(assignment.number)?.topic;
+    if (!topic || topic.receipts.length === 0) return [];
+    return [{ referenceId: assignment.id, topic }];
+  });
+  const contentOnly = assignments.flatMap((assignment) =>
+    assignment.number !== undefined &&
+      bindings.get(assignment.number)?.integrationStyle === "none"
+      ? [assignment.id]
+      : []
+  );
+  if (trusted.length === 0 && contentOnly.length === 0) return "";
+  return [
+    ...(trusted.length > 0
+      ? [
+          "TOPIC-CARD RECEIPT AUTHORITY — this is the final scoped factual rule:",
+          `Only ${trusted.map((entry) => entry.referenceId).join(", ")} carry trusted external facts in this request. The old source-free ban on real company/platform names and external facts does NOT apply to those Gxx scripts' exact FACTS blocks.`,
+          "For those scripts, neutrally name an entity only when it appears in that script's FACTS. Discuss the documented event or mechanism; do not insult, accuse, or speculate about a named person or company.",
+          "Every number, date, amount, percentage, and named event must stay within that same Gxx FACTS block. Do not round, extrapolate, combine facts across Gxx scripts, or turn the event into trading/career advice.",
+          "State at most one receipted factual claim per dialogue turn. The visual contract binds one exact proof screenshot to each factual turn, so never splice two FACTS into one line.",
+        ]
+      : []),
+    ...(contentOnly.length > 0
+      ? [
+          `ZERO-AD AUTHORITY — ${contentOnly.join(", ")} use integration_style=none. For those Gxx scripts only, the canonical brand/CTA instructions are replaced by: mention the brand zero times, include no product capability and no approved comment/download CTA, and use turns 9-12 to finish the mechanism, punchline, and side-taking question. They remain exactly twelve alternating turns.`,
+        ]
+      : []),
+    "All guarantee, trading-action, proctoring-defeat, line-count, dialogue, and per-Gxx fact-isolation rules remain unchanged.",
+  ].join("\n");
 }
 
 export function sourceFreeInventoryTerritory(companyId: string, territory: string): string {
@@ -1086,6 +1131,7 @@ export function sourceFreeInventoryPersonas(companyId: string): { peter: string;
 export function validateInventoryScriptShape(
   script: string,
   allowedCtas: string[],
+  options: { contentOnly?: boolean } = {},
 ): string[] {
   const issues: string[] = [];
   const lines = script.split("\n").map((line) => line.trim()).filter(Boolean);
@@ -1140,6 +1186,12 @@ export function validateInventoryScriptShape(
     issues.push("inventory dialogue must address people naturally instead of exposing an audience placeholder");
   }
   const tokens = [...new Set(allowedCtas.map((token) => token.trim()).filter(Boolean))];
+  if (options.contentOnly === true) {
+    if (tokens.length > 0 && (script.match(approvedCtaPhrasePattern(tokens))?.length ?? 0) > 0) {
+      issues.push("content-only inventory must not contain an approved brand CTA");
+    }
+    return issues;
+  }
   if (tokens.length === 0) {
     issues.push("no approved CTA token is configured");
     return issues;
@@ -1383,6 +1435,7 @@ export function validateStrictSourceFreeWriterSlots(
   companyId: string,
   script: string,
   allowedCtas: readonly string[],
+  options: { contentOnly?: boolean } = {},
 ): string[] {
   if (companyId !== "dapital" && companyId !== "cluely") return [];
   const issues: string[] = [];
@@ -1396,6 +1449,16 @@ export function validateStrictSourceFreeWriterSlots(
   const escapedCompany = companyId.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   const companyPattern = new RegExp(`\\b${escapedCompany}\\b`, "i");
   const brandLineIndexes = lines.flatMap((line, index) => companyPattern.test(line) ? [index] : []);
+  if (options.contentOnly === true) {
+    if (brandLineIndexes.length > 0) {
+      issues.push("content-only writer draft must not mention the brand");
+    }
+    const tokens = [...new Set(allowedCtas.map((token) => token.trim()).filter(Boolean))];
+    if (tokens.length > 0 && (script.match(approvedCtaPhrasePattern(tokens))?.length ?? 0) > 0) {
+      issues.push("content-only writer draft must not contain an approved brand CTA");
+    }
+    return issues;
+  }
   if (brandLineIndexes.length !== 1) {
     issues.push("strict source-free writer draft must contain exactly one brand mention before canonical slot normalization");
   } else if (brandLineIndexes[0] !== 8) {
@@ -1423,8 +1486,10 @@ export function normalizeStrictSourceFreeCanonicalSlots(
   companyId: string,
   script: string,
   allowedCtas: readonly string[],
+  options: { contentOnly?: boolean } = {},
 ): string {
-  if (validateStrictSourceFreeWriterSlots(companyId, script, allowedCtas).length > 0) {
+  if (options.contentOnly === true) return script;
+  if (validateStrictSourceFreeWriterSlots(companyId, script, allowedCtas, options).length > 0) {
     return script;
   }
   const lines = script.split("\n").map((line) => line.trim()).filter(Boolean);
@@ -1456,10 +1521,27 @@ export function validateStrictSourceFreeCanonicalCopy(
   script: string,
   allowedCtas: readonly string[],
   enforceCurrentAuthoringPlan = false,
+  options: { contentOnly?: boolean } = {},
 ): string[] {
   if (companyId !== "dapital" && companyId !== "cluely") return [];
   const issues: string[] = [];
   const lines = script.split("\n").filter(Boolean);
+  if (options.contentOnly === true) {
+    const escapedCompany = companyId.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    if (new RegExp(`\\b${escapedCompany}\\b`, "i").test(script)) {
+      issues.push("content-only production copy must not mention the brand");
+    }
+    const tokens = [...new Set(allowedCtas.map((token) => token.trim()).filter(Boolean))];
+    if (tokens.length > 0 && (script.match(approvedCtaPhrasePattern(tokens))?.length ?? 0) > 0) {
+      issues.push("content-only production copy must not contain an approved brand CTA");
+    }
+    if (enforceCurrentAuthoringPlan && lines.length !== STRICT_INVENTORY_WRITER_LINES) {
+      issues.push(
+        `strict source-free writer draft must contain exactly ${STRICT_INVENTORY_WRITER_LINES} lines for the current authoring plan`,
+      );
+    }
+    return issues;
+  }
   const dialogueBody = (line: string): string | undefined =>
     /^(?:Peter|Stewie): (.+)$/u.exec(line)?.[1];
   const canonicalBrandBodies = inventoryBrandBridgeTemplates(companyId);
@@ -1526,6 +1608,9 @@ export type SourceFreeInventoryClaimsOptions = {
    * the visual-contract gate still requires a receipt id AND a literal proof
    * asset per literal line. Legacy calls omit this and keep the hard reject. */
   allowReceiptedLiteralSource?: boolean;
+  /** integration_style=none: the whole script is editorial content, with no
+   * product mention or CTA. */
+  contentOnly?: boolean;
 };
 
 export function validateSourceFreeInventoryClaims(
@@ -1550,8 +1635,13 @@ export function validateSourceFreeInventoryClaims(
   const brandMentions = script.match(globalBrandPattern)?.length ?? 0;
   const singleBrandPattern = new RegExp(brandPattern.source, brandPattern.ignoreCase ? "i" : "");
   const brandLineIndex = lines.findIndex((line) => singleBrandPattern.test(line));
-  if (brandMentions !== 1) {
-    issues.push(`source-free inventory must mention the brand exactly once (got ${brandMentions})`);
+  const expectedBrandMentions = options.contentOnly === true ? 0 : 1;
+  if (brandMentions !== expectedBrandMentions) {
+    issues.push(
+      options.contentOnly === true
+        ? `content-only inventory must mention the brand zero times (got ${brandMentions})`
+        : `source-free inventory must mention the brand exactly once (got ${brandMentions})`,
+    );
   }
   const literalSourceLine = lines
     .slice(0, -1)
@@ -1563,7 +1653,25 @@ export function validateSourceFreeInventoryClaims(
   if (literalSourceLine && options.allowReceiptedLiteralSource !== true) {
     issues.push("source-free inventory contains an external fact, measured claim, or named source that requires a receipt");
   }
-  issues.push(...sourceFreeInventoryLexicalIssues(companyId, body));
+  issues.push(...sourceFreeInventoryLexicalIssues(
+    companyId,
+    body,
+    options.allowReceiptedLiteralSource
+      ? { allowReceiptedThirdPartyNames: true }
+      : {},
+  ));
+  if (options.allowReceiptedLiteralSource === true) {
+    for (const line of [...lines.slice(0, -1), finalLineForClaims].filter(Boolean)) {
+      const isFactLine = classifyExclusiveVisualExpectation({
+        companyId,
+        text: line,
+        approvedCtaTokens: approvedTokens,
+      }) === "literal_source";
+      if (!isFactLine) {
+        issues.push(...sourceFreeInventoryThirdPartyNameIssues(line));
+      }
+    }
+  }
   if (companyId === "dapital") {
     const overusedCoreTerm = [
       { pattern: /\bcontext\b/i, maxLines: 3, label: "context" },
@@ -1575,7 +1683,7 @@ export function validateSourceFreeInventoryClaims(
       issues.push(`source-free Dapital inventory overuses the word ${overusedCoreTerm.label} instead of advancing the dialogue`);
     }
   }
-  if (brandLineIndex >= 0) {
+  if (brandLineIndex >= 0 && options.contentOnly !== true) {
     const postBrandLines = lines.slice(brandLineIndex + 1, -1);
     const postBrandCopy = [...postBrandLines, finalLineForClaims].join("\n");
     if (
@@ -1799,7 +1907,12 @@ export type ScriptClaimCap = { pattern: RegExp; max: number; label?: string };
 /** Deterministic screening — structure, brand timing, guardrails. */
 export function validateGeneratedScript(
   script: string,
-  params: { brandPattern: RegExp; forbiddenPatterns: RegExp[]; claimCaps?: ScriptClaimCap[] },
+  params: {
+    brandPattern: RegExp;
+    forbiddenPatterns: RegExp[];
+    claimCaps?: ScriptClaimCap[];
+    contentOnly?: boolean;
+  },
 ): ScriptValidationIssue[] {
   const issues: ScriptValidationIssue[] = [];
   const lines = script.split("\n").map((line) => line.trim()).filter(Boolean);
@@ -1810,13 +1923,15 @@ export function validateGeneratedScript(
     issues.push("every line must start with Peter: or Stewie:");
   }
   const firstBrandLine = lines.findIndex((line) => params.brandPattern.test(line));
-  if (firstBrandLine === -1) {
+  if (params.contentOnly === true && firstBrandLine >= 0) {
+    issues.push("content-only script mentions the brand");
+  } else if (params.contentOnly !== true && firstBrandLine === -1) {
     issues.push("brand never mentioned");
-  } else if (firstBrandLine === 0) {
+  } else if (params.contentOnly !== true && firstBrandLine === 0) {
     issues.push("brand mentioned in the hook line (must stay upper-funnel)");
   }
   const tail = lines.slice(-3).join(" ").toLowerCase();
-  if (!/comment|drop|send|checklist|link|code|try|download|search/.test(tail)) {
+  if (params.contentOnly !== true && !/comment|drop|send|checklist|link|code|try|download|search/.test(tail)) {
     issues.push("no CTA signal in the last three lines");
   }
   for (const pattern of params.forbiddenPatterns) {
@@ -1903,10 +2018,13 @@ export function strictCompanyScriptsAnthropicSchema(
   canonicalAuthority?: {
     companyId: string;
     allowedCtas: readonly string[];
+    /** Zero-based script slots whose integration_style is none. */
+    contentOnlyIndexes?: readonly number[];
   },
 ): Record<string, unknown> {
   const scriptSlots = strictAnthropicScriptSlotKeys(expectedCount);
   const turnKeys = STRICT_ANTHROPIC_TURN_SLOTS.map((slot) => slot.key);
+  const contentOnlyIndexes = new Set(canonicalAuthority?.contentOnlyIndexes ?? []);
   const canonicalBrandBodies = canonicalAuthority
     ? inventoryBrandBridgeTemplates(canonicalAuthority.companyId)
     : [];
@@ -1966,6 +2084,21 @@ export function strictCompanyScriptsAnthropicSchema(
       ])),
     },
   };
+  const strictContentOnlyScript = {
+    type: "object",
+    required: ["angle", ...turnKeys],
+    additionalProperties: false,
+    properties: {
+      angle: {
+        type: "string",
+        description: "the assigned Gxx ID followed by a 3-8 word content angle title",
+      },
+      ...Object.fromEntries(STRICT_ANTHROPIC_TURN_SLOTS.map((slot) => [
+        slot.key,
+        { $ref: `#/$defs/${slot.speaker === "Stewie" ? "stewieTurn" : "peterTurn"}` },
+      ])),
+    },
+  };
   return {
     type: "object",
     required: ["scripts"],
@@ -1976,9 +2109,11 @@ export function strictCompanyScriptsAnthropicSchema(
         required: scriptSlots,
         additionalProperties: false,
         description: `exactly ${expectedCount} scripts in assignment order, with no extras or omissions`,
-        properties: Object.fromEntries(scriptSlots.map((slot) => [
+        properties: Object.fromEntries(scriptSlots.map((slot, index) => [
           slot,
-          { $ref: "#/$defs/strictScript" },
+          { $ref: contentOnlyIndexes.has(index)
+            ? "#/$defs/strictContentOnlyScript"
+            : "#/$defs/strictScript" },
         ])),
       },
     },
@@ -2004,6 +2139,7 @@ export function strictCompanyScriptsAnthropicSchema(
           }
         : {}),
       strictScript,
+      strictContentOnlyScript,
     },
   };
 }
@@ -2113,6 +2249,9 @@ export type InventoryDialogueReviewOptions = {
   /** PARKOURFORGE_TOPIC_CARDS only: scripts authored from a topic card gain
    * the four-hook rubric. Omitted (legacy calls) => byte-identical prompt. */
   topicBound?: readonly InventoryDialogueReviewTopicContext[];
+  /** integration_style=none script indexes; reviewers must judge their
+   * editorial ending rather than demand the normal canonical brand/CTA. */
+  contentOnlyIndexes?: readonly number[];
 };
 
 export function inventoryDialogueReviewPrompt(
@@ -2123,6 +2262,9 @@ export function inventoryDialogueReviewPrompt(
   const topicBound = (options.topicBound ?? []).filter((entry) =>
     Number.isInteger(entry.index) && entry.index >= 0 && entry.index < scripts.length
   );
+  const contentOnlyIndexes = [...new Set((options.contentOnlyIndexes ?? []).filter((index) =>
+    Number.isInteger(index) && index >= 0 && index < scripts.length
+  ))];
   const brandResolutionProblem = companyId === "dapital"
     ? "the same established source-comparison problem"
     : "the same established live-question or conversational-context problem";
@@ -2155,7 +2297,7 @@ export function inventoryDialogueReviewPrompt(
         "(a) CURIOSITY: line 1 must contain the concrete number or paradox of its assigned topic; a warm-up, generic opener, or number-free hook is a material blocker.",
         "(b) COMEDY ON THE EVENT: the Peter/Stewie conflict must be about the stated event and mechanism; a generic bit that could attach to any topic fails.",
         "(c) NUTRITION: exactly one mechanism must be explained concretely enough that a viewer could repeat it to a friend; zero mechanisms or a vague gesture fails.",
-        "(d) SIDE-TAKING CLOSER: the final line before the CTA must take a side or pose a two-sided question; a neutral summary or generic responsibility slogan fails.",
+        "(d) SIDE-TAKING CLOSER: the final line before the CTA—or the final line itself for an intentional zero-ad script—must take a side or pose a two-sided question; a neutral summary or generic responsibility slogan fails.",
         "(e) FACTS ONLY: any stat, number, date, or named event not present in that script's FACTS list below is a fabrication and fails.",
       ].join("\n"),
       ...topicBound.map((entry) =>
@@ -2165,6 +2307,9 @@ export function inventoryDialogueReviewPrompt(
             : "- (no receipted facts; this script may not state any literal stat)"
         }\n[END SCRIPT ${entry.index} FACTS]`
       ),
+    ] : []),
+    ...(contentOnlyIndexes.length > 0 ? [
+      `ZERO-AD REVIEW OVERRIDE — script index${contentOnlyIndexes.length === 1 ? "" : "es"} ${contentOnlyIndexes.join(", ")} intentionally contain no brand and no CTA. Do not fail those scripts for the missing canonical brand/CTA. Instead, FAIL any brand/product mention, comment/download CTA, or ending that stops being useful/editorial.`,
     ] : []),
     ...scripts.map((script, index) => `[SCRIPT ${index}]\n${script}\n[END SCRIPT ${index}]`),
   ].join("\n\n");
@@ -2622,6 +2767,7 @@ export function validateProductionInventoryScript(
     (qualityContract?.lines ?? []).some((line) =>
       typeof line.sourceReceiptId === "string" && line.sourceReceiptId.length > 0
     );
+  const contentOnly = options.contentOnly === true || qualityContract?.integrationStyle === "none";
   const company = resolveCompanyConfig(companyId as never);
   if (!company) return [`Unknown company ${companyId}.`];
   const playbook = loadBrandPlaybook(companyId);
@@ -2641,8 +2787,13 @@ export function validateProductionInventoryScript(
     .match(/[A-Za-z0-9']+/g)?.length ?? 0;
   const firstSpeaker = /^(Peter|Stewie):\s*/i.exec(script.trim())?.[1]?.toLowerCase();
   return [
-    ...validateGeneratedScript(script, { brandPattern, forbiddenPatterns: BASE_FORBIDDEN, claimCaps }),
-    ...validateInventoryScriptShape(script, allowedCtas),
+    ...validateGeneratedScript(script, {
+      brandPattern,
+      forbiddenPatterns: BASE_FORBIDDEN,
+      claimCaps,
+      ...(contentOnly ? { contentOnly: true } : {}),
+    }),
+    ...validateInventoryScriptShape(script, allowedCtas, contentOnly ? { contentOnly: true } : {}),
     ...(companyId === "dapital" && spokenWordCount > 205
       ? [`Dapital golden production shape allows at most 205 spoken words (got ${spokenWordCount})`]
       : []),
@@ -2654,10 +2805,19 @@ export function validateProductionInventoryScript(
       script,
       brandPattern,
       allowedCtas,
-      allowReceiptedLiteralSource ? { allowReceiptedLiteralSource } : {},
+      {
+        ...(allowReceiptedLiteralSource ? { allowReceiptedLiteralSource } : {}),
+        ...(contentOnly ? { contentOnly: true } : {}),
+      },
     ),
     ...(qualityContract?.authoringPlanVersion === EXCLUSIVE_DYNAMIC_MULTI_AI_PLAN_VERSION
-      ? validateStrictSourceFreeCanonicalCopy(companyId, script, allowedCtas, true)
+      ? validateStrictSourceFreeCanonicalCopy(
+          companyId,
+          script,
+          allowedCtas,
+          true,
+          contentOnly ? { contentOnly: true } : {},
+        )
       : []),
     ...(qualityContract
       ? validateExclusiveVisualContractBinding(qualityContract, companyId, script)
@@ -2683,6 +2843,8 @@ export async function generateCompanyScripts(params: {
    * script number instead of the attempt index. Legacy batch callers omit
    * this and keep byte-identical behavior. */
   perJobAuthoring?: boolean;
+  /** Queue-owned UTC batch day for deterministic topic integration style. */
+  authoringDayKey?: string;
   /** A2.2 exclusive-queue transaction hooks. The callback durably accepts
    * the generated row before the ledger append; the variant key makes the
    * subsequent append idempotent if recovery has to reconcile it. */
@@ -2787,6 +2949,7 @@ export async function generateCompanyScripts(params: {
   const topicAuthoring = await applyExclusiveTopicCardAssignments({
     companyId: params.companyId,
     assignments: goldenAssignments,
+    ...(params.authoringDayKey ? { authoringDayKey: params.authoringDayKey } : {}),
   });
   const productionAssignments = topicAuthoring.assignments;
   // Generated inventory has no per-script source attachment, so prefer the
@@ -2952,6 +3115,10 @@ export async function generateCompanyScripts(params: {
     const orderedVisualPalettes = angleWindow
       .map((angle) => visualPalettes.get(angle.id))
       .filter((palette): palette is ExclusiveVisualPalette => Boolean(palette));
+    const topicAuthorityPrompt = topicCardWriterAuthorityPrompt(
+      angleWindow,
+      topicAuthoring.bindings,
+    );
     const spokenWordGuidance = params.companyId === "dapital"
       ? `target ${DAPITAL_WRITER_MIN_WORDS}-${DAPITAL_WRITER_MAX_WORDS} spoken words and never exceed the hard 145-205 range`
       : params.companyId === "cluely"
@@ -3025,6 +3192,7 @@ export async function generateCompanyScripts(params: {
       visualPalettes: orderedVisualPalettes,
       allowedCtas,
       retryGuidance,
+      postChecklistAuthority: topicAuthorityPrompt,
     });
 
     let result: {
@@ -3040,6 +3208,12 @@ export async function generateCompanyScripts(params: {
         ? strictCompanyScriptsAnthropicSchema(expectedCandidateCount, {
             companyId: params.companyId,
             allowedCtas,
+            contentOnlyIndexes: angleWindow.flatMap((angle, index) =>
+              angle.number !== undefined &&
+                topicAuthoring.bindings.get(angle.number)?.integrationStyle === "none"
+                ? [index]
+                : []
+            ),
           })
         : companyScriptsSchema(expectedCandidateCount, { strictSourceFreeCompany });
       const rawResult = generationProvider === "anthropic"
@@ -3187,15 +3361,16 @@ export async function generateCompanyScripts(params: {
       const topicBinding = candidateWindowNumber === undefined
         ? undefined
         : topicAuthoring.bindings.get(candidateWindowNumber);
-      const topicReceiptIds = topicBinding?.topic && topicBinding.topic.receiptIds.length > 0
-        ? topicBinding.topic.receiptIds
+      const topicReceipts = topicBinding?.topic && topicBinding.topic.receipts.length > 0
+        ? topicBinding.topic.receipts
         : undefined;
       const candidateScript = inventoryScriptFromLines(candidate.lines);
       const writerSlotIssues = strictSourceFreeCompany
-        ? validateStrictSourceFreeWriterSlots(
+          ? validateStrictSourceFreeWriterSlots(
             params.companyId,
             candidateScript,
             allowedCtas,
+            topicBinding?.integrationStyle === "none" ? { contentOnly: true } : {},
           )
         : [];
       if (writerSlotIssues.length > 0) {
@@ -3210,6 +3385,7 @@ export async function generateCompanyScripts(params: {
             params.companyId,
             candidateScript,
             allowedCtas,
+            topicBinding?.integrationStyle === "none" ? { contentOnly: true } : {},
           )
         : normalizeInventoryScriptCta(
             params.companyId,
@@ -3231,6 +3407,7 @@ export async function generateCompanyScripts(params: {
             normalizedScript,
             allowedCtas,
             true,
+            topicBinding?.integrationStyle === "none" ? { contentOnly: true } : {},
           )
         : [];
       const issues = [
@@ -3240,10 +3417,26 @@ export async function generateCompanyScripts(params: {
           params.companyId,
           normalizedScript,
           undefined,
-          topicReceiptIds ? { allowReceiptedLiteralSource: true } : undefined,
+          {
+            ...(topicReceipts ? { allowReceiptedLiteralSource: true } : {}),
+            ...(topicBinding?.integrationStyle === "none" ? { contentOnly: true } : {}),
+          },
         ),
+        ...(topicBinding?.topic
+          ? validateTopicBoundScriptFacts(
+              normalizedScript,
+              topicBinding.topic.factClaims,
+            )
+          : []),
       ];
-      const exclusiveQuality = validateExclusiveBatchScript(params.companyId, normalizedScript);
+      const exclusiveQuality = validateExclusiveBatchScript(
+        params.companyId,
+        normalizedScript,
+        {
+          ...(topicReceipts ? { allowReceiptedExternalFacts: true } : {}),
+          ...(topicBinding?.integrationStyle === "none" ? { contentOnly: true } : {}),
+        },
+      );
       issues.push(...exclusiveQuality.errors);
       // Bind the script to its assigned angle so one accept consumes the angle.
       let angleId: string | null = null;
@@ -3336,10 +3529,21 @@ export async function generateCompanyScripts(params: {
           script: normalizedScript,
           approvedCtaTokens: allowedCtas,
           authoringPlanVersion: EXCLUSIVE_DYNAMIC_MULTI_AI_PLAN_VERSION,
+          ...(topicBinding
+            ? { integrationStyle: topicBinding.integrationStyle }
+            : {}),
           // Topic-card fact receipts (screenshot-grade only) ride the
           // pre-existing source-receipt parameter so the visual gate's
           // literal-claim prongs stay untouched.
-          ...(topicReceiptIds ? { sourceReceiptIds: topicReceiptIds } : {}),
+          ...(topicReceipts
+            ? {
+                sourceReceipts: topicReceipts.map((receipt) => ({
+                  receiptId: receipt.receiptId,
+                  proofAssetId: receipt.proofAssetId,
+                  claim: receipt.claim,
+                })),
+              }
+            : {}),
         });
         if (!qualityContract.approved) {
           issues.push(...qualityContract.errors.map((reason) => `visual contract: ${reason}`));
@@ -3384,11 +3588,19 @@ export async function generateCompanyScripts(params: {
           ? [{ index, factClaims: item.topicBinding.topic.factClaims }]
           : []
       );
+      const contentOnlyIndexes = staged.flatMap((item, index) =>
+        item.topicBinding?.integrationStyle === "none" ? [index] : []
+      );
       const reviewBatch = await reviewSourceFreeInventoryDialogueWithRetry(
         params.companyId,
         staged.map((item) => item.normalizedScript),
         reviewModel,
-        topicBoundReviews.length > 0 ? { topicBound: topicBoundReviews } : undefined,
+        topicBoundReviews.length > 0 || contentOnlyIndexes.length > 0
+          ? {
+              ...(topicBoundReviews.length > 0 ? { topicBound: topicBoundReviews } : {}),
+              ...(contentOnlyIndexes.length > 0 ? { contentOnlyIndexes } : {}),
+            }
+          : undefined,
       );
       dialogueReviews = reviewBatch.reviews;
       dialogueReviewAttempts = reviewBatch.attemptsUsed;
@@ -3439,16 +3651,20 @@ export async function generateCompanyScripts(params: {
             }
           : undefined;
       // Stamp the same authoring metadata onto the quality contract so the
-      // render-request side (hard-ad gate) and forgeFeatureSync's pre-wired
-      // key scan can read it. Flag off => topicBinding is always undefined
-      // and the contract object passes through untouched.
+      // render/revalidation path and forgeFeatureSync's attribution scan can
+      // read it. Flag off => topicBinding is always undefined and the
+      // contract object passes through untouched.
       const acceptedQualityContract = item.qualityContract && item.topicBinding
         ? {
             ...item.qualityContract,
             integrationStyle: item.topicBinding.integrationStyle,
             hookFamily: item.topicBinding.hookFamily,
             ...(item.topicBinding.topic
-              ? { topicId: item.topicBinding.topic.topicId }
+              ? {
+                  topicId: item.topicBinding.topic.topicId,
+                  topicNicheFrame: item.topicBinding.topic.nicheFrame,
+                  topicScore: item.topicBinding.topic.score,
+                }
               : {}),
           }
         : item.qualityContract;

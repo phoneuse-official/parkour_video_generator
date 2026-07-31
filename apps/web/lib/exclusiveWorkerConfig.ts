@@ -57,8 +57,9 @@ export type ExclusiveWorkerConfig = {
   /** Minimum spacing between same-phase progress posts (A4: >=500ms). */
   progressThrottleMs: number;
   /** PARKOURFORGE_TOPIC_CARDS (topic-card design L0), resolved once at boot
-   * like speedMode. Off = every topic-card touchpoint (integration-style
-   * stamp, hard-ad request gate) is inert and behavior stays byte-identical. */
+   * like speedMode. Off = every topic-card touchpoint (assignment swap,
+   * integration-style/receipt stamp, reviewer rubric) is inert and behavior
+   * stays byte-identical. */
   topicCardsEnabled: boolean;
   /** Raw PARKOURFORGE_INTEGRATION_STYLE_WEIGHTS_<COMPANY> values captured
    * once at boot (A10) and parsed per company at authoring time. */

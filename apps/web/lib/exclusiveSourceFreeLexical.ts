@@ -1,6 +1,7 @@
 import "server-only";
 
 const SOURCE_FREE_THIRD_PARTY = /\b(?:Marvel|Bored Ape|TikTok|Instagram|Facebook|Meta|Google|Gmail|Amazon|Microsoft|Apple|OpenAI|ChatGPT|Zoom|Slack|LinkedIn|Salesforce|Grammarly|Duolingo|Columbia|SpaceX|Neuralink|Anduril|Robinhood|Coinbase|Binance|Proctorio|ProctorU|Proctortrack|Honorlock|Examity|Respondus|Turnitin)\b/i;
+const SOURCE_FREE_THIRD_PARTY_ATTACK = /\b(?:scam(?:mer)?|fraud(?:ster)?|criminal|crook|liar|idiot|stupid|evil|trash|garbage|rug(?:ged|pull)|steal(?:s|ing)?\s+your)\b/i;
 const DAPITAL_SOURCE_FREE_UNSUPPORTED = /\b(?:verified|performance(?:-?ranked)?|pnl|receipts?|positions?|trade history|trading history|actual trades?|real trading posts?|printed green|every timezone|all timezones|only place|bridge to alpha|alpha|rank(?:s|ed|ing)?|leaderboard|creator earnings?|leverage|private[- ]market|copy trades?|timestamps?)\b/i;
 const DAPITAL_SOURCE_FREE_CONTEXTUAL_CAPABILITY = /\bentries\b/i;
 const DAPITAL_SOURCE_FREE_PRODUCT_CONTEXT = /\b(?:Dapital|app|product|platform|feed|tool|service)\b/i;
@@ -45,12 +46,36 @@ function hasUnsupportedDapitalCapability(text: string): boolean {
   );
 }
 
+export function sourceFreeInventoryThirdPartyNameIssues(
+  text: string,
+  options: { allowReceiptedThirdPartyNames?: boolean } = {},
+): string[] {
+  const normalizedText = text
+    .normalize("NFKC")
+    .replace(/[\u200B-\u200D\u2060\uFEFF]/g, "")
+    .replace(/[_-]+/g, " ");
+  if (!SOURCE_FREE_THIRD_PARTY.test(normalizedText)) return [];
+  if (options.allowReceiptedThirdPartyNames !== true) {
+    return ["source-free inventory mentions an unapproved third-party brand or named company"];
+  }
+  return SOURCE_FREE_THIRD_PARTY_ATTACK.test(normalizedText)
+    ? ["inventory attacks or insults a named third party instead of discussing the receipted event neutrally"]
+    : [];
+}
+
 /** Lexical claim checks shared by final script validation and any text that
  * will be exposed to the source-free writer. The caller remains responsible
  * for structural checks such as brand count, CTA placement, and provenance. */
 export function sourceFreeInventoryLexicalIssues(
   companyId: string,
   text: string,
+  options: {
+    /** Topic-card L3 only. A screenshot-backed topic may name the company or
+     * platform that the receipted event is about. This bypasses only the old
+     * source-free name ban; trading advice, guarantees, product claims and
+     * every company-specific safety rail below remain active. */
+    allowReceiptedThirdPartyNames?: boolean;
+  } = {},
 ): string[] {
   const issues: string[] = [];
   // Manifest metadata commonly uses snake_case or kebab-case while writer
@@ -62,9 +87,7 @@ export function sourceFreeInventoryLexicalIssues(
     .normalize("NFKC")
     .replace(/[\u200B-\u200D\u2060\uFEFF]/g, "")
     .replace(/[_-]+/g, " ");
-  if (SOURCE_FREE_THIRD_PARTY.test(normalizedText)) {
-    issues.push("source-free inventory mentions an unapproved third-party brand or named company");
-  }
+  issues.push(...sourceFreeInventoryThirdPartyNameIssues(normalizedText, options));
   if (
     companyId === "dapital" &&
     hasUnsupportedDapitalCapability(normalizedText)

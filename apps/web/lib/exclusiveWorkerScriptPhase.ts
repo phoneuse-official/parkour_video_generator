@@ -64,7 +64,7 @@ export type ExclusiveIntegrationStyleConfig = {
  * by sha1(companyId:scriptNumber:batchDayKey) is written onto BOTH the
  * quality contract and the provenance receipt before the durable accept
  * receipt / job-row persist, so the receipt, the job row, the render
- * request gate, and the forge feature export all read the same value. The
+ * revalidation path, and the forge feature export all read the same value. The
  * contract digest is only computed downstream from the stamped object, so
  * digest binding stays self-consistent. Exported for tests.
  */
@@ -410,6 +410,7 @@ export async function runExclusiveScriptPhase(params: {
       companyId: job.companyId,
       count: 1,
       startNumber: allocation.number,
+      authoringDayKey: job.batchDayKey,
       perJobAuthoring: true,
       ledgerVariantIdFor: (script) => exclusiveVariantId(script.number, script.angle),
       beforeLedgerAppend: async (acceptedScripts) => {
@@ -435,7 +436,7 @@ export async function runExclusiveScriptPhase(params: {
         }
         // The style stamp lands BEFORE the durable receipt and job-row
         // persist so every consumer of this accept (receipt replays, the
-        // render-request hard-ad gate, forgeFeatureSync) reads one value.
+        // render plan and forgeFeatureSync) reads one value.
         // Tier 1/2 replays above deliberately do NOT re-stamp: their accept
         // is already durable and must stay byte-stable across retries.
         const output = stampIntegrationStyle(

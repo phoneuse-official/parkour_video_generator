@@ -58,7 +58,10 @@ import {
   writeTopicLedger,
   type TopicLedgerEntry,
 } from "@/lib/topicCards/topicLedger";
-import { ingestProofScreenshot } from "@/lib/topicCards/topicProofAssets";
+import {
+  ingestProofScreenshot,
+  proofPageSupportsFact,
+} from "@/lib/topicCards/topicProofAssets";
 
 function argValue(args: string[], flag: string): string | undefined {
   const prefixed = args.find((arg) => arg.startsWith(`${flag}=`));
@@ -72,7 +75,7 @@ const SCREENSHOT_NAV_TIMEOUT_MS = 15_000;
 const SCREENSHOT_VIEWPORT = { width: 1_440, height: 2_200 };
 
 type ScreenshotCapture = {
-  capture(url: string): Promise<Buffer | null>;
+  capture(url: string): Promise<{ png: Buffer; pageText: string } | null>;
   close(): Promise<void>;
 };
 
@@ -96,6 +99,8 @@ async function createScreenshotCapture(): Promise<ScreenshotCapture | null> {
     newPage(options: { viewport: typeof SCREENSHOT_VIEWPORT }): Promise<{
       goto(url: string, options: { timeout: number; waitUntil: string }): Promise<unknown>;
       waitForTimeout(ms: number): Promise<void>;
+      title(): Promise<string>;
+      locator(selector: string): { innerText(options: { timeout: number }): Promise<string> };
       screenshot(options: { type: "png" }): Promise<Buffer>;
       close(): Promise<void>;
     }>;
@@ -108,13 +113,18 @@ async function createScreenshotCapture(): Promise<ScreenshotCapture | null> {
     return null;
   }
   return {
-    async capture(url: string): Promise<Buffer | null> {
+    async capture(url: string): Promise<{ png: Buffer; pageText: string } | null> {
       let page: Awaited<ReturnType<typeof browser.newPage>> | undefined;
       try {
         page = await browser.newPage({ viewport: SCREENSHOT_VIEWPORT });
         await page.goto(url, { timeout: SCREENSHOT_NAV_TIMEOUT_MS, waitUntil: "domcontentloaded" });
         await page.waitForTimeout(1_500);
-        return await page.screenshot({ type: "png" });
+        const [png, title, bodyText] = await Promise.all([
+          page.screenshot({ type: "png" }),
+          page.title().catch(() => ""),
+          page.locator("body").innerText({ timeout: 5_000 }).catch(() => ""),
+        ]);
+        return { png, pageText: `${title}\n${bodyText}`.slice(0, 100_000) };
       } catch {
         return null;
       } finally {
@@ -141,6 +151,10 @@ async function resolveProofRoot(): Promise<string | null> {
 }
 
 async function distillWithRetry(prompt: string, candidateCount: number): Promise<unknown> {
+  const model = process.env.PARKOURFORGE_TOPIC_DISTILL_MODEL?.trim() ||
+    process.env.OPENAI_SCRIPT_MODEL?.trim() ||
+    process.env.OPENAI_STRUCTURED_MODEL?.trim() ||
+    undefined;
   const request = () =>
     openaiStructuredOutput<unknown>({
       prompt,
@@ -148,6 +162,7 @@ async function distillWithRetry(prompt: string, candidateCount: number): Promise
       schema: distillTopicsResponseSchema(candidateCount),
       temperature: DISTILL_TEMPERATURE,
       maxOutputTokens: 4_000,
+      ...(model ? { model } : {}),
       // One paid request per attempt; the retry budget lives here, not in the
       // transport's internal fan-out.
       requestAttempts: 1,
@@ -230,15 +245,24 @@ async function harvestCompany(params: {
   const dateKey = utcDateKey(now);
   const proofByFactId = new Map<string, FactProofResolution>();
   if (!params.skipScreenshots && params.screenshots && params.proofRoot) {
-    const captureByUrl = new Map<string, Buffer | null>();
+    const captureByUrl = new Map<string, { png: Buffer; pageText: string } | null>();
     for (const topic of accepted) {
       for (const seed of topic.candidate.facts) {
         if (!topic.draft.cited_fact_ids.includes(seed.fact_id) || proofByFactId.has(seed.fact_id)) continue;
         if (!captureByUrl.has(seed.source_url)) {
           captureByUrl.set(seed.source_url, await params.screenshots.capture(seed.source_url));
         }
-        const png = captureByUrl.get(seed.source_url);
-        if (!png) continue;
+        const capture = captureByUrl.get(seed.source_url);
+        if (!capture) continue;
+        if (!proofPageSupportsFact({
+          pageText: capture.pageText,
+          headline: topic.draft.headline,
+          claim: seed.claim,
+          excerpt: seed.excerpt,
+        })) {
+          console.warn(`[topic-cards] ${companyId}: screenshot page text did not support ${seed.fact_id}; text_only`);
+          continue;
+        }
         const ingest = await ingestProofScreenshot({
           brollRoot: params.proofRoot,
           companyId,
@@ -248,7 +272,7 @@ async function harvestCompany(params: {
           sourceName: seed.source_name,
           headline: topic.draft.headline,
           retrievedAt: seed.retrieved_at,
-          png,
+          png: capture.png,
         });
         if (ingest.ok) {
           proofByFactId.set(seed.fact_id, { receipt_grade: "screenshot", proof_asset_id: ingest.proofAssetId });

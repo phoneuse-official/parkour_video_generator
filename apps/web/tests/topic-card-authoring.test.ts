@@ -15,6 +15,9 @@ import {
 import {
   inventoryDialogueReviewPrompt,
   reviewSourceFreeInventoryDialogue,
+  strictCompanyScriptsAnthropicSchema,
+  validateStrictSourceFreeCanonicalCopy,
+  validateStrictSourceFreeWriterSlots,
   validateSourceFreeInventoryClaims,
 } from "@/lib/scriptGeneration";
 import {
@@ -25,6 +28,8 @@ import {
   isExclusiveTopicSlot,
   loadFreshExclusiveTopicCardFile,
   topicReceiptIds,
+  topicReceiptBindings,
+  validateTopicBoundScriptFacts,
 } from "@/lib/topicCardAuthoring";
 import type { TopicCard, TopicCardFile } from "@/lib/topicCards/topicCardSchema";
 
@@ -169,7 +174,7 @@ describe("topic-card assignment swap (L2/L3)", () => {
     const dir = await mkdtemp(path.join(os.tmpdir(), "topic-cards-"));
     try {
       await writeCard(dir, cardFixture("cluely", [
-        topicFixture({ topicId: "topic-a", grade: "screenshot" }),
+        topicFixture({ topicId: "topic-a", grade: "screenshot", factCount: 6 }),
         topicFixture({ topicId: "topic-b", grade: "text_only" }),
       ]));
       await withTopicEnv(
@@ -216,7 +221,11 @@ describe("topic-card assignment swap (L2/L3)", () => {
           assert.equal(result.bindings.get(3)?.topic?.topicId, "topic-a");
           // L3: all-screenshot topic carries fact ids + [receipt:] tags.
           const l3 = result.bindings.get(1)!;
-          assert.deepEqual(l3.topic!.receiptIds, ["topic-a-f1", "topic-a-f2"]);
+          assert.deepEqual(l3.topic!.receiptIds, [
+            "topic-a-f1", "topic-a-f2", "topic-a-f3", "topic-a-f4", "topic-a-f5",
+          ]);
+          assert.equal(l3.topic!.receipts.length, 5);
+          assert.ok(!result.assignments[0].brief.includes("topic-a-f6"));
           assert.equal(l3.topic!.receiptGrade, "screenshot");
           assert.ok(result.assignments[0].brief.includes("[receipt:topic-a-f1]"));
           assert.ok(result.assignments[0].brief.includes("never invent, round, or extend a stat"));
@@ -233,6 +242,44 @@ describe("topic-card assignment swap (L2/L3)", () => {
           });
           assert.deepEqual(rerun.assignments, result.assignments);
           assert.deepEqual([...rerun.bindings], [...result.bindings]);
+        },
+      );
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("keeps integration styles pinned to the queue batch day across UTC midnight", async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), "topic-cards-day-seed-"));
+    try {
+      const harvestedAtMs = Date.now();
+      await writeCard(dir, cardFixture("cluely", [
+        topicFixture({ topicId: "midnight-topic", grade: "screenshot" }),
+      ], new Date(harvestedAtMs).toISOString()));
+      await withTopicEnv(
+        {
+          PARKOURFORGE_TOPIC_CARDS: "1",
+          PARKOURFORGE_TOPIC_CARDS_DIR: dir,
+          PARKOURFORGE_NEWS_RATIO_CLUELY: "1",
+        },
+        async () => {
+          const assignments = goldenAssignments(20);
+          const beforeMidnight = await applyExclusiveTopicCardAssignments({
+            companyId: "cluely",
+            assignments,
+            nowMs: harvestedAtMs,
+            authoringDayKey: "2026-07-31",
+          });
+          const afterMidnight = await applyExclusiveTopicCardAssignments({
+            companyId: "cluely",
+            assignments,
+            nowMs: harvestedAtMs + 24 * 60 * 60 * 1000,
+            authoringDayKey: "2026-07-31",
+          });
+          assert.deepEqual(
+            [...afterMidnight.bindings].map(([number, binding]) => [number, binding.integrationStyle]),
+            [...beforeMidnight.bindings].map(([number, binding]) => [number, binding.integrationStyle]),
+          );
         },
       );
     } finally {
@@ -343,6 +390,18 @@ describe("topic-card assignment swap (L2/L3)", () => {
     mixed.facts[1] = { ...mixed.facts[1], receipt_grade: "text_only" };
     delete (mixed.facts[1] as { proof_asset_id?: string }).proof_asset_id;
     assert.deepEqual(topicReceiptIds(mixed), []);
+    assert.deepEqual(topicReceiptBindings(l3), [
+      { receiptId: "l3-f1", proofAssetId: "asset-0", claim: "Filing count reached 3 on Tuesday" },
+      { receiptId: "l3-f2", proofAssetId: "asset-1", claim: "Filing count reached 4 on Tuesday" },
+    ]);
+    assert.deepEqual(topicReceiptBindings(mixed), []);
+    const bounded = topicFixture({ topicId: "bounded", grade: "screenshot", factCount: 6 });
+    bounded.facts[5] = { ...bounded.facts[5], receipt_grade: "text_only" };
+    delete (bounded.facts[5] as { proof_asset_id?: string }).proof_asset_id;
+    assert.deepEqual(topicReceiptIds(bounded), [
+      "bounded-f1", "bounded-f2", "bounded-f3", "bounded-f4", "bounded-f5",
+    ]);
+    assert.equal(topicReceiptBindings(bounded).length, 5);
   });
 
   it("keeps the Gxx-prefixed labeled-line brief shape for both brief builders", () => {
@@ -356,6 +415,14 @@ describe("topic-card assignment swap (L2/L3)", () => {
     const golden = exclusiveGoldenBriefWithIntegrationStyle("G01: SCRIPT THESIS — x", "none");
     assert.ok(golden.startsWith("G01: SCRIPT THESIS — x\n"));
     assert.ok(golden.includes("PRODUCT INTEGRATION STYLE (none):"));
+    const cluelyReceipt = buildExclusiveTopicAssignmentBrief({
+      companyId: "cluely",
+      referenceId: "G08",
+      topic: topicFixture({ topicId: "cluely-receipt", grade: "screenshot" }),
+      integrationStyle: "receipt",
+    });
+    assert.ok(cluelyReceipt.includes("Cluely is not the news source"));
+    assert.ok(!cluelyReceipt.includes("product feed"));
   });
 });
 
@@ -411,6 +478,94 @@ describe("topic-card receipt pass-through", () => {
       }),
       inventoryDialogueReviewPrompt("cluely", scripts),
     );
+    const zeroAd = inventoryDialogueReviewPrompt("cluely", scripts, {
+      contentOnlyIndexes: [0],
+    });
+    assert.ok(zeroAd.includes("ZERO-AD REVIEW OVERRIDE"));
+    assert.ok(zeroAd.includes("script index 0 intentionally"));
+  });
+
+  it("keeps receipted company names while preserving the default source-free ban", () => {
+    const script = [
+      "Stewie: OpenAI published a report saying usage changed by 14 percent.",
+      "Peter: The measured change needs the original report beside the claim.",
+      "Stewie: Cluely keeps the live context organized while I answer.",
+      "Peter: Comment CALL and I'll send you the best way to hop on.",
+    ].join("\n");
+    const strict = validateSourceFreeInventoryClaims("cluely", script, /\b(Cluely)\b/i, ["CALL"]);
+    assert.ok(strict.some((issue) => /third-party brand|named company/.test(issue)));
+    const receipted = validateSourceFreeInventoryClaims(
+      "cluely",
+      script,
+      /\b(Cluely)\b/i,
+      ["CALL"],
+      { allowReceiptedLiteralSource: true },
+    );
+    assert.ok(!receipted.some((issue) => /third-party brand|named company/.test(issue)));
+
+    const attackingJoke = script.replace(
+      "Peter: The measured change needs the original report beside the claim.",
+      "Peter: OpenAI is stupid, but the measured change still needs the original report.",
+    );
+    const scoped = validateSourceFreeInventoryClaims(
+      "cluely",
+      attackingJoke,
+      /\b(Cluely)\b/i,
+      ["CALL"],
+      { allowReceiptedLiteralSource: true },
+    );
+    assert.ok(scoped.some((issue) => /attacks or insults a named third party/.test(issue)));
+  });
+
+  it("rejects numbers invented after distillation", () => {
+    assert.deepEqual(
+      validateTopicBoundScriptFacts(
+        "Stewie: The filing count reached 3 on Tuesday.",
+        ["The filing count reached 3 on Tuesday"],
+      ),
+      [],
+    );
+    assert.match(
+      validateTopicBoundScriptFacts(
+        "Stewie: The filing count reached 30 on Tuesday.",
+        ["The filing count reached 3 on Tuesday"],
+      )[0] ?? "",
+      /absent from its FACTS receipts: 30/,
+    );
+  });
+
+  it("makes integration_style none a real zero-ad twelve-turn contract", () => {
+    const noAdScript = [
+      "Stewie: The interview rumor hit before breakfast and everyone panicked.",
+      "Peter: Panic is not evidence, you caffeinated little disaster.",
+      "Stewie: The headline made the hiring freeze sound permanent.",
+      "Peter: A headline compresses timing, scope, and exceptions into one scream.",
+      "Stewie: So the scary part was missing the mechanism underneath it.",
+      "Peter: Exactly, temporary budget approval can look like a permanent freeze.",
+      "Stewie: Recruiters pause openings while teams wait for the next allocation.",
+      "Peter: That delay hurts, but it is different from deleting every role.",
+      "Stewie: My group chat skipped that distinction and declared civilization over.",
+      "Peter: Your group chat treats every calendar invite like a meteor.",
+      "Stewie: I would save the mechanism before forwarding the panic next time.",
+      "Peter: Which side are you on, frozen forever or waiting on budget?",
+    ].join("\n");
+    assert.deepEqual(
+      validateStrictSourceFreeWriterSlots("cluely", noAdScript, ["CALL"], { contentOnly: true }),
+      [],
+    );
+    assert.deepEqual(
+      validateStrictSourceFreeCanonicalCopy("cluely", noAdScript, ["CALL"], true, { contentOnly: true }),
+      [],
+    );
+    const schema = strictCompanyScriptsAnthropicSchema(2, {
+      companyId: "cluely",
+      allowedCtas: ["CALL"],
+      contentOnlyIndexes: [1],
+    }) as {
+      properties: { scripts: { properties: Record<string, { $ref: string }> } };
+    };
+    assert.equal(schema.properties.scripts.properties.script_01.$ref, "#/$defs/strictScript");
+    assert.equal(schema.properties.scripts.properties.script_02.$ref, "#/$defs/strictContentOnlyScript");
   });
 
   it("threads topic review options through reviewSourceFreeInventoryDialogue", async () => {

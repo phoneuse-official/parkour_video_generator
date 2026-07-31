@@ -135,6 +135,7 @@
         "manifests/dapital-stock-intake-v01.yaml"
       ],
       "proof_source": [
+        "manifests/topic-proof-dapital.yaml",
         "manifests/dapital-user-provided-authority-speedclips-v01.yaml",
         "manifests/dapital-real-market-context-v01.yaml",
         "manifests/clips.yaml"

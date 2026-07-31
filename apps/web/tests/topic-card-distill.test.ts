@@ -207,6 +207,7 @@ describe("topic distill: response validation", () => {
     assert.throws(() => validateDistillTopicsResponse({ topics: [draft({ mechanism: "  " })] }, 3), /mechanism/);
     assert.throws(() => validateDistillTopicsResponse({ topics: [draft({ meme_score: 1.4 })] }, 3), /meme_score/);
     assert.throws(() => validateDistillTopicsResponse({ topics: [draft({ cited_fact_ids: [] })] }, 3), /cited_fact_ids/);
+    assert.throws(() => validateDistillTopicsResponse({ topics: [draft({ cited_fact_ids: ["a", "b", "c", "d", "e", "f"] })] }, 3), /at most 5/);
     assert.throws(() => validateDistillTopicsResponse({ nope: true }, 3), /topics array/);
   });
 });

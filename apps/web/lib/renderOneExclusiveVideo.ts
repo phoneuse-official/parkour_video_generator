@@ -69,10 +69,6 @@ import {
   type ExclusiveVisualContract,
   type ExclusiveVisualContractAuthority,
 } from "./exclusiveVisualContract";
-import {
-  resolveIntegrationStyleHardAdId,
-  type ActiveHardAdCandidate,
-} from "./integrationStyle";
 import { pickOpeningFrameFile } from "./openingDiversification";
 import type { GenerateResponse, MainCompositionInputProps, TwelveLabsGateReport } from "./types";
 import { getCompanyScopedVariantId } from "./variant";
@@ -120,24 +116,7 @@ export function buildExclusiveGenerateRequest(params: {
   scriptMode: string;
   authoritativeContractDigest?: string;
   preflightOnly?: boolean;
-  /** Topic-card §5 hard-ad gate input: the worker host's current hard-ad
-   * list. Only supplied by the exclusive daemon when PARKOURFORGE_TOPIC_CARDS
-   * is on; absent (legacy CLI, flag off) means no hardAdId is ever emitted. */
-  activeHardAds?: readonly ActiveHardAdCandidate[];
 }): Record<string, unknown> {
-  // Topic-card design §5, the request-side hard-ad gate: hardAdId is set ONLY
-  // when the job contract carries integrationStyle receipt|cameo|punchline
-  // AND the company has an active, non-paused-brand hard ad. Style "none" and
-  // every legacy contract (no integrationStyle field) resolve to null, which
-  // keeps this request byte-identical to today — the exclusive lane has never
-  // sent a hardAdId, so the worker-side append (_append_hard_ad_for_job /
-  // _append_hard_ad_if_configured keyed on the job row's hard_ad_id) stays a
-  // no-op exactly as before.
-  const hardAdId = resolveIntegrationStyleHardAdId({
-    companyId: params.companyId,
-    integrationStyle: params.item.qualityContract?.integrationStyle,
-    hardAds: params.activeHardAds,
-  });
   return {
     companyId: params.companyId,
     variantId: params.variantId,
@@ -154,7 +133,6 @@ export function buildExclusiveGenerateRequest(params: {
       ? { authoritativeContractDigest: params.authoritativeContractDigest }
       : {}),
     ...(params.preflightOnly ? { preflightOnly: true } : {}),
-    ...(hardAdId ? { hardAdId } : {}),
   };
 }
 
@@ -1222,11 +1200,6 @@ export type ExclusiveRenderJobInput = {
   /** Recorded verbatim as artifact metadata.workbook (legacy --xlsx path;
    * workers may pass a job reference or leave it undefined). */
   workbookPath?: string;
-  /** Topic-card §5: the worker host's hard-ad list, supplied by the exclusive
-   * daemon only when PARKOURFORGE_TOPIC_CARDS is on so the generate request
-   * can carry hardAdId for contracts whose integrationStyle allows an ad.
-   * Absent (legacy CLI, flag off) = no hardAdId — byte-identical requests. */
-  activeHardAds?: readonly ActiveHardAdCandidate[];
   generatedPaths: ExclusiveGeneratedPathsPort;
   artifactStore: ExclusiveArtifactStorePort;
   /** Phase/progress narration, awaited at each phase edge. Progress is a
@@ -1325,7 +1298,6 @@ export async function renderOneExclusiveVideo(
           item,
           scriptMode,
           preflightOnly: true,
-          ...(input.activeHardAds ? { activeHardAds: input.activeHardAds } : {}),
         }),
         companyId,
         script: item.script,
@@ -1579,7 +1551,6 @@ export async function renderOneExclusiveVideo(
           item,
           scriptMode,
           authoritativeContractDigest: contractAuthority?.digest,
-          ...(input.activeHardAds ? { activeHardAds: input.activeHardAds } : {}),
         }),
         (stage) => {
           if (stage !== lastStage) {

@@ -21,8 +21,6 @@
 
 import { createHash } from "node:crypto";
 
-import { excludePausedBrandHardAds } from "@/lib/activeHardAds";
-
 export const INTEGRATION_STYLES = ["receipt", "cameo", "punchline", "none"] as const;
 
 export type IntegrationStyle = (typeof INTEGRATION_STYLES)[number];
@@ -157,50 +155,4 @@ export function selectIntegrationStyle(params: {
     if ((weights[INTEGRATION_STYLES[index]] ?? 0) > 0) return INTEGRATION_STYLES[index];
   }
   return "none";
-}
-
-/** The §5 append gate: only receipt|cameo|punchline may carry a hard ad.
- * "none" AND any absent/unknown value (every pre-flag contract) return false,
- * which preserves today's exclusive behavior of sending no hardAdId. */
-export function integrationStyleAllowsHardAd(value: unknown): boolean {
-  const style = parseIntegrationStyle(value);
-  return style === "receipt" || style === "cameo" || style === "punchline";
-}
-
-/** Minimal hard-ad projection the gate needs (videoWorkerApi HardAd shape). */
-export type ActiveHardAdCandidate = {
-  id: string;
-  enabled?: boolean;
-  brand?: string;
-  label?: string;
-};
-
-function hardAdMatchesCompany(ad: ActiveHardAdCandidate, companyId: string): boolean {
-  const tokens = `${ad.brand ?? ""} ${ad.label ?? ""}`
-    .toLowerCase()
-    .split(/[^a-z0-9]+/)
-    .filter(Boolean);
-  return tokens.includes(companyId);
-}
-
-/**
- * Request-side hard-ad resolution (design §5): a hard ad id is returned ONLY
- * when the contract's integration style is receipt|cameo|punchline AND the
- * company has an active hard ad — enabled, not a paused brand
- * (excludePausedBrandHardAds), and brand/label-matched to the company. Every
- * other case (style "none", legacy contracts without a style, no ad list, no
- * match) returns null so the generate request stays byte-identical to today.
- */
-export function resolveIntegrationStyleHardAdId(params: {
-  companyId: string;
-  integrationStyle: unknown;
-  hardAds: readonly ActiveHardAdCandidate[] | undefined;
-}): string | null {
-  if (!integrationStyleAllowsHardAd(params.integrationStyle)) return null;
-  const companyId = params.companyId.trim().toLowerCase();
-  if (!companyId) return null;
-  const active = excludePausedBrandHardAds(
-    (params.hardAds ?? []).filter((ad) => ad.id && ad.enabled !== false),
-  );
-  return active.find((ad) => hardAdMatchesCompany(ad, companyId))?.id ?? null;
 }

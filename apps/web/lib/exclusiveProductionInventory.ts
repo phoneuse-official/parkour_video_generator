@@ -97,7 +97,16 @@ export function exclusiveProductionInventoryRowIssues(
   clientId: string,
   row: ExclusiveScriptRow,
 ): string[] {
-  const quality = validateExclusiveBatchScript(clientId, row.script);
+  const quality = validateExclusiveBatchScript(
+    clientId,
+    row.script,
+    row.qualityContract?.lines.some((line) => Boolean(line.sourceReceiptId))
+      ? {
+          allowReceiptedExternalFacts: true,
+          ...(row.qualityContract?.integrationStyle === "none" ? { contentOnly: true } : {}),
+        }
+      : (row.qualityContract?.integrationStyle === "none" ? { contentOnly: true } : {}),
+  );
   return [...new Set([
     ...quality.errors,
     ...validateProductionInventoryScript(clientId, row.script, row.qualityContract),

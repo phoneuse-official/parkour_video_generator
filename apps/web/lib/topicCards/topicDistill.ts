@@ -181,7 +181,7 @@ export function distillTopicsResponseSchema(candidateCount: number): Record<stri
             cited_fact_ids: {
               type: "array",
               minItems: 1,
-              maxItems: 6,
+              maxItems: 5,
               items: { type: "string", minLength: 1, maxLength: 40 },
             },
           },
@@ -215,7 +215,7 @@ export function buildDistillPrompt(params: {
     "- mechanism: ONE mechanism explained concretely (the save trigger) — a viewer must be able to repeat it to a friend.",
     "- closer: a side-taking closer that names two sides and provokes comments. Neutral summaries fail review.",
     "- niche_frame: 'crypto' framing for dapital, 'ai-career' framing for cluely, plus 3-6 words of the specific lens.",
-    "- cited_fact_ids: every fact_id whose claim/excerpt you used. Any number you write MUST appear in a cited fact.",
+    "- cited_fact_ids: every fact_id whose claim/excerpt you used, at most 5. Any number you write MUST appear in a cited fact.",
     "",
     `Choose at most ${TOPICS_PER_CARD} topics, ranked by meme-ability (meme_score). Skip candidates that cannot carry a real argument.`,
     "Candidates:",
@@ -272,8 +272,8 @@ export function validateDistillTopicsResponse(value: unknown, candidateCount: nu
       throw new Error(`topics[${position}].meme_score must be a number in [0, 1]`);
     }
     const citedFactIds = record.cited_fact_ids;
-    if (!Array.isArray(citedFactIds) || citedFactIds.length === 0 || !citedFactIds.every((id) => typeof id === "string" && id.trim())) {
-      throw new Error(`topics[${position}].cited_fact_ids must be a non-empty string array`);
+    if (!Array.isArray(citedFactIds) || citedFactIds.length === 0 || citedFactIds.length > 5 || !citedFactIds.every((id) => typeof id === "string" && id.trim())) {
+      throw new Error(`topics[${position}].cited_fact_ids must be a non-empty string array with at most 5 entries`);
     }
     return {
       candidate_index: candidateIndex,

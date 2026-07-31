@@ -112,6 +112,7 @@
         "manifests/dapital-user-provided-family-guy-memes-v01.yaml"
       ],
       "proof_source": [
+        "manifests/topic-proof-cluely.yaml",
         "manifests/cluely-official-sections-v05.yaml"
       ],
       "concept_visual": [

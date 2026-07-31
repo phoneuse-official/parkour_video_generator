@@ -10,19 +10,15 @@ import type { ExclusiveVisualContract } from "../lib/exclusiveVisualContract";
 import {
   DEFAULT_INTEGRATION_STYLE_WEIGHTS,
   INTEGRATION_STYLES,
-  integrationStyleAllowsHardAd,
   integrationStyleWeightsEnvKey,
   isTopicCardsEnabled,
   normalizeIntegrationStyleWeights,
-  parseIntegrationStyle,
   parseIntegrationStyleWeights,
-  resolveIntegrationStyleHardAdId,
   resolveIntegrationStyleWeights,
   selectIntegrationStyle,
   type IntegrationStyle,
 } from "../lib/integrationStyle";
 import { extractIntegrationStyle, buildFeatureRow, type ForgeArtifactSourceRow } from "../lib/forgeFeatureSync";
-import { buildExclusiveGenerateRequest } from "../lib/renderOneExclusiveVideo";
 import {
   runExclusiveScriptPhase,
   stampIntegrationStyle,
@@ -141,113 +137,6 @@ describe("selectIntegrationStyle", () => {
       }),
       "none",
     );
-  });
-});
-
-describe("hard-ad gate (design §5)", () => {
-  const ADS = [
-    { id: "ad_disabled", brand: "dapital", label: "Dapital promo", enabled: false },
-    { id: "ad_paused", brand: "levels.fyi", label: "Levels ad", enabled: true },
-    { id: "ad_other", brand: "cluely", label: "Cluely closer", enabled: true },
-    { id: "ad_match", brand: "Dapital", label: "Dapital hard ad", enabled: true },
-  ];
-
-  it("only receipt|cameo|punchline may carry an ad", () => {
-    assert.equal(integrationStyleAllowsHardAd("receipt"), true);
-    assert.equal(integrationStyleAllowsHardAd("cameo"), true);
-    assert.equal(integrationStyleAllowsHardAd("punchline"), true);
-    assert.equal(integrationStyleAllowsHardAd("none"), false);
-    assert.equal(integrationStyleAllowsHardAd(undefined), false);
-    assert.equal(integrationStyleAllowsHardAd("banner"), false);
-    assert.equal(parseIntegrationStyle("receipt"), "receipt");
-    assert.equal(parseIntegrationStyle("RECEIPT"), null);
-  });
-
-  it("resolves the first active, non-paused, company-matched ad", () => {
-    assert.equal(
-      resolveIntegrationStyleHardAdId({
-        companyId: "dapital",
-        integrationStyle: "receipt",
-        hardAds: ADS,
-      }),
-      "ad_match",
-    );
-    // style none / absent style / no list / no company match all skip the ad.
-    assert.equal(
-      resolveIntegrationStyleHardAdId({ companyId: "dapital", integrationStyle: "none", hardAds: ADS }),
-      null,
-    );
-    assert.equal(
-      resolveIntegrationStyleHardAdId({ companyId: "dapital", integrationStyle: undefined, hardAds: ADS }),
-      null,
-    );
-    assert.equal(
-      resolveIntegrationStyleHardAdId({ companyId: "dapital", integrationStyle: "receipt", hardAds: undefined }),
-      null,
-    );
-    assert.equal(
-      resolveIntegrationStyleHardAdId({
-        companyId: "acme",
-        integrationStyle: "punchline",
-        hardAds: ADS,
-      }),
-      null,
-    );
-  });
-});
-
-describe("exclusive generate request hard-ad gate", () => {
-  const baseParams = {
-    companyId: "dapital",
-    variantId: "xlsx-1041-g05-test",
-    scriptMode: "soft_ad_short",
-  } as const;
-  const ADS = [{ id: "ad_match", brand: "dapital", label: "Dapital hard ad", enabled: true }];
-
-  it("emits no hardAdId for legacy contracts or absent ad lists (flag-off byte-identical)", () => {
-    const legacy = buildExclusiveGenerateRequest({
-      ...baseParams,
-      item: { number: 1041, angle: "G05", script: "Stewie: hi.", qualityContract: CONTRACT },
-    });
-    assert.equal("hardAdId" in legacy, false);
-    const noList = buildExclusiveGenerateRequest({
-      ...baseParams,
-      item: {
-        number: 1041,
-        angle: "G05",
-        script: "Stewie: hi.",
-        qualityContract: { ...CONTRACT, integrationStyle: "receipt" },
-      },
-    });
-    assert.equal("hardAdId" in noList, false);
-  });
-
-  it("style none skips the ad even with an active ad available", () => {
-    const request = buildExclusiveGenerateRequest({
-      ...baseParams,
-      item: {
-        number: 1041,
-        angle: "G05",
-        script: "Stewie: hi.",
-        qualityContract: { ...CONTRACT, integrationStyle: "none" },
-      },
-      activeHardAds: ADS,
-    });
-    assert.equal("hardAdId" in request, false);
-  });
-
-  it("an ad-eligible style with an active brand ad carries hardAdId", () => {
-    const request = buildExclusiveGenerateRequest({
-      ...baseParams,
-      item: {
-        number: 1041,
-        angle: "G05",
-        script: "Stewie: hi.",
-        qualityContract: { ...CONTRACT, integrationStyle: "punchline" },
-      },
-      activeHardAds: ADS,
-    });
-    assert.equal(request.hardAdId, "ad_match");
   });
 });
 

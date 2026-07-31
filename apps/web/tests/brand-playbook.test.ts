@@ -129,13 +129,16 @@ describe("brand playbooks", () => {
     assert.ok(!map.hook_graphic.some((m) => /official/.test(m)));
   });
 
-  it("keeps the legacy dapital manifest map for companies without playbooks", () => {
+  it("keeps the legacy dapital map except for its registered topic-proof lane", () => {
     clearPlaybookCacheForTests();
-    // dapital's playbook was transcribed from the legacy code map, so the
-    // playbook path (dapital) and the no-playbook fallback (interviewcoder)
-    // must agree.
-    assert.deepEqual(manifestsBySlotFor("dapital"), manifestsBySlotFor("interviewcoder"));
-    assert.ok(manifestsBySlotFor("interviewcoder").hook_graphic.length >= 5);
+    const dapital = manifestsBySlotFor("dapital");
+    const fallback = manifestsBySlotFor("interviewcoder");
+    assert.ok(dapital.proof_source.includes("manifests/topic-proof-dapital.yaml"));
+    assert.deepEqual(
+      { ...dapital, proof_source: dapital.proof_source.filter((manifest) => manifest !== "manifests/topic-proof-dapital.yaml") },
+      fallback,
+    );
+    assert.ok(fallback.hook_graphic.length >= 5);
   });
 
   it("rejects playbooks referencing unknown library slots", async () => {

@@ -1225,7 +1225,7 @@ list_extra_units() {
     | sort -u
 }
 list_extra_units > "$backup/extra-units.txt"
-units="parkourforge-web.service parkourforge-production-worker.service parkourforge-exclusive-worker.service parkourforge-video-worker.service parkourforge-projectx.service parkourforge-render-scheduler.service parkourforge-render-scheduler.timer parkourforge-sqlite-backup.service parkourforge-sqlite-backup.timer parkourforge-cleanup.service parkourforge-cleanup.timer"
+units="parkourforge-web.service parkourforge-production-worker.service parkourforge-exclusive-worker.service parkourforge-video-worker.service parkourforge-projectx.service parkourforge-render-scheduler.service parkourforge-render-scheduler.timer parkourforge-topic-harvester.service parkourforge-topic-harvester.timer parkourforge-sqlite-backup.service parkourforge-sqlite-backup.timer parkourforge-cleanup.service parkourforge-cleanup.timer"
 while IFS= read -r extra; do
   if [ -n "$extra" ]; then units="$units $extra"; fi
 done < "$backup/extra-units.txt"
@@ -1256,7 +1256,7 @@ for unit in $units; do
     [ -n "$enabled" ] || { echo "Missing UnitFileState: $unit" >&2; exit 1; }
   fi
   case "$unit" in
-    parkourforge-render-scheduler.service|parkourforge-sqlite-backup.service|parkourforge-cleanup.service)
+    parkourforge-render-scheduler.service|parkourforge-topic-harvester.service|parkourforge-sqlite-backup.service|parkourforge-cleanup.service)
       # These are transient oneshots. Their timers are the durable activity
       # state; replaying a momentarily active oneshot would create a new write.
       active=inactive
@@ -1264,7 +1264,7 @@ for unit in $units; do
   esac
   printf '%s\t%s\t%s\n' "$unit" "$enabled" "$active" >> "$backup/unit-states.tsv"
 done
-for name in parkourforge-web parkourforge-production-worker parkourforge-exclusive-worker parkourforge-video-worker parkourforge-projectx parkourforge-render-scheduler parkourforge-sqlite-backup parkourforge-cleanup; do
+for name in parkourforge-web parkourforge-production-worker parkourforge-exclusive-worker parkourforge-video-worker parkourforge-projectx parkourforge-render-scheduler parkourforge-topic-harvester parkourforge-sqlite-backup parkourforge-cleanup; do
   if [ -e "/etc/systemd/system/$name.service" ]; then cp -a "/etc/systemd/system/$name.service" "$backup/"; fi
   if [ -d "/etc/systemd/system/$name.service.d" ]; then cp -a "/etc/systemd/system/$name.service.d" "$backup/"; fi
 done
@@ -1275,6 +1275,9 @@ while IFS= read -r extra; do
 done < "$backup/extra-units.txt"
 if [ -e /etc/systemd/system/parkourforge-render-scheduler.timer ]; then
   cp -a /etc/systemd/system/parkourforge-render-scheduler.timer "$backup/"
+fi
+if [ -e /etc/systemd/system/parkourforge-topic-harvester.timer ]; then
+  cp -a /etc/systemd/system/parkourforge-topic-harvester.timer "$backup/"
 fi
 if [ -e /etc/systemd/system/parkourforge-sqlite-backup.timer ]; then
   cp -a /etc/systemd/system/parkourforge-sqlite-backup.timer "$backup/"
@@ -1362,7 +1365,7 @@ rollback() {
     remote bash -s -- "$UNIT_BACKUP" <<'REMOTE_STOP_AFTER_UNPROVEN_PHASE' || true
 set +e
 backup="$1"
-units="parkourforge-render-scheduler.timer parkourforge-sqlite-backup.timer parkourforge-cleanup.timer parkourforge-production-worker.service parkourforge-exclusive-worker.service parkourforge-render-scheduler.service parkourforge-sqlite-backup.service parkourforge-cleanup.service parkourforge-web.service parkourforge-video-worker.service parkourforge-projectx.service"
+units="parkourforge-render-scheduler.timer parkourforge-topic-harvester.timer parkourforge-sqlite-backup.timer parkourforge-cleanup.timer parkourforge-production-worker.service parkourforge-exclusive-worker.service parkourforge-render-scheduler.service parkourforge-topic-harvester.service parkourforge-sqlite-backup.service parkourforge-cleanup.service parkourforge-web.service parkourforge-video-worker.service parkourforge-projectx.service"
 while IFS= read -r extra; do [ -n "$extra" ] && units="$units $extra"; done < "$backup/extra-units.txt"
 for unit in $units; do systemctl stop "$unit" >/dev/null 2>&1 || true; done
 REMOTE_STOP_AFTER_UNPROVEN_PHASE
@@ -1374,7 +1377,7 @@ REMOTE_STOP_AFTER_UNPROVEN_PHASE
     remote bash -s -- "$UNIT_BACKUP" <<'REMOTE_STOP_FOR_EXTERNAL_RECOVERY' || true
 set +e
 backup="$1"
-units="parkourforge-render-scheduler.timer parkourforge-sqlite-backup.timer parkourforge-cleanup.timer parkourforge-production-worker.service parkourforge-exclusive-worker.service parkourforge-render-scheduler.service parkourforge-sqlite-backup.service parkourforge-cleanup.service parkourforge-web.service parkourforge-video-worker.service parkourforge-projectx.service"
+units="parkourforge-render-scheduler.timer parkourforge-topic-harvester.timer parkourforge-sqlite-backup.timer parkourforge-cleanup.timer parkourforge-production-worker.service parkourforge-exclusive-worker.service parkourforge-render-scheduler.service parkourforge-topic-harvester.service parkourforge-sqlite-backup.service parkourforge-cleanup.service parkourforge-web.service parkourforge-video-worker.service parkourforge-projectx.service"
 while IFS= read -r extra; do [ -n "$extra" ] && units="$units $extra"; done < "$backup/extra-units.txt"
 for unit in $units; do systemctl stop "$unit" >/dev/null 2>&1 || true; done
 REMOTE_STOP_FOR_EXTERNAL_RECOVERY
@@ -1389,7 +1392,7 @@ REMOTE_STOP_FOR_EXTERNAL_RECOVERY
 set +e
 backup="$1"
 failed=0
-units="parkourforge-render-scheduler.timer parkourforge-sqlite-backup.timer parkourforge-cleanup.timer parkourforge-production-worker.service parkourforge-exclusive-worker.service parkourforge-render-scheduler.service parkourforge-sqlite-backup.service parkourforge-cleanup.service parkourforge-web.service parkourforge-video-worker.service parkourforge-projectx.service"
+units="parkourforge-render-scheduler.timer parkourforge-topic-harvester.timer parkourforge-sqlite-backup.timer parkourforge-cleanup.timer parkourforge-production-worker.service parkourforge-exclusive-worker.service parkourforge-render-scheduler.service parkourforge-topic-harvester.service parkourforge-sqlite-backup.service parkourforge-cleanup.service parkourforge-web.service parkourforge-video-worker.service parkourforge-projectx.service"
 while IFS= read -r extra; do
   if [ -n "$extra" ]; then units="$units $extra"; fi
 done < "$backup/extra-units.txt"

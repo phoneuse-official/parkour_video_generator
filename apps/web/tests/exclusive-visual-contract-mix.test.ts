@@ -345,6 +345,145 @@ Stewie: Comment ALPHA and I'll send you my checklist for reviewing market claims
     });
     assert.equal(withProof.approved, true, withProof.errors.join("\n"));
     assert.deepEqual(withProof.lines[0]?.assetIds, ["real-proof"]);
+
+    const exactlyBoundProof = await buildExclusiveVisualContract({
+      companyId: "dapital",
+      referenceId: "exact-proof",
+      script: literalScript,
+      approvedCtaTokens: ["ALPHA"],
+      sourceReceipts: [{
+        receiptId: "receipt-73",
+        proofAssetId: "proof-for-73",
+        claim: "73% of traders missed the source",
+      }],
+      candidateLoader: async ({ slot, segment }) => {
+        if (slot === "proof_source") {
+          return [
+            candidate({ clipId: "unrelated-approved-proof", slot, proof: true }),
+            candidate({ clipId: "proof-for-73", slot, proof: true }),
+          ];
+        }
+        if (slot === "product_bridge" || slot === "cta_card") {
+          return [officialFor(slot, segment.lineNumber)];
+        }
+        return [];
+      },
+    });
+    assert.equal(exactlyBoundProof.approved, true, exactlyBoundProof.errors.join("\n"));
+    assert.equal(exactlyBoundProof.lines[0]?.sourceReceiptId, "receipt-73");
+    assert.deepEqual(exactlyBoundProof.lines[0]?.assetIds, ["proof-for-73"]);
+    const missingReceiptBinding = structuredClone(exactlyBoundProof);
+    delete missingReceiptBinding.lines[0].sourceReceiptId;
+    assert.match(
+      validateExclusiveVisualContractBinding(missingReceiptBinding, "dapital", literalScript).join(" "),
+      /literal claim without its source receipt/i,
+    );
+
+    const ambiguousProof = await buildExclusiveVisualContract({
+      companyId: "dapital",
+      referenceId: "ambiguous-proof",
+      script: literalScript,
+      approvedCtaTokens: ["ALPHA"],
+      sourceReceipts: [
+        { receiptId: "receipt-12", proofAssetId: "proof-for-12", claim: "12 exchanges changed fees" },
+        { receiptId: "receipt-44", proofAssetId: "proof-for-44", claim: "44 funds reported inflows" },
+      ],
+      candidateLoader: async ({ slot, segment }) => {
+        if (slot === "proof_source") {
+          return [
+            candidate({ clipId: "proof-for-12", slot, proof: true }),
+            candidate({ clipId: "proof-for-44", slot, proof: true }),
+          ];
+        }
+        if (slot === "product_bridge" || slot === "cta_card") {
+          return [officialFor(slot, segment.lineNumber)];
+        }
+        return [];
+      },
+    });
+    assert.equal(ambiguousProof.approved, false);
+    assert.match(ambiguousProof.errors.join(" "), /trusted source receipt/i);
+
+    const combinedFacts = await buildExclusiveVisualContract({
+      companyId: "dapital",
+      referenceId: "combined-facts",
+      script: literalScript.replace("73% of traders", "73% of traders while 44 funds"),
+      approvedCtaTokens: ["ALPHA"],
+      sourceReceipts: [
+        { receiptId: "receipt-73", proofAssetId: "proof-for-73", claim: "73% of traders missed the source" },
+        { receiptId: "receipt-44", proofAssetId: "proof-for-44", claim: "44 funds reported inflows" },
+      ],
+      candidateLoader: async ({ slot, segment }) => {
+        if (slot === "proof_source") {
+          return [
+            candidate({ clipId: "proof-for-73", slot, proof: true }),
+            candidate({ clipId: "proof-for-44", slot, proof: true }),
+          ];
+        }
+        if (slot === "product_bridge" || slot === "cta_card") {
+          return [officialFor(slot, segment.lineNumber)];
+        }
+        return [];
+      },
+    });
+    assert.equal(combinedFacts.approved, false);
+    assert.match(combinedFacts.errors.join(" "), /trusted source receipt/i);
+
+    const shallowEntityMatch = await buildExclusiveVisualContract({
+      companyId: "dapital",
+      referenceId: "shallow-entity-match",
+      script: literalScript.replace(
+        "A report says 73% of traders missed the source.",
+        "A report says Coinbase looked nervous.",
+      ),
+      approvedCtaTokens: ["ALPHA"],
+      sourceReceipts: [{
+        receiptId: "coinbase-revenue",
+        proofAssetId: "proof-for-coinbase-revenue",
+        claim: "Coinbase quarterly revenue reached $1.2 billion",
+      }],
+      candidateLoader: async ({ slot, segment }) => {
+        if (slot === "proof_source") {
+          return [candidate({ clipId: "proof-for-coinbase-revenue", slot, proof: true })];
+        }
+        if (slot === "product_bridge" || slot === "cta_card") {
+          return [officialFor(slot, segment.lineNumber)];
+        }
+        return [];
+      },
+    });
+    assert.equal(shallowEntityMatch.approved, false);
+    assert.match(shallowEntityMatch.errors.join(" "), /trusted source receipt/i);
+  });
+
+  it("allows current twelve-line authority to be genuinely content-only", async () => {
+    const contentOnlyScript = CURRENT_SCRIPT
+      .replace(
+        "Stewie: Dapital keeps market posts together while I compare them.",
+        "Stewie: The missing sentence changed the entire argument in my notes.",
+      )
+      .replace(
+        "Peter: Comment ALPHA and I'll send you my checklist for reviewing market claims.",
+        "Peter: Which side wins, the loud caption or the original post?",
+      );
+    const contract = await buildExclusiveVisualContract({
+      companyId: "dapital",
+      referenceId: "content-only",
+      script: contentOnlyScript,
+      approvedCtaTokens: ["ALPHA"],
+      authoringPlanVersion: EXCLUSIVE_DYNAMIC_MULTI_AI_PLAN_VERSION,
+      integrationStyle: "none",
+      candidateLoader: async () => [],
+    });
+    assert.equal(contract.approved, true, contract.errors.join("\n"));
+    assert.equal(contract.integrationStyle, "none");
+    assert.ok(contract.lines.every((line) =>
+      line.expectation !== "official_product" && line.expectation !== "cta"
+    ));
+    assert.deepEqual(
+      validateExclusiveVisualContractBinding(contract, "dapital", contentOnlyScript),
+      [],
+    );
   });
 
   it("defensively denies AI for proof, product, and CTA slots even after expectation tampering", () => {

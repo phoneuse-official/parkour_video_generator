@@ -48,13 +48,25 @@ export type ExclusiveTopicAssignmentBinding = {
    * flag still draw an integration style but carry no topic. */
   topic?: {
     topicId: string;
+    nicheFrame: string;
+    score: number;
     receiptGrade: TopicReceiptGrade;
     /** fact_ids usable as source receipts — non-empty only when EVERY fact
-     * on the topic is screenshot-grade (L3). */
+     * exposed in the bounded writer brief is screenshot-grade (L3). */
     receiptIds: readonly string[];
+    /** Exact receipt -> proof-asset bindings. The visual contract uses these
+     * to prevent an unrelated approved screenshot from satisfying a factual
+     * line merely because both are in the proof_source pool. */
+    receipts: readonly ExclusiveTopicReceiptBinding[];
     /** Claims for the reviewer's per-script FACTS block. */
     factClaims: readonly string[];
   };
+};
+
+export type ExclusiveTopicReceiptBinding = {
+  receiptId: string;
+  proofAssetId: string;
+  claim: string;
 };
 
 export type ExclusiveTopicAuthoring = {
@@ -111,8 +123,46 @@ function topicPromptText(value: string, maxLength: number, label: string): strin
  * fact degrades the whole topic to narrative-grade (L2) so the strict claims
  * gate stays fully closed for it. */
 export function topicReceiptIds(topic: TopicCard): readonly string[] {
-  return topic.facts.every((fact) => fact.receipt_grade === "screenshot")
-    ? topic.facts.map((fact) => fact.fact_id)
+  const visibleFacts = topic.facts.slice(0, TOPIC_BRIEF_MAX_FACTS);
+  return visibleFacts.every((fact) => fact.receipt_grade === "screenshot")
+    ? visibleFacts.map((fact) => fact.fact_id)
+    : [];
+}
+
+export function topicReceiptBindings(
+  topic: TopicCard,
+): readonly ExclusiveTopicReceiptBinding[] {
+  if (topicReceiptIds(topic).length === 0) return [];
+  return topic.facts.slice(0, TOPIC_BRIEF_MAX_FACTS).map((fact) => ({
+    receiptId: fact.fact_id,
+    proofAssetId: fact.proof_asset_id!,
+    claim: fact.claim,
+  }));
+}
+
+function normalizedNumberTokens(text: string): string[] {
+  return [...text.matchAll(/\d[\d,]*(?:\.\d+)?/g)].map((match) =>
+    match[0]
+      .replace(/,/g, "")
+      .replace(/\.0+$/, "")
+      .replace(/(\.\d*?)0+$/, "$1")
+      .replace(/\.$/, "")
+  );
+}
+
+/** Deterministic second factual rail after the writer. The distiller already
+ * proves its brief numbers against source receipts; this proves the paid
+ * writer did not add a new number while turning that brief into dialogue.
+ * Semantic/named-event fidelity remains Luna's job, but fabricated numeric
+ * detail cannot ship even if the reviewer is unavailable. */
+export function validateTopicBoundScriptFacts(
+  script: string,
+  factClaims: readonly string[],
+): string[] {
+  const allowed = new Set(factClaims.flatMap(normalizedNumberTokens));
+  const invented = [...new Set(normalizedNumberTokens(script).filter((token) => !allowed.has(token)))];
+  return invented.length > 0
+    ? [`topic-bound script names numbers absent from its FACTS receipts: ${invented.join(", ")}`]
     : [];
 }
 
@@ -153,16 +203,20 @@ export async function loadFreshExclusiveTopicCardFile(
   return null;
 }
 
-function integrationStyleGuidance(style: IntegrationStyle): string {
+function integrationStyleGuidance(companyId: string, style: IntegrationStyle): string {
   switch (style) {
     case "receipt":
-      return "the information in this story reached the speaker through the product feed; after the problem is clear, the fixed canonical brand line lands as the receipt for how they actually knew. Add no capability beyond the canonical line.";
+      return companyId === "dapital"
+        ? "the reported market post is the receipt for the story; after the problem is clear, the fixed canonical brand line lands as how the speaker keeps those market posts together while comparing them. Add no capability beyond the canonical line."
+        : "show the original report as the receipt for the story; after the mechanism is clear, the fixed canonical brand line lands only as how the speaker keeps that relevant context organized while answering in a live conversation. Cluely is not the news source. Add no capability beyond the canonical line.";
     case "cameo":
-      return "the product appears mid-argument as a natural aside inside the same scene; the fixed canonical brand line is that aside, not a pitch. Add no capability beyond the canonical line.";
+      return companyId === "dapital"
+        ? "the fixed canonical brand line appears as a natural aside while the characters compare market posts inside the same argument, not as a pitch. Add no capability beyond the canonical line."
+        : "the fixed canonical brand line appears as a natural aside while the characters discuss the report in a meeting, interview, or call, not as a pitch. Add no capability beyond the canonical line.";
     case "punchline":
-      return "keep the argument completely product-free until the fixed canonical brand line, which lands late as the one-tap way out. Add no capability beyond the canonical line.";
+      return "keep the argument completely product-free until the fixed canonical brand line lands late as the scene's punchline. Add no capability beyond that exact canonical line.";
     case "none":
-      return "this story is not selling; the fixed canonical brand line stays an offhand mention and the ending belongs to the argument itself. Add no capability beyond the canonical line.";
+      return "this is a genuinely editorial, zero-ad script: never mention the brand or product, never use a comment/download CTA, and use all twelve turns for the event, mechanism, jokes, and side-taking ending.";
   }
 }
 
@@ -172,8 +226,9 @@ function integrationStyleGuidance(style: IntegrationStyle): string {
 export function exclusiveGoldenBriefWithIntegrationStyle(
   brief: string,
   style: IntegrationStyle,
+  companyId = "dapital",
 ): string {
-  return `${brief}\nPRODUCT INTEGRATION STYLE (${style}): ${integrationStyleGuidance(style)}`;
+  return `${brief}\nPRODUCT INTEGRATION STYLE (${style}): ${integrationStyleGuidance(companyId, style)}`;
 }
 
 /** Topic briefs keep the golden labeled-line shape (`Gxx: SCRIPT THESIS` /
@@ -185,6 +240,7 @@ export function buildExclusiveTopicAssignmentBrief(params: {
   referenceId: string;
   topic: TopicCard;
   integrationStyle: IntegrationStyle;
+  companyId?: string;
 }): string {
   const { topic } = params;
   const headline = topicPromptText(topic.headline, 220, "headline");
@@ -202,8 +258,8 @@ export function buildExclusiveTopicAssignmentBrief(params: {
     `${params.referenceId}: SCRIPT THESIS — ${headline} Open line 1 directly on this concrete number or paradox: ${curiositySeed}`,
     `EXPLANATORY ANGLE: explain exactly one mechanism concretely enough that a viewer could repeat it to a friend: ${mechanism}`,
     `COMEDY AXIS: every joke must be ON this actual event — ${comedyAxis} A generic bit that could attach to any topic is a failure.`,
-    `CLOSER: the last pre-CTA beat must take a side or pose a two-sided question that provokes replies: ${closer}`,
-    `PRODUCT ROLE IN THIS STORY (${params.integrationStyle} integration): ${integrationStyleGuidance(params.integrationStyle)}`,
+    `CLOSER: ${params.integrationStyle === "none" ? "the final turn" : "the last pre-CTA beat"} must take a side or pose a two-sided question that provokes replies: ${closer}`,
+    `PRODUCT ROLE IN THIS STORY (${params.integrationStyle} integration): ${integrationStyleGuidance(params.companyId ?? "dapital", params.integrationStyle)}`,
     receipted
       ? `FACTS — every number, date, or named event spoken in the dialogue must come from this receipted list; never invent, round, or extend a stat:\n${factLines.join("\n")}`
       : `FACTS (narrative-grade, no receipts) — paraphrase these as the characters' own plain-language understanding; do NOT state literal numbers, dates, or named-source claims:\n${factLines.join("\n")}`,
@@ -224,6 +280,9 @@ export async function applyExclusiveTopicCardAssignments(params: {
   companyId: string;
   assignments: readonly ExclusiveGoldenProductionAssignment[];
   nowMs?: number;
+  /** Queue-owned UTC batch day. Supplying it keeps style selection stable
+   * when a job created before midnight reaches the writer after midnight. */
+  authoringDayKey?: string;
 }): Promise<ExclusiveTopicAuthoring> {
   const { companyId, assignments } = params;
   if (!isTopicCardsEnabled() || assignments.length === 0) {
@@ -231,7 +290,9 @@ export async function applyExclusiveTopicCardAssignments(params: {
   }
   try {
     const nowMs = params.nowMs ?? Date.now();
-    const utcDayKey = utcDateKey(new Date(nowMs));
+    const utcDayKey = /^\d{4}-\d{2}-\d{2}$/.test(params.authoringDayKey ?? "")
+      ? params.authoringDayKey!
+      : utcDateKey(new Date(nowMs));
     const card = await loadFreshExclusiveTopicCardFile(companyId, nowMs);
     if (!card) {
       console.warn(
@@ -263,22 +324,30 @@ export async function applyExclusiveTopicCardAssignments(params: {
           });
           return {
             ...assignment,
-            brief: exclusiveGoldenBriefWithIntegrationStyle(assignment.brief, integrationStyle),
+            brief: exclusiveGoldenBriefWithIntegrationStyle(assignment.brief, integrationStyle, companyId),
           };
         }
         const brief = buildExclusiveTopicAssignmentBrief({
           referenceId: assignment.referenceId,
           topic,
           integrationStyle,
+          companyId,
         });
+        // The brief/reviewer expose at most TOPIC_BRIEF_MAX_FACTS. Keep the
+        // visual authority on that identical prefix so a sixth hidden receipt
+        // cannot win semantic matching for text the writer never received.
         const receiptIds = topicReceiptIds(topic);
+        const receipts = topicReceiptBindings(topic);
         bindings.set(assignment.number, {
           integrationStyle,
           hookFamily: "curiosity_gap",
           topic: {
             topicId: topic.topic_id,
+            nicheFrame: topic.niche_frame,
+            score: topic.score,
             receiptGrade: receiptIds.length > 0 ? "screenshot" : "text_only",
             receiptIds,
+            receipts,
             factClaims: topic.facts
               .slice(0, TOPIC_BRIEF_MAX_FACTS)
               .map((fact) => fact.claim.normalize("NFKC").replace(/\s+/g, " ").trim()),

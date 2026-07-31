@@ -59,9 +59,12 @@ export async function fetchSourceText(
       throw new Error(`${source.sourceId}: harvest wall budget exhausted before the request could start`);
     }
     try {
+      const remainingMs = options.deadlineAt === undefined
+        ? timeoutMs
+        : Math.max(1, options.deadlineAt - Date.now());
       const response = await fetchLike(source.url, {
         headers: { "User-Agent": HARVESTER_USER_AGENT, Accept: "*/*" },
-        signal: AbortSignal.timeout(timeoutMs),
+        signal: AbortSignal.timeout(Math.min(timeoutMs, remainingMs)),
         redirect: "follow",
       });
       if (!response.ok) {

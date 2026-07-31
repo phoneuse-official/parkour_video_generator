@@ -21,6 +21,43 @@ import type { TopicCompanyId } from "@/lib/topicCards/topicCardSchema";
 export const PROOF_MIN_BYTES = 50_000;
 export const PROOF_MIN_WIDTH = 1_000;
 
+const PROOF_TEXT_STOP_WORDS = new Set([
+  "the", "and", "for", "with", "that", "this", "from", "into", "over",
+  "after", "before", "says", "said", "while", "about", "their", "has",
+  "have", "was", "were", "are", "will", "its", "but", "not",
+]);
+
+function proofTextTokens(text: string): Set<string> {
+  return new Set(
+    text
+      .normalize("NFKC")
+      .toLowerCase()
+      .split(/[^a-z0-9.%$]+/)
+      .filter((token) => token.length > 2 && !PROOF_TEXT_STOP_WORDS.has(token)),
+  );
+}
+
+/** A large PNG can still be a Cloudflare/cookie/error page. Require the
+ * rendered page text to overlap the exact topic headline/fact receipt before
+ * granting screenshot-grade authority. Failure merely degrades to text_only. */
+export function proofPageSupportsFact(params: {
+  pageText: string;
+  headline: string;
+  claim: string;
+  excerpt: string;
+}): boolean {
+  const page = proofTextTokens(params.pageText);
+  const expected = proofTextTokens(`${params.headline} ${params.claim} ${params.excerpt}`);
+  let overlap = 0;
+  for (const token of expected) {
+    if (page.has(token)) overlap += 1;
+  }
+  const expectedNumbers = [...expected].filter((token) => /\d/.test(token));
+  const numberSupported = expectedNumbers.length === 0 ||
+    expectedNumbers.every((token) => page.has(token));
+  return numberSupported && overlap >= Math.min(3, expected.size);
+}
+
 export type ProofScreenshotCheck =
   | { ok: true; width: number; height: number; bytes: number }
   | { ok: false; reason: string };

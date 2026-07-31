@@ -372,7 +372,33 @@ export function manifestsBySlotFor(companyId: BrandLibraryCompanyId): Record<Dap
   return bySlot;
 }
 
-const libraryCacheByCompany = new Map<BrandLibraryCompanyId, DapitalLibraryClip[]>();
+type LibraryCacheEntry = {
+  clips: DapitalLibraryClip[];
+  /** Topic-proof manifests are rewritten by the twice-daily harvester while
+   * the exclusive worker stays alive. Static manifests remain process-cached,
+   * but a topic manifest inode/mtime change invalidates the company snapshot
+   * so a new receipt is usable without restarting the daemon. */
+  dynamicManifestSignature: string;
+};
+
+const libraryCacheByCompany = new Map<BrandLibraryCompanyId, LibraryCacheEntry>();
+
+function isDynamicTopicProofManifest(relativeManifestPath: string): boolean {
+  return /^manifests\/topic-proof-[a-z0-9_-]+\.ya?ml$/i.test(relativeManifestPath);
+}
+
+async function dynamicManifestSignature(relativeManifestPaths: readonly string[]): Promise<string> {
+  const dynamicPaths = relativeManifestPaths.filter(isDynamicTopicProofManifest).sort();
+  const parts = await Promise.all(dynamicPaths.map(async (relativePath) => {
+    try {
+      const info = await lstat(path.join(DAPITAL_BROLL_ROOT, relativePath));
+      return `${relativePath}:${info.dev}:${info.ino}:${info.size}:${info.mtimeMs}:${info.ctimeMs}`;
+    } catch {
+      return `${relativePath}:missing`;
+    }
+  }));
+  return parts.join("|");
+}
 
 function hashValue(input: string): string {
   return createHash("sha1").update(input).digest("hex");
@@ -625,11 +651,12 @@ async function parseManifest(relativeManifestPath: string): Promise<DapitalLibra
 }
 
 async function loadLibrary(companyId: BrandLibraryCompanyId = "dapital"): Promise<DapitalLibraryClip[]> {
-  const cached = libraryCacheByCompany.get(companyId);
-  if (cached) {
-    return cached;
-  }
   const allManifestPaths = Array.from(new Set(Object.values(manifestsBySlotFor(companyId)).flat()));
+  const liveDynamicSignature = await dynamicManifestSignature(allManifestPaths);
+  const cached = libraryCacheByCompany.get(companyId);
+  if (cached && cached.dynamicManifestSignature === liveDynamicSignature) {
+    return cached.clips;
+  }
   const manifests = await Promise.all(allManifestPaths.map(parseManifest));
   const parsedClips = manifests.flat();
   const clipIdCounts = new Map<string, number>();
@@ -664,7 +691,10 @@ async function loadLibrary(companyId: BrandLibraryCompanyId = "dapital"): Promis
     console.warn(`[brandLibrary] "${companyId}" library loaded 0 clips from ${allManifestPaths.length} manifests (volume offline?) — not caching`);
     return clips;
   }
-  libraryCacheByCompany.set(companyId, clips);
+  libraryCacheByCompany.set(companyId, {
+    clips,
+    dynamicManifestSignature: liveDynamicSignature,
+  });
   return clips;
 }
 

@@ -208,4 +208,46 @@ describe("production B-roll manifest approval", () => {
     const clips = await library.listAllDapitalLibraryClips("dapital");
     assert.deepEqual(clips.map((clip) => clip.clipId), ["unique-second"]);
   });
+
+  it("sees a newly harvested topic-proof manifest without restarting the worker", async () => {
+    library.clearBrandLibraryCachesForTests();
+    const before = await library.listAllDapitalLibraryClips("dapital");
+    assert.ok(!before.some((clip) => clip.clipId === "topicproof-dapital-live"));
+
+    await mkdir(path.join(root, "topic-proof", "dapital", "2026-07-31"), { recursive: true });
+    await writeFile(
+      path.join(root, "topic-proof", "dapital", "2026-07-31", "topicproof-dapital-live.png"),
+      Buffer.alloc(64, 4),
+    );
+    await writeFile(
+      path.join(root, "manifests", "topic-proof-dapital.yaml"),
+      `manifest: topic-proof-dapital
+clips:
+- clip_id: topicproof-dapital-live
+  local_path: topic-proof/dapital/2026-07-31/topicproof-dapital-live.png
+  source_url: https://example.com/report
+  creator_handle: parkourforge_harvester
+  summary: Source screenshot receipt for a live report
+  group: topic_proof
+  slot_types:
+    - proof_source
+  semantic_tags:
+    - source_screenshot
+  asset_intents:
+    - source_screenshot
+  width: 1440
+  height: 2200
+  qa:
+    status: pass
+  rights:
+    rights_status: user_supplied_approved
+    allowed_use:
+      - production
+`,
+      "utf8",
+    );
+
+    const after = await library.listAllDapitalLibraryClips("dapital");
+    assert.ok(after.some((clip) => clip.clipId === "topicproof-dapital-live"));
+  });
 });
