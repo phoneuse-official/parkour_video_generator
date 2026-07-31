@@ -130,6 +130,9 @@ export function parseExclusiveScriptAngle(variantId: string | null | undefined):
 
 const HOOK_FAMILY_KEYS = ["hookFamily", "hook_family", "hookType", "hook_type"] as const;
 const BACKGROUND_SERIES_KEYS = ["backgroundSeries", "background_series", "backgroundSeriesId"] as const;
+const INTEGRATION_STYLE_KEYS = ["integrationStyle", "integration_style"] as const;
+const TOPIC_ID_KEYS = ["topicId", "topic_id"] as const;
+const TOPIC_NICHE_FRAME_KEYS = ["topicNicheFrame", "topic_niche_frame"] as const;
 
 function firstStringKey(keys: readonly string[], sources: Array<Record<string, unknown> | null>): string | null {
   for (const source of sources) {
@@ -155,6 +158,24 @@ export function extractHookFamily(...sources: Array<Record<string, unknown> | nu
  * key scan is forward-compat only (see extractHookFamily). */
 export function extractBackgroundSeries(...sources: Array<Record<string, unknown> | null>): string | null {
   return firstStringKey(BACKGROUND_SERIES_KEYS, sources);
+}
+
+/** Topic-card attribution export (topic-card design §5): the exclusive worker
+ * script phase stamps integrationStyle into the persisted contract_json (and
+ * provenance) at accept time when PARKOURFORGE_TOPIC_CARDS is on. Pre-flag
+ * rows carry no key anywhere, so this returns null and buildFeatureRow leaves
+ * features untouched — their exported rows stay byte-identical (jsonb reads
+ * of a missing integration_style key already yield null). */
+export function extractIntegrationStyle(...sources: Array<Record<string, unknown> | null>): string | null {
+  return firstStringKey(INTEGRATION_STYLE_KEYS, sources);
+}
+
+export function extractTopicId(...sources: Array<Record<string, unknown> | null>): string | null {
+  return firstStringKey(TOPIC_ID_KEYS, sources);
+}
+
+export function extractTopicNicheFrame(...sources: Array<Record<string, unknown> | null>): string | null {
+  return firstStringKey(TOPIC_NICHE_FRAME_KEYS, sources);
 }
 
 export type ForgeJobIndex = {
@@ -271,6 +292,36 @@ export function buildFeatureRow(
   const autoAttribution = artifact.metadata?.autoAttribution;
   if (autoAttribution && typeof autoAttribution === "object" && !Array.isArray(autoAttribution)) {
     features.autoAttribution = autoAttribution;
+  }
+  // Topic-card integration style (design §5): contract_json is the stamped
+  // authority; scriptJson/metadata are forward-compat scans. Key set only
+  // when a value exists so pre-flag rows export byte-identically.
+  const integrationStyle = extractIntegrationStyle(
+    job?.contractJson ?? null,
+    job?.scriptJson ?? null,
+    artifact.metadata,
+  );
+  if (integrationStyle) features.integration_style = integrationStyle;
+  const topicId = extractTopicId(
+    job?.contractJson ?? null,
+    job?.scriptJson ?? null,
+    artifact.metadata,
+  );
+  if (topicId) features.topic_id = topicId;
+  const topicNicheFrame = extractTopicNicheFrame(
+    job?.contractJson ?? null,
+    job?.scriptJson ?? null,
+    artifact.metadata,
+  );
+  if (topicNicheFrame) features.topic_niche_frame = topicNicheFrame;
+  const topicScore = job?.contractJson?.topicScore ??
+    job?.contractJson?.topic_score ??
+    job?.scriptJson?.topicScore ??
+    job?.scriptJson?.topic_score ??
+    artifact.metadata?.topicScore ??
+    artifact.metadata?.topic_score;
+  if (typeof topicScore === "number" && Number.isFinite(topicScore)) {
+    features.topic_score = topicScore;
   }
 
   return {

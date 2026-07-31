@@ -24,7 +24,6 @@ import { isDirectExecution } from "../lib/_node/directExecution";
 import { loadEnvFiles } from "../lib/_node/loadEnv";
 import type { RenderOneExclusiveVideoFn } from "../lib/exclusiveJobTypes";
 import type { ExclusiveWorkerConfig } from "../lib/exclusiveWorkerConfig";
-
 const WEB_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
 /**
@@ -139,6 +138,12 @@ async function main(): Promise<number> {
           scriptReceiptsDir: config.scriptReceiptsDir,
           scriptNumberFloor: config.scriptNumberFloor,
           persistToJobRow,
+          // Topic-card §5 accept-time stamp; enabled=false keeps the phase
+          // output byte-identical (no integrationStyle field anywhere).
+          integrationStyle: {
+            enabled: config.topicCardsEnabled,
+            weightsEnv: config.integrationStyleWeightsEnv,
+          },
         }),
       waitForRenderAdmission: (params) => waitForExclusiveRenderAdmission(params),
       checkClaimAdmission: async () => {

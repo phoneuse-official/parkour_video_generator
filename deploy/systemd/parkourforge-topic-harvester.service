@@ -1,0 +1,18 @@
+[Unit]
+Description=ParkourForge nutritious-front topic-card harvest
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/parkourforge-current
+EnvironmentFile=-/opt/parkourforge/.env.local
+EnvironmentFile=/opt/parkourforge-current/deploy/systemd/parkourforge-runtime.env
+Environment=PATH=/opt/parkourforge-current/.runtime/python/bin:/opt/parkourforge-current/.runtime/node-bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+Environment=NODE_ENV=production
+ExecStart=/opt/parkourforge-current/.runtime/node-bin/pnpm --filter @parkourforge/web topics:harvest -- --company=all
+TimeoutStartSec=15min
+Nice=10
+IOSchedulingClass=idle
+OOMScoreAdjust=800
+UMask=0027

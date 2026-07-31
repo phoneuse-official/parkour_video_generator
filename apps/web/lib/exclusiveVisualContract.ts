@@ -13,10 +13,19 @@ import {
   type DapitalLibraryCandidateSummary,
   type DapitalLibrarySlot,
 } from "@/lib/dapitalBrollLibrary";
+import type { IntegrationStyle } from "@/lib/integrationStyle";
 import { parseScript } from "@/lib/parseScript";
 import type { EvidenceExpectation, PlannedSegment } from "@/lib/types";
 
 export type ExclusiveVisualExpectation = EvidenceExpectation;
+
+export type ExclusiveTrustedSourceReceipt = {
+  receiptId: string;
+  /** Exact proof_source clip created for this receipt. */
+  proofAssetId: string;
+  /** Deterministic matching text; never shown as an additional claim. */
+  claim: string;
+};
 
 /** Current production authority. Visual ownership is resolved after copy is
  * written: a strong approved gallery match wins, otherwise the semantic line
@@ -59,6 +68,21 @@ export type ExclusiveVisualContract = {
    * golden-v1 contracts remain readable, but cannot silently acquire the new
    * twelve-turn plan merely because they happen to contain twelve lines. */
   authoringPlanVersion?: ExclusiveVisualAuthoringPlanVersion;
+  /** Topic-card brand-integration style (topic-card design §5), stamped at
+   * accept time by the exclusive worker script phase when
+   * PARKOURFORGE_TOPIC_CARDS is enabled. Absent on every pre-flag contract
+   * (flag off = byte-identical). Digest-safe: the contract digest is only
+   * ever computed downstream from the already-stamped object. */
+  integrationStyle?: IntegrationStyle;
+  /** Topic-card authoring attribution (design §3/§5), stamped alongside
+   * integrationStyle at script accept time under the same flag. hookFamily
+   * feeds forgeFeatureSync's pre-wired HOOK_FAMILY_KEYS contract scan;
+   * topicId records which harvested topic authored the script. Absent on
+   * every pre-flag contract. */
+  hookFamily?: string;
+  topicId?: string;
+  topicNicheFrame?: string;
+  topicScore?: number;
 };
 
 export type ExclusiveVisualContractAuthority = {
@@ -233,6 +257,68 @@ function isLiteralProofCandidate(candidate: DapitalLibraryCandidateSummary): boo
   return isOfficialCandidate(candidate) || candidate.assetIntents.some((intent) =>
     /source_screenshot|source_video|public_web_screenshot|data_screenshot|screen_recording|official_page/i.test(intent),
   );
+}
+
+const RECEIPT_MATCH_STOP_WORDS = new Set([
+  "the", "and", "for", "with", "that", "this", "from", "was", "were",
+  "are", "has", "have", "had", "into", "about", "after", "before",
+]);
+
+function receiptMatchTokens(text: string): Set<string> {
+  return new Set(
+    text
+      .normalize("NFKC")
+      .toLowerCase()
+      .split(/[^a-z0-9.%$]+/)
+      .filter((token) => token.length > 2 && !RECEIPT_MATCH_STOP_WORDS.has(token)),
+  );
+}
+
+function receiptNumberTokens(text: string): Set<string> {
+  return new Set([...text.matchAll(/\d[\d,]*(?:\.\d+)?/g)].map((match) =>
+    match[0]
+      .replace(/,/g, "")
+      .replace(/\.0+$/, "")
+      .replace(/(\.\d*?)0+$/, "$1")
+      .replace(/\.$/, "")
+  ));
+}
+
+function selectTrustedSourceReceipt(
+  spokenText: string,
+  receipts: readonly ExclusiveTrustedSourceReceipt[],
+): ExclusiveTrustedSourceReceipt | undefined {
+  const wanted = receiptMatchTokens(spokenText);
+  const wantedNumbers = receiptNumberTokens(spokenText);
+  const ranked = [...receipts]
+    .map((receipt) => {
+      const offered = receiptMatchTokens(receipt.claim);
+      let overlap = 0;
+      for (const token of wanted) {
+        if (offered.has(token)) overlap += /\d/.test(token) ? 5 : 1;
+      }
+      return { receipt, overlap };
+    })
+    .sort((left, right) =>
+      right.overlap - left.overlap ||
+      left.receipt.receiptId.localeCompare(right.receipt.receiptId)
+    );
+  const best = ranked[0];
+  // A one-token entity overlap is not enough to prove the spoken claim, and
+  // with multiple receipts a tie would choose an arbitrary screenshot. Fail
+  // closed and let the contract report a missing trusted receipt instead.
+  if (
+    !best ||
+    best.overlap < 2 ||
+    (receipts.length > 1 && ranked[1]?.overlap === best.overlap)
+  ) return undefined;
+  // One visual-contract line can bind only one receipt. Every number spoken
+  // on that line therefore has to live on the selected receipt itself; a
+  // writer may not splice two separately proven facts into one sentence and
+  // show only one of their screenshots.
+  const offeredNumbers = receiptNumberTokens(best.receipt.claim);
+  if ([...wantedNumbers].some((token) => !offeredNumbers.has(token))) return undefined;
+  return best.receipt;
 }
 
 function approvedCandidates(
@@ -556,6 +642,13 @@ export async function buildExclusiveVisualContract(params: {
   referenceId: string;
   script: string;
   approvedCtaTokens?: readonly string[];
+  /** integration_style=none keeps the current twelve-line authority but
+   * deliberately removes product and CTA expectations from the script. */
+  integrationStyle?: IntegrationStyle;
+  /** Topic-card L3 exact receipt bindings. Prefer this over the legacy
+   * receipt-id-only input so a literal line can use only its own screenshot,
+   * never another approved proof clip from the same library pool. */
+  sourceReceipts?: readonly ExclusiveTrustedSourceReceipt[];
   sourceReceiptIds?: readonly string[];
   authoringPlanVersion?: typeof EXCLUSIVE_DYNAMIC_MULTI_AI_PLAN_VERSION;
   candidateLoader?: CandidateLoader;
@@ -565,10 +658,14 @@ export async function buildExclusiveVisualContract(params: {
   const requestedAuthoringPlanVersion: unknown = params.authoringPlanVersion;
   const usesCurrentAuthoringPlan =
     requestedAuthoringPlanVersion === EXCLUSIVE_DYNAMIC_MULTI_AI_PLAN_VERSION;
+  const contentOnly = params.integrationStyle === "none";
   const errors: string[] = requestedAuthoringPlanVersion !== undefined && !usesCurrentAuthoringPlan
     ? ["Unsupported exclusive visual authoring plan version."]
     : [];
-  const sourceReceipts = [...new Set((params.sourceReceiptIds ?? []).filter(Boolean))];
+  const trustedSourceReceipts = (params.sourceReceipts ?? []).filter((receipt) =>
+    receipt.receiptId.trim() && receipt.proofAssetId.trim() && receipt.claim.trim()
+  );
+  const legacySourceReceiptIds = [...new Set((params.sourceReceiptIds ?? []).filter(Boolean))];
   const lines: ExclusiveVisualContractLine[] = [];
   const approvedByLine = new Map<number, DapitalLibraryCandidateSummary[]>();
   const strongGalleryByLine = new Map<number, DapitalLibraryCandidateSummary[]>();
@@ -605,8 +702,13 @@ export async function buildExclusiveVisualContract(params: {
             slot,
           }),
         }).catch(() => []);
+    const selectedTrustedReceipt = expectation === "literal_source"
+      ? selectTrustedSourceReceipt(segment.text, trustedSourceReceipts)
+      : undefined;
     const approved = uniqueCandidates(
       approvedCandidates(candidates, expectation, segment.text, slot, true, params.companyId),
+    ).filter((candidate) =>
+      !selectedTrustedReceipt || candidate.clipId === selectedTrustedReceipt.proofAssetId
     );
     approvedByLine.set(segment.lineNumber, approved);
     const strongGallery = approved
@@ -640,7 +742,9 @@ export async function buildExclusiveVisualContract(params: {
     // expectations remain ineligible by construction. Short reaction turns
     // can intentionally continue the prior visual without spending an image.
     const allowAiConcept = !continuePreviousVisual && expectation === "semantic";
-    const sourceReceiptId = expectation === "literal_source" ? sourceReceipts[0] : undefined;
+    const sourceReceiptId = expectation === "literal_source"
+      ? selectedTrustedReceipt?.receiptId ?? legacySourceReceiptIds[0]
+      : undefined;
     if (expectation === "literal_source" && !sourceReceiptId) {
       errors.push(`Line ${segment.lineNumber} makes a literal external claim without a trusted source receipt.`);
     }
@@ -681,17 +785,23 @@ export async function buildExclusiveVisualContract(params: {
         `Current exclusive visual authoring plan requires exactly ${CURRENT_AUTHORING_LINE_COUNT} dialogue lines.`,
       );
     }
-    const productLine = lines.find((line) => line.lineNumber === CURRENT_AUTHORING_PRODUCT_LINE);
-    if (productLine?.expectation !== "official_product" || productLine.slot !== "product_bridge") {
-      errors.push(
-        `Current exclusive visual authoring plan requires the official product bridge on line ${CURRENT_AUTHORING_PRODUCT_LINE}.`,
-      );
-    }
-    const ctaLine = lines.find((line) => line.lineNumber === CURRENT_AUTHORING_CTA_LINE);
-    if (ctaLine?.expectation !== "cta" || ctaLine.slot !== "cta_card") {
-      errors.push(
-        `Current exclusive visual authoring plan requires the canonical CTA on line ${CURRENT_AUTHORING_CTA_LINE}.`,
-      );
+    if (contentOnly) {
+      if (lines.some((line) => line.expectation === "official_product" || line.expectation === "cta")) {
+        errors.push("Content-only exclusive visual authority cannot contain a product or CTA line.");
+      }
+    } else {
+      const productLine = lines.find((line) => line.lineNumber === CURRENT_AUTHORING_PRODUCT_LINE);
+      if (productLine?.expectation !== "official_product" || productLine.slot !== "product_bridge") {
+        errors.push(
+          `Current exclusive visual authoring plan requires the official product bridge on line ${CURRENT_AUTHORING_PRODUCT_LINE}.`,
+        );
+      }
+      const ctaLine = lines.find((line) => line.lineNumber === CURRENT_AUTHORING_CTA_LINE);
+      if (ctaLine?.expectation !== "cta" || ctaLine.slot !== "cta_card") {
+        errors.push(
+          `Current exclusive visual authoring plan requires the canonical CTA on line ${CURRENT_AUTHORING_CTA_LINE}.`,
+        );
+      }
     }
   }
   // Resolve each line independently. A strong approved gallery match always
@@ -748,6 +858,7 @@ export async function buildExclusiveVisualContract(params: {
     ...(usesCurrentAuthoringPlan
       ? { authoringPlanVersion: EXCLUSIVE_DYNAMIC_MULTI_AI_PLAN_VERSION }
       : {}),
+    ...(params.integrationStyle ? { integrationStyle: params.integrationStyle } : {}),
   };
 }
 
@@ -760,6 +871,7 @@ export function validateExclusiveVisualContractBinding(
   if (contract.version !== "golden-v1") errors.push("Unsupported exclusive visual contract version.");
   const usesCurrentAuthoringPlan =
     contract.authoringPlanVersion === EXCLUSIVE_DYNAMIC_MULTI_AI_PLAN_VERSION;
+  const contentOnly = contract.integrationStyle === "none";
   const usesLegacyAuthoringPlan =
     contract.authoringPlanVersion === EXCLUSIVE_LEGACY_DYNAMIC_MULTI_AI_PLAN_VERSION;
   if (contract.authoringPlanVersion !== undefined &&
@@ -827,6 +939,12 @@ export function validateExclusiveVisualContractBinding(
       errors.push(`Exclusive visual contract line ${line.lineNumber} has malformed asset ids.`);
       continue;
     }
+    if (line.expectation === "literal_source" && !line.sourceReceiptId?.trim()) {
+      errors.push(`Exclusive visual contract line ${line.lineNumber} has a literal claim without its source receipt.`);
+    }
+    if (line.expectation !== "literal_source" && line.sourceReceiptId !== undefined) {
+      errors.push(`Exclusive visual contract line ${line.lineNumber} carries a source receipt outside a literal claim.`);
+    }
     if (line.assetIds.length === 0) {
       if (exclusiveContractLineContinuesPreviousVisual(line)) {
         if (!isControlledVisualContinuation({
@@ -861,17 +979,23 @@ export function validateExclusiveVisualContractBinding(
     }
   }
   if (usesCurrentAuthoringPlan) {
-    const productLine = contract.lines.find((line) => line.lineNumber === CURRENT_AUTHORING_PRODUCT_LINE);
-    if (productLine?.expectation !== "official_product" || productLine.slot !== "product_bridge") {
-      errors.push(
-        `Current exclusive visual contract line ${CURRENT_AUTHORING_PRODUCT_LINE} is not the official product bridge.`,
-      );
-    }
-    const ctaLine = contract.lines.find((line) => line.lineNumber === CURRENT_AUTHORING_CTA_LINE);
-    if (ctaLine?.expectation !== "cta" || ctaLine.slot !== "cta_card") {
-      errors.push(
-        `Current exclusive visual contract line ${CURRENT_AUTHORING_CTA_LINE} is not the canonical CTA.`,
-      );
+    if (contentOnly) {
+      if (contract.lines.some((line) => line.expectation === "official_product" || line.expectation === "cta")) {
+        errors.push("Content-only exclusive visual contract contains a product or CTA line.");
+      }
+    } else {
+      const productLine = contract.lines.find((line) => line.lineNumber === CURRENT_AUTHORING_PRODUCT_LINE);
+      if (productLine?.expectation !== "official_product" || productLine.slot !== "product_bridge") {
+        errors.push(
+          `Current exclusive visual contract line ${CURRENT_AUTHORING_PRODUCT_LINE} is not the official product bridge.`,
+        );
+      }
+      const ctaLine = contract.lines.find((line) => line.lineNumber === CURRENT_AUTHORING_CTA_LINE);
+      if (ctaLine?.expectation !== "cta" || ctaLine.slot !== "cta_card") {
+        errors.push(
+          `Current exclusive visual contract line ${CURRENT_AUTHORING_CTA_LINE} is not the canonical CTA.`,
+        );
+      }
     }
   }
   for (const line of contract.lines) {

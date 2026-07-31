@@ -247,6 +247,7 @@ export async function rebuildExclusiveRenderQualityContract(params: {
     ...(playbook?.cta_library.comment_keywords.map((item) => item.keyword) ?? []),
     ...(playbook?.cta_library.discount_codes.map((item) => item.code) ?? []),
   ];
+  const contentOnly = authoringContract.integrationStyle === "none";
   const deterministicIssues = [...new Set([
     ...validateProductionInventoryScript(
       params.companyId,
@@ -258,6 +259,7 @@ export async function rebuildExclusiveRenderQualityContract(params: {
       params.script,
       approvedCtaTokens,
       true,
+      contentOnly ? { contentOnly: true } : {},
     ),
   ])];
   if (deterministicIssues.length > 0) {
@@ -273,6 +275,18 @@ export async function rebuildExclusiveRenderQualityContract(params: {
     script: params.script,
     approvedCtaTokens,
     authoringPlanVersion: authoringContract.authoringPlanVersion,
+    ...(authoringContract.integrationStyle
+      ? { integrationStyle: authoringContract.integrationStyle }
+      : {}),
+    sourceReceipts: authoringContract.lines.flatMap((line) =>
+      line.sourceReceiptId && line.assetIds[0]
+        ? [{
+            receiptId: line.sourceReceiptId,
+            proofAssetId: line.assetIds[0],
+            claim: line.spokenText,
+          }]
+        : []
+    ),
     candidateLoader: params.candidateLoader,
   });
   if (!rebuilt.approved) {

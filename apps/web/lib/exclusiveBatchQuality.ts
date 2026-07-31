@@ -56,9 +56,19 @@ export function exclusiveScriptFingerprint(script: string): string {
     .trim();
 }
 
+export type ExclusiveBatchScriptValidationOptions = {
+  /** Topic-card L3 only: exact external facts are backed by screenshot-grade
+   * receipts and receive their own deterministic fact/visual checks. */
+  allowReceiptedExternalFacts?: boolean;
+  /** integration_style=none editorial script: brand and CTA are deliberately
+   * absent; all factual and safety checks still run. */
+  contentOnly?: boolean;
+};
+
 export function validateExclusiveBatchScript(
   companyId: string,
   script: string,
+  options: ExclusiveBatchScriptValidationOptions = {},
 ): ExclusiveScriptQualityReport {
   const company = resolveCompanyConfig(companyId as never);
   if (!company) {
@@ -98,7 +108,9 @@ export function validateExclusiveBatchScript(
     ? /\b(?:cluely|interviewcoder|interview coder)\b/i
     : /\b(?:dapital|interviewcoder|interview coder)\b/i;
   if (otherBrands.test(script)) errors.push("Script mentions a different configured brand.");
-  const sourceClaimIssue = unsupportedSourceClaim(companyId, script);
+  const sourceClaimIssue = options.allowReceiptedExternalFacts === true
+    ? null
+    : unsupportedSourceClaim(companyId, script);
   if (sourceClaimIssue) errors.push(sourceClaimIssue);
 
   const planned: PlannedSegment[] = parsed.map((segment) => ({
@@ -128,11 +140,16 @@ export function validateExclusiveBatchScript(
     // unattended Exclusive batch has no human review stop between selection
     // and rendering. Other script SOP issues remain hard inventory failures so
     // early product bridges and unrecognized CTAs cannot ship silently.
-    errors.push(message);
+    const contentOnlyStructuralIssue = options.contentOnly === true &&
+      /\b(?:CTA|Product|brand|placement)\b/i.test(issue.message);
+    if (!contentOnlyStructuralIssue) errors.push(message);
   }
-  if (!new RegExp(`\\b(?:${[company.name, ...company.mentionAliases]
+  const hasBrandMention = new RegExp(`\\b(?:${[company.name, ...company.mentionAliases]
     .map((value) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))
-    .join("|")})\\b`, "i").test(script)) {
+    .join("|")})\\b`, "i").test(script);
+  if (options.contentOnly === true && hasBrandMention) {
+    errors.push(`Content-only script must not mention ${company.name}.`);
+  } else if (options.contentOnly !== true && !hasBrandMention) {
     errors.push(`Script never mentions ${company.name}.`);
   }
   return {

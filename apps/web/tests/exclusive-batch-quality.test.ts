@@ -79,6 +79,22 @@ describe("exclusive script quality gate", () => {
     assert.equal(report.lineCount, 10);
   });
 
+  it("accepts a nutritious content-only script without silently demanding an ad", () => {
+    const contentOnly = VALID_DAPITAL_SCRIPT
+      .replace(
+        "Stewie: Dapital organizes a global trading feed so you can inspect ideas and context in one place.",
+        "Stewie: Slowing down exposes which claim came first and which account merely copied the noise.",
+      )
+      .replace(
+        "Stewie: Comment ALPHA and I will send the global market research watchlist.",
+        "Stewie: Which side would you trust, the loud crowd or the original source?",
+      );
+    const normal = validateExclusiveBatchScript("dapital", contentOnly);
+    assert.ok(normal.errors.some((error) => /never mentions Dapital|CTA|Product/i.test(error)));
+    const editorial = validateExclusiveBatchScript("dapital", contentOnly, { contentOnly: true });
+    assert.equal(editorial.ok, true, editorial.errors.join("\n"));
+  });
+
   it("recognizes a natural human downside before the fixed line-seven Dapital bridge", () => {
     const report = validateExclusiveBatchScript("dapital", NATURAL_TENSION_DAPITAL_SCRIPT);
 

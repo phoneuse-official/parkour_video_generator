@@ -1,0 +1,13 @@
+[Unit]
+Description=Harvest ParkourForge topic cards twice daily
+
+[Timer]
+OnCalendar=*-*-* 00:35:00 UTC
+OnCalendar=*-*-* 12:35:00 UTC
+RandomizedDelaySec=5m
+AccuracySec=1m
+Persistent=true
+Unit=parkourforge-topic-harvester.service
+
+[Install]
+WantedBy=timers.target

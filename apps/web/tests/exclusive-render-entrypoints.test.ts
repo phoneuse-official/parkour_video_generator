@@ -43,6 +43,16 @@ const EDITED_DAPITAL_SCRIPT = AUTHORITATIVE_DAPITAL_SCRIPT.replace(
   "Yeah, I opened one more tab because panic wanted extra desk space beside my coffee.",
 );
 
+const CONTENT_ONLY_DAPITAL_SCRIPT = AUTHORITATIVE_DAPITAL_SCRIPT
+  .replace(
+    "Stewie: Dapital helps me keep market posts together while I compare what they say.",
+    "Stewie: The missing paragraph changes which version of the argument deserves trust.",
+  )
+  .replace(
+    "Peter: Comment ALPHA and I'll send you the best way to hop on.",
+    "Peter: Which side wins, the loud screenshot or the original paragraph?",
+  );
+
 async function currentCandidateLoader(params: {
   slot: DapitalLibrarySlot;
   segment: PlannedSegment;
@@ -190,6 +200,35 @@ describe("exclusive render entrypoint guard", () => {
       validateExclusiveVisualContractBinding(rebuilt, "dapital", AUTHORITATIVE_DAPITAL_SCRIPT),
       [],
     );
+  });
+
+  it("rebuilds a true zero-ad authority without re-inserting brand or CTA", async () => {
+    const submittedContract = await buildExclusiveVisualContract({
+      companyId: "dapital",
+      referenceId: "G09",
+      script: CONTENT_ONLY_DAPITAL_SCRIPT,
+      approvedCtaTokens: ["ALPHA"],
+      authoringPlanVersion: EXCLUSIVE_DYNAMIC_MULTI_AI_PLAN_VERSION,
+      integrationStyle: "none",
+      candidateLoader: currentCandidateLoader,
+    });
+    assert.equal(submittedContract.approved, true, submittedContract.errors.join("\n"));
+
+    const rebuilt = await rebuildExclusiveRenderQualityContract({
+      companyId: "dapital",
+      script: CONTENT_ONLY_DAPITAL_SCRIPT,
+      scriptMode: "soft_ad_short",
+      enableBroll: true,
+      submittedContract,
+      candidateLoader: currentCandidateLoader,
+    });
+
+    assert.ok(rebuilt);
+    assert.equal(rebuilt.integrationStyle, "none");
+    assert.ok(rebuilt.lines.every((line) =>
+      line.expectation !== "official_product" && line.expectation !== "cta"
+    ));
+    assert.doesNotMatch(CONTENT_ONLY_DAPITAL_SCRIPT, /\bDapital\b|Comment ALPHA/i);
   });
 
   it("rebuilds edited copy from digest authority while preserving reference and current version", async () => {

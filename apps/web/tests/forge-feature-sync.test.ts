@@ -134,6 +134,22 @@ describe("forge feature row building", () => {
     assert.equal(buildFeatureRow(exclusiveArtifact(), job).hook_family, "pain");
   });
 
+  it("exports topic-card dimensions from the stamped contract for attribution", () => {
+    const job = exclusiveJob({
+      contractJson: {
+        integrationStyle: "none",
+        topicId: "dapital-2026-07-31-02",
+        topicNicheFrame: "crypto-market-structure",
+        topicScore: 0.91,
+      },
+    });
+    const row = buildFeatureRow(exclusiveArtifact(), job);
+    assert.equal(row.features.integration_style, "none");
+    assert.equal(row.features.topic_id, "dapital-2026-07-31-02");
+    assert.equal(row.features.topic_niche_frame, "crypto-market-structure");
+    assert.equal(row.features.topic_score, 0.91);
+  });
+
   it("builds a remix row with the job's source key and day key", () => {
     const artifact = exclusiveArtifact({
       id: "remix:job-rmx-9",

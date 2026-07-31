@@ -1146,7 +1146,16 @@ function reserveScriptRow(
   clientId: ExclusiveBatchClientId,
   row: ExclusiveScriptRow,
 ): ReservedScriptRow {
-  const quality = validateExclusiveBatchScript(clientId, row.script);
+  const quality = validateExclusiveBatchScript(
+    clientId,
+    row.script,
+    row.qualityContract?.lines.some((line) => Boolean(line.sourceReceiptId))
+      ? {
+          allowReceiptedExternalFacts: true,
+          ...(row.qualityContract?.integrationStyle === "none" ? { contentOnly: true } : {}),
+        }
+      : (row.qualityContract?.integrationStyle === "none" ? { contentOnly: true } : {}),
+  );
   return {
     ...row,
     variantId: row.variantId ?? exclusiveVariantId(row.number, row.angle),
@@ -1250,7 +1259,16 @@ async function buildInventorySelection(
   const availableRows: InventorySelection["availableRows"] = [];
   for (const row of productionInventory.producibleRows) {
     const fingerprint = exclusiveScriptFingerprint(row.script);
-    const quality = validateExclusiveBatchScript(params.clientId, row.script);
+    const quality = validateExclusiveBatchScript(
+      params.clientId,
+      row.script,
+      row.qualityContract?.lines.some((line) => Boolean(line.sourceReceiptId))
+        ? {
+            allowReceiptedExternalFacts: true,
+            ...(row.qualityContract?.integrationStyle === "none" ? { contentOnly: true } : {}),
+          }
+        : (row.qualityContract?.integrationStyle === "none" ? { contentOnly: true } : {}),
+    );
     const variantId = row.variantId ?? exclusiveVariantId(row.number, row.angle);
     if (readyVariantIds.has(variantId)) {
       rendered += 1;
