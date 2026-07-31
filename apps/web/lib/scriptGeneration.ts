@@ -48,6 +48,10 @@ import {
   readExclusiveSupplyRegularFile,
   writeExclusiveSupplyTextAtomic,
 } from "@/lib/exclusiveSupplyTransaction";
+import {
+  applyExclusiveTopicCardAssignments,
+  type ExclusiveTopicAssignmentBinding,
+} from "@/lib/topicCardAuthoring";
 
 /**
  * Script supply subsystem — the hidden bottleneck of the 210-videos/day plan.
@@ -1516,11 +1520,20 @@ export function validateStrictSourceFreeCanonicalCopy(
   return issues;
 }
 
+export type SourceFreeInventoryClaimsOptions = {
+  /** PARKOURFORGE_TOPIC_CARDS L3 only: a topic-bound script whose batch
+   * carries screenshot-grade fact receipts may keep literal external claims —
+   * the visual-contract gate still requires a receipt id AND a literal proof
+   * asset per literal line. Legacy calls omit this and keep the hard reject. */
+  allowReceiptedLiteralSource?: boolean;
+};
+
 export function validateSourceFreeInventoryClaims(
   companyId: string,
   script: string,
   brandPattern: RegExp,
   allowedCtas: string[] = [],
+  options: SourceFreeInventoryClaimsOptions = {},
 ): string[] {
   const issues: string[] = [];
   const lines = script.split("\n").map((line) => line.trim()).filter(Boolean);
@@ -1547,7 +1560,7 @@ export function validateSourceFreeInventoryClaims(
       text: line,
       approvedCtaTokens: approvedTokens,
     }) === "literal_source");
-  if (literalSourceLine) {
+  if (literalSourceLine && options.allowReceiptedLiteralSource !== true) {
     issues.push("source-free inventory contains an external fact, measured claim, or named source that requires a receipt");
   }
   issues.push(...sourceFreeInventoryLexicalIssues(companyId, body));
@@ -2088,7 +2101,28 @@ export function validateInventoryDialogueReviewResponse(
   return reviews;
 }
 
-export function inventoryDialogueReviewPrompt(companyId: string, scripts: readonly string[]): string {
+export type InventoryDialogueReviewTopicContext = {
+  /** Zero-based index into the reviewed scripts array. */
+  index: number;
+  /** Receipted (or narrative-grade) claims from the topic card's FACTS block;
+   * the reviewer treats any other stat in that script as fabricated. */
+  factClaims: readonly string[];
+};
+
+export type InventoryDialogueReviewOptions = {
+  /** PARKOURFORGE_TOPIC_CARDS only: scripts authored from a topic card gain
+   * the four-hook rubric. Omitted (legacy calls) => byte-identical prompt. */
+  topicBound?: readonly InventoryDialogueReviewTopicContext[];
+};
+
+export function inventoryDialogueReviewPrompt(
+  companyId: string,
+  scripts: readonly string[],
+  options: InventoryDialogueReviewOptions = {},
+): string {
+  const topicBound = (options.topicBound ?? []).filter((entry) =>
+    Number.isInteger(entry.index) && entry.index >= 0 && entry.index < scripts.length
+  );
   const brandResolutionProblem = companyId === "dapital"
     ? "the same established source-comparison problem"
     : "the same established live-question or conversational-context problem";
@@ -2115,6 +2149,23 @@ export function inventoryDialogueReviewPrompt(companyId: string, scripts: readon
       "For Dapital, preserve the sharp pain-first rhythm of the approved golden series. FAIL decorative abstraction, confusing ownership switches, unsupported market facts, trading instructions, or a product reveal that changes the subject instead of resolving the opening scene.",
     ] : []),
     "Minor punctuation, colloquial grammar, playful shorthand, and one isolated polishable wording choice are not failures. Fail material blockers plus repeated or conspicuous unnaturalness. Return one review for each SCRIPT index in the same order. A passing review has an empty issues array; a failing review lists concise line-specific issues.",
+    ...(topicBound.length > 0 ? [
+      [
+        `TOPIC-BOUND FOUR-HOOK RUBRIC — apply these ADDITIONAL material blockers ONLY to script index${topicBound.length === 1 ? "" : "es"} ${topicBound.map((entry) => entry.index).join(", ")}; every other script keeps only the standard bar above:`,
+        "(a) CURIOSITY: line 1 must contain the concrete number or paradox of its assigned topic; a warm-up, generic opener, or number-free hook is a material blocker.",
+        "(b) COMEDY ON THE EVENT: the Peter/Stewie conflict must be about the stated event and mechanism; a generic bit that could attach to any topic fails.",
+        "(c) NUTRITION: exactly one mechanism must be explained concretely enough that a viewer could repeat it to a friend; zero mechanisms or a vague gesture fails.",
+        "(d) SIDE-TAKING CLOSER: the final line before the CTA must take a side or pose a two-sided question; a neutral summary or generic responsibility slogan fails.",
+        "(e) FACTS ONLY: any stat, number, date, or named event not present in that script's FACTS list below is a fabrication and fails.",
+      ].join("\n"),
+      ...topicBound.map((entry) =>
+        `[SCRIPT ${entry.index} FACTS]\n${
+          entry.factClaims.length > 0
+            ? entry.factClaims.map((claim) => `- ${claim}`).join("\n")
+            : "- (no receipted facts; this script may not state any literal stat)"
+        }\n[END SCRIPT ${entry.index} FACTS]`
+      ),
+    ] : []),
     ...scripts.map((script, index) => `[SCRIPT ${index}]\n${script}\n[END SCRIPT ${index}]`),
   ].join("\n\n");
 }
@@ -2128,9 +2179,10 @@ export async function reviewSourceFreeInventoryDialogue(
   scripts: readonly string[],
   model: string,
   structuredOutput: InventoryReviewStructuredOutput = openaiStructuredOutput<unknown>,
+  options: InventoryDialogueReviewOptions = {},
 ): Promise<InventoryDialogueReview[]> {
   const raw = await structuredOutput({
-    prompt: inventoryDialogueReviewPrompt(companyId, scripts),
+    prompt: inventoryDialogueReviewPrompt(companyId, scripts, options),
     schemaName: "exclusive_script_reviews",
     schema: inventoryDialogueReviewSchema(scripts.length),
     model,
@@ -2169,6 +2221,7 @@ async function reviewSourceFreeInventoryDialogueWithRetry(
   companyId: string,
   scripts: readonly string[],
   model: string,
+  options?: InventoryDialogueReviewOptions,
   maxAttempts = exclusiveScriptReviewMaxAttempts(),
 ): Promise<{ reviews: InventoryDialogueReview[]; attemptsUsed: number }> {
   let lastError: unknown = null;
@@ -2177,7 +2230,13 @@ async function reviewSourceFreeInventoryDialogueWithRetry(
     attemptsUsed = attempt;
     try {
       return {
-        reviews: await reviewSourceFreeInventoryDialogue(companyId, scripts, model),
+        reviews: await reviewSourceFreeInventoryDialogue(
+          companyId,
+          scripts,
+          model,
+          undefined,
+          options,
+        ),
         attemptsUsed: attempt,
       };
     } catch (error) {
@@ -2552,7 +2611,17 @@ export function validateProductionInventoryScript(
   companyId: string,
   script: string,
   qualityContract?: ExclusiveVisualContract,
+  options: SourceFreeInventoryClaimsOptions = {},
 ): string[] {
+  // Boundary re-validation receives only the persisted contract. A contract
+  // line carrying a sourceReceiptId can exist only via the topic-card receipt
+  // path (legacy source-free contracts never set it), so it grants the same
+  // receipted-literal allowance the generator applied at authoring time. The
+  // binding validator below still proves the contract matches this script.
+  const allowReceiptedLiteralSource = options.allowReceiptedLiteralSource === true ||
+    (qualityContract?.lines ?? []).some((line) =>
+      typeof line.sourceReceiptId === "string" && line.sourceReceiptId.length > 0
+    );
   const company = resolveCompanyConfig(companyId as never);
   if (!company) return [`Unknown company ${companyId}.`];
   const playbook = loadBrandPlaybook(companyId);
@@ -2580,7 +2649,13 @@ export function validateProductionInventoryScript(
     ...((companyId === "dapital" || companyId === "cluely") && firstSpeaker !== "stewie"
       ? [`${companyId} golden production scripts must start with Stewie`]
       : []),
-    ...validateSourceFreeInventoryClaims(companyId, script, brandPattern, allowedCtas),
+    ...validateSourceFreeInventoryClaims(
+      companyId,
+      script,
+      brandPattern,
+      allowedCtas,
+      allowReceiptedLiteralSource ? { allowReceiptedLiteralSource } : {},
+    ),
     ...(qualityContract?.authoringPlanVersion === EXCLUSIVE_DYNAMIC_MULTI_AI_PLAN_VERSION
       ? validateStrictSourceFreeCanonicalCopy(companyId, script, allowedCtas, true)
       : []),
@@ -2703,6 +2778,17 @@ export async function generateCompanyScripts(params: {
         params.count,
       )
     : [];
+  // PARKOURFORGE_TOPIC_CARDS single swap point: with the flag unset/0 this
+  // returns the golden assignment array object-identical with zero bindings,
+  // so every downstream consumer (angle window, Gxx binding, contiguity,
+  // preflight) is byte-identical to legacy behavior. With the flag on, a
+  // deterministic share of briefs is swapped for topic-card briefs and every
+  // reserved number draws an integration style; failures demote to golden.
+  const topicAuthoring = await applyExclusiveTopicCardAssignments({
+    companyId: params.companyId,
+    assignments: goldenAssignments,
+  });
+  const productionAssignments = topicAuthoring.assignments;
   // Generated inventory has no per-script source attachment, so prefer the
   // authoritative YAML territories and exclude explicitly source-led lanes.
   // The older creative JSON contains several historical capabilities that
@@ -2713,8 +2799,8 @@ export async function generateCompanyScripts(params: {
   // Angle QUEUE: each angle yields at most one accepted script per pass —
   // word-level dedup alone lets the model re-cover the same CONCEPT many
   // times in fresh phrasing (7× "being flat is a position" in one run).
-  const angleQueue: InventoryAngleAssignment[] = goldenAssignments.length > 0
-    ? goldenAssignments.map((assignment) => ({
+  const angleQueue: InventoryAngleAssignment[] = productionAssignments.length > 0
+    ? productionAssignments.map((assignment) => ({
         id: assignment.referenceId,
         brief: assignment.brief,
         number: assignment.number,
@@ -2723,7 +2809,7 @@ export async function generateCompanyScripts(params: {
         id: /^(G\d{2})\s*:/.exec(brief)?.[1] ?? `A${String(i + 1).padStart(2, "0")}`,
         brief,
       }));
-  const usesGoldenNumberBinding = goldenAssignments.length > 0;
+  const usesGoldenNumberBinding = productionAssignments.length > 0;
   const consumed = new Set<string>();
   const unavailable = new Set<string>();
   let activeGoldenAssignments: readonly ExclusiveGoldenProductionAssignment[] = [];
@@ -2755,7 +2841,7 @@ export async function generateCompanyScripts(params: {
       );
       activeGoldenAssignments = unresolvedActive.length > 0
         ? unresolvedActive
-        : pendingExclusiveGoldenAssignments(goldenAssignments, acceptedNumbers, attemptSize);
+        : pendingExclusiveGoldenAssignments(productionAssignments, acceptedNumbers, attemptSize);
     }
     let availableAngles: InventoryAngleAssignment[] = usesGoldenNumberBinding
       ? activeGoldenAssignments.map((assignment) => ({
@@ -3085,9 +3171,25 @@ export async function generateCompanyScripts(params: {
       qualityContract?: ExclusiveVisualContract;
       writerCompletedAt: string;
       writerAttempt: number;
+      topicBinding?: ExclusiveTopicAssignmentBinding;
     }> = [];
     for (const candidate of result.scripts ?? []) {
       if (accepted.length + staged.length >= params.count) break;
+      // Topic-card lookup happens by the provider-returned Gxx id so the
+      // receipted-claims allowance below can run before number binding. The
+      // bindings map is empty when PARKOURFORGE_TOPIC_CARDS is off, keeping
+      // this whole path inert for legacy calls.
+      const candidateWindowNumber = usesGoldenNumberBinding
+        ? angleWindow.find((angle) =>
+            angle.id === /^(G\d{2})\b/.exec(candidate.angle.trim())?.[1]
+          )?.number
+        : undefined;
+      const topicBinding = candidateWindowNumber === undefined
+        ? undefined
+        : topicAuthoring.bindings.get(candidateWindowNumber);
+      const topicReceiptIds = topicBinding?.topic && topicBinding.topic.receiptIds.length > 0
+        ? topicBinding.topic.receiptIds
+        : undefined;
       const candidateScript = inventoryScriptFromLines(candidate.lines);
       const writerSlotIssues = strictSourceFreeCompany
         ? validateStrictSourceFreeWriterSlots(
@@ -3134,7 +3236,12 @@ export async function generateCompanyScripts(params: {
       const issues = [
         ...writerSlotIssues,
         ...canonicalCopyIssues,
-        ...validateProductionInventoryScript(params.companyId, normalizedScript),
+        ...validateProductionInventoryScript(
+          params.companyId,
+          normalizedScript,
+          undefined,
+          topicReceiptIds ? { allowReceiptedLiteralSource: true } : undefined,
+        ),
       ];
       const exclusiveQuality = validateExclusiveBatchScript(params.companyId, normalizedScript);
       issues.push(...exclusiveQuality.errors);
@@ -3229,6 +3336,10 @@ export async function generateCompanyScripts(params: {
           script: normalizedScript,
           approvedCtaTokens: allowedCtas,
           authoringPlanVersion: EXCLUSIVE_DYNAMIC_MULTI_AI_PLAN_VERSION,
+          // Topic-card fact receipts (screenshot-grade only) ride the
+          // pre-existing source-receipt parameter so the visual gate's
+          // literal-claim prongs stay untouched.
+          ...(topicReceiptIds ? { sourceReceiptIds: topicReceiptIds } : {}),
         });
         if (!qualityContract.approved) {
           issues.push(...qualityContract.errors.map((reason) => `visual contract: ${reason}`));
@@ -3252,6 +3363,7 @@ export async function generateCompanyScripts(params: {
         writerCompletedAt,
         writerAttempt: attempts,
         ...(qualityContract ? { qualityContract } : {}),
+        ...(topicBinding ? { topicBinding } : {}),
       });
     }
 
@@ -3264,10 +3376,19 @@ export async function generateCompanyScripts(params: {
     let dialogueReviewAttempts = 0;
     let reviewerCompletedAt = "";
     if (strictSourceFreeCompany && reviewModel) {
+      // Topic-bound scripts add the four-hook rubric for their indexes only;
+      // an all-golden batch (or flag off) passes undefined and keeps the
+      // review prompt byte-identical.
+      const topicBoundReviews = staged.flatMap((item, index) =>
+        item.topicBinding?.topic
+          ? [{ index, factClaims: item.topicBinding.topic.factClaims }]
+          : []
+      );
       const reviewBatch = await reviewSourceFreeInventoryDialogueWithRetry(
         params.companyId,
         staged.map((item) => item.normalizedScript),
         reviewModel,
+        topicBoundReviews.length > 0 ? { topicBound: topicBoundReviews } : undefined,
       );
       dialogueReviews = reviewBatch.reviews;
       dialogueReviewAttempts = reviewBatch.attemptsUsed;
@@ -3310,13 +3431,32 @@ export async function generateCompanyScripts(params: {
                 completedAt: reviewerCompletedAt,
                 pass: true,
               },
+              // Topic-card authoring metadata (PARKOURFORGE_TOPIC_CARDS only;
+              // legacy rows never carry this key).
+              ...(item.topicBinding
+                ? { integrationStyle: item.topicBinding.integrationStyle }
+                : {}),
             }
           : undefined;
+      // Stamp the same authoring metadata onto the quality contract so the
+      // render-request side (hard-ad gate) and forgeFeatureSync's pre-wired
+      // key scan can read it. Flag off => topicBinding is always undefined
+      // and the contract object passes through untouched.
+      const acceptedQualityContract = item.qualityContract && item.topicBinding
+        ? {
+            ...item.qualityContract,
+            integrationStyle: item.topicBinding.integrationStyle,
+            hookFamily: item.topicBinding.hookFamily,
+            ...(item.topicBinding.topic
+              ? { topicId: item.topicBinding.topic.topicId }
+              : {}),
+          }
+        : item.qualityContract;
       accepted.push({
         number: finalNumber,
         angle: item.candidate.angle,
         script: item.normalizedScript,
-        ...(item.qualityContract ? { qualityContract: item.qualityContract } : {}),
+        ...(acceptedQualityContract ? { qualityContract: acceptedQualityContract } : {}),
         ...(scriptProvenance ? { scriptProvenance } : {}),
       });
       if (item.assignedNumber === undefined) nextNumber += 1;

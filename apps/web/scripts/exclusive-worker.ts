@@ -24,8 +24,47 @@ import { isDirectExecution } from "../lib/_node/directExecution";
 import { loadEnvFiles } from "../lib/_node/loadEnv";
 import type { RenderOneExclusiveVideoFn } from "../lib/exclusiveJobTypes";
 import type { ExclusiveWorkerConfig } from "../lib/exclusiveWorkerConfig";
+import {
+  integrationStyleAllowsHardAd,
+  type ActiveHardAdCandidate,
+} from "../lib/integrationStyle";
 
 const WEB_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+
+/**
+ * Topic-card §5 hard-ad gate input: fetch the python worker's hard-ad list so
+ * buildExclusiveGenerateRequest can resolve a hardAdId for contracts whose
+ * integrationStyle allows an ad. Called only when PARKOURFORGE_TOPIC_CARDS is
+ * on AND this job's contract carries an ad-eligible style. Best-effort per
+ * the degradation ladder: any failure warns and returns undefined — the
+ * render proceeds exactly as today, with no hardAdId.
+ */
+async function fetchActiveHardAds(
+  workerBaseUrl: string,
+): Promise<readonly ActiveHardAdCandidate[] | undefined> {
+  try {
+    const response = await fetch(`${workerBaseUrl}/api/hard-ads`, {
+      signal: AbortSignal.timeout(10_000),
+    });
+    if (!response.ok) {
+      throw new Error(`HTTP ${response.status}`);
+    }
+    const payload = await response.json() as { hardAds?: unknown };
+    if (!Array.isArray(payload.hardAds)) return undefined;
+    return payload.hardAds.filter(
+      (ad): ad is ActiveHardAdCandidate =>
+        !!ad && typeof ad === "object" &&
+        typeof (ad as { id?: unknown }).id === "string",
+    );
+  } catch (error) {
+    console.warn(
+      `[exclusive-worker] hard-ad list fetch failed; rendering without a hard ad: ${
+        error instanceof Error ? error.message : String(error)
+      }`,
+    );
+    return undefined;
+  }
+}
 
 /**
  * Bridge from the queue-level seam (lib/exclusiveJobTypes.ts) to the render
@@ -47,6 +86,15 @@ async function buildRenderAdapter(config: ExclusiveWorkerConfig): Promise<Render
     const coverImagePath = clientBatch.isExclusiveBatchClientId(input.company)
       ? clientBatch.defaultClientBatchParams(input.company).coverImagePath
       : "";
+    // Topic-card §5: only an ad-eligible integrationStyle (receipt|cameo|
+    // punchline, stamped at accept time under PARKOURFORGE_TOPIC_CARDS) ever
+    // triggers the hard-ad list fetch. Flag off or style none/absent skips it
+    // entirely — the render input and request stay byte-identical to today.
+    const activeHardAds =
+      config.topicCardsEnabled &&
+      integrationStyleAllowsHardAd(input.contract.integrationStyle)
+        ? await fetchActiveHardAds(config.workerBaseUrl)
+        : undefined;
     return renderModule.renderOneExclusiveVideo({
       companyId: input.company,
       item: {
@@ -71,6 +119,7 @@ async function buildRenderAdapter(config: ExclusiveWorkerConfig): Promise<Render
       ...(coverImagePath ? { coverSource: coverImagePath } : {}),
       ...(config.diversifyOpening ? { diversifyOpening: true } : {}),
       workbookPath: `exclusive-queue:${input.job.id}`,
+      ...(activeHardAds ? { activeHardAds } : {}),
       generatedPaths,
       artifactStore,
       onPhase: (phase, progress, detail) =>
@@ -139,6 +188,12 @@ async function main(): Promise<number> {
           scriptReceiptsDir: config.scriptReceiptsDir,
           scriptNumberFloor: config.scriptNumberFloor,
           persistToJobRow,
+          // Topic-card §5 accept-time stamp; enabled=false keeps the phase
+          // output byte-identical (no integrationStyle field anywhere).
+          integrationStyle: {
+            enabled: config.topicCardsEnabled,
+            weightsEnv: config.integrationStyleWeightsEnv,
+          },
         }),
       waitForRenderAdmission: (params) => waitForExclusiveRenderAdmission(params),
       checkClaimAdmission: async () => {

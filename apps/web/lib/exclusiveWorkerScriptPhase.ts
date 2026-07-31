@@ -9,6 +9,10 @@ import {
 } from "@/lib/exclusiveBatchWorkbook";
 import { acquireExclusiveGenerationLock } from "@/lib/exclusiveGenerationLock";
 import type { ExclusiveJobScript, ExclusiveQueueJob } from "@/lib/exclusiveJobTypes";
+import {
+  resolveIntegrationStyleWeights,
+  selectIntegrationStyle,
+} from "@/lib/integrationStyle";
 import { currentExclusiveScriptProvenanceIssues } from "@/lib/exclusiveProductionInventory";
 import type { ExclusiveScriptGenerationProvenance } from "@/lib/exclusiveScriptProvenance";
 import {
@@ -43,6 +47,65 @@ export type ExclusiveScriptPhaseOutput = {
   contract: ExclusiveVisualContract;
   provenance: ExclusiveScriptGenerationProvenance;
 };
+
+/** Topic-card component C (topic-card design §5): daemon-resolved knobs for
+ * the accept-time integration-style stamp. Absent or enabled=false (the
+ * PARKOURFORGE_TOPIC_CARDS flag off) means no stamp is ever applied and the
+ * phase output is byte-identical to today. */
+export type ExclusiveIntegrationStyleConfig = {
+  enabled: boolean;
+  /** Raw PARKOURFORGE_INTEGRATION_STYLE_WEIGHTS_<COMPANY> capture (A10: env
+   * is read once at daemon boot, never inside phase code). */
+  weightsEnv?: Record<string, string>;
+};
+
+/**
+ * Deterministic accept-time stamp (design §5): a weighted style draw seeded
+ * by sha1(companyId:scriptNumber:batchDayKey) is written onto BOTH the
+ * quality contract and the provenance receipt before the durable accept
+ * receipt / job-row persist, so the receipt, the job row, the render
+ * request gate, and the forge feature export all read the same value. The
+ * contract digest is only computed downstream from the stamped object, so
+ * digest binding stays self-consistent. Exported for tests.
+ */
+export function stampIntegrationStyle(
+  output: ExclusiveScriptPhaseOutput,
+  job: Pick<ExclusiveQueueJob, "companyId" | "batchDayKey">,
+  config: ExclusiveIntegrationStyleConfig | undefined,
+): ExclusiveScriptPhaseOutput {
+  if (!config?.enabled) return output;
+  // The authoring path (generateCompanyScripts topic-card swap, component B)
+  // already stamps a card-weight-aware style at accept time; keep it so the
+  // brief's PRODUCT ROLE voice and the persisted style never disagree. This
+  // fallback draw covers only outputs that predate the authoring stamp.
+  const authoredStyle = output.contract.integrationStyle ??
+    output.provenance.integrationStyle;
+  if (authoredStyle) {
+    if (
+      output.contract.integrationStyle === authoredStyle &&
+      output.provenance.integrationStyle === authoredStyle
+    ) return output;
+    return {
+      script: output.script,
+      contract: { ...output.contract, integrationStyle: authoredStyle },
+      provenance: { ...output.provenance, integrationStyle: authoredStyle },
+    };
+  }
+  const integrationStyle = selectIntegrationStyle({
+    companyId: job.companyId,
+    scriptNumber: output.script.number,
+    utcDayKey: job.batchDayKey,
+    weights: resolveIntegrationStyleWeights({
+      companyId: job.companyId,
+      env: config.weightsEnv,
+    }),
+  });
+  return {
+    script: output.script,
+    contract: { ...output.contract, integrationStyle },
+    provenance: { ...output.provenance, integrationStyle },
+  };
+}
 
 export type ExclusiveScriptNumberState = {
   version: 1;
@@ -232,6 +295,8 @@ export async function runExclusiveScriptPhase(params: {
    * queue never recorded.
    */
   persistToJobRow: (output: ExclusiveScriptPhaseOutput) => Promise<void>;
+  /** Topic-card §5 accept-time stamp; absent/disabled = byte-identical. */
+  integrationStyle?: ExclusiveIntegrationStyleConfig;
   deps?: ExclusiveScriptPhaseDeps;
 }): Promise<ExclusiveScriptPhaseOutput> {
   const { job } = params;
@@ -368,22 +433,31 @@ export async function runExclusiveScriptPhase(params: {
             `Accepted script for job ${job.id} is missing writer/reviewer provenance; refusing to queue it for render.`,
           );
         }
-        const output = assertCurrentProvenance(
-          job.companyId,
-          {
-            script: {
-              number: acceptedScript.number,
-              angle: acceptedScript.angle,
-              script: acceptedScript.script,
-              variantId: exclusiveVariantId(
-                acceptedScript.number,
-                acceptedScript.angle,
-              ),
+        // The style stamp lands BEFORE the durable receipt and job-row
+        // persist so every consumer of this accept (receipt replays, the
+        // render-request hard-ad gate, forgeFeatureSync) reads one value.
+        // Tier 1/2 replays above deliberately do NOT re-stamp: their accept
+        // is already durable and must stay byte-stable across retries.
+        const output = stampIntegrationStyle(
+          assertCurrentProvenance(
+            job.companyId,
+            {
+              script: {
+                number: acceptedScript.number,
+                angle: acceptedScript.angle,
+                script: acceptedScript.script,
+                variantId: exclusiveVariantId(
+                  acceptedScript.number,
+                  acceptedScript.angle,
+                ),
+              },
+              contract: acceptedScript.qualityContract,
+              provenance: acceptedScript.scriptProvenance,
             },
-            contract: acceptedScript.qualityContract,
-            provenance: acceptedScript.scriptProvenance,
-          },
-          provenanceIssues,
+            provenanceIssues,
+          ),
+          job,
+          params.integrationStyle,
         );
         const receipt: AcceptReceipt = {
           version: 1,

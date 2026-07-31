@@ -11,6 +11,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
+import { isTopicCardsEnabled } from "@/lib/integrationStyle";
 import { isOpeningDiversificationEnabled } from "@/lib/openingDiversification";
 
 export type ExclusiveWorkerConcurrency = {
@@ -55,6 +56,13 @@ export type ExclusiveWorkerConfig = {
   heartbeatIntervalMs: number;
   /** Minimum spacing between same-phase progress posts (A4: >=500ms). */
   progressThrottleMs: number;
+  /** PARKOURFORGE_TOPIC_CARDS (topic-card design L0), resolved once at boot
+   * like speedMode. Off = every topic-card touchpoint (integration-style
+   * stamp, hard-ad request gate) is inert and behavior stays byte-identical. */
+  topicCardsEnabled: boolean;
+  /** Raw PARKOURFORGE_INTEGRATION_STYLE_WEIGHTS_<COMPANY> values captured
+   * once at boot (A10) and parsed per company at authoring time. */
+  integrationStyleWeightsEnv: Record<string, string>;
 };
 
 export const EXCLUSIVE_WORKER_DEFAULT_CONCURRENCY = 3;
@@ -122,6 +130,15 @@ export function resolveExclusiveWorkerConfig(
   } catch {
     // Dev trees have no .local yet; the unresolved path is created on use.
   }
+  const integrationStyleWeightsEnv: Record<string, string> = {};
+  for (const [key, value] of Object.entries(env)) {
+    if (
+      key.startsWith("PARKOURFORGE_INTEGRATION_STYLE_WEIGHTS_") &&
+      typeof value === "string" && value.trim()
+    ) {
+      integrationStyleWeightsEnv[key] = value.trim();
+    }
+  }
   const scriptNumberFloorRaw = Number.parseInt(env.EXCLUSIVE_SCRIPT_NUMBER_FLOOR ?? "1", 10);
   // Server-owned render policy, mirroring the legacy batch defaults
   // (dapitalClientBatch serverRenderConcurrency / DEFAULT_BASE_URL).
@@ -156,5 +173,7 @@ export function resolveExclusiveWorkerConfig(
     claimIntervalMs: 5_000,
     heartbeatIntervalMs: 30_000,
     progressThrottleMs: EXCLUSIVE_WORKER_PROGRESS_THROTTLE_MS,
+    topicCardsEnabled: isTopicCardsEnabled(env as Record<string, string | undefined>),
+    integrationStyleWeightsEnv,
   };
 }

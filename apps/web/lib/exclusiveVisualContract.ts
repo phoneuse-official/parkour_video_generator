@@ -13,6 +13,7 @@ import {
   type DapitalLibraryCandidateSummary,
   type DapitalLibrarySlot,
 } from "@/lib/dapitalBrollLibrary";
+import type { IntegrationStyle } from "@/lib/integrationStyle";
 import { parseScript } from "@/lib/parseScript";
 import type { EvidenceExpectation, PlannedSegment } from "@/lib/types";
 
@@ -59,6 +60,19 @@ export type ExclusiveVisualContract = {
    * golden-v1 contracts remain readable, but cannot silently acquire the new
    * twelve-turn plan merely because they happen to contain twelve lines. */
   authoringPlanVersion?: ExclusiveVisualAuthoringPlanVersion;
+  /** Topic-card brand-integration style (topic-card design §5), stamped at
+   * accept time by the exclusive worker script phase when
+   * PARKOURFORGE_TOPIC_CARDS is enabled. Absent on every pre-flag contract
+   * (flag off = byte-identical). Digest-safe: the contract digest is only
+   * ever computed downstream from the already-stamped object. */
+  integrationStyle?: IntegrationStyle;
+  /** Topic-card authoring attribution (design §3/§5), stamped alongside
+   * integrationStyle at script accept time under the same flag. hookFamily
+   * feeds forgeFeatureSync's pre-wired HOOK_FAMILY_KEYS contract scan;
+   * topicId records which harvested topic authored the script. Absent on
+   * every pre-flag contract. */
+  hookFamily?: string;
+  topicId?: string;
 };
 
 export type ExclusiveVisualContractAuthority = {

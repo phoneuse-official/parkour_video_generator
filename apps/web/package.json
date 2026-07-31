@@ -21,6 +21,7 @@
     "artifacts:phash-sweep": "node --conditions=react-server --import tsx scripts/sweep-artifact-phash.ts",
     "twelvelabs:samples": "node --conditions=react-server --import tsx scripts/process-twelvelabs-samples.ts",
     "forge:sync-features": "node --conditions=react-server --import tsx scripts/sync-forge-features.ts",
+    "topics:harvest": "node --conditions=react-server --import tsx scripts/harvest-topic-cards.ts",
     "forge:pull-weights": "node --conditions=react-server --import tsx scripts/pull-forge-weights.ts",
     "forge:match-attribution": "node --conditions=react-server --import tsx scripts/match-post-attribution.ts",
     "worker:exclusive": "node --conditions=react-server --import tsx scripts/exclusive-worker.ts",

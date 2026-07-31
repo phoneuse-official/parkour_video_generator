@@ -1,0 +1,486 @@
+import assert from "node:assert/strict";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { describe, it } from "node:test";
+
+import type { ExclusiveGoldenProductionAssignment } from "@/lib/exclusiveGoldenCorpus";
+import type { ExclusiveScriptGenerationProvenance } from "@/lib/exclusiveScriptProvenance";
+import type { ExclusiveVisualContract } from "@/lib/exclusiveVisualContract";
+import { classifyExclusiveVisualExpectation } from "@/lib/exclusiveVisualContract";
+import {
+  stampIntegrationStyle,
+  type ExclusiveScriptPhaseOutput,
+} from "@/lib/exclusiveWorkerScriptPhase";
+import {
+  inventoryDialogueReviewPrompt,
+  reviewSourceFreeInventoryDialogue,
+  validateSourceFreeInventoryClaims,
+} from "@/lib/scriptGeneration";
+import {
+  applyExclusiveTopicCardAssignments,
+  buildExclusiveTopicAssignmentBrief,
+  exclusiveGoldenBriefWithIntegrationStyle,
+  exclusiveNewsRatio,
+  isExclusiveTopicSlot,
+  loadFreshExclusiveTopicCardFile,
+  topicReceiptIds,
+} from "@/lib/topicCardAuthoring";
+import type { TopicCard, TopicCardFile } from "@/lib/topicCards/topicCardSchema";
+
+const TOPIC_ENV_KEYS = [
+  "PARKOURFORGE_TOPIC_CARDS",
+  "PARKOURFORGE_TOPIC_CARDS_DIR",
+  "PARKOURFORGE_NEWS_RATIO",
+  "PARKOURFORGE_NEWS_RATIO_CLUELY",
+  "PARKOURFORGE_NEWS_RATIO_DAPITAL",
+  "PARKOURFORGE_INTEGRATION_STYLE_WEIGHTS_CLUELY",
+  "PARKOURFORGE_INTEGRATION_STYLE_WEIGHTS_DAPITAL",
+] as const;
+
+async function withTopicEnv(
+  overrides: Partial<Record<(typeof TOPIC_ENV_KEYS)[number], string>>,
+  run: () => Promise<void>,
+): Promise<void> {
+  const saved = new Map<string, string | undefined>(
+    TOPIC_ENV_KEYS.map((key) => [key, process.env[key]]),
+  );
+  try {
+    for (const key of TOPIC_ENV_KEYS) delete process.env[key];
+    for (const [key, value] of Object.entries(overrides)) {
+      if (value !== undefined) process.env[key] = value;
+    }
+    await run();
+  } finally {
+    for (const [key, value] of saved) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
+}
+
+function goldenAssignments(count: number): ExclusiveGoldenProductionAssignment[] {
+  return Array.from({ length: count }, (_, index) => ({
+    number: index + 1,
+    referenceId: `G${String(index + 1).padStart(2, "0")}`,
+    brief: [
+      `G${String(index + 1).padStart(2, "0")}: SCRIPT THESIS — golden thesis ${index + 1}`,
+      "EXPLANATORY ANGLE: golden angle",
+      "PRODUCT ROLE IN THIS STORY: golden product role",
+    ].join("\n"),
+  }));
+}
+
+function topicFixture(params: {
+  topicId: string;
+  grade: "screenshot" | "text_only";
+  factCount?: number;
+}): TopicCard {
+  const factCount = params.factCount ?? 2;
+  return {
+    topic_id: params.topicId,
+    headline: `Solana ETF filings tripled this week for ${params.topicId}.`,
+    score: 0.8,
+    curiosity_seed: "three filings in five days while price went sideways",
+    comedy_axis: "Stewie thinks filings pump price today; Peter drags him with the approval-lag mechanism.",
+    mechanism: "an ETF filing starts a fixed review clock, so supply demand only shifts at approval, not at filing.",
+    closer: "Filing week is either the last cheap week or pure bait — pick a side.",
+    niche_frame: "crypto",
+    integration_style_weights: { receipt: 0.4, cameo: 0.25, punchline: 0.2, none: 0.15 },
+    facts: Array.from({ length: factCount }, (_, index) => ({
+      fact_id: `${params.topicId}-f${index + 1}`,
+      claim: `Filing count reached ${index + 3} on Tuesday`,
+      source_name: "CoinDesk",
+      source_url: "https://www.coindesk.com/example",
+      excerpt: "Filing count reached record levels this week",
+      retrieved_at: new Date().toISOString(),
+      receipt_grade: params.grade,
+      ...(params.grade === "screenshot" ? { proof_asset_id: `asset-${index}` } : {}),
+    })),
+  };
+}
+
+function cardFixture(
+  companyId: "dapital" | "cluely",
+  topics: TopicCard[],
+  harvestedAt = new Date().toISOString(),
+): TopicCardFile {
+  return { schema: 1, companyId, harvestedAt, topics };
+}
+
+async function writeCard(dir: string, card: TopicCardFile): Promise<void> {
+  const dateKey = new Date(Date.parse(card.harvestedAt)).toISOString().slice(0, 10);
+  await writeFile(
+    path.join(dir, `${card.companyId}-${dateKey}.json`),
+    JSON.stringify(card),
+    "utf8",
+  );
+}
+
+describe("topic-card authoring flag-off neutrality (L0)", () => {
+  it("returns the assignment array object-identical with zero bindings when the flag is unset or 0", async () => {
+    const assignments = goldenAssignments(3);
+    for (const flag of [undefined, "0"]) {
+      await withTopicEnv(
+        {
+          ...(flag === undefined ? {} : { PARKOURFORGE_TOPIC_CARDS: flag }),
+          // A nonexistent dir would throw if the loader ran; flag-off must
+          // never touch the filesystem.
+          PARKOURFORGE_TOPIC_CARDS_DIR: "/nonexistent/topic-cards",
+        },
+        async () => {
+          const result = await applyExclusiveTopicCardAssignments({
+            companyId: "cluely",
+            assignments,
+          });
+          assert.equal(result.assignments, assignments);
+          assert.equal(result.bindings.size, 0);
+        },
+      );
+    }
+  });
+
+  it("keeps the review prompt byte-identical when no topic options are passed", () => {
+    const scripts = ["Stewie: One.\nPeter: Two.", "Stewie: Three.\nPeter: Four."];
+    const bare = inventoryDialogueReviewPrompt("cluely", scripts);
+    assert.equal(bare, inventoryDialogueReviewPrompt("cluely", scripts, {}));
+    assert.equal(bare, inventoryDialogueReviewPrompt("cluely", scripts, { topicBound: [] }));
+    assert.ok(!bare.includes("TOPIC-BOUND FOUR-HOOK RUBRIC"));
+    assert.ok(!bare.includes("FACTS]"));
+  });
+
+  it("keeps the claims gate identical when options are omitted or empty", () => {
+    const script = [
+      "Stewie: My chart summary fell apart on the call again.",
+      "Peter: The report says the pass rate dropped 14 percent last month.",
+      "Stewie: That is where Cluely keeps relevant live context organized while I answer.",
+      "Peter: Comment CALL and I'll send you the best way to hop on.",
+    ].join("\n");
+    const brandPattern = /\b(Cluely)\b/i;
+    assert.deepEqual(
+      validateSourceFreeInventoryClaims("cluely", script, brandPattern, ["CALL"]),
+      validateSourceFreeInventoryClaims("cluely", script, brandPattern, ["CALL"], {}),
+    );
+  });
+});
+
+describe("topic-card assignment swap (L2/L3)", () => {
+  it("swaps the deterministic ratio share round-robin over topics and binds receipts", async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), "topic-cards-"));
+    try {
+      await writeCard(dir, cardFixture("cluely", [
+        topicFixture({ topicId: "topic-a", grade: "screenshot" }),
+        topicFixture({ topicId: "topic-b", grade: "text_only" }),
+      ]));
+      await withTopicEnv(
+        {
+          PARKOURFORGE_TOPIC_CARDS: "1",
+          PARKOURFORGE_TOPIC_CARDS_DIR: dir,
+          PARKOURFORGE_NEWS_RATIO_CLUELY: "0.5",
+        },
+        async () => {
+          const assignments = goldenAssignments(10);
+          const result = await applyExclusiveTopicCardAssignments({
+            companyId: "cluely",
+            assignments,
+          });
+          assert.equal(result.assignments.length, 10);
+          // Numbers 1-5 are topic slots at ratio 0.5; 6-10 stay golden.
+          for (const assignment of result.assignments) {
+            const binding = result.bindings.get(assignment.number);
+            assert.ok(binding, `binding for #${assignment.number}`);
+            assert.equal(
+              assignment.referenceId,
+              assignments[assignment.number - 1].referenceId,
+            );
+            if (isExclusiveTopicSlot(assignment.number, 0.5)) {
+              assert.equal(binding.hookFamily, "curiosity_gap");
+              assert.ok(binding.topic);
+              assert.match(assignment.brief, /^G\d{2}: SCRIPT THESIS — Solana ETF filings/);
+              assert.ok(assignment.brief.includes("EXPLANATORY ANGLE:"));
+              assert.ok(assignment.brief.includes("COMEDY AXIS:"));
+              assert.ok(assignment.brief.includes("CLOSER:"));
+              assert.ok(assignment.brief.includes("PRODUCT ROLE IN THIS STORY ("));
+              assert.ok(assignment.brief.includes("HARD FLOOR:"));
+            } else {
+              assert.equal(binding.hookFamily, "golden_reference");
+              assert.equal(binding.topic, undefined);
+              const original = assignments[assignment.number - 1].brief;
+              assert.ok(assignment.brief.startsWith(original));
+              assert.match(assignment.brief, /\nPRODUCT INTEGRATION STYLE \((receipt|cameo|punchline|none)\): /);
+            }
+          }
+          // Round-robin: slots 1,3,5 take topic-a; 2,4 take topic-b.
+          assert.equal(result.bindings.get(1)?.topic?.topicId, "topic-a");
+          assert.equal(result.bindings.get(2)?.topic?.topicId, "topic-b");
+          assert.equal(result.bindings.get(3)?.topic?.topicId, "topic-a");
+          // L3: all-screenshot topic carries fact ids + [receipt:] tags.
+          const l3 = result.bindings.get(1)!;
+          assert.deepEqual(l3.topic!.receiptIds, ["topic-a-f1", "topic-a-f2"]);
+          assert.equal(l3.topic!.receiptGrade, "screenshot");
+          assert.ok(result.assignments[0].brief.includes("[receipt:topic-a-f1]"));
+          assert.ok(result.assignments[0].brief.includes("never invent, round, or extend a stat"));
+          // L2: text_only topic has no receipt ids and narrative-grade FACTS.
+          const l2 = result.bindings.get(2)!;
+          assert.deepEqual(l2.topic!.receiptIds, []);
+          assert.equal(l2.topic!.receiptGrade, "text_only");
+          assert.ok(result.assignments[1].brief.includes("FACTS (narrative-grade, no receipts)"));
+          assert.ok(!result.assignments[1].brief.includes("[receipt:"));
+          // Deterministic re-run.
+          const rerun = await applyExclusiveTopicCardAssignments({
+            companyId: "cluely",
+            assignments,
+          });
+          assert.deepEqual(rerun.assignments, result.assignments);
+          assert.deepEqual([...rerun.bindings], [...result.bindings]);
+        },
+      );
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("degrades to golden briefs when the card is stale or invalid (L1)", async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), "topic-cards-"));
+    try {
+      const staleIso = new Date(Date.now() - 40 * 60 * 60 * 1000).toISOString();
+      await writeCard(dir, cardFixture("cluely", [
+        topicFixture({ topicId: "stale-topic", grade: "screenshot" }),
+      ], staleIso));
+      await withTopicEnv(
+        { PARKOURFORGE_TOPIC_CARDS: "1", PARKOURFORGE_TOPIC_CARDS_DIR: dir },
+        async () => {
+          assert.equal(await loadFreshExclusiveTopicCardFile("cluely"), null);
+          const assignments = goldenAssignments(4);
+          const result = await applyExclusiveTopicCardAssignments({
+            companyId: "cluely",
+            assignments,
+          });
+          for (const assignment of result.assignments) {
+            const binding = result.bindings.get(assignment.number)!;
+            assert.equal(binding.hookFamily, "golden_reference");
+            assert.equal(binding.topic, undefined);
+            assert.ok(!assignment.brief.includes("SCRIPT THESIS — Solana"));
+          }
+        },
+      );
+
+      // Schema-invalid card (missing mechanism) is treated as missing.
+      const invalidTopic = topicFixture({ topicId: "broken", grade: "screenshot" });
+      const invalid = cardFixture("cluely", [
+        { ...invalidTopic, mechanism: "" } as TopicCard,
+      ]);
+      await writeCard(dir, invalid);
+      await withTopicEnv(
+        { PARKOURFORGE_TOPIC_CARDS: "1", PARKOURFORGE_TOPIC_CARDS_DIR: dir },
+        async () => {
+          assert.equal(await loadFreshExclusiveTopicCardFile("cluely"), null);
+        },
+      );
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("demotes a slot to its golden brief when a card field is not prompt-safe", async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), "topic-cards-"));
+    try {
+      const hostile = topicFixture({ topicId: "hostile", grade: "screenshot" });
+      await writeCard(dir, cardFixture("cluely", [
+        { ...hostile, headline: "line one\u0007 with a control byte" } as TopicCard,
+      ]));
+      await withTopicEnv(
+        {
+          PARKOURFORGE_TOPIC_CARDS: "1",
+          PARKOURFORGE_TOPIC_CARDS_DIR: dir,
+          PARKOURFORGE_NEWS_RATIO_CLUELY: "1",
+        },
+        async () => {
+          const assignments = goldenAssignments(2);
+          const result = await applyExclusiveTopicCardAssignments({
+            companyId: "cluely",
+            assignments,
+          });
+          // Both slots demote: the golden brief survives untouched and no
+          // topic binding is recorded for the demoted numbers.
+          assert.equal(result.assignments[0].brief, assignments[0].brief);
+          assert.equal(result.bindings.get(1), undefined);
+        },
+      );
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("resolves the news ratio from per-company env with shared fallback and clamping", async () => {
+    await withTopicEnv({}, async () => {
+      assert.equal(exclusiveNewsRatio("cluely"), 0.6);
+      process.env.PARKOURFORGE_NEWS_RATIO = "0.3";
+      assert.equal(exclusiveNewsRatio("cluely"), 0.3);
+      process.env.PARKOURFORGE_NEWS_RATIO_CLUELY = "0.9";
+      assert.equal(exclusiveNewsRatio("cluely"), 0.9);
+      assert.equal(exclusiveNewsRatio("dapital"), 0.3);
+      process.env.PARKOURFORGE_NEWS_RATIO_CLUELY = "7";
+      assert.equal(exclusiveNewsRatio("cluely"), 1);
+      process.env.PARKOURFORGE_NEWS_RATIO_CLUELY = "not-a-number";
+      assert.equal(exclusiveNewsRatio("cluely"), 0.6);
+    });
+    assert.equal(isExclusiveTopicSlot(1, 0.6), true);
+    assert.equal(isExclusiveTopicSlot(6, 0.6), true);
+    assert.equal(isExclusiveTopicSlot(7, 0.6), false);
+    assert.equal(isExclusiveTopicSlot(11, 0.6), true);
+    assert.equal(isExclusiveTopicSlot(17, 0.6), false);
+    assert.equal(isExclusiveTopicSlot(4, 0), false);
+    assert.equal(isExclusiveTopicSlot(10, 1), true);
+  });
+
+  it("computes receipt ids only for all-screenshot topics", () => {
+    const l3 = topicFixture({ topicId: "l3", grade: "screenshot" });
+    assert.deepEqual(topicReceiptIds(l3), ["l3-f1", "l3-f2"]);
+    const l2 = topicFixture({ topicId: "l2", grade: "text_only" });
+    assert.deepEqual(topicReceiptIds(l2), []);
+    const mixed = topicFixture({ topicId: "mx", grade: "screenshot" });
+    mixed.facts[1] = { ...mixed.facts[1], receipt_grade: "text_only" };
+    delete (mixed.facts[1] as { proof_asset_id?: string }).proof_asset_id;
+    assert.deepEqual(topicReceiptIds(mixed), []);
+  });
+
+  it("keeps the Gxx-prefixed labeled-line brief shape for both brief builders", () => {
+    const brief = buildExclusiveTopicAssignmentBrief({
+      referenceId: "G07",
+      topic: topicFixture({ topicId: "shape", grade: "screenshot" }),
+      integrationStyle: "punchline",
+    });
+    assert.match(brief, /^G07: SCRIPT THESIS — /);
+    assert.ok(brief.includes("PRODUCT ROLE IN THIS STORY (punchline integration):"));
+    const golden = exclusiveGoldenBriefWithIntegrationStyle("G01: SCRIPT THESIS — x", "none");
+    assert.ok(golden.startsWith("G01: SCRIPT THESIS — x\n"));
+    assert.ok(golden.includes("PRODUCT INTEGRATION STYLE (none):"));
+  });
+});
+
+describe("topic-card receipt pass-through", () => {
+  it("lets the claims gate keep a receipted literal line while the default stays fail-closed", () => {
+    const literalLine = "Peter: The report says the pass rate dropped 14 percent last month.";
+    assert.equal(
+      classifyExclusiveVisualExpectation({
+        companyId: "cluely",
+        text: literalLine,
+        approvedCtaTokens: ["CALL"],
+      }),
+      "literal_source",
+    );
+    const script = [
+      "Stewie: My chart summary fell apart on the call again.",
+      literalLine,
+      "Stewie: That is where Cluely keeps relevant live context organized while I answer.",
+      "Peter: Comment CALL and I'll send you the best way to hop on.",
+    ].join("\n");
+    const brandPattern = /\b(Cluely)\b/i;
+    const receiptIssue =
+      "source-free inventory contains an external fact, measured claim, or named source that requires a receipt";
+    const strict = validateSourceFreeInventoryClaims("cluely", script, brandPattern, ["CALL"]);
+    assert.ok(strict.includes(receiptIssue));
+    const receipted = validateSourceFreeInventoryClaims(
+      "cluely",
+      script,
+      brandPattern,
+      ["CALL"],
+      { allowReceiptedLiteralSource: true },
+    );
+    assert.ok(!receipted.includes(receiptIssue));
+    // Only the receipt issue is waived; every other issue is unchanged.
+    assert.deepEqual(receipted, strict.filter((issue) => issue !== receiptIssue));
+  });
+
+  it("adds the four-hook rubric and FACTS blocks only for topic-bound indexes", () => {
+    const scripts = ["Stewie: One.\nPeter: Two.", "Stewie: Three.\nPeter: Four."];
+    const prompt = inventoryDialogueReviewPrompt("cluely", scripts, {
+      topicBound: [{ index: 1, factClaims: ["Filing count reached 3 on Tuesday"] }],
+    });
+    assert.ok(prompt.includes("TOPIC-BOUND FOUR-HOOK RUBRIC"));
+    assert.ok(prompt.includes("ONLY to script index 1"));
+    assert.ok(prompt.includes("[SCRIPT 1 FACTS]"));
+    assert.ok(prompt.includes("- Filing count reached 3 on Tuesday"));
+    assert.ok(prompt.includes("(a) CURIOSITY:"));
+    assert.ok(prompt.includes("(e) FACTS ONLY:"));
+    // Out-of-range indexes are dropped, restoring the byte-identical prompt.
+    assert.equal(
+      inventoryDialogueReviewPrompt("cluely", scripts, {
+        topicBound: [{ index: 9, factClaims: ["x"] }],
+      }),
+      inventoryDialogueReviewPrompt("cluely", scripts),
+    );
+  });
+
+  it("threads topic review options through reviewSourceFreeInventoryDialogue", async () => {
+    const captured: string[] = [];
+    const fakeStructuredOutput = async (options: { prompt: string }) => {
+      captured.push(options.prompt);
+      return { reviews: [{ index: 0, pass: true, issues: [] }] };
+    };
+    const reviews = await reviewSourceFreeInventoryDialogue(
+      "cluely",
+      ["Stewie: One.\nPeter: Two."],
+      "gpt-5.6-luna",
+      fakeStructuredOutput as never,
+      { topicBound: [{ index: 0, factClaims: ["Filing count reached 3 on Tuesday"] }] },
+    );
+    assert.equal(reviews[0].pass, true);
+    assert.ok(captured[0].includes("TOPIC-BOUND FOUR-HOOK RUBRIC"));
+    captured.length = 0;
+    await reviewSourceFreeInventoryDialogue(
+      "cluely",
+      ["Stewie: One.\nPeter: Two."],
+      "gpt-5.6-luna",
+      fakeStructuredOutput as never,
+    );
+    assert.ok(!captured[0].includes("TOPIC-BOUND FOUR-HOOK RUBRIC"));
+  });
+
+  it("worker-phase stampIntegrationStyle keeps the authoring-time style", () => {
+    const contract = {
+      version: "golden-v1",
+      companyId: "cluely",
+      referenceId: "G01",
+      scriptSha256: "0".repeat(64),
+      approved: true,
+      errors: [],
+      lines: [],
+      integrationStyle: "punchline",
+    } as unknown as ExclusiveVisualContract;
+    const provenance = {
+      version: "exclusive-script-provenance-v1",
+      integrationStyle: "punchline",
+    } as unknown as ExclusiveScriptGenerationProvenance;
+    const output: ExclusiveScriptPhaseOutput = {
+      script: { number: 7, angle: "G01 — t", script: "Stewie: Hi.", variantId: "xlsx-7-g01-t" },
+      contract,
+      provenance,
+    };
+    // Env weights that would force "receipt" must not override the authored
+    // "punchline" stamp.
+    const stamped = stampIntegrationStyle(output, {
+      companyId: "cluely",
+      batchDayKey: "2026-07-31",
+    }, {
+      enabled: true,
+      weightsEnv: { PARKOURFORGE_INTEGRATION_STYLE_WEIGHTS_CLUELY: "receipt:1" },
+    });
+    assert.equal(stamped, output);
+    // A contract-only stamp is backfilled onto the provenance receipt.
+    const partial: ExclusiveScriptPhaseOutput = {
+      script: output.script,
+      contract,
+      provenance: {
+        version: "exclusive-script-provenance-v1",
+      } as unknown as ExclusiveScriptGenerationProvenance,
+    };
+    const backfilled = stampIntegrationStyle(partial, {
+      companyId: "cluely",
+      batchDayKey: "2026-07-31",
+    }, { enabled: true });
+    assert.equal(backfilled.provenance.integrationStyle, "punchline");
+    assert.equal(backfilled.contract.integrationStyle, "punchline");
+  });
+});

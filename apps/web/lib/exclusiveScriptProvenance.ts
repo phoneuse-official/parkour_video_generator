@@ -1,5 +1,7 @@
 import { createHash } from "node:crypto";
 
+import type { IntegrationStyle } from "@/lib/integrationStyle";
+
 export type ExclusiveScriptModelReceipt = {
   provider: "anthropic-messages" | "openai-responses";
   model: string;
@@ -16,6 +18,11 @@ export type ExclusiveScriptGenerationProvenance = {
     provider: "openai-responses";
     pass: true;
   };
+  /** Topic-card brand-integration style (topic-card design §5), stamped at
+   * accept time when PARKOURFORGE_TOPIC_CARDS is enabled. Absent on all
+   * pre-flag provenance receipts; the shape validators deliberately ignore
+   * extra keys, so flag-off rows stay byte-identical. */
+  integrationStyle?: IntegrationStyle;
 };
 
 function isIsoTimestamp(value: unknown): value is string {
