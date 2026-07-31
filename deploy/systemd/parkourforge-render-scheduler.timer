@@ -3,6 +3,12 @@ Description=Run ParkourForge VPS render scheduler every minute
 
 [Timer]
 OnBootSec=30s
+# OnActiveSec restarts the cycle whenever the TIMER itself is (re)started —
+# deploys restart timers, and with only OnUnitInactiveSec a tick that dies
+# without a clean deactivation edge leaves the cycle dead forever (observed
+# 2026-07-29 14:22 → 07-31: no ticks for ~40h, remix sync + forge sync
+# silently stopped while exclusive delivery masked the outage).
+OnActiveSec=30s
 OnUnitInactiveSec=15s
 AccuracySec=2s
 Persistent=true
