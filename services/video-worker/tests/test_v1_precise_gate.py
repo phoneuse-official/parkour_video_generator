@@ -224,6 +224,74 @@ class V1PreciseGateTests(unittest.TestCase):
             self.assertTrue(gate["release_ready"])
             self.assertEqual(events[0]["strategy"], "source_card")
 
+    def test_intentional_no_broll_v6_missing_material_releases(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir)
+            video = root / "v6.mp4"
+            plan_path = root / "v6-plan.json"
+            negative_profile = root / "negative-profile.json"
+            video.write_bytes(b"video")
+            plan_payload = {
+                "segments": [
+                    {
+                        "start": 0.0,
+                        "end": 32.98,
+                        "action": "full_green",
+                        "safe_fallback": "omit",
+                    }
+                ]
+            }
+            plan_path.write_text(json.dumps(plan_payload), encoding="utf-8")
+            negative_profile.write_text("{}", encoding="utf-8")
+
+            reconciled = precise_v1.finalize_safe_fallback_post_qa(
+                {
+                    "pass": True,
+                    "issues": [],
+                    "safe_fallback": {
+                        "events": [
+                            {
+                                "strategy": "omit",
+                                "start": 0.0,
+                                "end": 32.9,
+                            }
+                        ]
+                    },
+                },
+                {
+                    "pass": False,
+                    "summary": "B-roll is absent.",
+                    "issues": [
+                        {
+                            "type": "missing_material",
+                            "severity": "high",
+                            "start": 0.0,
+                            "end": 32.9,
+                        }
+                    ],
+                },
+                plan_payload=plan_payload,
+            )
+            gate = precise_v1.forced_delivery_gate(
+                reconciled,
+                video=video,
+                plan=plan_path,
+            )
+            gate = precise_v1.constrain_release_gate(
+                gate,
+                qa_payload=reconciled,
+                negative_profile_path=negative_profile,
+                dense_payload={"flagged_count": 0, "issues": []},
+                selected_version="v6_safe_fallback",
+            )
+
+            self.assertTrue(gate["release_ready"])
+            self.assertFalse(gate["broll_quality_blocked"])
+            self.assertEqual(gate["blocking_broll_issue_count"], 0)
+            self.assertTrue(
+                reconciled["safe_fallback"]["terminal_no_broll_delivery"]
+            )
+
     def test_constrained_gate_cannot_hide_dense_broll_failure_behind_qa_pass(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             negative_profile = Path(tmp_dir) / "negative_profile.json"

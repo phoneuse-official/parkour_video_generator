@@ -269,6 +269,185 @@ class BrollRecoveryTests(unittest.TestCase):
         self.assertEqual(events[-1]["id"], "broll-fallback-overflow")
         self.assertEqual(events[-1]["issue_type"], "safe_fallback_overflow")
 
+    def test_post_render_missing_material_inside_omit_is_intentional(self) -> None:
+        omitted_plan = {
+            "segments": [
+                {
+                    "start": 0.0,
+                    "end": 32.98,
+                    "action": "full_green",
+                    "safe_fallback": "omit",
+                },
+                {
+                    "start": 32.98,
+                    "end": 40.0,
+                    "action": "full_green",
+                    "safe_fallback": "omit",
+                },
+            ]
+        }
+        missing_issues = [
+            {
+                "type": "missing_material",
+                "severity": "high",
+                "start": float(index) * 4.0,
+                "end": min(39.9, float(index) * 4.0 + 3.2),
+            }
+            for index in range(8)
+        ]
+        merged = finalize_safe_fallback_post_qa(
+            {
+                "pass": True,
+                "issues": [],
+                "safe_fallback": {
+                    "events": [
+                        {
+                            "id": "broll-fallback-overflow",
+                            "strategy": "omit",
+                            "start": 0.0,
+                            "end": 32.9,
+                        }
+                    ]
+                },
+            },
+            {
+                "pass": False,
+                "summary": "Eight source-material windows are absent.",
+                "issues": missing_issues,
+            },
+            plan_payload=omitted_plan,
+        )
+
+        self.assertTrue(merged["pass"])
+        self.assertEqual(merged["issues"], [])
+        fallback = merged["safe_fallback"]
+        self.assertEqual(fallback["post_render_raw_issue_count"], 8)
+        self.assertEqual(fallback["intentional_omit_missing_material_count"], 8)
+        self.assertTrue(fallback["terminal_no_broll_delivery"])
+        self.assertFalse(fallback["post_render_pass"])
+        self.assertTrue(fallback["post_render_effective_pass"])
+
+    def test_frame_plan_terminal_restore_row_does_not_fake_retained_broll(self) -> None:
+        issue = {
+            "type": "missing_material",
+            "severity": "high",
+            "start": 0.0,
+            "end": 9.92,
+        }
+        recovered, events = build_safe_fallback_plan(
+            {
+                "frames": [
+                    {
+                        "time_sec": 0.0,
+                        "action": "keep_regions",
+                        "regions_norm": [
+                            {
+                                "shape": "rect",
+                                "x": 0.1,
+                                "y": 0.1,
+                                "w": 0.4,
+                                "h": 0.4,
+                            }
+                        ],
+                    },
+                    {
+                        "time_sec": 10.0,
+                        "action": "keep_regions",
+                        "regions_norm": [
+                            {
+                                "shape": "rect",
+                                "x": 0.1,
+                                "y": 0.1,
+                                "w": 0.4,
+                                "h": 0.4,
+                            }
+                        ],
+                    },
+                ]
+            },
+            [issue],
+        )
+        merged = finalize_safe_fallback_post_qa(
+            {
+                "pass": True,
+                "issues": [],
+                "safe_fallback": {"events": events},
+            },
+            {"pass": False, "issues": [issue]},
+            plan_payload=recovered,
+        )
+
+        self.assertTrue(merged["pass"])
+        self.assertTrue(
+            merged["safe_fallback"]["terminal_no_broll_delivery"]
+        )
+
+    def test_post_render_missing_material_outside_omit_still_blocks(self) -> None:
+        merged = finalize_safe_fallback_post_qa(
+            {
+                "pass": True,
+                "issues": [],
+                "safe_fallback": {
+                    "events": [
+                        {
+                            "id": "broll-fallback-1",
+                            "strategy": "omit",
+                            "start": 0.0,
+                            "end": 10.0,
+                        }
+                    ]
+                },
+            },
+            {
+                "pass": False,
+                "issues": [
+                    {
+                        "type": "missing_material",
+                        "severity": "high",
+                        "start": 9.8,
+                        "end": 10.8,
+                    }
+                ],
+            },
+            plan_payload={
+                "segments": [
+                    {
+                        "start": 0.0,
+                        "end": 10.08,
+                        "action": "full_green",
+                        "safe_fallback": "omit",
+                    },
+                    {
+                        "start": 10.08,
+                        "end": 20.0,
+                        "action": "keep_regions",
+                        "regions_keyframes": [
+                            {
+                                "t": 10.08,
+                                "regions_norm": [
+                                    {
+                                        "shape": "rect",
+                                        "x": 0.1,
+                                        "y": 0.1,
+                                        "w": 0.4,
+                                        "h": 0.4,
+                                    }
+                                ],
+                            }
+                        ],
+                    },
+                ]
+            },
+        )
+
+        self.assertFalse(merged["pass"])
+        self.assertEqual(len(merged["issues"]), 1)
+        self.assertEqual(
+            merged["safe_fallback"]["intentional_omit_missing_material_count"],
+            0,
+        )
+        self.assertFalse(merged["safe_fallback"]["terminal_no_broll_delivery"])
+
     def test_post_render_qa_overrides_bookkeeping_pass(self) -> None:
         merged = finalize_safe_fallback_post_qa(
             {
@@ -287,6 +466,16 @@ class BrollRecoveryTests(unittest.TestCase):
                         "end": 1.22,
                     }
                 ],
+            },
+            plan_payload={
+                "segments": [
+                    {
+                        "start": 1.0,
+                        "end": 1.3,
+                        "action": "full_green",
+                        "safe_fallback": "omit",
+                    }
+                ]
             },
         )
 

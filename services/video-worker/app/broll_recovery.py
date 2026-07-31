@@ -14,6 +14,7 @@ from .extraction_release_policy import (
 
 SAFE_FALLBACK_VERSION = 1
 SAFE_FALLBACK_PAD_SEC = 0.08
+OMIT_REVIEW_TOLERANCE_SEC = 0.12
 MAX_SAFE_FALLBACK_SPANS = 12
 SOURCE_CARD_PRESENTATION = "source_card"
 
@@ -90,6 +91,152 @@ def choose_best_extraction_candidate(
 def _append_note(payload: dict[str, object], note: str) -> None:
     existing = str(payload.get("notes") or payload.get("reason") or "").strip()
     payload["notes"] = f"{existing} | {note}".strip(" |")
+
+
+def _merge_intervals(
+    intervals: list[tuple[float, float]],
+) -> list[tuple[float, float]]:
+    merged: list[tuple[float, float]] = []
+    for start, end in sorted(intervals):
+        start = max(0.0, _finite_float(start))
+        end = max(start, _finite_float(end, start))
+        if end - start <= 1e-6:
+            continue
+        if merged and start <= merged[-1][1] + 1e-6:
+            merged[-1] = (merged[-1][0], max(merged[-1][1], end))
+        else:
+            merged.append((start, end))
+    return merged
+
+
+def deliberate_omit_intervals(
+    plan_payload: dict[str, object] | None,
+    events: list[dict[str, object]] | None = None,
+) -> list[tuple[float, float]]:
+    """Return the rendered spans where missing B-roll is an explicit decision."""
+
+    intervals: list[tuple[float, float]] = []
+    plan = plan_payload if isinstance(plan_payload, dict) else {}
+    frames = sorted(
+        (
+            frame
+            for frame in list(plan.get("frames") or [])
+            if isinstance(frame, dict)
+        ),
+        key=lambda frame: _finite_float(frame.get("time_sec")),
+    )
+    if frames:
+        for index, frame in enumerate(frames):
+            if str(frame.get("safe_fallback") or "").strip().casefold() != "omit":
+                continue
+            start = _finite_float(frame.get("time_sec"))
+            if index + 1 < len(frames):
+                end = _finite_float(frames[index + 1].get("time_sec"), start)
+                intervals.append((start, end))
+    else:
+        segments = [
+            segment
+            for segment in list(plan.get("segments") or [])
+            if isinstance(segment, dict)
+        ]
+        for segment in segments:
+            if str(segment.get("safe_fallback") or "").strip().casefold() != "omit":
+                continue
+            start = _finite_float(segment.get("start"))
+            intervals.append((start, _finite_float(segment.get("end"), start)))
+
+    # Older safe-fallback plans may not carry row-level provenance. Preserve a
+    # bounded compatibility path from the durable events rather than treating
+    # every post-render missing-material report as intentional.
+    if not intervals:
+        for event in events or []:
+            if str(event.get("strategy") or "").strip().casefold() != "omit":
+                continue
+            start = max(
+                0.0,
+                _finite_float(event.get("start")) - SAFE_FALLBACK_PAD_SEC,
+            )
+            end = (
+                _finite_float(event.get("end"), start)
+                + SAFE_FALLBACK_PAD_SEC
+            )
+            intervals.append((start, end))
+    return _merge_intervals(intervals)
+
+
+def _issue_interval(issue: dict[str, object]) -> tuple[float, float]:
+    start = max(
+        0.0,
+        _finite_float(
+            issue.get("start", issue.get("startSec", issue.get("time_sec", 0.0)))
+        ),
+    )
+    end = max(
+        start,
+        _finite_float(issue.get("end", issue.get("endSec", start)), start),
+    )
+    return start, end
+
+
+def _interval_is_deliberately_omitted(
+    issue: dict[str, object],
+    omit_intervals: list[tuple[float, float]],
+) -> bool:
+    start, end = _issue_interval(issue)
+    if end - start <= 1e-6:
+        return any(
+            left - OMIT_REVIEW_TOLERANCE_SEC
+            <= start
+            <= right + OMIT_REVIEW_TOLERANCE_SEC
+            for left, right in omit_intervals
+        )
+    cursor = start
+    for left, right in omit_intervals:
+        if right + OMIT_REVIEW_TOLERANCE_SEC < cursor:
+            continue
+        if left - OMIT_REVIEW_TOLERANCE_SEC > cursor:
+            return False
+        cursor = max(cursor, right + OMIT_REVIEW_TOLERANCE_SEC)
+        if cursor >= end:
+            return True
+    return False
+
+
+def safe_fallback_plan_has_broll(plan_payload: dict[str, object] | None) -> bool:
+    plan = plan_payload if isinstance(plan_payload, dict) else {}
+    frames = sorted(
+        (
+            unit
+            for unit in list(plan.get("frames") or [])
+            if isinstance(unit, dict)
+        ),
+        key=lambda unit: _finite_float(unit.get("time_sec")),
+    )
+    if frames:
+        # A terminal restore row is a boundary marker and renders no interval.
+        # Do not mistake that zero-duration state for retained B-roll.
+        units = [
+            unit
+            for index, unit in enumerate(frames[:-1])
+            if _finite_float(frames[index + 1].get("time_sec"))
+            - _finite_float(unit.get("time_sec"))
+            > 1e-6
+        ]
+    else:
+        units = [
+            unit
+            for unit in list(plan.get("segments") or [])
+            if isinstance(unit, dict)
+            and _finite_float(unit.get("end"))
+            - _finite_float(unit.get("start"))
+            > 1e-6
+        ]
+    for unit in units:
+        if "keep" not in str(unit.get("action") or "").strip().casefold():
+            continue
+        if unit.get("bbox_norm") or unit.get("regions_norm") or unit.get("regions_keyframes"):
+            return True
+    return False
 
 
 def _card_regions(regions: object, fallback_id: str, issue_type: str) -> list[dict[str, object]]:
@@ -464,23 +611,85 @@ def delivery_qa_after_safe_fallback(
 def finalize_safe_fallback_post_qa(
     bookkeeping_payload: dict[str, object],
     post_qa_payload: dict[str, object],
+    *,
+    plan_payload: dict[str, object] | None = None,
 ) -> dict[str, object]:
-    """Make the rendered v6 review authoritative while retaining recovery provenance."""
+    """Reconcile rendered v6 review with deliberate omission provenance.
+
+    The review remains authoritative for visible contamination and accidental
+    absence. ``missing_material`` is different inside a plan span explicitly
+    marked ``safe_fallback=omit``: absence is the requested rendering result,
+    not an extraction failure.
+    """
 
     safe_fallback = (
         dict(bookkeeping_payload.get("safe_fallback") or {})
         if isinstance(bookkeeping_payload.get("safe_fallback"), dict)
         else {}
     )
+    events = [
+        event
+        for event in list(safe_fallback.get("events") or [])
+        if isinstance(event, dict)
+    ]
+    omit_intervals = deliberate_omit_intervals(plan_payload, events)
+    post_issues = [
+        issue
+        for issue in list(post_qa_payload.get("issues") or [])
+        if isinstance(issue, dict)
+    ]
+    intentional_missing: list[dict[str, object]] = []
+    retained_issues: list[dict[str, object]] = []
+    for issue in post_issues:
+        issue_type = normalize_extraction_issue_type(issue.get("type"))
+        if (
+            issue_type == "missing_material"
+            and _interval_is_deliberately_omitted(issue, omit_intervals)
+        ):
+            intentional_missing.append(
+                {
+                    **copy.deepcopy(issue),
+                    "resolution": "intentional_safe_fallback_omit",
+                }
+            )
+            continue
+        retained_issues.append(copy.deepcopy(issue))
+
+    raw_post_pass = bool(post_qa_payload.get("pass"))
+    effective_pass = raw_post_pass or (
+        bool(intentional_missing) and not retained_issues
+    )
+    summary = str(post_qa_payload.get("summary") or "")
+    if intentional_missing:
+        summary = (
+            f"Post-render QA reconciled {len(intentional_missing)} "
+            "missing_material issue(s) with deliberate omission; "
+            f"{len(retained_issues)} issue(s) remain."
+        )
+    terminal_no_broll = bool(plan_payload) and not safe_fallback_plan_has_broll(
+        plan_payload
+    )
     return {
         **post_qa_payload,
+        "pass": effective_pass,
+        "summary": summary,
+        "issues": retained_issues,
         "safe_fallback": {
             **safe_fallback,
             "post_render_reviewed": True,
             "bookkeeping_pass": bool(bookkeeping_payload.get("pass")),
             "bookkeeping_summary": str(bookkeeping_payload.get("summary") or ""),
-            "post_render_pass": bool(post_qa_payload.get("pass")),
+            "post_render_pass": raw_post_pass,
+            "post_render_effective_pass": effective_pass,
             "post_render_summary": str(post_qa_payload.get("summary") or ""),
+            "post_render_raw_issue_count": len(post_issues),
+            "intentional_omit_missing_material_count": len(intentional_missing),
+            "intentional_omit_missing_material_issues": intentional_missing,
+            "omit_intervals": [
+                {"start": round(start, 3), "end": round(end, 3)}
+                for start, end in omit_intervals
+            ],
+            "terminal_no_broll_delivery": terminal_no_broll,
         },
     }
 
@@ -492,7 +701,9 @@ __all__ = [
     "build_safe_fallback_plan",
     "candidate_quality_score",
     "choose_best_extraction_candidate",
+    "deliberate_omit_intervals",
     "delivery_qa_after_safe_fallback",
     "finalize_safe_fallback_post_qa",
     "issue_key",
+    "safe_fallback_plan_has_broll",
 ]

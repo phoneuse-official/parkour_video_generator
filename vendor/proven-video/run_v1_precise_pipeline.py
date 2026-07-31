@@ -1544,6 +1544,7 @@ def main() -> int:
         selected_final_qa_payload = finalize_safe_fallback_post_qa(
             fallback_bookkeeping_payload,
             post_fallback_qa,
+            plan_payload=safe_fallback_plan,
         )
         write_json(safe_fallback_qa_path, selected_final_qa_payload)
         selected_plan = safe_fallback_plan_path
@@ -1568,6 +1569,13 @@ def main() -> int:
             "safe_fallback_applied": True,
             "safe_fallback_count": len(safe_fallback_events),
             "recovery_budget_exhausted": True,
+            "terminal_no_broll_delivery": bool(
+                (
+                    selected_final_qa_payload.get("safe_fallback")
+                    if isinstance(selected_final_qa_payload.get("safe_fallback"), dict)
+                    else {}
+                ).get("terminal_no_broll_delivery")
+            ),
         }
 
     gate_result = constrain_release_gate(

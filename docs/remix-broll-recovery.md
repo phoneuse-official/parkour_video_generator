@@ -18,9 +18,20 @@ turning every dirty crop into a permanently blocked job.
    - `subtitle_leak`, `character_leak`, `missing_material`, and material
      `overtrimmed` spans are omitted with 80 ms boundary padding.
 5. Re-run final visual QA on the rendered v6 video. The timestamp bookkeeping
-   is provenance only and can no longer mark v6 clean by itself.
+   is provenance only and can no longer mark v6 clean by itself. The review is
+   reconciled with the rendered plan: `missing_material` fully contained in a
+   `safe_fallback: "omit"` interval describes the intended absence and is not
+   blocking. Missing material outside those intervals, subtitle/character
+   residue, wrong-region output, and other visible defects remain blocking.
 6. Creator-identity contamination, risky QA timeouts, and `wrong_region`
    remain blocking.
+
+If omission removes every remaining keep region, v6 is the terminal
+no-B-roll delivery: the narration, characters, subtitles, Minecraft
+background, and hard ad remain, while contaminated source panels are absent.
+The report records this explicitly as
+`gate_result.terminal_no_broll_delivery=true`; no further B-roll repair loop
+is started.
 
 The state machine is bounded to one model-directed repair candidate, at most
 12 fallback transformations, and one deterministic fallback render. If QA
