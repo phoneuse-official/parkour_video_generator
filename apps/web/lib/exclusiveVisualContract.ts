@@ -1056,6 +1056,13 @@ export async function buildExclusiveVisualContract(params: {
       }
     }
   }
+  if (
+    topicSourced &&
+    params.integrationStyle === "receipt" &&
+    !lines.some((line) => Boolean(line.sourceReceiptId))
+  ) {
+    errors.push("Receipt integration requires a screenshot-grade source receipt bound to a spoken fact.");
+  }
   // Resolve each line independently. A strong approved gallery match always
   // wins, even when the same best-fit clip also served an earlier line. AI is
   // reserved for a real semantic gap, not for enforcing global uniqueness.
@@ -1151,6 +1158,13 @@ export function validateExclusiveVisualContractBinding(
     if (contract.authoringAnchors !== undefined) {
       errors.push("Current exclusive visual authoring plan must not carry retired writer anchor metadata.");
     }
+  }
+  if (
+    topicAuthored &&
+    contract.integrationStyle === "receipt" &&
+    !contract.lines.some((line) => Boolean(line.sourceReceiptId))
+  ) {
+    errors.push("Receipt integration has no screenshot-grade source receipt bound to a spoken fact.");
   }
   if (contract.companyId !== companyId) errors.push("Exclusive visual contract company does not match the render request.");
   const hash = createHash("sha256").update(script).digest("hex");

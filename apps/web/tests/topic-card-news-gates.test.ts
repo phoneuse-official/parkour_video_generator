@@ -176,6 +176,8 @@ function buildContract(params: {
   script: string;
   ctaTokens: readonly string[];
   topicScope?: { topicId: string; factClaims: readonly string[] };
+  integrationStyle?: "receipt" | "cameo" | "punchline" | "none";
+  sourceReceipts?: Parameters<typeof buildExclusiveVisualContract>[0]["sourceReceipts"];
   loader?: typeof fullLibraryLoader;
 }): Promise<ExclusiveVisualContract> {
   return buildExclusiveVisualContract({
@@ -185,6 +187,8 @@ function buildContract(params: {
     approvedCtaTokens: params.ctaTokens,
     authoringPlanVersion: EXCLUSIVE_DYNAMIC_MULTI_AI_PLAN_VERSION,
     ...(params.topicScope ? { topicScope: params.topicScope } : {}),
+    ...(params.integrationStyle ? { integrationStyle: params.integrationStyle } : {}),
+    ...(params.sourceReceipts ? { sourceReceipts: params.sourceReceipts } : {}),
     candidateLoader: params.loader ?? fullLibraryLoader,
   });
 }
@@ -300,6 +304,52 @@ describe("topic-card news gates", () => {
       validateExclusiveVisualContractBinding(contract, "cluely", CLUELY_NEWS_SCRIPT),
       [],
     );
+  });
+
+  it("does not label a topic as receipt integration unless a spoken fact owns a real proof asset", async () => {
+    const missingReceipt = await buildContract({
+      companyId: "cluely",
+      script: CLUELY_NEWS_SCRIPT,
+      ctaTokens: ["CALL"],
+      topicScope: { topicId: CLUELY_TOPIC_ID, factClaims: CLUELY_NEWS_FACTS },
+      integrationStyle: "receipt",
+    });
+    assert.equal(missingReceipt.approved, false);
+    assert.ok(missingReceipt.errors.some((issue) => /screenshot-grade source receipt/.test(issue)));
+    assert.ok(validateExclusiveVisualContractBinding(
+      missingReceipt,
+      "cluely",
+      CLUELY_NEWS_SCRIPT,
+    ).some((issue) => /screenshot-grade source receipt/.test(issue)));
+
+    const withReceipt = await buildContract({
+      companyId: "cluely",
+      script: CLUELY_NEWS_SCRIPT,
+      ctaTokens: ["CALL"],
+      topicScope: { topicId: CLUELY_TOPIC_ID, factClaims: CLUELY_NEWS_FACTS },
+      integrationStyle: "receipt",
+      sourceReceipts: [{
+        receiptId: "f1",
+        proofAssetId: "proof_source-1",
+        claim: CLUELY_NEWS_FACTS[0]!,
+      }],
+      loader: async (params) => {
+        const candidate = libraryCandidate(params);
+        return params.slot === "proof_source"
+          ? [{
+              ...candidate,
+              mediaType: "image",
+              rightsStatus: "user_supplied_approved",
+              assetIntents: ["source_screenshot"],
+            }]
+          : [candidate];
+      },
+    });
+    assert.equal(withReceipt.approved, true, withReceipt.errors.join("\n"));
+    const proofLine = withReceipt.lines.find((line) => line.lineNumber === 1);
+    assert.equal(proofLine?.expectation, "literal_source");
+    assert.equal(proofLine?.sourceReceiptId, "f1");
+    assert.deepEqual(proofLine?.assetIds, ["proof_source-1"]);
   });
 
   it("still fails a number the card's FACTS never contained", () => {

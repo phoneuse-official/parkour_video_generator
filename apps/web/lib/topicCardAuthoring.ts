@@ -659,15 +659,24 @@ export async function applyExclusiveTopicCardAssignments(params: {
         ? card.topics[topicSlotRank++ % card.topics.length]
         : undefined;
       try {
+        const resolvedWeights = resolveIntegrationStyleWeights({
+          companyId,
+          env: process.env,
+          cardWeights: topic?.integration_style_weights,
+        });
+        // `receipt` explicitly promises that the original report is shown.
+        // A text-only card has no honest proof asset to show, so never draw
+        // that style for it. The other weights are re-normalized by the
+        // deterministic selector; an all-receipt operator override degrades
+        // to the zero-ad style instead of inventing a receipt.
+        const compatibleWeights = topic && topicReceiptIds(topic).length === 0
+          ? { ...resolvedWeights, receipt: 0 }
+          : resolvedWeights;
         const integrationStyle = selectIntegrationStyle({
           companyId,
           scriptNumber: assignment.number,
           utcDayKey,
-          weights: resolveIntegrationStyleWeights({
-            companyId,
-            env: process.env,
-            cardWeights: topic?.integration_style_weights,
-          }),
+          weights: compatibleWeights,
         });
         if (!topic) {
           bindings.set(assignment.number, {

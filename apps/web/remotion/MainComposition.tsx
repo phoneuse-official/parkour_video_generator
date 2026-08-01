@@ -4,7 +4,6 @@ import type { MainCompositionInputProps } from "@/lib/types";
 import { SEGMENT_OVERLAP_FRAMES } from "@/lib/audioTiming";
 import { narrationGainForText } from "@/lib/ctaAudio";
 import {
-  openingFrameAssetPath,
   OPENING_FRAME_DURATION_FRAMES,
 } from "@/lib/openingFrame";
 import { BackgroundLayer } from "./BackgroundLayer";
@@ -15,6 +14,7 @@ import { BRollLayer } from "./BRollLayer";
 import { CaptionLayer } from "./CaptionLayer";
 import { SfxLayer } from "./SfxLayer";
 import { MusicBedLayer } from "./MusicBedLayer";
+import { resolveContentOnlyPresentation } from "@/lib/contentOnlyPresentation";
 
 const DapitalBrandLayer: React.FC<{ assetBaseUrl?: string }> = ({ assetBaseUrl }) => {
   const frame = useCurrentFrame();
@@ -118,6 +118,7 @@ export const MainComposition: React.FC<MainCompositionInputProps> = ({
   companyId,
   companyAssetFolder,
   openingFrameFile,
+  authoritativeQualityContract,
   diversifyOpening,
   visualStyle,
   musicBed,
@@ -125,6 +126,12 @@ export const MainComposition: React.FC<MainCompositionInputProps> = ({
   segments,
   spanningBrolls,
 }) => {
+  const brandPresentation = resolveContentOnlyPresentation({
+    companyId,
+    companyAssetFolder,
+    openingFrameFile,
+    integrationStyle: authoritativeQualityContract?.contract.integrationStyle,
+  });
   const placedSegments = segments.map((seg, index) => ({
     ...seg,
     from: segments
@@ -152,7 +159,7 @@ export const MainComposition: React.FC<MainCompositionInputProps> = ({
           assetBaseUrl={assetBaseUrl}
         />
       )}
-      {companyId === "dapital" ? <DapitalBrandLayer assetBaseUrl={assetBaseUrl} /> : null}
+      {brandPresentation.showDapitalBrandLayer ? <DapitalBrandLayer assetBaseUrl={assetBaseUrl} /> : null}
 
       {/* Spanning b-roll track: absolute-framed clips that hold across two
           lines. Rendered before the per-segment sequences so the characters
@@ -190,7 +197,7 @@ export const MainComposition: React.FC<MainCompositionInputProps> = ({
           ))}
           <CharacterLayer
             speaker={seg.speaker}
-            companyAssetFolder={companyAssetFolder}
+            companyAssetFolder={brandPresentation.characterAssetFolder}
             characterPreset={visualStyle?.characterPreset}
             stewieAssetVariant={visualStyle?.stewieAssetVariant}
             stewieAssetFile={visualStyle?.stewieAssetFile}
@@ -208,7 +215,7 @@ export const MainComposition: React.FC<MainCompositionInputProps> = ({
       >
         <AbsoluteFill style={{ zIndex: 1000, backgroundColor: "black", overflow: "hidden" }}>
           <ResilientImg
-            src={assetBaseUrl ? new URL(`/${openingFrameAssetPath(companyId, openingFrameFile)}`, assetBaseUrl).toString() : staticFile(openingFrameAssetPath(companyId, openingFrameFile))}
+            src={assetBaseUrl ? new URL(`/${brandPresentation.openingFramePath}`, assetBaseUrl).toString() : staticFile(brandPresentation.openingFramePath)}
             style={{
               position: "absolute",
               inset: 0,
@@ -220,7 +227,7 @@ export const MainComposition: React.FC<MainCompositionInputProps> = ({
             }}
           />
           <ResilientImg
-            src={assetBaseUrl ? new URL(`/${openingFrameAssetPath(companyId, openingFrameFile)}`, assetBaseUrl).toString() : staticFile(openingFrameAssetPath(companyId, openingFrameFile))}
+            src={assetBaseUrl ? new URL(`/${brandPresentation.openingFramePath}`, assetBaseUrl).toString() : staticFile(brandPresentation.openingFramePath)}
             style={{
               position: "absolute",
               left: 0,

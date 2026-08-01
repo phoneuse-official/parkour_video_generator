@@ -292,6 +292,46 @@ describe("topic-card assignment swap (L2/L3)", () => {
     }
   });
 
+  it("never assigns receipt style to a text-only topic that cannot show the original report", async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), "topic-cards-no-fake-receipt-"));
+    try {
+      const textOnlyTopic = topicFixture({ topicId: "text-only", grade: "text_only" });
+      textOnlyTopic.integration_style_weights = {
+        receipt: 1,
+        cameo: 0,
+        punchline: 0,
+        none: 0,
+      };
+      await writeCard(dir, cardFixture("cluely", [
+        textOnlyTopic,
+      ]));
+      await withTopicEnv(
+        {
+          PARKOURFORGE_TOPIC_CARDS: "1",
+          PARKOURFORGE_TOPIC_CARDS_DIR: dir,
+          PARKOURFORGE_NEWS_RATIO_CLUELY: "1",
+          PARKOURFORGE_INTEGRATION_STYLE_WEIGHTS_CLUELY: "receipt:1",
+        },
+        async () => {
+          const result = await applyExclusiveTopicCardAssignments({
+            companyId: "cluely",
+            assignments: goldenAssignments(3),
+            authoringDayKey: "2026-08-01",
+          });
+          for (const binding of result.bindings.values()) {
+            assert.equal(binding.topic?.receiptGrade, "text_only");
+            assert.equal(binding.integrationStyle, "none");
+          }
+          assert.ok(result.assignments.every((assignment) =>
+            assignment.brief.includes("PRODUCT ROLE IN THIS STORY (none integration)"),
+          ));
+        },
+      );
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
   it("degrades to golden briefs when the card is stale or invalid (L1)", async () => {
     const dir = await mkdtemp(path.join(os.tmpdir(), "topic-cards-"));
     try {
