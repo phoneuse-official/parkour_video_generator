@@ -264,7 +264,7 @@ type NumericClaim = {
   value: string;
   /** "" when the number carries no magnitude/unit word. */
   magnitude: string;
-  /** Up to three stemmed content tokens the number quantifies (magnitude included). */
+  /** Nearby stemmed content tokens describing what the number quantifies. */
   nouns: readonly string[];
   /** Human-readable form for the error message. */
   label: string;
@@ -277,15 +277,44 @@ function stemToken(token: string): string {
     : lowered;
 }
 
-/** Tokens after `offset`, skipping function words, capped at three. */
-function quantifiedTokens(text: string, offset: number): string[] {
+/** Content tokens around a numeric phrase. Writers naturally move the counted
+ * object across the number ("wallets lost $70m" -> "$70m drained from
+ * wallets"), so looking only to the right creates false re-attachment errors.
+ * Keep both windows small so an unrelated noun elsewhere in the line cannot
+ * authorize a fabricated statistic. */
+function forwardQuantifiedTokens(
+  text: string,
+  offset: number,
+  skipNumericWords = false,
+): string[] {
   const nouns: string[] = [];
   const tail = text.slice(offset, offset + 90);
   for (const match of tail.matchAll(/[A-Za-z][A-Za-z'’]*/g)) {
     const stem = stemToken(match[0]);
     if (NUMERIC_WINDOW_SKIP.has(stem) || NUMERIC_WINDOW_SKIP.has(match[0].toLowerCase())) continue;
+    if (skipNumericWords && (WORD_NUMBER_VALUES[stem] !== undefined || NUMERIC_MAGNITUDES[stem] !== undefined)) continue;
     nouns.push(stem);
     if (nouns.length >= 3) break;
+  }
+  return nouns;
+}
+
+function quantifiedTokens(text: string, start: number, end = start): string[] {
+  const before: string[] = [];
+  const head = text.slice(Math.max(0, start - 90), start);
+  for (const match of head.matchAll(/[A-Za-z][A-Za-z'’]*/g)) {
+    const stem = stemToken(match[0]);
+    if (NUMERIC_WINDOW_SKIP.has(stem) || NUMERIC_WINDOW_SKIP.has(match[0].toLowerCase())) continue;
+    if (WORD_NUMBER_VALUES[stem] !== undefined || NUMERIC_MAGNITUDES[stem] !== undefined) continue;
+    before.push(stem);
+  }
+  const nouns: string[] = [];
+  for (const noun of before.slice(-3)) {
+    if (!nouns.includes(noun)) nouns.push(noun);
+  }
+  for (const stem of forwardQuantifiedTokens(text, end, true)) {
+    if (!nouns.includes(stem)) nouns.push(stem);
+    if (nouns.length >= 6) break;
   }
   return nouns;
 }
@@ -361,12 +390,14 @@ function numericClaims(text: string): NumericClaim[] {
   const claims: NumericClaim[] = [];
   for (const match of normalized.matchAll(/\d[\d,]*(?:\.\d+)?/g)) {
     const start = match.index ?? 0;
-    const nouns = quantifiedTokens(normalized, start + match[0].length);
+    const end = start + match[0].length;
+    const nouns = quantifiedTokens(normalized, start, end);
+    const forwardNouns = forwardQuantifiedTokens(normalized, end);
     const currencySymbol = /([$€£])\s*$/.exec(
       normalized.slice(Math.max(0, start - 3), start),
     )?.[1] ?? "";
     const value = normalizedNumberValue(match[0]);
-    const magnitude = unitSignatureOf(nouns, currencySymbol);
+    const magnitude = unitSignatureOf(forwardNouns, currencySymbol);
     claims.push({
       value,
       magnitude,
@@ -377,16 +408,18 @@ function numericClaims(text: string): NumericClaim[] {
   const pushSpelled = (
     value: string,
     magnitudeTokens: string | readonly string[],
-    offset: number,
+    start: number,
+    end: number,
     label: string,
   ) => {
-    const nouns = quantifiedTokens(normalized, offset);
+    const nouns = quantifiedTokens(normalized, start, end);
     const tokens = typeof magnitudeTokens === "string"
       ? (magnitudeTokens ? [magnitudeTokens] : [])
       : [...magnitudeTokens];
-    const resolved = unitSignatureOf(
-      [...tokens, ...nouns],
-    );
+    // SPELLED_MAGNITUDE already captures the complete adjacent unit phrase
+    // (for example `seventy million bucks`). Looking farther right can steal a
+    // unit from the next numeric claim (`... nearly twelve hundred wallets`).
+    const resolved = unitSignatureOf(tokens);
     claims.push({
       value,
       magnitude: resolved,
@@ -401,7 +434,7 @@ function numericClaims(text: string): NumericClaim[] {
       ? normalizedNumberValue(match[2]!)
       : numberWordsValue(match[2]!);
     if (left && right) {
-      pushSpelled(`ratio:${left}/${right}`, "", end, `${match[0]} (${left}/${right})`);
+      pushSpelled(`ratio:${left}/${right}`, "", match.index ?? 0, end, `${match[0]} (${left}/${right})`);
     }
   }
   for (const match of normalized.matchAll(SPELLED_FRACTION)) {
@@ -414,6 +447,7 @@ function numericClaims(text: string): NumericClaim[] {
       pushSpelled(
         `fraction:${numerator}/${denominator}`,
         "",
+        match.index ?? 0,
         end,
         `${match[0].trim()} (${numerator}/${denominator})`,
       );
@@ -421,7 +455,13 @@ function numericClaims(text: string): NumericClaim[] {
   }
   for (const match of normalized.matchAll(SPELLED_MULTIPLIER)) {
     const end = (match.index ?? 0) + match[0].length;
-    pushSpelled(MULTIPLIER_VALUES[match[1]!.toLowerCase()]!, "x", end, match[0].trim());
+    pushSpelled(
+      MULTIPLIER_VALUES[match[1]!.toLowerCase()]!,
+      "x",
+      match.index ?? 0,
+      end,
+      match[0].trim(),
+    );
   }
   for (const match of normalized.matchAll(SPELLED_MAGNITUDE)) {
     const start = match.index ?? 0;
@@ -429,6 +469,17 @@ function numericClaims(text: string): NumericClaim[] {
     // loop above already claimed, not a spelled number of its own.
     if (/\d[\d,]*(?:\.\d+)?\s*$/.test(normalized.slice(Math.max(0, start - 24), start))) continue;
     const end = start + match[0].length;
+    // In ordinary speech "twelve hundred wallets" is the cardinal 1,200,
+    // not the number 12 carrying a "hundred" unit. Currency forms such as
+    // "twelve hundred dollars" are already consumed as one word-number phrase
+    // followed by the real USD unit and therefore do not take this branch.
+    if (match[2]!.toLowerCase() === "hundred") {
+      const hundredsValue = numberWordsValue(`${match[1]} hundred`);
+      if (hundredsValue) {
+        pushSpelled(hundredsValue, "", start, end, `${match[0]} (${hundredsValue})`);
+      }
+      continue;
+    }
     const phraseWords = match[1]!.toLowerCase().split(/\s+/);
     const trailingScale = phraseWords.at(-1);
     const splitScale = trailingScale && /^(?:thousand|million|billion|trillion)$/.test(trailingScale)
@@ -442,6 +493,7 @@ function numericClaims(text: string): NumericClaim[] {
       pushSpelled(
         value,
         splitScale ? [splitScale, match[2]!.toLowerCase()] : match[2]!.toLowerCase(),
+        start,
         end,
         `${match[1]} ${match[2]} (${value} ${magnitude})`,
       );
@@ -599,10 +651,15 @@ export function buildExclusiveTopicAssignmentBrief(params: {
   const mechanism = topicPromptText(topic.mechanism, 400, "mechanism");
   const closer = topicPromptText(topic.closer, 300, "closer");
   const receipted = topicReceiptIds(topic).length > 0;
-  const factLines = topic.facts.slice(0, TOPIC_BRIEF_MAX_FACTS).map((fact) => {
+  const visibleFacts = topic.facts.slice(0, TOPIC_BRIEF_MAX_FACTS);
+  const factLines = visibleFacts.map((fact) => {
     const claim = topicPromptText(fact.claim, 300, `facts.${fact.fact_id}.claim`);
+    const excerpt = typeof fact.excerpt === "string" && fact.excerpt.trim()
+      ? topicPromptText(fact.excerpt, 500, `facts.${fact.fact_id}.excerpt`)
+      : "";
     const factId = topicPromptText(fact.fact_id, 64, "fact_id");
-    return receipted ? `- ${claim} [receipt:${factId}]` : `- ${claim}`;
+    const authority = excerpt ? `${claim} SOURCE EXCERPT: ${excerpt}` : claim;
+    return receipted ? `- ${authority} [receipt:${factId}]` : `- ${authority}`;
   });
   return [
     `${params.referenceId}: SCRIPT THESIS — ${headline} Open line 1 directly on this concrete number or paradox: ${curiositySeed}`,
@@ -709,9 +766,16 @@ export async function applyExclusiveTopicCardAssignments(params: {
             receiptGrade: receiptIds.length > 0 ? "screenshot" : "text_only",
             receiptIds,
             receipts,
+            // Keep the deterministic numeric rail byte-for-byte scoped to the
+            // claim + source excerpt shown in the writer's FACTS block. The
+            // former claim-only binding rejected numbers the prompt explicitly
+            // invited the writer to use from the excerpt.
             factClaims: topic.facts
               .slice(0, TOPIC_BRIEF_MAX_FACTS)
-              .map((fact) => fact.claim.normalize("NFKC").replace(/\s+/g, " ").trim()),
+              .map((fact) => typeof fact.excerpt === "string" && fact.excerpt.trim()
+                ? `${fact.claim} SOURCE EXCERPT: ${fact.excerpt}`
+                : fact.claim)
+              .map((text) => text.normalize("NFKC").replace(/\s+/g, " ").trim()),
           },
         });
         return { ...assignment, brief };

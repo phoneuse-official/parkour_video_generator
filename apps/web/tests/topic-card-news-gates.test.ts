@@ -670,6 +670,45 @@ describe("news floors: fabricated numbers", () => {
     );
   });
 
+  it("passes the production cold-wallet facts without authorizing unit or object swaps", () => {
+    const facts = [
+      "CoinDesk reports: How bitcoin cold wallets lost $70 million in an attack that never touched the devices",
+      "The attacker exploited weak private keys to sweep more than 1,000 BTC from nearly 1,200 wallets on the Bitcoin blockchain.",
+    ];
+    assert.deepEqual(
+      validateTopicBoundScriptFacts(
+        "Stewie: Seventy million bucks vanished from nearly 1,200 cold wallets without anyone touching the devices.",
+        facts,
+      ),
+      [],
+    );
+    assert.deepEqual(
+      validateTopicBoundScriptFacts(
+        "Stewie: Seventy million bucks vanished from nearly twelve hundred cold wallets.",
+        facts,
+      ),
+      [],
+    );
+    assert.ok(
+      validateTopicBoundScriptFacts(
+        "Stewie: Seventy billion bucks vanished from nearly 1,200 cold wallets.",
+        facts,
+      ).length > 0,
+    );
+    assert.ok(
+      validateTopicBoundScriptFacts(
+        "Stewie: Seventy million lawsuits landed on nearly 1,200 exchanges.",
+        facts,
+      ).length > 0,
+    );
+    assert.ok(
+      validateTopicBoundScriptFacts(
+        "Stewie: 1,200 million wallets vanished.",
+        facts,
+      ).length > 0,
+    );
+  });
+
   it("rejects an allowed number attached to something the FACTS never counted", () => {
     assert.ok(
       validateTopicBoundScriptFacts(

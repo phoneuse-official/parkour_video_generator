@@ -282,3 +282,17 @@
 - 正式 batch-action 恢复剩余 5 个 Interviewcoder masters：`job_f4a9ee65`、`job_1d09190e`、`job_00f03200`、`job_b3e0d45e`、`job_0c119b94`，changed 5/5；监测器每 30 秒检查其状态，并在每个 fanout 后立即暂停未开工 children，避免 variants 抢占 master 产能。
 - Dapital 只恢复 20 个 post-fix 样本，changed 20/20；其余 99 行保持 paused。首轮实际为 3 processing / 17 queued，旧版基线 1 completed；Cluely 114 行继续 paused。达到至少 20 个 post-fix terminal 样本并完成内容、失败率、circuit、zero-ad/receipt 视觉闸门后，才恢复剩余双公司目标批。
 - 首个恢复 master `job_f4a9ee65` 已进入 `Precise Extract · Negative Profile`，其余 4 个等待 remix 槽位；Dapital 3 行已被 exclusive worker claim。没有一次性恢复 variants。
+
+### 2026-08-01 19:58–20:00 UTC — Dapital 首个 post-fix 拒稿与补位
+
+- `job_0814afe2` 在 progress 5、付费媒体生成前 `FAILED`；拒因包含 topic FACTS 数字/单位不一致（`1200 million`、`70 million` 等）以及 content-only 视觉合同仍收到产品/CTA line。底线按设计拦截，goal 同事务创建 replacement `job_c734ae7de5f4`，goal 仍 active、circuit 未开。
+- 这只是首个 post-fix 终态，暂不据此放宽数字权威链或内容广告边界；若后续 `none` 风格持续因 writer 主动写产品/CTA 而失败，则修 writer 合同而不是删 visual gate。当前 Dapital 为旧基线 1 completed、post-fix 1 failed、3 processing、17 queued、99 paused。
+- `job_f4a9ee65` 的 Planning 样本持续从 28 增至 54，心跳正常；其余 4 masters 仍 queued，未出现 fanout children。
+
+### 2026-08-01 20:01–20:10 UTC — Dapital 数字权威链系统性误杀，首波停在付费前
+
+- `job_0a719417` 和 `job_2967ffd5` 以与 `job_0814afe2` 相同的 G21/G22/G23 cold-wallet 数字拒因在 progress 5 失败：`1,200 wallets` 被判为 FACTS 中缺失，`$70 million` 的英文词数字改写被判为换单位/换对象。三个独立脚本号同源失败，判为系统性误杀，不再用后续队列浪费供应商请求。
+- 根因一：writer brief 要求用 `curiosity_seed` 里的 1,200 开场，选题卡 source excerpt 也明确写了 nearly 1,200 wallets，但审稿 binding 只携带 `fact.claim`，导致“写手看得见但审稿器不承认”。根因二：数字对象匹配只看数字右边三个词，源文 `wallets lost $70 million` 的 `wallets` 在数字左边，因此合法改写 `seventy million bucks ... wallets` 被误判换对象。
+- 使用正式 `batch-action pause` 暂停当时 17 个 Dapital queued 行：`requested=17 / changed=17 / skipped=0 / missing=0`。已在付费链的 3 个 processing 行不打断，goal replacements 保持可逆 PAUSED。
+- 本地修复：FACTS prompt 和签名 binding 同时携带同一前五条 source excerpt；数字单位仍只从货币符号/数字后的单位推导，但被计数对象用数字前后各三个内容词匹配。这不放宽编数字、换量级或换对象底线。
+- 生产原句回归已钉住：`$70 million + nearly 1,200 wallets` 对 `seventy million bucks ... 1,200 cold wallets` 和 `... twelve hundred cold wallets` 两种等价改写都通过；`70 billion`、`70 million lawsuits`、`1,200 million wallets` 全拦。为避免相邻两个词数字串味，单位只取当前数字短语的直接单位，对象词窗口排除数字词。TypeScript 干净，topic 定向 81/81，web 全套 `1201/1201` 通过。修复尚未部署，等当前 master 和 3 个 Dapital paid chains 自然终态后走正常部署。

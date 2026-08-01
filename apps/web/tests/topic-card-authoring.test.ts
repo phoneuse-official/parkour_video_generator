@@ -225,9 +225,12 @@ describe("topic-card assignment swap (L2/L3)", () => {
             "topic-a-f1", "topic-a-f2", "topic-a-f3", "topic-a-f4", "topic-a-f5",
           ]);
           assert.equal(l3.topic!.receipts.length, 5);
+          assert.equal(l3.topic!.factClaims.length, 5);
+          assert.ok(l3.topic!.factClaims[0]?.includes("SOURCE EXCERPT: Filing count reached record levels this week"));
           assert.ok(!result.assignments[0].brief.includes("topic-a-f6"));
           assert.equal(l3.topic!.receiptGrade, "screenshot");
           assert.ok(result.assignments[0].brief.includes("[receipt:topic-a-f1]"));
+          assert.ok(result.assignments[0].brief.includes("SOURCE EXCERPT: Filing count reached record levels this week"));
           assert.ok(result.assignments[0].brief.includes("never invent, round, or extend a stat"));
           // L2: text_only topic has no receipt ids, but its FACTS are still
           // literally speakable — the receipt burden was removed, so the brief
