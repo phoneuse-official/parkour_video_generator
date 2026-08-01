@@ -60,3 +60,10 @@
 - 波次从 `1/65` 推进到 `2/65`，无失败；新完成 `job_739be41c_v1_6ff0bc` 已保存为可用内容寻址 artifact，26,015,918 字节、32.098 秒。
 - 第二份独立画面抽检再次确认：硬广不是原片直连，Minecraft、字幕、Interview Peter/Stewie 与素材切片均参与 remix；`INTERVIEW CODER`、`HACKERRANK`、`INTERVIEWPETER20`、`20% OFF` 可见，未发现共同 CTA 丢失。
 - 65 个子任务的资产全量核对：`hard_ad_id=ad_c0594f3c` 为 65/65；Peter 全部是 `peter_interviewcoder`，仅 Stewie 皮肤按变体轮换。
+
+### 2026-08-01 13:29–13:47 UTC — 10/65 零失败；尾帧 `FOLLOW` 疑点证伪
+
+- 有界监测记录到波次稳定从 `2/65` 推进至 `10/65`；始终保持 3 个并发，当前 52 个排队，失败为 0。前 10 个完成任务均有大小匹配、状态 `available` 的内容寻址 artifact。
+- 从不同 Stewie 皮肤抽取 v2/v4/v6 三份最终硬广尾段，视觉均完成 remix，Interview Peter 和品牌/优惠码/20% CTA 保持一致。
+- 三份在约 31 秒都出现 `FOLLOW`，一度按潜在 creator end-card 共同泄漏调查。逐帧读取官方 `/runtime/video-worker/hard_ads/ad_c0594f3c_Interviewcoder-CTA.mov` 后确认：官方广告最后约 0.7 秒本身就是 `OFF. FOLLOW`，与最终成片一致；这不是源作者污染，也不是新增回归。
+- 来源准备（未下单）：现有目录无未使用的 ≤60 秒源，但有 10 条未使用的 60–90 秒合规源。其中 3 条是跨账号同主题复刻；计划只保留最高指标的一条，剩余正好 8 个独立选题，避免为了数量制造重复内容。
