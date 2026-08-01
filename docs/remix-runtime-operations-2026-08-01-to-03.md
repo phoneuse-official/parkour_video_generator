@@ -376,3 +376,21 @@
 - 暂停的 1116 已完成 Remotion、刚进入 `audio mix + mux`，但该中间态没有受信任完成缓存。再次 start 时 A3 正确拒绝同尝试第二次 generate POST，原行转 FAILED：`resume refused a second paid generation ... human retry required`。不手动 retry 同一行；goal 已创建替补 `job_aa45fc3675a8` 并自动 claim（下一预留号 1118），用新任务补足成功目标。此次人工保护付出 1 次已花费但未交付的媒体调用，避免了可能的双 OOM，按真实代价记账。
 - 根因不是单个 Remotion 泄漏，而是 snapshot admission 的 TOCTOU：两个并发 job 在第一个 compositor 尚未反映到内存快照前都看到健康资源。修复在 resident exclusive worker 内新增 FIFO whole-box render lease：媒体生成仍可并行，但 `Rendering` 到 renderOne 完成/异常全程默认只允许 1 条；`finally` 必释放，等待者收到明确 `exclusive render lease busy (1/1)`。新增 `EXCLUSIVE_RENDER_JOB_CONCURRENCY`，默认 1、夹在 1–4，独立于每条 Remotion 的 `EXCLUSIVE_RENDER_CONCURRENCY`。
 - 回归：lease FIFO/活动数/等待数/幂等 release、render throw 释放、配置默认与 clamp；定向 24/24、TypeScript 干净、web 全套 `1206/1206`。当前生产仍为 `09e047f`，代码待 commit/push；先让自动 claim 的 1118 自然终态，再按干净队列正常部署。
+- 修复与日志提交推送 `1449f2b` (`exclusive: serialize whole-box renders`)，Vercel Production 已对齐；生产仍等 1118 自然终态后部署。
+- 完成样本质量抽检：1115/1117 分别为 47.799s / 93,322,968 bytes 和 48.167s / 94,266,705 bytes，均 1080×1920 / 30fps / H.264 + AAC；音频 mean -21.8/-20.8 dB、peak -1.8/-0.0 dB。两张 10 帧 contact sheet 实看为单套 Peter/Stewie、字幕清晰、语义素材持续切换、后段 Dapital 产品画面与 CTA，无黑屏、双人物或单素材霸屏。脚本分别解释“把自信误当证据”和“把群聊最响的人误当事实”，有可带走的判断机制，但都是 evergreen，不计入新闻路线验收。
+- 1118 替补 `job_aa45fc3675a8` 的 script authoring 较慢但在付费前自然通过；媒体阶段两个动态 AI B-roll 请求被上游 safety 429 拒绝，系统按设计打开 180 秒 relay degrade 并回落 library B-roll，没有重放整个 generate POST。它于 23:27:27 进入单条 Remotion，峰值观察仍约 12GiB available（双渲染曾仅 598MiB），并于 23:30:54 完成。至此 DB 可进入 deploy drain。
+
+### 2026-08-01 23:32–23:38 UTC — 整机渲染租约正常部署并完成静态验收
+
+- `1449f2b` 已走正常 `scripts/deploy-vps.sh` 完成部署；pre-build 备份 `/Users/abdullaababakre/.parkourforge/backups/20260801T233224Z-a0a527a6`，pre-activation 备份 `/Users/abdullaababakre/.parkourforge/backups/20260801T233432Z-795d1c42`。生产 release 为 `1449f2bd08c1844f874234d66a24276bb892a61d`，web/video/exclusive 服务和外部 `pf-janitor` active，smoke 通过。
+- exclusive worker 启动日志明确打印 `concurrency=3 ... renderJobs=1`；部署后数据库全局无 live job、无真实 Remotion/ffmpeg，主机可用内存 29GiB、swap 仍保留此前压力留下的 6.8GiB。Dapital goal 为 `COMPLETED=13 / FAILED=7 / PAUSED=107`。
+- 下一步只恢复最早三条 paused Dapital 行，预期正式 allocator 分配 1119–1121。验收重点不是仅看完成：媒体生成允许并行，但两条同时到 Rendering 时必须只有一个真实 compositor，其他行明确等待 `exclusive render lease busy (1/1)`；内存不得再跌到双渲染时的危险区。1121 还必须命中 cold-wallet 新闻卡，随后再以 1122/1123 验证 PONS/CZ 轮转。
+
+### 2026-08-01 23:38–23:55 UTC — 三条 canary 启动；topic 轮转正确但两类写稿门误杀已定位
+
+- 通过正式 batch-action 只启动 `job_e4a1400c` / `job_4f3c0164` / `job_bab6dbac`，三条均被 resident worker claim。1119/1120 分别为 G39/G40 evergreen，脚本通过并并行生成媒体；截至 23:55 UTC 主机仍有 28–29GiB available，尚未进入真实 Remotion。
+- 1121 `job_4f3c0164` 正确命中 cold-wallet topic，但三稿均在付费媒体前拒绝。底线拒因（额外 CTA、命名对象攻击、无凭证产品能力）正确；A7 仍不收敛的原因是 hook-clash 反馈要求换 `subject`，而同一 receipted news card 又必须保留事件主体，且“额外 CTA 在 line 11”没有对应 writer correction。goal 正确生成并自动 claim replacement，没有重试原行。
+- replacement `job_b2c14917bf8d` 取得 1122，正确轮转到 PONS（证明 per-job topic rank 修复生效），但三稿都把合法的 `-26.7%` 写成 `twenty-six point seven percent` 后被数字门拆成伪造的 `26 points` + `7 percent`；仍在付费媒体前失败。其 replacement `job_43b1446d2e2f` 已自动取得下一个槽，预计 1123/CZ。
+- 本地修复保持所有门槛：增加 line-11 extra-CTA 和 named-party neutral 的精确重写反馈；同新闻卡 hook 撞车时保留事实主体但切换为机制/后果入口、把精确数字移到后续；数字解析器把完整英文小数 + 单位作为一条 claim，且为百分比增加涨跌方向绑定，禁止 `-26.7% drop` 被改成同数值上涨或无方向 move。
+- 攻击回归覆盖：`twenty-six point seven percent` 等价通过，`twenty-six point eight percent`、同值 billion dollars、同值 rise/方向缺失均拒绝；hook/CTA/命名对象纠错文本钉住。定向 73/73，TypeScript 干净，完整 web 套件 `1207/1207`。
+- 上游 Whisper 有若干 HTML 非 JSON 响应，系统按既定降级使用均匀字幕时序；这不直接判任务失败，但 1119/1120 成片必须额外抽检字幕节奏，明显错拍不计质量通过。

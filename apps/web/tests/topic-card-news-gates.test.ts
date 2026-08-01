@@ -541,6 +541,9 @@ describe("topic-card news gates", () => {
     assert.match(prompt, /must stay within that same Gxx FACTS block/i);
     assert.match(prompt, /Preserve its complete written unit/i);
     assert.match(prompt, /weak seed generation cannot become a category-wide claim/i);
+    assert.match(prompt, /mechanism paradox, or direct consequence grounded in its FACTS/i);
+    assert.match(prompt, /HOOK-DEDUP REJECTION.*overrides the default number-first preference/i);
+    assert.match(prompt, /state the exact receipted numbers in later turns/i);
     // With no receipts there is no exact proof screenshot to bind, so the
     // one-fact-per-turn splice rule is not claimed.
     assert.doesNotMatch(prompt, /one exact proof screenshot/i);
@@ -671,6 +674,37 @@ describe("news floors: fabricated numbers", () => {
         ["The loss reached $12 million"],
       ),
       [],
+    );
+    assert.deepEqual(
+      validateTopicBoundScriptFacts(
+        "Stewie: PONS dropped twenty-six point seven percent after the listing.",
+        ["PONS dropped -26.7% after the listing"],
+      ),
+      [],
+    );
+    assert.ok(
+      validateTopicBoundScriptFacts(
+        "Stewie: PONS rose twenty-six point seven percent after the listing.",
+        ["PONS dropped -26.7% after the listing"],
+      ).some((issue) => /drops or reverses.*direction/.test(issue)),
+    );
+    assert.ok(
+      validateTopicBoundScriptFacts(
+        "Stewie: PONS made a twenty-six point seven percent move after the listing.",
+        ["PONS dropped -26.7% after the listing"],
+      ).some((issue) => /drops or reverses.*direction/.test(issue)),
+    );
+    assert.ok(
+      validateTopicBoundScriptFacts(
+        "Stewie: PONS dropped twenty-six point eight percent after the listing.",
+        ["PONS dropped -26.7% after the listing"],
+      ).some((issue) => /numbers absent/.test(issue)),
+    );
+    assert.ok(
+      validateTopicBoundScriptFacts(
+        "Stewie: PONS lost twenty-six point seven billion dollars after the listing.",
+        ["PONS dropped -26.7% after the listing"],
+      ).some((issue) => /unit or magnitude/.test(issue)),
     );
   });
 

@@ -63,6 +63,28 @@ describe("A7(a) hook-clash retry guidance", () => {
     );
     assert.match(guidance, /Bro your portfolio is a crime scene/);
     assert.match(guidance, /HOOK-DEDUP REJECTION/);
+    assert.match(guidance, /keep the receipted event and facts but change the entry point/i);
+    assert.match(guidance, /move those exact facts to later turns/i);
+    assert.match(guidance, /Never fabricate a replacement subject/i);
+  });
+
+  it("turns repeated CTA and named-party rejections into explicit rewrite actions", () => {
+    const guidance = sourceFreeInventoryRetryGuidanceByAngle(
+      "dapital",
+      [{
+        angle: "G41 — test",
+        reasons: [
+          "strict source-free production copy must keep audience CTA actions on fixed line 12 only (extra CTA on line 11)",
+          "inventory attacks or insults a named third party instead of discussing the receipted event neutrally",
+        ],
+      }],
+      ["G41"],
+      ["ALPHA"],
+      { echoHookClashes: true },
+    );
+    assert.match(guidance, /Turn 11 must not ask the viewer to comment, share, send, tell, download, follow/i);
+    assert.match(guidance, /Keep every named third party neutral/i);
+    assert.match(guidance, /Joke about the documented event/i);
   });
 
   it("keeps legacy guidance free of the new hook echo", () => {

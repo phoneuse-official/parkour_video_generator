@@ -253,6 +253,7 @@ const MULTIPLIER_VALUES: Readonly<Record<string, string>> = {
 
 const WORD_NUMBER_SOURCE = Object.keys(WORD_NUMBER_VALUES).join("|");
 const MAGNITUDE_SOURCE = Object.keys(NUMERIC_MAGNITUDES).join("|");
+const DECIMAL_DIGIT_WORD_SOURCE = "zero|one|two|three|four|five|six|seven|eight|nine";
 const WORD_NUMBER_PHRASE_SOURCE =
   `(?:${WORD_NUMBER_SOURCE})(?:\\s+(?:and\\s+)?(?:${WORD_NUMBER_SOURCE})){0,7}`;
 
@@ -276,6 +277,13 @@ const SPELLED_MAGNITUDE = new RegExp(
   `\\b(${WORD_NUMBER_PHRASE_SOURCE})\\s+(${MAGNITUDE_SOURCE})\\b`,
   "gi",
 );
+/** `twenty-six point seven percent` — a decimal written entirely in words.
+ * This must be recognized before SPELLED_MAGNITUDE, otherwise that older
+ * matcher splits it into the fabricated pair `26 points` + `7 percent`. */
+const SPELLED_DECIMAL_MAGNITUDE = new RegExp(
+  `\\b(${WORD_NUMBER_PHRASE_SOURCE})\\s+point\\s+(${DECIMAL_DIGIT_WORD_SOURCE}(?:\\s+(?:${DECIMAL_DIGIT_WORD_SOURCE})){0,5})\\s+(${MAGNITUDE_SOURCE})(?:\\s+(${MAGNITUDE_SOURCE}))?\\b`,
+  "gi",
+);
 
 type NumericClaim = {
   /** Normalized digits. */
@@ -286,6 +294,9 @@ type NumericClaim = {
    * "nearly" from "nearly 1,200" fabricates an exact count even though the
    * digits are unchanged. */
   qualifier: "exact" | "approximate" | "nearly" | "lower_bound" | "upper_bound";
+  /** Direction is material for market percentages: a receipted -26.7% drop
+   * must never authorize a +26.7% rise or a directionless "26.7% move". */
+  direction: "negative" | "positive" | "neutral";
   /** Nearby stemmed content tokens describing what the number quantifies. */
   nouns: readonly string[];
   /** Human-readable form for the error message. */
@@ -302,6 +313,25 @@ function numericQualifierAt(
   if (/(?:nearly|almost)\s*$/.test(prefix)) return "nearly";
   if (/(?:about|roughly|around|approximately|approx\.?)\s*$/.test(prefix)) return "approximate";
   return "exact";
+}
+
+function numericDirectionAt(
+  text: string,
+  start: number,
+): NumericClaim["direction"] {
+  const prefix = text.slice(Math.max(0, start - 56), start).toLowerCase();
+  const suffix = text.slice(start, start + 56).toLowerCase();
+  if (/-\s*$/.test(prefix)) return "negative";
+  if (/\+\s*$/.test(prefix)) return "positive";
+  if (/\b(?:down|drop(?:ped|s|ping)?|fell|fallen|falling|declin(?:e|ed|es|ing)|lost|loss|tank(?:ed|s|ing)?|crash(?:ed|es|ing)?|slid|slump(?:ed|s|ing)?|plung(?:e|ed|es|ing))\b[^.!?]{0,28}$/.test(prefix) ||
+      /^\s*(?:percent\s+)?(?:drop|decline|loss|fall|crash|slump|plunge)\b/.test(suffix.replace(/^\d[\d,.]*/, ""))) {
+    return "negative";
+  }
+  if (/\b(?:up|rose|risen|rising|rise|gain(?:ed|s|ing)?|jump(?:ed|s|ing)?|surg(?:e|ed|es|ing)|rall(?:y|ied|ies|ying)|climb(?:ed|s|ing)?|pump(?:ed|s|ing)?)\b[^.!?]{0,28}$/.test(prefix) ||
+      /^\s*(?:percent\s+)?(?:rise|gain|jump|surge|rally|climb|pump)\b/.test(suffix.replace(/^\d[\d,.]*/, ""))) {
+    return "positive";
+  }
+  return "neutral";
 }
 
 function stemToken(token: string): string {
@@ -418,10 +448,12 @@ function numericClaims(text: string): NumericClaim[] {
   const normalized = text
     .normalize("NFKC")
     .replace(ZERO_WIDTH_MARKS, "")
-    .replace(/[\u2010-\u2015-]+/g, " ")
+    .replace(/[\u2010-\u2015]+/g, " ")
+    .replace(/(?<=[A-Za-z])-(?=[A-Za-z])/g, " ")
     .replace(/\bper\s+cent\b/gi, "percent")
     .replace(/%/g, " percent ");
   const claims: NumericClaim[] = [];
+  const spelledDecimalRanges: Array<{ start: number; end: number }> = [];
   for (const match of normalized.matchAll(/\d[\d,]*(?:\.\d+)?/g)) {
     const start = match.index ?? 0;
     const end = start + match[0].length;
@@ -436,6 +468,7 @@ function numericClaims(text: string): NumericClaim[] {
       value,
       magnitude,
       qualifier: numericQualifierAt(normalized, start),
+      direction: numericDirectionAt(normalized, start),
       nouns,
       label: magnitude ? `${value} ${magnitude}` : value,
     });
@@ -459,10 +492,34 @@ function numericClaims(text: string): NumericClaim[] {
       value,
       magnitude: resolved,
       qualifier: numericQualifierAt(normalized, start),
+      direction: numericDirectionAt(normalized, start),
       nouns,
       label,
     });
   };
+  for (const match of normalized.matchAll(SPELLED_DECIMAL_MAGNITUDE)) {
+    const start = match.index ?? 0;
+    const end = start + match[0].length;
+    const integer = numberWordsValue(match[1]!);
+    const fractional = match[2]!
+      .toLowerCase()
+      .split(/\s+/)
+      .map((word) => WORD_NUMBER_VALUES[word])
+      .join("");
+    if (!integer || !/^\d{1,6}$/.test(fractional)) continue;
+    const value = normalizedNumberValue(`${integer}.${fractional}`);
+    const magnitudeTokens = [match[3]!, match[4]].filter(
+      (token): token is string => Boolean(token),
+    );
+    pushSpelled(
+      value,
+      magnitudeTokens,
+      start,
+      end,
+      `${match[0]} (${value} ${unitSignatureOf(magnitudeTokens)})`,
+    );
+    spelledDecimalRanges.push({ start, end });
+  }
   for (const match of normalized.matchAll(SPELLED_RATIO)) {
     const end = (match.index ?? 0) + match[0].length;
     const left = numberWordsValue(match[1]!);
@@ -501,10 +558,11 @@ function numericClaims(text: string): NumericClaim[] {
   }
   for (const match of normalized.matchAll(SPELLED_MAGNITUDE)) {
     const start = match.index ?? 0;
+    const end = start + match[0].length;
+    if (spelledDecimalRanges.some((range) => start < range.end && end > range.start)) continue;
     // "12 billion dollars": "billion" is the magnitude of a digit number the
     // loop above already claimed, not a spelled number of its own.
     if (/\d[\d,]*(?:\.\d+)?\s*$/.test(normalized.slice(Math.max(0, start - 24), start))) continue;
-    const end = start + match[0].length;
     // In ordinary speech "twelve hundred wallets" is the cardinal 1,200,
     // not the number 12 carrying a "hundred" unit. Currency forms such as
     // "twelve hundred dollars" are already consumed as one word-number phrase
@@ -569,6 +627,7 @@ export function validateTopicBoundScriptFacts(
   const invented: string[] = [];
   const remagnituded: string[] = [];
   const requantified: string[] = [];
+  const redirected: string[] = [];
   const misattached: string[] = [];
   for (const claim of numericClaims(script)) {
     if (!allowedValues.has(claim.value)) {
@@ -590,7 +649,16 @@ export function validateTopicBoundScriptFacts(
       if (!requantified.includes(label)) requantified.push(label);
       continue;
     }
-    const compatible = sameQualifier.some((fact) =>
+    const directionSensitive = /(?:^|\+)percent(?:\+|$)|(?:^|\+)percentage_points(?:\+|$)|(?:^|\+)bps(?:\+|$)/.test(claim.magnitude);
+    const sameDirection = directionSensitive
+      ? sameQualifier.filter((fact) => fact.direction === claim.direction)
+      : sameQualifier;
+    if (sameDirection.length === 0) {
+      const label = `${claim.label} (${claim.direction} direction)`;
+      if (!redirected.includes(label)) redirected.push(label);
+      continue;
+    }
+    const compatible = sameDirection.some((fact) =>
       claim.nouns.length === 0 ||
       fact.nouns.length === 0 ||
       fact.nouns.some((noun) => claim.nouns.includes(noun))
@@ -608,6 +676,11 @@ export function validateTopicBoundScriptFacts(
   if (requantified.length > 0) {
     issues.push(
       `topic-bound script drops or changes a FACTS numeric qualifier: ${requantified.join(", ")}`,
+    );
+  }
+  if (redirected.length > 0) {
+    issues.push(
+      `topic-bound script drops or reverses a FACTS numeric direction: ${redirected.join(", ")}`,
     );
   }
   if (misattached.length > 0) {

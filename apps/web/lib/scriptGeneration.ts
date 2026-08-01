@@ -871,6 +871,12 @@ function sourceFreeInventoryIssueRetryGuidance(
   if (reasons.some((reason) => /complete canonical CTA body/i.test(reason))) {
     corrections.push("Replace turn 12 with exactly one approved canonical CTA body listed in the prompt for primary allowedCtas[0]; represent Peter only through the output field and delete every extra word.");
   }
+  if (reasons.some((reason) => /audience CTA actions on fixed line 12 only|extra CTA on line/i.test(reason))) {
+    corrections.push("Keep every audience action exclusively on canonical turn 12. Turn 11 must not ask the viewer to comment, share, send, tell, download, follow, or take any other action; make turn 11 a reaction or punchline inside the scene.");
+  }
+  if (reasons.some((reason) => /attacks or insults a named third party|named third party.*(?:attack|insult)/i.test(reason))) {
+    corrections.push("Keep every named third party neutral. Joke about the documented event or the fictional characters' reaction, never insult, accuse, or speculate about the named person, company, or platform.");
+  }
   if (reasons.some((reason) => /company_scripts scripts\[\d+\]\.lines\[\d+\].*1-32 spoken words|per-line spoken word budget/i.test(reason))) {
     corrections.push(`Rewrite every overlong dialogue line to at most ${INVENTORY_WRITER_LINE_TARGET_WORDS} spoken words, excluding the speaker label, so it stays safely below the unchanged 32-word schema cap.`);
   }
@@ -900,7 +906,7 @@ function sourceFreeInventoryIssueRetryGuidance(
       corrections.push(
         `HOOK-DEDUP REJECTION — the previous draft's line 1 was too close to ${
           clashingHooks.length === 1 ? "this already-shipped hook" : "these already-shipped hooks"
-        }: ${clashingHooks.map((hook) => `"${hook}"`).join(" | ")}. Rebuild line 1 around a genuinely different concrete situation, point of tension, and sentence shape; do not reuse or paraphrase that hook's subject, imagery, or wording.`,
+        }: ${clashingHooks.map((hook) => `"${hook}"`).join(" | ")}. For an evergreen script, rebuild line 1 around a genuinely different concrete situation, point of tension, and sentence shape. For an assigned topic-card script, keep the receipted event and facts but change the entry point: if the clashing hook leads with the headline number or named entity, move those exact facts to later turns and open on a concrete facts-bound mechanism paradox or consequence instead. Never fabricate a replacement subject merely to evade dedup.`,
       );
     }
   }
@@ -1076,7 +1082,7 @@ export function topicCardWriterAuthorityPrompt(
       ? [
           "TOPIC-CARD FACT AUTHORITY — this is the final scoped factual rule and it OVERRIDES every earlier source-free sentence for these scripts:",
           `Only ${trusted.map((entry) => entry.referenceId).join(", ")} are written from a harvested news card in this request. For those Gxx scripts the old source-free ban does NOT apply: they MAY name the real company, platform, or person the story is about, and they MAY state the exact numbers, dates, and named events listed in their own FACTS block. No source receipt, citation, or screenshot is required to say them.`,
-          "Line 1 of those scripts must open on the concrete number or paradox in its FACTS. Do not soften it into a generic scene, and do not strip the number to satisfy an earlier no-statistics instruction.",
+          "Line 1 of those scripts must open on a concrete number, mechanism paradox, or direct consequence grounded in its FACTS. Do not soften it into a generic scene, and do not strip a required number from the script to satisfy an earlier no-statistics instruction. When an angle-specific HOOK-DEDUP REJECTION is present, that correction overrides the default number-first preference: do not repeat the clashing headline-number opening; use a facts-bound mechanism paradox or consequence on line 1 and state the exact receipted numbers in later turns.",
           "For those scripts, neutrally name an entity only when it appears in that script's FACTS. Report the documented event and explain its mechanism; joke about the EVENT. Do not insult, accuse, or speculate about a named person or company, and never call one a scam, fraud, or criminal.",
           "Every number, date, amount, percentage, and named event must stay within that same Gxx FACTS block. Preserve its complete written unit: a FACTS amount such as $70 million must remain $70 million or seventy million dollars, never bare 70 million; do the same for percent, basis points, wallet/user counts, and every other unit. Preserve qualifiers as well: nearly may become almost but not an exact count, more than may become over but not exact, and about may become roughly but not exact. Do not round, extrapolate, invent, or combine facts across Gxx scripts, and never turn the event into trading, investment, or career advice or a promised outcome.",
           "Keep the FACTS mechanism qualifiers in the ending. A narrow cause such as weak seed generation cannot become a category-wide claim that all seeds can be hacked or all cold wallets are unsafe merely to manufacture a binary closer.",
