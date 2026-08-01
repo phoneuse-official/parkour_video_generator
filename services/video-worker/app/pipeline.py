@@ -2107,17 +2107,58 @@ def _segments_before_time(segments: list[dict[str, Any]], end_sec: float) -> lis
     rows: list[dict[str, Any]] = []
     for segment in segments:
         try:
-            start = float(segment.get("start", segment.get("startSec")))
-            end = float(segment.get("end", segment.get("endSec")))
+            start = float(segment.get("start", segment.get("startSec", segment.get("start_sec"))))
+            end = float(segment.get("end", segment.get("endSec", segment.get("end_sec"))))
         except (TypeError, ValueError):
             continue
         if end <= start or start >= end_sec:
             continue
         row = dict(segment)
-        row["start"] = max(0.0, start)
-        row["end"] = min(end, end_sec)
+        start_key = "start" if "start" in row else "startSec" if "startSec" in row else "start_sec"
+        end_key = "end" if "end" in row else "endSec" if "endSec" in row else "end_sec"
+        row[start_key] = max(0.0, start)
+        row[end_key] = min(end, end_sec)
         rows.append(row)
     return rows
+
+
+def _write_timeline_before(
+    source_path: Path,
+    output_path: Path,
+    end_sec: float,
+) -> Path:
+    """Write a shape-preserving timeline clipped before ``end_sec``.
+
+    Batch variants recompose a parent's pre-appended hard-ad source.  The hard
+    ad already contains its approved Peter/Stewie and burnt captions; carrying
+    the parent's overlay timelines through that boundary draws a second,
+    offset character/caption layer on variants.  Preserve all top-level
+    metadata while clipping only ``segments`` (or a legacy top-level list).
+    """
+    payload = json.loads(source_path.read_text(encoding="utf-8"))
+    if isinstance(payload, dict):
+        raw_segments = payload.get("segments")
+        if not isinstance(raw_segments, list):
+            raise RuntimeError(f"Timeline has no segments array: {source_path}")
+        next_payload: Any = {
+            **payload,
+            "segments": _segments_before_time(
+                [dict(item) for item in raw_segments if isinstance(item, dict)],
+                end_sec,
+            ),
+        }
+    elif isinstance(payload, list):
+        next_payload = _segments_before_time(
+            [dict(item) for item in payload if isinstance(item, dict)],
+            end_sec,
+        )
+    else:
+        raise RuntimeError(f"Timeline has an unsupported payload shape: {source_path}")
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    staged = output_path.with_name(f".{output_path.name}.{uuid.uuid4().hex}.tmp")
+    staged.write_text(json.dumps(next_payload, ensure_ascii=False, indent=2), encoding="utf-8")
+    staged.replace(output_path)
+    return output_path
 
 
 def _cut_video_timeline(
@@ -5847,6 +5888,48 @@ def render_batch_variant_job(variant_job_id: str) -> None:
     debug_json = work_dir / f"{variant_job_id}_compose_debug.json"
     parent_track = subtitle_track_path_for_job(parent_work_dir)
     parent_speaker_track = speaker_track_path_for_job(parent_work_dir)
+    compose_subtitle_track = parent_track
+    compose_speaker_track = parent_speaker_track
+    hard_ad_start_sec: float | None = None
+
+    try:
+        if row_hard_ad_id(parent_row) and row_hard_ad_id(parent_row) == row_hard_ad_id(row):
+            parent_original_value = str(parent_row["original_path"] or "").strip()
+            if not parent_original_value:
+                raise RuntimeError("Batch variant parent hard-ad source path is missing.")
+            hard_ad_start_sec = _hard_ad_start_for_visual_qa(
+                str(parent_job_id),
+                parent_row,
+                Path(parent_original_value),
+                parent_work_dir,
+            )
+            if hard_ad_start_sec is None:
+                raise RuntimeError("Batch variant parent hard-ad boundary is unavailable.")
+            if not parent_speaker_track.exists():
+                raise RuntimeError(
+                    "Batch variant parent speaker track is missing; refusing to duplicate hard-ad characters."
+                )
+            compose_speaker_track = _write_timeline_before(
+                parent_speaker_track,
+                work_dir / "speaker_track.pre_hard_ad.json",
+                hard_ad_start_sec,
+            )
+            if parent_track.exists():
+                compose_subtitle_track = _write_timeline_before(
+                    parent_track,
+                    work_dir / "subtitle_track.pre_hard_ad.json",
+                    hard_ad_start_sec,
+                )
+    except Exception as exc:
+        update_job(
+            variant_job_id,
+            {
+                "status": "FAILED",
+                "phase": "Failed",
+                "error_message": str(exc).strip() or "Variant hard-ad overlay boundary failed",
+            },
+        )
+        return
 
     try:
         protected_handles = _batch_variant_creator_handles(row, parent_row)
@@ -5905,10 +5988,10 @@ def render_batch_variant_job(variant_job_id: str) -> None:
             str(ORIGINAL_PETER_TEMPLATE),
         ]
         compose_args.extend(profile_compose_args(variant_profile))
-        if parent_speaker_track.exists():
-            compose_args.extend(["--speaker-track", str(parent_speaker_track)])
-        if parent_track.exists():
-            compose_args.extend(["--subtitle-track", str(parent_track)])
+        if compose_speaker_track.exists():
+            compose_args.extend(["--speaker-track", str(compose_speaker_track)])
+        if compose_subtitle_track.exists():
+            compose_args.extend(["--subtitle-track", str(compose_subtitle_track)])
         if case_plan and case_plan.exists():
             compose_args.extend(["--plan", str(case_plan)])
         if negative_profile and negative_profile.exists():
@@ -5947,6 +6030,13 @@ def render_batch_variant_job(variant_job_id: str) -> None:
                 parent_row=parent_row,
                 variant_profile=variant_profile,
             )
+
+            if hard_ad_start_sec is not None:
+                _write_timeline_before(
+                    variant_track,
+                    variant_track,
+                    hard_ad_start_sec,
+                )
 
             payload = json.loads(variant_track.read_text(encoding="utf-8"))
             _assert_batch_variant_creator_subtitle_payload(row, parent_row, payload)

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import os
 import subprocess
 import sys
@@ -563,6 +564,56 @@ class HardAdHealthTests(unittest.TestCase):
                     worker_main._validated_hard_ad_id("ad_broken")
                 self.assertEqual(raised.exception.status_code, 400)
                 self.assertIn(expected, str(raised.exception.detail))
+
+
+class BatchVariantHardAdOverlayTests(unittest.TestCase):
+    def test_clips_variant_character_and_caption_timelines_before_hard_ad(self) -> None:
+        from app import pipeline
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir)
+            source = root / "parent-track.json"
+            output = root / "variant-track.json"
+            source.write_text(
+                json.dumps({
+                    "method": "reviewed",
+                    "segments": [
+                        {"start": 1.0, "end": 2.0, "speaker": "peter"},
+                        {"start": 7.5, "end": 9.5, "speaker": "stewie"},
+                        {"start": 10.0, "end": 11.0, "speaker": "peter"},
+                    ],
+                }),
+                encoding="utf-8",
+            )
+
+            pipeline._write_timeline_before(source, output, 8.0)
+
+            payload = json.loads(output.read_text(encoding="utf-8"))
+            self.assertEqual(payload["method"], "reviewed")
+            self.assertEqual(payload["segments"], [
+                {"start": 1.0, "end": 2.0, "speaker": "peter"},
+                {"start": 7.5, "end": 8.0, "speaker": "stewie"},
+            ])
+            self.assertEqual(len(list(root.glob(".*.tmp"))), 0)
+
+    def test_clips_legacy_snake_case_timeline_without_rewriting_key_shape(self) -> None:
+        from app import pipeline
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            path = Path(tmp_dir) / "track.json"
+            path.write_text(
+                json.dumps([
+                    {"start_sec": 1.0, "end_sec": 4.0, "text": "keep"},
+                    {"start_sec": 4.0, "end_sec": 5.0, "text": "drop"},
+                ]),
+                encoding="utf-8",
+            )
+
+            pipeline._write_timeline_before(path, path, 3.0)
+
+            self.assertEqual(json.loads(path.read_text(encoding="utf-8")), [
+                {"start_sec": 1.0, "end_sec": 3.0, "text": "keep"},
+            ])
 
 
 class HardAdUploadValidationTests(unittest.TestCase):
