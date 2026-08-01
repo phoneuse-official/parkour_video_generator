@@ -236,3 +236,10 @@
 - 验证：Python 编译通过；hard-ad 定向 25/25、相邻 fanout/packaging/terminal/compose 152/152；worker 全套 `703/703` 通过。初次 `uv run pytest` 因本机 uv 环境未安装 pytest 无法 spawn，随后使用仓库 `.venv/bin/python -m unittest` 运行同一 unittest 套件及全套成功；这是测试运行器环境差异，不是用例失败。
 - 为制造安全部署窗口，正式 API 暂停 5 个尚未启动 master；Dapital 暂停时发生一次并发 claim，因此精确结果为 119 个 Dapital `PAUSED`、1 个 Dapital `PROCESSING`，没有重复行。当前 Cluely 已到 5 COMPLETED / 2 FAILED / 1 PROCESSING / 114 PAUSED；第三 master `job_8331051b` 在 Final Render progress 64；两个已完成 master 的首批 variants 共 6 COMPLETED / 124 PAUSED。
 - 当前 active 行全部自然收敛后部署 `81af1e6`（同时包含前一提交 `d0bff3d` 的 zero-ad/honest-receipt 修复）。部署后先恢复一个 d0 暂停 variant 做真实 hard-ad 边界复验；必须无双 Peter/Stewie、无双字幕、仍有 CTA 且 SSIM 排除 raw append，才恢复其余任务。
+
+### 2026-08-01 18:21–18:22 UTC — 部署窗口继续等待三条活动链自然收敛
+
+- main 当前 `e89df3b`（含 `d0bff3d`、`81af1e6` 和运行日志），生产仍为 `2163e27`；五服务 active，磁盘约 63GB free（72% used）。
+- 唯一尚未终态的三条链：`job_8331051b` 在 V5 Repair、Cluely `job_0724805f` 与 Dapital `job_7ef8aaf2` 在 Generating media，三者心跳持续。后续 5 master、119 Dapital、114 Cluely 与 124 variants 均为操作性 paused，不会继续 claim。
+- 第一条 Dapital 真实脚本 `xlsx-1099-g19-rally-by-rumor` 已通过 writer/reviewer：用“60 个账号复制同一张截图、旧帖/错币种”解释信息回音室与核对原始作者/时间/标的的机制，Peter/Stewie 冲突和站队式结尾成立；`integrationStyle=none`。内容本身可用，但它由旧 release 生成，最终视觉仍需按 zero-ad 修复前基线单独标记，不能代替部署后样本。
+- `count_render_processes.py` 此刻返回 0，但数据库仍有三个 PROCESSING 且 master 心跳刷新，因此部署判断继续以 API/DB 与真实队列并集 fail closed，未把单一进程计数当作空闲证明。
