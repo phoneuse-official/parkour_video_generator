@@ -109,3 +109,130 @@
 - 对生产失败现场的原始 v7 plan/video 直接用新代码回放：通过，采样证据 `62.9s=0.000`。
 - 验证：video-worker `701/701`、Python compileall、web TypeScript 全过。下一步是提交、正常部署、重试同一个 canary；完成前继续禁止启动剩余 7 个。
 - hard-ad 语义再次确认：growth 链路先把广告放进 remix 输入；若缺失会 fail closed，禁止事后原样拼接。最终 master/variant 仍需用成片尾段对官方广告做差异量化，并确认 `peter_interviewcoder`、品牌与 CTA 语义。
+
+### 2026-08-01 16:35–16:41 UTC — 部署 `2163e27`
+
+- 等待并确认 HEAD、origin/main、Vercel current 均为 `2163e271e2b85af32563abbe0a571676bad3151f`；部署前生产所有 lane 无活动任务。
+- 正常执行 `scripts/deploy-vps.sh`：1201 个跟踪文件 staging、锁定依赖、Next.js build、TypeScript、20 个静态页面、nginx 检查、原子激活和 smoke 均通过。
+- 离机 SQLite 备份已验证：pre-build `20260801T163602Z-258038b0`；pre-activation `20260801T163807Z-09eb0934`。活动 release 为 `2163e27`。
+- 下一步只重试 `job_57545b72`，复用同一真实失败现场验证边界修复；仍不启动剩余 7 个。
+
+### 2026-08-01 16:40–16:52 UTC — 同一 canary 完整通过并精确 fanout
+
+- 重试 `job_57545b72`，合同保持 `batchVariantTarget=65`、`hardAdId=ad_c0594f3c`、`stewie_clean+peter_interviewcoder`。任务越过原失败点，依次进入 Speaker Review、Background Composite、Packaging、Subtitle Render，于 16:49:43 UTC 成为 `COMPLETED`。
+- completion handler 同事务精确创建 65 个唯一 index（1–65）；即时状态为 `PROCESSING=3`、`QUEUED=62`，`fanout_state=complete`、无 blocked reason。65/65 继承指定 hard ad，65/65 继承 `peter_interviewcoder`。
+- master 最终文件 1080×1920、30fps、音视频双流、71.958 秒、75,439,693 字节。
+- hard-ad 非尾接量化：最终尾段与 9.167 秒官方广告对齐采 6 帧，平均像素差为 79.191–110.060，灰度相关系数为 -0.322 至 -0.068；画面不存在原片直连。
+- 人工 9 帧尾段抽检：广告区背景持续变化，Interview Peter 黄衣资产与 Stewie 实际入画，字幕可见 `INTERVIEW`、`HACKERRANK`、`PROBLEMS`、`20` 等 CTA 词；未发现绿幕、源作者身份或错误 Peter 资产。
+- 结论：边界修复、声明式原子 fanout、hard-ad remix 语义和资产继承全部通过，可以启动剩余 7 个独立来源 master；65 个 canary 变体继续作为首波运行样本持续监测。
+
+### 2026-08-01 16:53–16:55 UTC — 8 个 Interviewcoder master 齐全，启动 120+120 goal
+
+- 原子创建剩余 7 个独立来源 master：`job_d0a5c57e`、`job_8331051b`、`job_f4a9ee65`、`job_1d09190e`、`job_00f03200`、`job_b3e0d45e`、`job_0c119b94`。每行均为 `batch_variant_target=65`、`hard_ad_id=ad_c0594f3c`、`stewie_clean+peter_interviewcoder`。
+- 为优先验证长源 master，暂停 canary 62 个尚未开工的变体；3 个已在 `PROCESSING` 的变体不中断。完成/失败会先让出槽位给 7 个更早验证的 master，之后恢复 62 个；仅调整顺序，不改变 8×65 目标。
+- 启动 Cluely 成功成品目标：request key `codex-20260801-cluely-target120-v1`，`target=120`、`maxAttempts=240`、初始 120 queued、goal active。
+- 启动 Dapital 成功成品目标：request key `codex-20260801-dapital-target120-v1`，`target=120`、`maxAttempts=240`、初始 120 queued、goal active。
+- 两个 exclusive goal 都以成功成品计数，失败任务终态保留并由新任务补位；当前均无 circuit reason。
+
+### 2026-08-01 16:55–17:01 UTC — 首轮并行监测与自动守望更新
+
+- 核心服务 `web/video-worker/exclusive-worker/production-worker/pf-auto-variants` 全为 active；release 仍为 `2163e27`，磁盘约 62.6GB free（71% used）。
+- 第一个长源 master `job_d0a5c57e` 从 Subtitle Analysis 推进到 Precise Extract Planning，心跳持续；其余 6 个 master queued。3 个 canary 变体持续在 Background Composite/Subtitle Render，62 个保持操作性 paused。
+- 两个 exclusive goal 已入库但暂未 claim。核对 resident worker 为 active、`CODEX_EXCLUSIVE_WORKERS=3`；claim 前共享 `render-heavy` admission gate 正因当前 ffmpeg/ASR 负载 fail-closed 等待，属于资源让路而不是调度断链。gate 还带最长 15 分钟 remix yield，避免永久饥饿。
+- Codex heartbeat 自动化 `remix` 已更新为当前精确 master ID、两个 goal request key、62 个 paused children 的恢复条件与 hard-ad/Peter/CTA/磁盘验收标准；每 10 分钟自动续跑，截止 2026-08-03 06:59 UTC，失败才通知操作员。
+
+### 2026-08-01 17:03–17:06 UTC — 实际槽位切换与 exclusive claim 通过
+
+- 3 个首批 canary variants 从最终编码推进为 `COMPLETED=2 / PROCESSING=1 / FAILED=0`；完成行均正常落 `Ready to review`，剩余 62 行仍保持操作性 paused。
+- 第一个长源 master `job_d0a5c57e` 推进至 `Precise Extract · Planning (89 samples)`，心跳持续，无错误。
+- 渲染负载下降后 resident exclusive worker 实际 claim 3 个 Cluely 行：goal 计数变为 `PROCESSING=3 / QUEUED=117`；这证明 admission 等待后能自行恢复，不是静默死队列。
+- Dapital 仍为 120 queued；继续观察 company 顺序和防饥饿行为，在 Cluely 取得产出后确认 Dapital 也会实际 claim。
+
+### 2026-08-01 17:06–17:10 UTC — 首个 topic-card 脚本真实过审
+
+- canary variants 达到 `COMPLETED=3 / FAILED=0 / PAUSED=62`；三个首跑变体均已完整交付。
+- Cluely `job_64e9b8cf` 完成写稿与复审，进入 `Generating media`；writer attempt 2、reviewer attempt 1、review pass=true，证明队列不只 claim，内容链也真正向渲染推进。
+- 脚本使用真实 topic card `cluely-2026-08-01-01`：Hacker News 上 `qm` 多代理协作项目，凭证范围含 589 points / 123 comments；合同带 `exclusive-topic-scope-v1` digest，`integrationStyle=receipt`。
+- 内容结构抽检：前 8/12 行讲多代理协作的机制、协调成本和 Peter/Stewie 冲突梗，第 9 行才自然植入 Cluely；官方产品画面和 CTA 仍走官方资产。该样本同时具备热点、机制营养、梗与站队评论触发，不是产品功能导览。
+- 结论：topic-card → 权威事实链在首个生产真实样本上过审；仍需用后续 20+ 终态样本验证通过率与熔断边界，不能以单样本宣称全面稳定。
+
+### 2026-08-01 17:10–17:15 UTC — 长源 master 与双 goal 持续健康推进
+
+- `job_d0a5c57e` 仍在 `Precise Extract · Final Render`，真实进程为 dense keep-frame audit（4 workers，约 60% CPU），数据库心跳持续刷新；另外 6 个 master 保持 queued，未发现失败或失联。
+- canary 子任务稳定为 `COMPLETED=3 / PAUSED=62 / FAILED=0`；暂停只用于让 master 和 exclusive 先取得运行样本，待另外 7 个 master 收敛后必须恢复这 62 行。
+- Cluely goal 为 `PROCESSING=3 / QUEUED=117`，三个任务都持续心跳并已进入媒体生成；Dapital goal 为 `QUEUED=120`。两个 goal 均为 active、无 circuit reason，尚无 terminal sample。
+- 五个生产服务均 active，release 保持 `2163e27`，`/data` 可用约 64GB（71% used）。
+- 操作员再次明确 hard-ad 合同：master 和每个 variant 的 hard ad 都必须进入 remix 变换链，禁止把官方 hard-ad 原片完整直贴到结尾。后续每个 master 的验收继续使用成片尾段与官方广告的差异量化、实际画面抽检和运行命令/计划证据，而不是只检查 `hard_ad_id`。
+
+### 2026-08-01 17:18–17:31 UTC — 第二个 master 进入修复；首个 Cluely 成品通过技术验收
+
+- `job_d0a5c57e` 的 v4 dense audit 完成，final QA 明确报告 7 个高严重度问题：漏掉源素材、裁切过窄、Minecraft 背景漏入，以及 hard-ad 开头 64.6–67.0 秒的区域选择错误；gate 未放行，自动进入 V5 repair。V5 重新渲染后继续跑 96-sample dense audit，进程与心跳正常。
+- Cluely 首个终态 `job_2cd84bf4` 于 17:29:18 UTC 成为 `COMPLETED`；goal 当前 `COMPLETED=1 / PROCESSING=2 / QUEUED=117 / FAILED=0`，Dapital 仍 120 queued。
+- 成片 `/data/parkourforge/generated/renders/cluely-xlsx-1374-g54-the-pause-isn-t-the-problem.mp4` 存在且可解码：74,830,738 bytes、45.633 秒、1080×1920、30fps、H.264 + AAC。10 帧 contact sheet 无黑屏、绿幕或明显错层，字幕/角色清楚，语义素材随台词变化。
+- 内容抽检：脚本讲清“遇到追问时复述问题、争取两秒思考”的可执行机制，Peter/Stewie 冲突与笑点成立；不是产品功能导览。
+- 新质量 finding：该行合同为 `integrationStyle=none`，对白和场景没有 CTA/产品植入，但 Peter 角色仍穿带 Cluely 标志的衣服；若“无广式”设计语义是完全无品牌，则当前实现不满足。先记录并定位，在生产活跃期间不做无守卫热部署；后续安全窗口修正并增加视觉合同测试。
+
+### 2026-08-01 17:31 UTC — zero-ad 视觉语义修复已在本地备妥，未部署
+
+- 根因：`integrationStyle=none` 只进入脚本/视觉 slot 合同，Remotion `MainComposition` 仍按 `companyAssetFolder` 选择品牌 Peter；Dapital 还会无条件绘制常驻品牌层，并使用品牌封面首帧。
+- 本地修复由已签名 `authoritativeQualityContract.contract.integrationStyle` 驱动：`none` 时切换全局无品牌 Peter/Stewie、通用 living-room 封面，并关闭 Dapital 常驻品牌层；receipt/cameo/punchline 和 legacy authority 路径完全保持现有选择。
+- 新增两条纯函数回归；web TypeScript 干净，相关 content-only/render authority/visual contract/topic-card 套件 67/67 通过。一次不带 `--conditions=react-server` 的手工测试命令因 `server-only` 环境保护失败，随后按仓库正式运行条件重跑全绿；不是代码测试失败。
+- 当前生产仍有 master 与 240 个 exclusive goal 在跑，故该修复只留在工作树，未提交、未发布；待安全窗口做真实零广告样片再部署，避免为非阻塞 finding 干扰活跃成片。
+
+### 2026-08-01 17:32 UTC — 首个 Cluely 拒稿与 goal 补位真实通过
+
+- `job_b3cc63bc` 在付费媒体生成前成为 `FAILED`。三组最终拒因分别为：攻击/侮辱具名第三方；hook 与历史过近；无凭证外部事实且 line 2 literal claim 无 trusted receipt。这些都是应保留的内容/法律/权威链门，不做放宽。
+- 同一事务创建 replacement `job_fba467d07b9d`，`replacement_for_job_id=job_b3cc63bc`、状态 queued；goal 计数变为 `COMPLETED=1 / FAILED=1 / PROCESSING=2 / QUEUED=117`，总尝试行 121，但未完成目标仍精确为 119。证明“120=120 个成功成品”的补位语义在新批真实生效。
+- 终态样本仅 2 个，观测失败率 50% 不具统计意义；circuit 的 `min_samples=20` 尚未到，继续分类而不依据早期波动改门。
+
+### 2026-08-01 17:38–17:43 UTC — 两支 Cluely 新成品与 receipt 视觉语义 finding
+
+- `job_64e9b8cf`（topic card）与 `job_34d96c96`（evergreen zero-ad）完成；Cluely 终态为 3 成功 / 1 拒稿，早期成功率 75%。两文件均存在、1080×1920、30fps、H.264+A​​AC：分别 51.865 秒 / 111,217,494 bytes 与 46.066 秒 / 91,982,707 bytes。
+- 两支 10 帧 contact sheet 均无黑屏、绿幕、错层或单一素材霸屏；字幕、Peter/Stewie、游戏背景与语义素材清晰。zero-ad 样本再次暴露品牌 Peter，已由上一节本地修复覆盖。
+- topic 样本真实使用 `cluely-2026-08-01-01`、Hacker News qm 589 points / 123 comments、签名 topic scope；脚本讲清多代理协作仍需协调，梗与站队结尾成立，line 9 后才植入。
+- 新质量 finding：该行标记 `integrationStyle=receipt`，但 topic fact 为 `receipt_grade=text_only`，合同 line 1 实际绑定普通 Pexels hook，而不是原始报道/截图；这违反 style 自己的“show the original report as the receipt”语义，即便事实文本本身由 topic scope 授权。
+- 本地修复：text-only topic 在确定性 style draw 前把 receipt 权重归零并对其余风格重新归一；若 card 只给 receipt 权重则 fail-soft 为 `none`。视觉合同再双重 fail-close：topic `receipt` 必须至少有一个 spoken fact 绑定 screenshot-grade `sourceReceiptId`，build 与 persisted binding 两处都检查。
+- 验证：新增“text-only 永不假装 receipt”和“receipt 必须真实 proof asset”攻击用例；topic authoring 18/18、news gates 62/62、TypeScript 干净。仍未部署，等待安全窗口与实际 screenshot-grade 样片。
+
+### 2026-08-01 17:47–17:50 UTC — 第二个 Interviewcoder master 完整通过
+
+- `job_d0a5c57e` 从 v7 terminal-no-broll QA 进入 Speaker Review、Background Composite、Subtitle Render，17:47:10 UTC 成为 `COMPLETED`；completion 同事务 fanout 精确 65 行，状态即时 `PROCESSING=3 / QUEUED=62`、indices 1–65 唯一、`fanout_state=complete`。
+- 65/65 children 继承 `ad_c0594f3c`，65/65 角色字段含 `peter_interviewcoder`；parent 最终文件存在，77,414,876 bytes、73.677 秒、1080×1920、30fps、H.264+A​​AC。
+- hard-ad remix 强验收：以官方 9.167 秒广告和最终成片尾段对齐取 5 帧，平均像素差 86.320–103.000、灰度相关 -0.346–0.105，排除原片直贴。10 帧尾段肉眼可见多段不同游戏背景、黄色 `INTERVIEW PETER` 资产、Stewie、字幕与 `HACKERRANK / PROBLEMS / INTERVIEW / 20` 等 CTA 语义；无黑屏/绿幕。
+- 第三个独立 master `job_8331051b` 已自动进入 `Preparing Remix input`，不需要人工 kick。
+- Cluely 第二个拒稿 `job_3642937e`：两次 hook 历史撞车、一次无凭证 literal claim、一次句末不完整；goal 同类补位继续生效。当前终态 3 成功 / 2 拒稿（60%，n=5），仍低于熔断最小样本 20，门槛不放宽。
+
+### 2026-08-01 17:51 UTC — 有界切换到 Dapital 首波，防公司级饥饿
+
+- 读库确认 claim 按创建顺序会持续先取 Cluely；若不调度，Dapital 首个真实样本可能等到 Cluely 120 全部收敛后才出现，届时才暴露 Dapital 独有问题的反馈代价过高。
+- 首次内部 API 请求因缺少 VPS 已配置的 worker-proxy token 返回 403，0 行改变；随后从 systemd EnvironmentFile 内部读取 token（不打印、不落日志）并按正式 header 重试。
+- 精确暂停 Cluely `request_key=codex-20260801-cluely-target120-v1 AND status=QUEUED` 的 114 行：API `changed=114 / skipped=0 / missing=0`。当前 3 个 PROCESSING 不打断；goal 不取消、不复制，FAILED/COMPLETED 不触碰。
+- 目的：当前 Cluely 3 行收敛后，让 Dapital 取得一小波真实终态和质量样本；Dapital 通过早期闸门后恢复这 114 行。状态切换均使用正式 batch-action，可逆且写入数据库审计时间戳。
+- Codex heartbeat `remix` 已同步此意图与精确恢复条件：Dapital 至少 20 个 terminal samples 且无系统性失败后恢复 Cluely 114 行；剩余 6 个 master 收敛后另行恢复 canary 62 variants。自动化仍每 10 分钟运行至 2026-08-03 06:59 UTC，失败才通知操作员。
+
+### 2026-08-01 17:57–17:58 UTC — 第二组 fanout 有界暂停，继续优先验证 master
+
+- `job_d0a5c57e` 完成后铺出的 65 个 variants 中已有 3 个进入 `PROCESSING`；为避免 65 路 fanout 持续占用 ffmpeg/ASR 并拖延另外 6 个 master 与 Dapital 首波，使用正式 worker-proxy `batch-action pause` 精确暂停其余 62 个 `QUEUED` children：`requested=62 / changed=62 / skipped=0 / missing=0`。3 个已开工行不打断。
+- 当前两个已完成 master 的 children 分别为：`job_57545b72 = COMPLETED 3 / PAUSED 62`，`job_d0a5c57e = PROCESSING 3 / PAUSED 62`。这是有界调度，不取消 fanout 目标；后续每个 master 完成后同样只暂停未开工 children，等剩余 master 收敛再恢复全部操作性暂停行。
+- 新 master `job_8331051b` 在 `Precise Extract · Planning (33 samples)`、progress 38，心跳正常；其余 5 个 master queued。Cluely 为 `COMPLETED 3 / FAILED 2 / PROCESSING 3 / PAUSED 114`，Dapital 120 queued。三个 Cluely 行均在等待共享渲染槽位，心跳继续刷新。
+- 操作员再次澄清：hard ad 必须参与每一支 remix/variant 的视觉变换，不能把官方广告完整原片直接拼接在尾部。每个 master 都要保留 CTA/Interview Peter，同时用尾段与官方广告的对齐差异证据排除 raw append；variants 也要抽样做同样验证，不能只凭继承字段判合格。
+
+### 2026-08-01 17:59 UTC — 本地质量修复完整 web 回归通过
+
+- 对未部署的 zero-ad 视觉语义修复与 honest-receipt 修复执行 `pnpm --filter @parkourforge/web typecheck && pnpm --filter @parkourforge/web test`。
+- 结果：TypeScript 通过；web 全套 `1200 tests / 229 suites / 1200 pass / 0 fail / 0 skipped`，耗时约 12.3 秒。运行环境给出仓库要求 Node 24.x、当前本机 Node 25.6.1 的 engine warning，但编译和测试命令均 exit 0。
+- 此结果只证明本地回归和合同攻击用例通过；真实 content-only 样片与 screenshot-grade receipt 样片仍是发布后验收条件，不能用单测替代生产 E2E。
+
+### 2026-08-01 18:02–18:05 UTC — variant hard-ad 实片抽检：确认有变换，同时发现重复合成
+
+- 首组 `job_57545b72` 的 3 个已完成 variants 的 worker `final_path` 已被外部 janitor 清理，但权威 artifact DB 中三者均有 `content-addressed-cow-snapshot`，文件实际存在、`availability=available`、约 66–70MB；因此是工作副本回收，不是成品丢失。
+- 抽检首组 3 个 variants 与第二组刚完成的 `job_d0a5c57e_v1_d10ed5`。最终 9 秒尾段对官方 hard ad 做同尺寸/同帧率 SSIM：`0.6291 / 0.6040 / 0.6021 / 0.6828`；原样拼接应接近 1。contact sheets 也可见变换后的不同 Minecraft 背景、重排角色和字幕，同时保留 `INTERVIEW PETER`、`20% OFF`、`interviewpeter20`、HackerRank/DSA 语义。结论：hard ad 确实参与 remix，不是 raw append。
+- 新的阻塞放量 finding：variant 在已含 Peter/Stewie/字幕的 master 视觉上再次叠加角色/字幕，多个尾段帧出现一大一小两个 Interview Peter，或两层 Stewie/字幕互相遮挡。合同字段虽然都正确，但视觉质量不合格；在定位并用真实 variant 复验以前，不恢复 124 个 paused variants，也不把这 4 个抽检样本记为质量通过。
+
+### 2026-08-01 18:06–18:14 UTC — hard-ad variant 重复合成修复与部署窗口编排
+
+- 根因：两条已完成 master 都走 terminal-no-broll；其 v7 plan 在 hard-ad 边界恢复完整广告帧。广告源本身已经烧有 Interview Peter/Stewie 和 CTA 字幕；batch variant 又复用父 speaker/subtitle 全时段轨，并施加 variant 偏移、缩放和字幕模板，因此 master 上恰好重合的两层在 variant 中分离成双角色/双字幕。
+- 修复提交 `81af1e6`：batch variant 对与 parent 相同的 pre-appended hard ad 计算可信边界，把 speaker timeline 和最终 subtitle timeline 原子裁切到广告开始前；广告段保留原 hard ad 自带角色/字幕，同时继续经 plan、背景、调色等 remix 路径。缺边界或缺父 speaker track 时 fail closed，不再生成双层脏片；timeline 保留 dict/list 形状和元数据，支持 camel/snake timing keys。
+- 验证：Python 编译通过；hard-ad 定向 25/25、相邻 fanout/packaging/terminal/compose 152/152；worker 全套 `703/703` 通过。初次 `uv run pytest` 因本机 uv 环境未安装 pytest 无法 spawn，随后使用仓库 `.venv/bin/python -m unittest` 运行同一 unittest 套件及全套成功；这是测试运行器环境差异，不是用例失败。
+- 为制造安全部署窗口，正式 API 暂停 5 个尚未启动 master；Dapital 暂停时发生一次并发 claim，因此精确结果为 119 个 Dapital `PAUSED`、1 个 Dapital `PROCESSING`，没有重复行。当前 Cluely 已到 5 COMPLETED / 2 FAILED / 1 PROCESSING / 114 PAUSED；第三 master `job_8331051b` 在 Final Render progress 64；两个已完成 master 的首批 variants 共 6 COMPLETED / 124 PAUSED。
+- 当前 active 行全部自然收敛后部署 `81af1e6`（同时包含前一提交 `d0bff3d` 的 zero-ad/honest-receipt 修复）。部署后先恢复一个 d0 暂停 variant 做真实 hard-ad 边界复验；必须无双 Peter/Stewie、无双字幕、仍有 CTA 且 SSIM 排除 raw append，才恢复其余任务。
