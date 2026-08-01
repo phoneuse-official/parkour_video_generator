@@ -268,3 +268,17 @@
 - 根因：hard-ad 视觉模式只在首次 `append_hard_ad_to_video` 生效；batch variants 直接复用 parent 已预拼接 source，因此该函数永远不走。修复方向：角色/字幕仍在边界前裁切；完成 composite 后按可信边界切分，只对广告尾段应用 `inset_blur / color_pop / inset_dark`，再无损复用原音频并拼回；所有 65 个 variant 禁用 `original` 模式，缺边界/非变换模式继续 fail closed。
 - 本地修复已完成：batch composite 后新增带心跳的 hard-ad 尾段变换，输出 `hard_ad_variant_remix.json` 记录可信边界、模式和输入/输出；三种模式都保留完整广告画面，其中 color-pop 也增加可见边框，避免只做近似不可见调色。合成后的角色/字幕时间线仍在广告边界前结束。
 - 真实 ffmpeg 有纹理 smoke：输入/输出均 4.000 秒，H.264 + AAC 保留，输出 2,171,711 bytes；变换后尾段对原尾段 SSIM `0.761496`。纯色 2 秒探针因压缩后低于生产最小体积门槛被正确拒绝，随后有纹理探针完整通过。Python compile、定向 42/42、worker 全套 707/707 通过。
+
+### 2026-08-01 19:36–19:50 UTC — 第二次部署与同 ID canary 通过
+
+- Vercel 于 19:36 UTC 对齐 `62b3bcb`；数据库与真实渲染进程均为空后，正常 `scripts/deploy-vps.sh` 再次完成双备份、build、身份/队列守卫、激活和 smoke。生产 release 为 `62b3bcb81aa5228ecdde1312d5477f11d4dd34cb`，五服务 active。
+- 通过正式单任务 retry 重跑同一个 `job_d0a5c57e_v4_d1feec`，控制父片、hard ad 和 variant index 不变。运行期真实出现 `Hard-ad Remix 70%`，随后完成 Subtitle Render/Packaging，19:49 UTC `COMPLETED`。
+- 审计 `hard_ad_variant_remix.json`：可信边界 64.633 秒、模式 `inset_blur`、输入为 composite、输出为独立 remixed 文件；最终成片 66,550,089 bytes、73.983 秒、1080×1920、30fps、H.264 + AAC。
+- 广告段按 64.633 秒精确对齐官方原片，SSIM `0.779189`（旧版同 ID 为 `0.985593`）；10 帧 contact sheet 与 1080×1920 单帧检查均显示缩小的清晰广告前景 + 模糊广告背景，Interview Peter、`20% OFF`、`interviewpeter20`、HackerRank/DSA CTA 完整可读，无第二套 Peter/Stewie、无第二层字幕。
+- artifact 权威链正确：旧 artifact `bfa997...` 仍 available 但 `superseded_by=94108c...`；新 artifact `94108c...` available 且未被 supersede。canary 判通过，可以进入受控放量；仍不一次恢复全部 variants。
+
+### 2026-08-01 19:52–19:55 UTC — 受控放量启动
+
+- 正式 batch-action 恢复剩余 5 个 Interviewcoder masters：`job_f4a9ee65`、`job_1d09190e`、`job_00f03200`、`job_b3e0d45e`、`job_0c119b94`，changed 5/5；监测器每 30 秒检查其状态，并在每个 fanout 后立即暂停未开工 children，避免 variants 抢占 master 产能。
+- Dapital 只恢复 20 个 post-fix 样本，changed 20/20；其余 99 行保持 paused。首轮实际为 3 processing / 17 queued，旧版基线 1 completed；Cluely 114 行继续 paused。达到至少 20 个 post-fix terminal 样本并完成内容、失败率、circuit、zero-ad/receipt 视觉闸门后，才恢复剩余双公司目标批。
+- 首个恢复 master `job_f4a9ee65` 已进入 `Precise Extract · Negative Profile`，其余 4 个等待 remix 槽位；Dapital 3 行已被 exclusive worker claim。没有一次性恢复 variants。
