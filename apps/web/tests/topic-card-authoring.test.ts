@@ -25,6 +25,7 @@ import {
   buildExclusiveTopicAssignmentBrief,
   exclusiveGoldenBriefWithIntegrationStyle,
   exclusiveNewsRatio,
+  exclusiveTopicSlotRank,
   isExclusiveTopicSlot,
   loadFreshExclusiveTopicCardFile,
   topicReceiptIds,
@@ -259,6 +260,55 @@ describe("topic-card assignment swap (L2/L3)", () => {
     }
   });
 
+  it("does not reset the topic round-robin when the worker authors one job per call", async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), "topic-card-per-job-rank-"));
+    const topics = ["topic-a", "topic-b", "topic-c", "topic-d"]
+      .map((topicId) => topicFixture({ topicId, grade: "text_only" }));
+    try {
+      await writeCard(dir, cardFixture("dapital", topics));
+      await withTopicEnv(
+        {
+          PARKOURFORGE_TOPIC_CARDS: "1",
+          PARKOURFORGE_TOPIC_CARDS_DIR: dir,
+          PARKOURFORGE_NEWS_RATIO_DAPITAL: "0.3",
+        },
+        async () => {
+          const assignment = (number: number): ExclusiveGoldenProductionAssignment => ({
+            number,
+            referenceId: `G${number}`,
+            brief: `G${number}: SCRIPT THESIS — golden`,
+          });
+          const separately = await Promise.all(
+            [1101, 1102, 1103].map(async (number) =>
+              applyExclusiveTopicCardAssignments({
+                companyId: "dapital",
+                assignments: [assignment(number)],
+              })
+            ),
+          );
+          assert.deepEqual(
+            separately.map((result, index) =>
+              result.bindings.get(1101 + index)?.topic?.topicId
+            ),
+            ["topic-c", "topic-d", "topic-a"],
+          );
+          const batched = await applyExclusiveTopicCardAssignments({
+            companyId: "dapital",
+            assignments: [1101, 1102, 1103].map(assignment),
+          });
+          assert.deepEqual(
+            [1101, 1102, 1103].map((number) =>
+              batched.bindings.get(number)?.topic?.topicId
+            ),
+            ["topic-c", "topic-d", "topic-a"],
+          );
+        },
+      );
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
   it("keeps integration styles pinned to the queue batch day across UTC midnight", async () => {
     const dir = await mkdtemp(path.join(os.tmpdir(), "topic-cards-day-seed-"));
     try {
@@ -429,6 +479,14 @@ describe("topic-card assignment swap (L2/L3)", () => {
     assert.equal(isExclusiveTopicSlot(17, 0.6), false);
     assert.equal(isExclusiveTopicSlot(4, 0), false);
     assert.equal(isExclusiveTopicSlot(10, 1), true);
+    assert.equal(exclusiveTopicSlotRank(1, 0.3), 0);
+    assert.equal(exclusiveTopicSlotRank(2, 0.3), 1);
+    assert.equal(exclusiveTopicSlotRank(3, 0.3), 2);
+    assert.equal(exclusiveTopicSlotRank(4, 0.3), undefined);
+    assert.equal(exclusiveTopicSlotRank(11, 0.3), 3);
+    assert.equal(exclusiveTopicSlotRank(12, 0.3), 4);
+    assert.equal(exclusiveTopicSlotRank(1101, 0.3), 330);
+    assert.equal(exclusiveTopicSlotRank(1113, 0.3), 335);
   });
 
   it("computes receipt ids only for all-screenshot topics", () => {

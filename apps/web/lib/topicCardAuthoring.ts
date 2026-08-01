@@ -103,6 +103,24 @@ export function isExclusiveTopicSlot(scriptNumber: number, ratio: number): boole
   return (Math.max(1, Math.trunc(scriptNumber)) - 1) % 10 < Math.round(boundedRatio * 10);
 }
 
+/** Absolute zero-based rank among topic slots. The worker authors one script
+ * per request, so a request-local `topicSlotRank++` resets to zero on every
+ * job and silently assigns topics[0] forever. Deriving the rank from the
+ * reserved script number makes one-job and batch authoring choose the same
+ * round-robin topic. */
+export function exclusiveTopicSlotRank(
+  scriptNumber: number,
+  ratio: number,
+): number | undefined {
+  const boundedRatio = Math.max(0, Math.min(1, ratio));
+  const slotsPerDecade = Math.round(boundedRatio * 10);
+  if (slotsPerDecade <= 0) return undefined;
+  const zeroBased = Math.max(1, Math.trunc(scriptNumber)) - 1;
+  const withinDecade = zeroBased % 10;
+  if (withinDecade >= slotsPerDecade) return undefined;
+  return Math.floor(zeroBased / 10) * slotsPerDecade + withinDecade;
+}
+
 /** Card text enters a paid writer prompt; anything that survives schema
  * validation but is not plain single-line prose fails here and demotes the
  * slot to its golden brief. */
@@ -742,10 +760,10 @@ export async function applyExclusiveTopicCardAssignments(params: {
     }
     const ratio = exclusiveNewsRatio(companyId);
     const bindings = new Map<number, ExclusiveTopicAssignmentBinding>();
-    let topicSlotRank = 0;
     const mapped = assignments.map((assignment) => {
-      const topic = card && isExclusiveTopicSlot(assignment.number, ratio)
-        ? card.topics[topicSlotRank++ % card.topics.length]
+      const topicSlotRank = exclusiveTopicSlotRank(assignment.number, ratio);
+      const topic = card && topicSlotRank !== undefined
+        ? card.topics[topicSlotRank % card.topics.length]
         : undefined;
       try {
         const resolvedWeights = resolveIntegrationStyleWeights({

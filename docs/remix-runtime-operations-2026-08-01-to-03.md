@@ -340,3 +340,23 @@
 - 但 1112 又揭示更细的真实性漏洞：首句把凭证的 `nearly 1,200 wallets` 写成精确 `1,200 cold wallets`，且结尾再次做了“Cold Wallets Are Safe / Seeds Can Get Hacked”的过度归纳；该稿可做诊断样本，不计入最终质量样本。
 - 本地修复不放宽单位门：writer brief 和最终 reviewer 新增“保留完整 currency/unit”与“保留 weak seed 等机制限定”指令；数字权威链新增 qualifier 签名语义，`nearly≈almost`、`more than≈over`、`about≈roughly` 可通，但丢掉限定词变精确值必拦。
 - 验证：先级定向 82/82、TypeScript 干净；web 全套 `1202/1202`。第一次手工定向命令因漏 `--conditions=react-server` 发生 `server-only` 环境保护，未运行用例；随后使用仓库正式条件重跑全绿。待当前 1108/1110/1112 自然终态后才提交部署。
+
+### 2026-08-01 21:51–21:56 UTC — zero-ad 视觉 E2E 通过，qualifier 修复已推送
+
+- 1108 `job_a141189a` 是部署 `d0bff3d` 以后首个完整 `integrationStyle=none` Dapital 视觉样本；成片 106,820,348 bytes / 47.898s / 1080×1920 / 30fps / H.264 + AAC。9 帧 contact sheet 实看：全片无 Dapital logo/常驻品牌层/产品卡/CTA，Peter 为通用白衬衫资产而非 Dapital 品牌服；单套 Peter/Stewie、字幕和语义 B-roll 正常。zero-ad “无广不只是脚本不念广告”的生产 E2E 验收通过。
+- 1110 `job_5aa6cd20` 也完成，80,044,523 bytes / 46.767s；其 punchline 脚本围绕“把别人的原话和自己分析混为一体”的具体机制，产品在 line 9 后出场。
+- 修复 + 测试 + 本日 ops log 已提交并推送 `1b40f9e` (`exclusive: preserve news fact qualifiers`)。当时生产仅剩 1112 一行 processing，继续等它自然终态，然后依次等 Vercel 同 SHA、正常 deploy-vps、新 topic canary。
+
+### 2026-08-01 22:09–22:15 UTC — `1b40f9e` 正常部署，1113 topic canary 启动
+
+- 1112 `job_848a9d5a8616` 自然完成后，数据库全局 `PROCESSING=0 / QUEUED=0`；真实 Remotion/ffmpeg 链已退出，五服务 active，磁盘 60GB free / 73% used。Vercel Production 已对齐 `1b40f9e25b9413708c0b99bd8ca664747252a910`。
+- 为满足 clean-tree 守卫，只 stash 未提交的 ops-log 增量；正常 `scripts/deploy-vps.sh` 完成锁定 Node 24.18 / Python 3.12 / pnpm 10.34、Next build + TypeScript、nginx、smoke、旧 release prune，未使用 force/skip。pre-build 备份 `/Users/abdullaababakre/.parkourforge/backups/20260801T221047Z-a0893e52`，pre-activation 备份 `/Users/abdullaababakre/.parkourforge/backups/20260801T221247Z-35e1af1f`，均离机验证通过。部署后 stash 已恢复。
+- 生产 release 现为 `1b40f9e25b9413708c0b99bd8ca664747252a910`，五服务 active，部署后 DB live 仍为 0。只通过正式 batch-action 恢复 1111 的 paused replacement `job_3c38b6b190e7`；它将由正式 allocator 取 1113（仍是 Dapital 30% 配比中的 topic slot）。其他 Dapital/Cluely/master/variant 均保持 paused，等这一条真新闻证据链。
+
+### 2026-08-01 22:15–22:21 UTC — 真正的新闻收敛根因：per-job round-robin 每次归零
+
+- 1113 `job_3c38b6b190e7` 在新 release 上三稿均未通过：两稿在 line 11 额外加 CTA；两稿 hook 与已进 ledger 的 1112 过近；一稿数字对象绑定失败。拒因中不再出现丢 `dollars`、丢 `nearly`或把 weak seed 扩成整个类别，证明 `1b40f9e` 的新指令/确定性门已生效；但同题 hook 空间已被自己挤满。
+- 代码复盘发现系统性根因：`applyExclusiveTopicCardAssignments` 用请求内 `topicSlotRank++` 做 card topic round-robin；resident worker 每个 job 只请求一个 assignment，所以游标每次从 0 开始。结果 1101/1102/1103/1111/1112/1113 全部被错配 `topics[0]` cold-wallet，而当日卡其实有 4 个不同选题（cold-wallet、PONS -26.7%、CZ wallet diversification、XRP Ledger upgrade）。这直接重现 A7 的“写手觉得新、历史门觉得重复”收敛。
+- 本地修复新增 `exclusiveTopicSlotRank(scriptNumber, ratio)`：按绝对 reserved script number 计算其在全局 topic slots 中的 rank，再对 card topics 取模。因此同一号在 one-job 和 batch 模式必定选同一题，但连续新闻号不再永远选 topic 0。
+- 回归钉住 30% 配比的绝对 rank，并分别以三次单 job 调用和一次 batch 调用验证 1101/1102/1103 都是 `topic-c/topic-d/topic-a`，不会回到全 topic-a。定向 83/83、TypeScript 干净、web 全套 `1203/1203`。
+- 1113 失败后 goal replacement 在 slot 释放竞态中已被 claim 为 1114（evergreen）并进入媒体，不中断已开始付费链；其他 queued 为 0。待 1114 自然完成后部署 round-robin 修复。
