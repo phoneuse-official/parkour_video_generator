@@ -37,7 +37,10 @@ import {
   writeExclusiveSupplyTextAtomic,
 } from "@/lib/exclusiveSupplyTransaction";
 import { acquireExclusiveGenerationLock } from "@/lib/exclusiveGenerationLock";
-import { exclusiveVisualContractDigest } from "@/lib/exclusiveVisualContract";
+import {
+  exclusiveVisualContractDigest,
+  isTopicAuthoredExclusiveContract,
+} from "@/lib/exclusiveVisualContract";
 import { GENERATED_HISTORY_DIR, GENERATED_RENDERS_DIR } from "@/lib/generatedPaths";
 import type { ExclusiveScriptGenerationProvenance } from "@/lib/exclusiveScriptProvenance";
 import {
@@ -1149,7 +1152,9 @@ function reserveScriptRow(
   const quality = validateExclusiveBatchScript(
     clientId,
     row.script,
-    row.qualityContract?.lines.some((line) => Boolean(line.sourceReceiptId))
+    // Same topic-card scope key as exclusiveProductionInventoryRowIssues.
+    isTopicAuthoredExclusiveContract(row.qualityContract) ||
+      row.qualityContract?.lines.some((line) => Boolean(line.sourceReceiptId))
       ? {
           allowReceiptedExternalFacts: true,
           ...(row.qualityContract?.integrationStyle === "none" ? { contentOnly: true } : {}),
@@ -1262,7 +1267,9 @@ async function buildInventorySelection(
     const quality = validateExclusiveBatchScript(
       params.clientId,
       row.script,
-      row.qualityContract?.lines.some((line) => Boolean(line.sourceReceiptId))
+      // Same topic-card scope key as exclusiveProductionInventoryRowIssues.
+      isTopicAuthoredExclusiveContract(row.qualityContract) ||
+        row.qualityContract?.lines.some((line) => Boolean(line.sourceReceiptId))
         ? {
             allowReceiptedExternalFacts: true,
             ...(row.qualityContract?.integrationStyle === "none" ? { contentOnly: true } : {}),

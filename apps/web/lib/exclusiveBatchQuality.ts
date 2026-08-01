@@ -15,7 +15,23 @@ export type ExclusiveScriptQualityReport = {
 };
 
 const PROMPT_LEAK = /\b(?:cta slot|hook direction|placement tier|source material standards|b[- ]?roll slot|screenshottable|prompt|system message|as an ai)\b/i;
+// Certainty vocabulary alone is not the promise. "you will double your money",
+// "you print money every single time", "walked away richer, with no
+// exceptions" and "pays for itself in a week, every week, without fail" contain
+// none of the words below, so the second half detects promise SEMANTICS:
+// second-person/impersonal future gain, and a universal-frequency framing
+// attached to a gain. Company-independent — this is a floor, not a knob.
 const UNSAFE_ABSOLUTE_CLAIM = /\b(?:guaranteed (?:profit|returns|results|income|job|offer)|risk[- ]free|100% (?:win|success|accurate)|cannot lose|can't lose)\b/i;
+const RETURN_PROMISE = /\b(?:you|we|they|anyone|everyone|people|users?|traders?|viewers?|candidates?|students?|clients?)\s*(?:['’]ll|will|would|are going to|is going to|gonna|always|automatically|end up)\b[^\n.!?]{0,30}?\b(?:doubl(?:e|ing)|tripl(?:e|ing)|quadruple|10 ?x|multiply|earn|make|makes|making|profit|win|land|score|bank|pocket|clear|print|cash out|get paid|get rich|come out ahead|walk away|ace|nail)\b|\b(?:doubl(?:e|es|ed|ing)|tripl(?:e|es|ed|ing)|10 ?x|multiply|grow)\s+(?:your|their|his|her|its|the)\s+(?:money|cash|account|portfolio|bag|returns?|income|salary|offers?|profits?)\b|\bprints? money\b|\bprinting money\b|\bmoney printer\b|\bfree money\b|\bpays? for (?:it|him|her|them)self\b|\bwalk(?:s|ed|ing)? away (?:richer|rich|paid|up|with (?:more|cash|money|a bag|the bag))\b|\bmakes? (?:you|me|us|them|him|her|people|anyone|everyone) (?:money|rich|richer|paid|profitable|bank|a profit|profits?|returns?)\b/i;
+const UNIVERSAL_FREQUENCY = /\b(?:every (?:single )?(?:time|week|month|day|year|trade|call|interview|round|session|attempt|filing)|each (?:and every )?time|with(?: absolutely)? no exceptions?|no exceptions?|without fail|never fails?|100 ?(?:%|percent) of the time|all the time|like clockwork)\b/i;
+const UNIVERSAL_FREQUENCY_GAIN = /\b(?:money|cash|profits?|profitable|returns?|gains?|income|revenue|payday|paydays|rich|richer|paid|pays?|win(?:s|ning)?|won|ace[sd]?|nail(?:s|ed)?|land(?:s|ed)?|offers?|raises?|hired|doubl(?:e|es|ed|ing)|tripl(?:e|es|ed|ing)|print(?:s|ing)?|works?|worked|bag(?:s)?|green)\b/i;
+
+function hasUnsafeAbsoluteClaim(script: string): boolean {
+  if (UNSAFE_ABSOLUTE_CLAIM.test(script) || RETURN_PROMISE.test(script)) return true;
+  return script.split(/\n|(?<=[.!?])\s+/u).some((sentence) =>
+    UNIVERSAL_FREQUENCY.test(sentence) && UNIVERSAL_FREQUENCY_GAIN.test(sentence)
+  );
+}
 const SOFT_HOOK = /^(?:sometimes\b|i wish\b|you ever\b|did you know\b|have you ever\b|so,?\s|okay,?\s)/i;
 const LAZY_REVEAL = /\b(?:what(?:'s| is) (?:that|dapital|cluely)|never heard of (?:dapital|cluely)|what does (?:dapital|cluely) do)\b/i;
 
@@ -96,7 +112,7 @@ export function validateExclusiveBatchScript(
   const wordCount = normalizedWords(script).length;
   if (wordCount < 100 || wordCount > 230) errors.push(`Script has ${wordCount} words; expected 100-230.`);
   if (PROMPT_LEAK.test(script)) errors.push("Script contains production/prompt instructions in spoken dialogue.");
-  if (UNSAFE_ABSOLUTE_CLAIM.test(script)) errors.push("Script contains an unsafe or unsupported absolute claim.");
+  if (hasUnsafeAbsoluteClaim(script)) errors.push("Script contains an unsafe or unsupported absolute claim.");
   if (LAZY_REVEAL.test(script)) errors.push("Script uses a lazy 'what is that?' product reveal instead of a natural bridge.");
   if (parsed[0] && SOFT_HOOK.test(parsed[0].text.trim())) {
     errors.push("Opening hook is a soft warm-up instead of a concrete scroll-stopper.");

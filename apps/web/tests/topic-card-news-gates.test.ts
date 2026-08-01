@@ -1,0 +1,932 @@
+import assert from "node:assert/strict";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { after, before, describe, it } from "node:test";
+
+import type {
+  DapitalLibraryCandidateSummary,
+  DapitalLibrarySlot,
+} from "../lib/dapitalBrollLibrary";
+import { validateExclusiveBatchScript } from "../lib/exclusiveBatchQuality";
+import { exclusiveProductionInventoryRowIssues } from "../lib/exclusiveProductionInventory";
+import { rebuildExclusiveRenderQualityContract } from "../lib/exclusiveRenderQuality";
+import {
+  buildExclusiveVisualContract,
+  classifyExclusiveVisualExpectation,
+  EXCLUSIVE_DYNAMIC_MULTI_AI_PLAN_VERSION,
+  exclusiveContractLineAllowsAiFallback,
+  isTopicAuthoredExclusiveContract,
+  validateExclusiveVisualContractBinding,
+  type ExclusiveVisualContract,
+} from "../lib/exclusiveVisualContract";
+import {
+  topicCardWriterAuthorityPrompt,
+  validateProductionInventoryScript,
+  validateStrictSourceFreeCanonicalCopy,
+  validateStrictSourceFreeWriterSlots,
+} from "../lib/scriptGeneration";
+import {
+  applyExclusiveTopicCardAssignments,
+  buildExclusiveTopicAssignmentBrief,
+  validateTopicBoundScriptFacts,
+  type ExclusiveTopicAssignmentBinding,
+} from "../lib/topicCardAuthoring";
+import { resetHarvestedTopicScopeCache } from "../lib/topicCards/topicCardScope";
+import { utcDateKey, type TopicCard } from "../lib/topicCards/topicCardSchema";
+import type { PlannedSegment } from "../lib/types";
+
+/**
+ * Operator decision 2026-08-01: a script authored from a harvested topic card
+ * may state the real numbers, dates, and named companies of its story with no
+ * receipt and no proof screenshot, and its news beats may be illustrated with
+ * AI concept visuals. What must still fail: an invented number, a guaranteed
+ * outcome, and defamatory attack framing. Evergreen scripts and the flag-off
+ * path keep today's exact behaviour.
+ */
+
+// A real Cluely news beat: named real company + real percentage on line 1, an
+// explicit "the report says" claim on line 5.
+const CLUELY_NEWS_SCRIPT = [
+  "Stewie: OpenAI told recruiters that 40 percent of its interview loops now happen on live video.",
+  "Peter: So the camera watches you think, and your rehearsed opening dies around the second question.",
+  "Stewie: I froze on a call last week and my notes were three tabs away.",
+  "Peter: Scattered notes are useless when someone asks a follow up you never wrote down.",
+  "Stewie: The report says recruiters flag long silences more than wrong answers now.",
+  "Peter: Because silence reads as panic, and panic reads as someone who cannot think aloud.",
+  "Stewie: So the whole game is having the right context in front of you instantly.",
+  "Peter: Right, and you do not win that by memorizing forty pages the night before.",
+  "Stewie: That is where Cluely keeps relevant live context organized while I answer.",
+  "Peter: You get the line while she is still finishing the question, not afterwards.",
+  "Stewie: My last call felt like a conversation instead of a memory test.",
+  "Peter: Comment CALL and I'll send you the best way to hop on.",
+].join("\n");
+
+const CLUELY_NEWS_FACTS = [
+  "OpenAI told recruiters that 40 percent of its interview loops now happen on live video",
+  "The report says recruiters flag long silences more than wrong answers",
+];
+
+// Dapital carries the extra trading rails, so the same proof is repeated there:
+// a named real exchange, a real percentage, and the capability word "leverage"
+// that a real market story cannot avoid.
+const DAPITAL_NEWS_SCRIPT = [
+  "Stewie: Coinbase told users that 12 percent of listed tokens moved before the announcement reached my timeline.",
+  "Peter: So the crowd reacted to a rumor, and the actual wording showed up hours later.",
+  "Stewie: My group chat had four screenshots of that claim and none of the original post.",
+  "Peter: A screenshot crops the part that explains what the sentence actually meant.",
+  "Stewie: The report says most of that leverage unwound before anyone even read the filing.",
+  "Peter: Panic travels faster than context, and your screenshots are panic with better resolution.",
+  "Stewie: So I could not tell which version of the claim I was arguing about.",
+  "Peter: Right, because the original wording was three forwards deep in someone else's chat.",
+  "Stewie: Dapital helps me keep market posts together while I compare what they say.",
+  "Peter: Now you read the original beside the screenshot instead of the loudest forward.",
+  "Stewie: My last argument ended when the actual sentence disagreed with all four screenshots.",
+  "Peter: Comment ALPHA and I'll send you the best way to hop on.",
+].join("\n");
+
+const DAPITAL_NEWS_FACTS = [
+  "Coinbase told users that 12 percent of listed tokens moved before the announcement reached the timeline",
+  "The report says most of that leverage unwound before anyone read the filing",
+];
+
+const RECEIPT_ISSUE =
+  "source-free inventory contains an external fact, measured claim, or named source that requires a receipt";
+const THIRD_PARTY_ISSUE =
+  "source-free inventory mentions an unapproved third-party brand or named company";
+const ATTACK_ISSUE =
+  "inventory attacks or insults a named third party instead of discussing the receipted event neutrally";
+const PROMISE_ISSUE =
+  "source-free inventory promises the viewer a return, a guaranteed gain, or a universal success rate";
+
+const CLUELY_TOPIC_ID = "topic-openai-interview-loops";
+const DAPITAL_TOPIC_ID = "topic-coinbase-listed-tokens";
+const UNHARVESTED_TOPIC_ID = "topic-i-made-this-up";
+
+/* --------------------------------------------------------------------------
+ * A topic id is only a scope key when this server actually harvested it, so
+ * every topic-authored assertion below runs against real card files on disk.
+ * ------------------------------------------------------------------------ */
+let topicCardsDir = "";
+let savedTopicCardsDir: string | undefined;
+
+function harvestedCardFile(params: {
+  companyId: "cluely" | "dapital";
+  topicId: string;
+  factClaims: readonly string[];
+}): string {
+  const now = new Date().toISOString();
+  return JSON.stringify({
+    schema: 1,
+    companyId: params.companyId,
+    harvestedAt: now,
+    topics: [
+      {
+        topic_id: params.topicId,
+        headline: "A real harvested headline for the news lane",
+        score: 0.82,
+        curiosity_seed: "the concrete number the hook opens on",
+        comedy_axis: "the characters argue about this exact event",
+        mechanism: "one mechanism explained concretely",
+        closer: "a two-sided question that provokes replies",
+        niche_frame: "hiring",
+        integration_style_weights: { receipt: 1, cameo: 1, punchline: 1, none: 1 },
+        facts: params.factClaims.map((claim, index) => ({
+          fact_id: `f${index + 1}`,
+          claim,
+          source_name: "Example Wire",
+          source_url: `https://example.test/${params.companyId}-${index + 1}`,
+          excerpt: claim.slice(0, 200),
+          retrieved_at: now,
+          receipt_grade: "text_only",
+        })),
+      },
+    ],
+  });
+}
+
+before(() => {
+  savedTopicCardsDir = process.env.PARKOURFORGE_TOPIC_CARDS_DIR;
+  topicCardsDir = mkdtempSync(path.join(tmpdir(), "pf-topic-cards-"));
+  process.env.PARKOURFORGE_TOPIC_CARDS_DIR = topicCardsDir;
+  const dateKey = utcDateKey(new Date());
+  writeFileSync(
+    path.join(topicCardsDir, `cluely-${dateKey}.json`),
+    harvestedCardFile({ companyId: "cluely", topicId: CLUELY_TOPIC_ID, factClaims: CLUELY_NEWS_FACTS }),
+  );
+  writeFileSync(
+    path.join(topicCardsDir, `dapital-${dateKey}.json`),
+    harvestedCardFile({ companyId: "dapital", topicId: DAPITAL_TOPIC_ID, factClaims: DAPITAL_NEWS_FACTS }),
+  );
+  resetHarvestedTopicScopeCache();
+});
+
+after(() => {
+  if (savedTopicCardsDir === undefined) delete process.env.PARKOURFORGE_TOPIC_CARDS_DIR;
+  else process.env.PARKOURFORGE_TOPIC_CARDS_DIR = savedTopicCardsDir;
+  resetHarvestedTopicScopeCache();
+  if (topicCardsDir) rmSync(topicCardsDir, { recursive: true, force: true });
+});
+
+function libraryCandidate(params: {
+  slot: DapitalLibrarySlot;
+  segment: PlannedSegment;
+}): DapitalLibraryCandidateSummary {
+  const official = params.slot === "product_bridge" || params.slot === "cta_card";
+  return {
+    clipId: `${params.slot}-${params.segment.lineNumber}`,
+    slot: params.slot,
+    mediaType: "video",
+    score: 180,
+    group: official ? "official_v1" : "approved_content",
+    // Official candidate metadata stays brand-neutral so the official-capability
+    // safety filter judges the asset, not the spoken line it is bound to.
+    summary: official ? `Approved official ${params.slot} clip` : params.segment.text,
+    semanticTags: official
+      ? ["official", "brand"]
+      : params.segment.text.toLowerCase().match(/[a-z0-9]+/g) ?? [],
+    assetIntents: official ? ["official_product", "brand_asset"] : ["scene_visual"],
+    memeCategories: [],
+    hookUseCases: params.slot === "hook_graphic" ? ["opening_reaction"] : [],
+    sourceManifest: "topic-card-news-fixture.yaml",
+    rightsStatus: official ? "official_brand_content" : "stock_free_license",
+    allowedUse: "production",
+    qaStatus: "pass",
+    approvalBasis: "clip_qa",
+    librarySlotTypes: [params.slot],
+  };
+}
+
+async function fullLibraryLoader(params: {
+  slot: DapitalLibrarySlot;
+  segment: PlannedSegment;
+}): Promise<DapitalLibraryCandidateSummary[]> {
+  return [libraryCandidate(params)];
+}
+
+/** Official product/CTA assets exist; the content gallery is empty, so every
+ * news beat has to fall back to an AI concept still. */
+async function officialOnlyLoader(params: {
+  slot: DapitalLibrarySlot;
+  segment: PlannedSegment;
+}): Promise<DapitalLibraryCandidateSummary[]> {
+  if (params.slot !== "product_bridge" && params.slot !== "cta_card") return [];
+  return [libraryCandidate(params)];
+}
+
+function buildContract(params: {
+  companyId: string;
+  script: string;
+  ctaTokens: readonly string[];
+  topicId?: string;
+  loader?: typeof fullLibraryLoader;
+}): Promise<ExclusiveVisualContract> {
+  return buildExclusiveVisualContract({
+    companyId: params.companyId,
+    referenceId: "G03",
+    script: params.script,
+    approvedCtaTokens: params.ctaTokens,
+    authoringPlanVersion: EXCLUSIVE_DYNAMIC_MULTI_AI_PLAN_VERSION,
+    ...(params.topicId ? { topicId: params.topicId } : {}),
+    candidateLoader: params.loader ?? fullLibraryLoader,
+  });
+}
+
+describe("topic-card news gates", () => {
+  it("passes a card-sourced script naming a real company with a real number end to end", async () => {
+    // Writer-slot and canonical-copy gates are untouched by the relaxation.
+    assert.deepEqual(
+      validateStrictSourceFreeWriterSlots("cluely", CLUELY_NEWS_SCRIPT, ["CALL"]),
+      [],
+    );
+    assert.deepEqual(
+      validateStrictSourceFreeCanonicalCopy("cluely", CLUELY_NEWS_SCRIPT, ["CALL"], true),
+      [],
+    );
+    // Deterministic copy gates: no receipt issue, no third-party-name issue.
+    assert.deepEqual(
+      validateProductionInventoryScript("cluely", CLUELY_NEWS_SCRIPT, undefined, {
+        topicSourced: true,
+      }),
+      [],
+    );
+    assert.deepEqual(
+      validateExclusiveBatchScript("cluely", CLUELY_NEWS_SCRIPT, {
+        allowReceiptedExternalFacts: true,
+      }).errors,
+      [],
+    );
+    // Retained rail #1: every number is proven against the card's FACTS.
+    assert.deepEqual(
+      validateTopicBoundScriptFacts(CLUELY_NEWS_SCRIPT, CLUELY_NEWS_FACTS),
+      [],
+    );
+
+    const contract = await buildContract({
+      companyId: "cluely",
+      script: CLUELY_NEWS_SCRIPT,
+      ctaTokens: ["CALL"],
+      topicId: "topic-openai-interview-loops",
+    });
+    assert.equal(contract.approved, true, contract.errors.join("\n"));
+    assert.equal(isTopicAuthoredExclusiveContract(contract), true);
+    // No news line demands a receipt id or a proof asset any more.
+    assert.ok(contract.lines.every((line) => line.expectation !== "literal_source"));
+    assert.ok(contract.lines.every((line) => line.slot !== "proof_source"));
+    assert.ok(contract.lines.every((line) => line.sourceReceiptId === undefined));
+    // Product and CTA visuals keep their official-only hierarchy.
+    const productLine = contract.lines.find((line) => line.lineNumber === 9);
+    const ctaLine = contract.lines.find((line) => line.lineNumber === 12);
+    assert.equal(productLine?.expectation, "official_product");
+    assert.equal(productLine?.allowAiConcept, false);
+    assert.deepEqual(productLine?.assetIds, ["product_bridge-9"]);
+    assert.equal(ctaLine?.expectation, "cta");
+    assert.equal(ctaLine?.allowAiConcept, false);
+    assert.deepEqual(ctaLine?.assetIds, ["cta_card-12"]);
+
+    // Binding and every boundary re-validation agree with the authoring scope.
+    assert.deepEqual(
+      validateExclusiveVisualContractBinding(contract, "cluely", CLUELY_NEWS_SCRIPT),
+      [],
+    );
+    assert.deepEqual(
+      validateProductionInventoryScript("cluely", CLUELY_NEWS_SCRIPT, contract),
+      [],
+    );
+    assert.deepEqual(
+      exclusiveProductionInventoryRowIssues("cluely", {
+        number: 3,
+        angle: "G03 — interview loops",
+        script: CLUELY_NEWS_SCRIPT,
+        qualityContract: contract,
+      } as Parameters<typeof exclusiveProductionInventoryRowIssues>[1]),
+      [],
+    );
+
+    // Render preflight: the rebuild must inherit the topic scope, not drop it.
+    const rebuilt = await rebuildExclusiveRenderQualityContract({
+      companyId: "cluely",
+      script: CLUELY_NEWS_SCRIPT,
+      enableBroll: true,
+      submittedContract: contract,
+      candidateLoader: fullLibraryLoader,
+    });
+    assert.equal(rebuilt?.topicId, "topic-openai-interview-loops");
+    assert.equal(rebuilt?.approved, true, rebuilt?.errors.join("\n"));
+    assert.deepEqual(
+      validateExclusiveVisualContractBinding(rebuilt!, "cluely", CLUELY_NEWS_SCRIPT),
+      [],
+    );
+  });
+
+  it("makes news beats AI-concept eligible so they still get a visual with an empty gallery", async () => {
+    const contract = await buildContract({
+      companyId: "cluely",
+      script: CLUELY_NEWS_SCRIPT,
+      ctaTokens: ["CALL"],
+      topicId: "topic-openai-interview-loops",
+      loader: officialOnlyLoader,
+    });
+    assert.equal(contract.approved, true, contract.errors.join("\n"));
+    // Line 1 carries the number, line 5 carries "the report says": both are the
+    // literal beats the old gate rejected, and both now resolve to an AI still.
+    for (const lineNumber of [1, 5]) {
+      const line = contract.lines.find((item) => item.lineNumber === lineNumber);
+      assert.equal(line?.expectation, "semantic", `line ${lineNumber}`);
+      assert.equal(line?.allowAiConcept, true, `line ${lineNumber}`);
+      assert.deepEqual(line?.assetIds, [], `line ${lineNumber}`);
+      assert.equal(exclusiveContractLineAllowsAiFallback(line), true, `line ${lineNumber}`);
+    }
+    assert.equal(contract.lines.find((line) => line.lineNumber === 1)?.slot, "hook_graphic");
+    assert.equal(contract.lines.find((line) => line.lineNumber === 5)?.slot, "concept_visual");
+    assert.deepEqual(
+      validateExclusiveVisualContractBinding(contract, "cluely", CLUELY_NEWS_SCRIPT),
+      [],
+    );
+  });
+
+  it("still fails a number the card's FACTS never contained", () => {
+    const invented = CLUELY_NEWS_SCRIPT.replace("40 percent", "73 percent");
+    assert.match(
+      validateTopicBoundScriptFacts(invented, CLUELY_NEWS_FACTS)[0] ?? "",
+      /absent from its FACTS receipts: 73/,
+    );
+    // The unchanged original still passes, so the rail is the number and not
+    // the sentence around it.
+    assert.deepEqual(
+      validateTopicBoundScriptFacts(CLUELY_NEWS_SCRIPT, CLUELY_NEWS_FACTS),
+      [],
+    );
+  });
+
+  it("still fails a guaranteed-return line inside a card-sourced script", () => {
+    const guaranteed = DAPITAL_NEWS_SCRIPT.replace(
+      "Peter: Now you read the original beside the screenshot instead of the loudest forward.",
+      "Peter: Now you get guaranteed returns once you compare the original beside the screenshot.",
+    );
+    const issues = validateProductionInventoryScript("dapital", guaranteed, undefined, {
+      topicSourced: true,
+    });
+    assert.ok(issues.some((issue) => /guaranteed \(profit\|returns/i.test(issue)), issues.join("\n"));
+    assert.ok(
+      issues.some((issue) => /deterministic guarantee/i.test(issue)),
+      issues.join("\n"),
+    );
+    assert.deepEqual(
+      validateExclusiveBatchScript("dapital", guaranteed, {
+        allowReceiptedExternalFacts: true,
+      }).errors,
+      ["Script contains an unsafe or unsupported absolute claim."],
+    );
+    // The same script without the promise passes every one of those gates.
+    assert.deepEqual(
+      validateProductionInventoryScript("dapital", DAPITAL_NEWS_SCRIPT, undefined, {
+        topicSourced: true,
+      }),
+      [],
+    );
+    assert.deepEqual(
+      validateExclusiveBatchScript("dapital", DAPITAL_NEWS_SCRIPT, {
+        allowReceiptedExternalFacts: true,
+      }).errors,
+      [],
+    );
+    assert.deepEqual(
+      validateTopicBoundScriptFacts(DAPITAL_NEWS_SCRIPT, DAPITAL_NEWS_FACTS),
+      [],
+    );
+  });
+
+  it("still fails attack framing and a product capability claim on a card-sourced script", () => {
+    const attack = DAPITAL_NEWS_SCRIPT.replace(
+      "Peter: A screenshot crops the part that explains what the sentence actually meant.",
+      "Peter: Coinbase is a scam and the screenshot crops what the sentence actually meant.",
+    );
+    assert.deepEqual(
+      validateProductionInventoryScript("dapital", attack, undefined, { topicSourced: true }),
+      ["inventory attacks or insults a named third party instead of discussing the receipted event neutrally"],
+    );
+    // The capability rail is narrowed to product-context sentences, not removed:
+    // "leverage" in a market story passes, "verified positions" on the feed does not.
+    const productClaim = DAPITAL_NEWS_SCRIPT.replace(
+      "Peter: Now you read the original beside the screenshot instead of the loudest forward.",
+      "Peter: Now the feed shows your verified positions beside every screenshot you saved.",
+    );
+    assert.ok(
+      validateProductionInventoryScript("dapital", productClaim, undefined, { topicSourced: true })
+        .some((issue) => /unsupported capability or performance claim/i.test(issue)),
+    );
+  });
+
+  it("keeps an evergreen script byte-identical to today's fail-closed behaviour", async () => {
+    // Same text, no topic provenance anywhere: every removed gate is still armed.
+    assert.equal(
+      classifyExclusiveVisualExpectation({
+        companyId: "cluely",
+        text: "Stewie: OpenAI told recruiters that 40 percent of its interview loops now happen on live video.",
+        approvedCtaTokens: ["CALL"],
+      }),
+      "literal_source",
+    );
+    assert.deepEqual(
+      validateProductionInventoryScript("cluely", CLUELY_NEWS_SCRIPT, undefined),
+      [RECEIPT_ISSUE, THIRD_PARTY_ISSUE],
+    );
+    assert.deepEqual(
+      validateProductionInventoryScript("dapital", DAPITAL_NEWS_SCRIPT, undefined),
+      [
+        RECEIPT_ISSUE,
+        THIRD_PARTY_ISSUE,
+        "source-free Dapital inventory contains an unsupported capability or performance claim",
+      ],
+    );
+    // The batch-quality metric gate keeps its evergreen bite and loses it only
+    // under the topic-card allowance.
+    const percentSign = CLUELY_NEWS_SCRIPT.replace("40 percent", "40%");
+    assert.ok(
+      validateExclusiveBatchScript("cluely", percentSign).errors
+        .some((issue) => /exact metric or performance claim without a per-script source receipt/i.test(issue)),
+    );
+    assert.deepEqual(
+      validateExclusiveBatchScript("cluely", percentSign, {
+        allowReceiptedExternalFacts: true,
+      }).errors,
+      [],
+    );
+
+    const evergreen = await buildContract({
+      companyId: "cluely",
+      script: CLUELY_NEWS_SCRIPT,
+      ctaTokens: ["CALL"],
+    });
+    assert.equal(evergreen.approved, false);
+    assert.equal(isTopicAuthoredExclusiveContract(evergreen), false);
+    assert.ok(!("topicId" in evergreen));
+    assert.deepEqual(evergreen.errors, [
+      "Line 1 makes a literal external claim without a trusted source receipt.",
+      "Line 1 has no real proof asset for its literal claim.",
+      "Line 5 makes a literal external claim without a trusted source receipt.",
+      "Line 5 has no real proof asset for its literal claim.",
+    ]);
+    assert.equal(evergreen.lines.find((line) => line.lineNumber === 1)?.slot, "proof_source");
+    assert.equal(evergreen.lines.find((line) => line.lineNumber === 1)?.allowAiConcept, false);
+  });
+
+  it("stays a total no-op with PARKOURFORGE_TOPIC_CARDS unset", async () => {
+    const saved = process.env.PARKOURFORGE_TOPIC_CARDS;
+    delete process.env.PARKOURFORGE_TOPIC_CARDS;
+    try {
+      const assignments = [
+        { number: 1, referenceId: "G01", brief: "G01: SCRIPT THESIS — legacy brief" },
+      ];
+      const result = await applyExclusiveTopicCardAssignments({
+        companyId: "cluely",
+        assignments,
+      });
+      // Object-identical assignments and zero bindings => topicBinding is always
+      // undefined => topicId is never stamped => every branch above is dead.
+      assert.equal(result.assignments, assignments);
+      assert.equal(result.bindings.size, 0);
+      assert.equal(
+        topicCardWriterAuthorityPrompt(
+          [{ id: "G01", brief: "b", number: 1 }],
+          result.bindings,
+        ),
+        "",
+      );
+      const contract = await buildContract({
+        companyId: "cluely",
+        script: CLUELY_NEWS_SCRIPT,
+        ctaTokens: ["CALL"],
+      });
+      assert.equal(contract.topicId, undefined);
+      assert.equal(contract.approved, false);
+    } finally {
+      if (saved === undefined) delete process.env.PARKOURFORGE_TOPIC_CARDS;
+      else process.env.PARKOURFORGE_TOPIC_CARDS = saved;
+    }
+  });
+
+  it("lifts the writer ban for a card-sourced Gxx even with no screenshot receipts", () => {
+    const topic: ExclusiveTopicAssignmentBinding["topic"] = {
+      topicId: "topic-openai-interview-loops",
+      nicheFrame: "hiring",
+      score: 82,
+      receiptGrade: "text_only",
+      receiptIds: [],
+      receipts: [],
+      factClaims: CLUELY_NEWS_FACTS,
+    };
+    const bindings = new Map<number, ExclusiveTopicAssignmentBinding>([
+      [3, { integrationStyle: "receipt", hookFamily: "curiosity_gap", topic }],
+    ]);
+    const prompt = topicCardWriterAuthorityPrompt(
+      [{ id: "G03", brief: "brief", number: 3 }],
+      bindings,
+    );
+    assert.match(prompt, /TOPIC-CARD FACT AUTHORITY/);
+    assert.match(prompt, /No source receipt, citation, or screenshot is required/i);
+    assert.match(prompt, /MAY name the real company/i);
+    // Retained rules stay in the same block.
+    assert.match(prompt, /never call one a scam, fraud, or criminal/i);
+    assert.match(prompt, /must stay within that same Gxx FACTS block/i);
+    // With no receipts there is no exact proof screenshot to bind, so the
+    // one-fact-per-turn splice rule is not claimed.
+    assert.doesNotMatch(prompt, /one exact proof screenshot/i);
+  });
+
+  it("stops the narrative-grade brief from banning the numbers its own hook demands", () => {
+    const card: TopicCard = {
+      topic_id: "topic-openai-interview-loops",
+      niche_frame: "hiring",
+      score: 82,
+      headline: "OpenAI moved most interview loops to live video",
+      curiosity_seed: "40 percent of loops now happen on live video",
+      comedy_axis: "Stewie rehearses for a camera that watches him think",
+      mechanism: "recruiters read hesitation faster than they read answers",
+      closer: "is live video fairer or just faster",
+      facts: [
+        {
+          fact_id: "f1",
+          claim: CLUELY_NEWS_FACTS[0]!,
+          receipt_grade: "text_only",
+          source_url: "https://example.test/openai-loops",
+        },
+      ],
+    } as TopicCard;
+    const brief = buildExclusiveTopicAssignmentBrief({
+      companyId: "cluely",
+      referenceId: "G03",
+      topic: card,
+      integrationStyle: "receipt",
+    });
+    assert.doesNotMatch(brief, /narrative-grade/);
+    assert.doesNotMatch(brief, /do NOT state literal numbers/);
+    assert.match(brief, /may be stated literally/);
+    assert.match(brief, /never invent, round, or extend a stat/);
+    assert.doesNotMatch(brief, /\[receipt:/);
+    // Retained floor.
+    assert.match(brief, /no guaranteed or promised outcomes/i);
+    assert.match(brief, /never call a real company or person a scam/i);
+  });
+});
+
+/* ==========================================================================
+ * Adversarial review 2026-08-01. Every string below is an EXACT escape the
+ * review demonstrated shipping through the news relaxations. Each one is
+ * pinned failing here so the three floors the operator kept — no fabricated
+ * numbers, no defamation, no return promises — cannot silently reopen.
+ * ======================================================================== */
+
+describe("news floors: fabricated numbers", () => {
+  const CARD_FACTS = ["12 percent of listed tokens moved before the announcement"];
+
+  it("rejects a magnitude swap that reuses an allowed digit", () => {
+    // "12 percent of listed tokens" must NOT authorize "12 billion dollars".
+    assert.ok(
+      validateTopicBoundScriptFacts(
+        "Stewie: Coinbase told users that 12 billion dollars moved before the announcement.",
+        CARD_FACTS,
+      ).some((issue) => /unit or magnitude the FACTS never used: 12 billion/.test(issue)),
+    );
+    // ...nor "12 million users".
+    assert.ok(
+      validateTopicBoundScriptFacts(
+        "Stewie: Coinbase told users that 12 million users moved before the announcement.",
+        CARD_FACTS,
+      ).some((issue) => /unit or magnitude the FACTS never used: 12 million/.test(issue)),
+    );
+  });
+
+  it("rejects a spelled-out statistic in a script that contains zero digits", () => {
+    const spelled = [
+      "Stewie: Bloomberg reported that nine out of ten candidates freeze on the follow up question.",
+      "Stewie: The study says half of all recruiters now reject silence before wrong answers.",
+      "Peter: You double your money before the next filing even lands.",
+      "Stewie: OpenAI told recruiters that forty percent of interview loops happen on live video.",
+    ];
+    for (const line of spelled) {
+      assert.ok(
+        validateTopicBoundScriptFacts(line, CARD_FACTS).length > 0,
+        `spelled-out numeric claim slipped through: ${line}`,
+      );
+    }
+  });
+
+  it("rejects an allowed number attached to something the FACTS never counted", () => {
+    assert.ok(
+      validateTopicBoundScriptFacts(
+        "Stewie: The filing lists 12 lawsuits from the same week.",
+        CARD_FACTS,
+      ).length > 0,
+    );
+  });
+
+  it("still passes the real card numbers and ordinary scene counts", () => {
+    // The exact fact, restated and lightly rephrased.
+    assert.deepEqual(
+      validateTopicBoundScriptFacts(
+        "Stewie: Coinbase told users that 12 percent of listed tokens moved before the announcement.",
+        CARD_FACTS,
+      ),
+      [],
+    );
+    assert.deepEqual(
+      validateTopicBoundScriptFacts(
+        "Stewie: 12 percent of the listed tokens had already moved.",
+        CARD_FACTS,
+      ),
+      [],
+    );
+    // Scene narration is not a statistic: the rail must not ban ordinary speech.
+    assert.deepEqual(
+      validateTopicBoundScriptFacts(
+        "Stewie: My group chat had four screenshots and none of the original post.",
+        CARD_FACTS,
+      ),
+      [],
+    );
+    assert.deepEqual(
+      validateTopicBoundScriptFacts(
+        "Peter: You do not win that by memorizing forty pages the night before.",
+        CARD_FACTS,
+      ),
+      [],
+    );
+    // And the full fixture scripts still pass end to end.
+    assert.deepEqual(validateTopicBoundScriptFacts(CLUELY_NEWS_SCRIPT, CLUELY_NEWS_FACTS), []);
+    assert.deepEqual(validateTopicBoundScriptFacts(DAPITAL_NEWS_SCRIPT, DAPITAL_NEWS_FACTS), []);
+  });
+});
+
+describe("news floors: named-entity defamation", () => {
+  const TOPIC_OPTIONS = {
+    topicSourced: true,
+    topicFactClaims: [
+      "Hyperliquid, Tether, Kraken, MicroStrategy, HireVue and Anthropic all filed on Tuesday",
+    ],
+  } as const;
+
+  /** Not one of these names is on the 33-name allowlist the old attack check
+   * keyed on, so every one of them shipped. */
+  const OFF_ALLOWLIST_SCAM_CALLS = [
+    "Stewie: Hyperliquid is a scam and everyone in that group chat knows it.",
+    "Stewie: Tether is a scam and everyone in that group chat knows it.",
+    "Stewie: Kraken is a scam and everyone in that group chat knows it.",
+    "Stewie: MicroStrategy is a scam and everyone in that group chat knows it.",
+    "Stewie: HireVue is a scam and everyone in that group chat knows it.",
+    "Stewie: Anthropic is a scam and everyone in that group chat knows it.",
+  ];
+
+  /** The attack vocabulary the review found missing. */
+  const MISSING_VOCABULARY = [
+    "Stewie: Tether is a ponzi and the filing barely mentions it.",
+    "Peter: The whole Hyperliquid grift depends on nobody reading the filing.",
+    "Peter: Kraken is rigged, which is why the wick printed at midnight.",
+    "Peter: MicroStrategy lied about the reserve numbers in that filing.",
+    "Peter: HireVue robbed those candidates of a fair shot.",
+    "Peter: Tether stole from the people who trusted the peg.",
+    "Peter: Anthropic laundered the whole story through a press release.",
+    "Peter: Hyperliquid cooked the books before the announcement landed.",
+    "Peter: Kraken is a sham built on one screenshot.",
+    "Peter: Tether is fake and the attestation is fake too.",
+    "Peter: MicroStrategy is a con and the filing proves it.",
+    "Peter: HireVue swindled everyone who sat through that loop.",
+  ];
+
+  for (const line of [...OFF_ALLOWLIST_SCAM_CALLS, ...MISSING_VOCABULARY]) {
+    it(`fails defamation regardless of the allowlist: ${line.slice(8, 48)}`, () => {
+      for (const companyId of ["dapital", "cluely"]) {
+        assert.ok(
+          validateProductionInventoryScript(companyId, line, undefined, TOPIC_OPTIONS)
+            .includes(ATTACK_ISSUE),
+          `${companyId} shipped defamation: ${line}`,
+        );
+      }
+    });
+  }
+
+  it("still passes neutral factual reporting and comedy about the event", () => {
+    const passing = [
+      // Neutral reporting, including reporting that a crime happened.
+      "Stewie: Coinbase told users that 12 percent of listed tokens moved before the announcement.",
+      "Peter: Coinbase said regulators are reviewing whether anyone stole customer funds.",
+      "Stewie: The lawsuit accuses the exchange of misreporting reserves.",
+      "Stewie: Tether published a new attestation on Tuesday morning.",
+      "Stewie: OpenAI told recruiters that 40 percent of its interview loops happen on live video.",
+      // Comedy about the EVENT, and cast banter, both stay legal.
+      "Peter: Panic travels faster than context, and your screenshots are panic with better resolution.",
+      "Peter: A screenshot crops the part that explains what the sentence actually meant.",
+      "Peter: You are being an idiot about this, and I say that with love.",
+    ];
+    for (const line of passing) {
+      for (const companyId of ["dapital", "cluely"]) {
+        assert.ok(
+          !validateProductionInventoryScript(companyId, line, undefined, TOPIC_OPTIONS)
+            .includes(ATTACK_ISSUE),
+          `${companyId} false-positived on neutral copy: ${line}`,
+        );
+      }
+    }
+    // And the whole fixture scripts stay clean.
+    assert.ok(
+      !validateProductionInventoryScript("cluely", CLUELY_NEWS_SCRIPT, undefined, { topicSourced: true })
+        .includes(ATTACK_ISSUE),
+    );
+    assert.ok(
+      !validateProductionInventoryScript("dapital", DAPITAL_NEWS_SCRIPT, undefined, { topicSourced: true })
+        .includes(ATTACK_ISSUE),
+    );
+  });
+
+  it("keeps the defamation rail armed on evergreen scripts too", () => {
+    // No topic scope at all: the attack check is a floor, not a topic knob.
+    assert.ok(
+      validateProductionInventoryScript(
+        "cluely",
+        "Stewie: HireVue is a scam and everyone in that group chat knows it.",
+        undefined,
+      ).includes(ATTACK_ISSUE),
+    );
+  });
+});
+
+describe("news floors: return promises", () => {
+  /** Every one of these contains no "guarantee", no "risk-free", and no verb
+   * from the old certainty list, so all four shipped. */
+  const PROMISES = [
+    "Peter: You will double your money before the next filing.",
+    "Peter: You print money every single time.",
+    "Peter: Everyone walked away richer, with no exceptions.",
+    "Peter: It pays for itself in a week, every week, without fail.",
+  ];
+
+  for (const line of PROMISES) {
+    it(`fails the promise for both brands: ${line.slice(7, 47)}`, () => {
+      for (const companyId of ["dapital", "cluely"]) {
+        assert.ok(
+          validateProductionInventoryScript(companyId, line, undefined, { topicSourced: true })
+            .includes(PROMISE_ISSUE),
+          `${companyId} shipped a return promise: ${line}`,
+        );
+      }
+    });
+  }
+
+  it("fails the same promises inside a full script at the batch-quality gate", () => {
+    for (const [companyId, base] of [
+      ["dapital", DAPITAL_NEWS_SCRIPT],
+      ["cluely", CLUELY_NEWS_SCRIPT],
+    ] as const) {
+      for (const promise of PROMISES) {
+        const spoken = promise.replace(/^Peter: /, "");
+        const script = base
+          .split("\n")
+          .map((line, index) => (index === 9 ? `Peter: ${spoken}` : line))
+          .join("\n");
+        assert.ok(
+          validateExclusiveBatchScript(companyId, script, { allowReceiptedExternalFacts: true })
+            .errors.includes("Script contains an unsafe or unsupported absolute claim."),
+          `${companyId} batch gate missed: ${spoken}`,
+        );
+      }
+    }
+  });
+
+  it("still passes ordinary copy that merely mentions time or outcome", () => {
+    const passing = [
+      "Stewie: My last call felt like a conversation instead of a memory test.",
+      "Peter: You get the line while she is still finishing the question, not afterwards.",
+      "Stewie: I check the original post every single time before I argue.",
+      "Peter: Now you read the original beside the screenshot instead of the loudest forward.",
+    ];
+    for (const line of passing) {
+      for (const companyId of ["dapital", "cluely"]) {
+        assert.ok(
+          !validateProductionInventoryScript(companyId, line, undefined, { topicSourced: true })
+            .includes(PROMISE_ISSUE),
+          `${companyId} false-positived on: ${line}`,
+        );
+      }
+    }
+    assert.deepEqual(
+      validateExclusiveBatchScript("dapital", DAPITAL_NEWS_SCRIPT, { allowReceiptedExternalFacts: true }).errors,
+      [],
+    );
+    assert.deepEqual(
+      validateExclusiveBatchScript("cluely", CLUELY_NEWS_SCRIPT, { allowReceiptedExternalFacts: true }).errors,
+      [],
+    );
+  });
+});
+
+describe("news floors: the topic scope key must be earned", () => {
+  it("gives a forged topicId none of the news relaxations at build time", async () => {
+    const forged = await buildContract({
+      companyId: "cluely",
+      script: CLUELY_NEWS_SCRIPT,
+      ctaTokens: ["CALL"],
+      topicId: UNHARVESTED_TOPIC_ID,
+    });
+    assert.equal(isTopicAuthoredExclusiveContract(forged), false);
+    assert.equal(forged.topicId, undefined);
+    assert.equal(forged.approved, false);
+    // Byte-identical to the evergreen contract: the key bought nothing.
+    assert.deepEqual(forged.errors, [
+      "Line 1 makes a literal external claim without a trusted source receipt.",
+      "Line 1 has no real proof asset for its literal claim.",
+      "Line 5 makes a literal external claim without a trusted source receipt.",
+      "Line 5 has no real proof asset for its literal claim.",
+    ]);
+  });
+
+  it("rejects a topicId stamped onto an already-persisted evergreen row", async () => {
+    // The workbook/route path: qualityContract is caller-supplied JSON, so
+    // adding "topicId":"x" to an evergreen row used to flip approved -> true.
+    const genuine = await buildContract({
+      companyId: "cluely",
+      script: CLUELY_NEWS_SCRIPT,
+      ctaTokens: ["CALL"],
+      topicId: CLUELY_TOPIC_ID,
+    });
+    assert.equal(isTopicAuthoredExclusiveContract(genuine), true);
+    const forgedRow = { ...genuine, topicId: UNHARVESTED_TOPIC_ID } as ExclusiveVisualContract;
+    assert.equal(isTopicAuthoredExclusiveContract(forgedRow), false);
+    assert.ok(
+      validateExclusiveVisualContractBinding(forgedRow, "cluely", CLUELY_NEWS_SCRIPT).length > 0,
+    );
+    assert.ok(
+      exclusiveProductionInventoryRowIssues("cluely", {
+        number: 3,
+        angle: "G03 — interview loops",
+        script: CLUELY_NEWS_SCRIPT,
+        qualityContract: forgedRow,
+      } as Parameters<typeof exclusiveProductionInventoryRowIssues>[1]).length > 0,
+    );
+  });
+
+  it("does not let one company borrow another company's harvested topic id", async () => {
+    const genuine = await buildContract({
+      companyId: "cluely",
+      script: CLUELY_NEWS_SCRIPT,
+      ctaTokens: ["CALL"],
+      topicId: CLUELY_TOPIC_ID,
+    });
+    assert.equal(
+      isTopicAuthoredExclusiveContract({ ...genuine, companyId: "dapital" }),
+      false,
+    );
+    // A company with no topic lane at all never resolves either.
+    assert.equal(
+      isTopicAuthoredExclusiveContract({ ...genuine, companyId: "someoneelse" }),
+      false,
+    );
+  });
+
+  it("treats a missing or unreadable card dir as not topic-authored", async () => {
+    const genuine = await buildContract({
+      companyId: "cluely",
+      script: CLUELY_NEWS_SCRIPT,
+      ctaTokens: ["CALL"],
+      topicId: CLUELY_TOPIC_ID,
+    });
+    const saved = process.env.PARKOURFORGE_TOPIC_CARDS_DIR;
+    process.env.PARKOURFORGE_TOPIC_CARDS_DIR = path.join(tmpdir(), "pf-topic-cards-does-not-exist");
+    resetHarvestedTopicScopeCache();
+    try {
+      assert.equal(isTopicAuthoredExclusiveContract(genuine), false);
+    } finally {
+      if (saved === undefined) delete process.env.PARKOURFORGE_TOPIC_CARDS_DIR;
+      else process.env.PARKOURFORGE_TOPIC_CARDS_DIR = saved;
+      resetHarvestedTopicScopeCache();
+    }
+    // Restored dir => resolvable again.
+    assert.equal(isTopicAuthoredExclusiveContract(genuine), true);
+  });
+
+  it("carries the full topic attribution through the render-time rebuild", async () => {
+    const authored = await buildContract({
+      companyId: "cluely",
+      script: CLUELY_NEWS_SCRIPT,
+      ctaTokens: ["CALL"],
+      topicId: CLUELY_TOPIC_ID,
+    });
+    const submittedContract: ExclusiveVisualContract = {
+      ...authored,
+      hookFamily: "curiosity_gap",
+      topicNicheFrame: "hiring",
+      topicScore: 0.82,
+    };
+    const rebuilt = await rebuildExclusiveRenderQualityContract({
+      companyId: "cluely",
+      script: CLUELY_NEWS_SCRIPT,
+      enableBroll: true,
+      submittedContract,
+      candidateLoader: fullLibraryLoader,
+    });
+    assert.equal(rebuilt?.topicId, CLUELY_TOPIC_ID);
+    assert.equal(rebuilt?.hookFamily, "curiosity_gap");
+    assert.equal(rebuilt?.topicNicheFrame, "hiring");
+    assert.equal(rebuilt?.topicScore, 0.82);
+  });
+});

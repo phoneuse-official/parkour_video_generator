@@ -140,30 +140,282 @@ export function topicReceiptBindings(
   }));
 }
 
-function normalizedNumberTokens(text: string): string[] {
-  return [...text.matchAll(/\d[\d,]*(?:\.\d+)?/g)].map((match) =>
-    match[0]
-      .replace(/,/g, "")
-      .replace(/\.0+$/, "")
-      .replace(/(\.\d*?)0+$/, "$1")
-      .replace(/\.$/, "")
-  );
+function normalizedNumberValue(raw: string): string {
+  return raw
+    .replace(/,/g, "")
+    .replace(/\.0+$/, "")
+    .replace(/(\.\d*?)0+$/, "$1")
+    .replace(/\.$/, "");
 }
 
-/** Deterministic second factual rail after the writer. The distiller already
+/** Invisible marks that could otherwise split a digit run into two tokens. */
+const ZERO_WIDTH_MARKS = /[\u200B-\u200D\u2060\uFEFF]/g;
+
+/**
+ * Magnitude/unit tokens that change what a number MEANS. Comparing bare digits
+ * as a set is magnitude blind: a FACTS line reading "12 percent of listed
+ * tokens" would authorize the dialogue "12 billion dollars" or "12 million
+ * users", because the only token compared was "12". A dialogue number that
+ * carries one of these must find a FACTS number carrying the same one.
+ */
+const NUMERIC_MAGNITUDES: Readonly<Record<string, string>> = {
+  percent: "percent",
+  percentage: "percent",
+  percentages: "percent",
+  pct: "percent",
+  bps: "bps",
+  basis: "bps",
+  billion: "billion",
+  billions: "billion",
+  bn: "billion",
+  million: "million",
+  millions: "million",
+  mn: "million",
+  thousand: "thousand",
+  thousands: "thousand",
+  k: "thousand",
+  trillion: "trillion",
+  trillions: "trillion",
+  hundred: "hundred",
+  hundreds: "hundred",
+  x: "x",
+  times: "x",
+  fold: "x",
+  dollar: "dollars",
+  dollars: "dollars",
+  usd: "dollars",
+  buck: "dollars",
+  bucks: "dollars",
+  cent: "cents",
+  cents: "cents",
+  point: "points",
+  points: "points",
+};
+
+/** Function words between a number and the noun it actually quantifies. */
+const NUMERIC_WINDOW_SKIP: ReadonlySet<string> = new Set([
+  "of", "the", "a", "an", "its", "it", "their", "his", "her", "our", "my", "your",
+  "all", "those", "these", "that", "this", "there", "more", "than", "about", "over",
+  "under", "nearly", "roughly", "around", "almost", "just", "only", "and", "or",
+  "in", "on", "at", "to", "for", "from", "by", "with", "was", "were", "is", "are",
+  "has", "have", "had", "been", "be", "now", "already", "still", "even", "some",
+  "every", "each", "up", "out", "as", "so", "who", "which", "when", "while",
+]);
+
+/** Word-numbers a writer reaches for when inventing a statistic. Deliberately
+ * small — this is a claim detector, not a general number parser. */
+const WORD_NUMBER_VALUES: Readonly<Record<string, string>> = {
+  zero: "0", one: "1", two: "2", three: "3", four: "4", five: "5", six: "6",
+  seven: "7", eight: "8", nine: "9", ten: "10", eleven: "11", twelve: "12",
+  thirteen: "13", fourteen: "14", fifteen: "15", sixteen: "16", seventeen: "17",
+  eighteen: "18", nineteen: "19", twenty: "20", thirty: "30", forty: "40",
+  fourty: "40", fifty: "50", sixty: "60", seventy: "70", eighty: "80",
+  ninety: "90", hundred: "100", thousand: "1000", million: "1000000",
+  billion: "1000000000", trillion: "1000000000000", dozen: "12",
+};
+
+const FRACTION_VALUES: Readonly<Record<string, string>> = {
+  half: "0.5", halves: "0.5", third: "0.33", thirds: "0.33",
+  quarter: "0.25", quarters: "0.25", fifth: "0.2", fifths: "0.2",
+  tenth: "0.1", tenths: "0.1",
+};
+
+const MULTIPLIER_VALUES: Readonly<Record<string, string>> = {
+  double: "2", doubles: "2", doubled: "2", doubling: "2", twice: "2",
+  triple: "3", triples: "3", tripled: "3", tripling: "3",
+  quadruple: "4", quadruples: "4", quadrupled: "4",
+  tenfold: "10", hundredfold: "100",
+};
+
+const WORD_NUMBER_SOURCE = Object.keys(WORD_NUMBER_VALUES).join("|");
+const MAGNITUDE_SOURCE = Object.keys(NUMERIC_MAGNITUDES).join("|");
+
+/** `<word-number> out of <word-number|digits>` — "nine out of ten". */
+const SPELLED_RATIO = new RegExp(
+  `\\b(${WORD_NUMBER_SOURCE})\\s+(?:out\\s+of|in|of)\\s+(?:every\\s+)?(${WORD_NUMBER_SOURCE}|\\d[\\d,]*)\\b`,
+  "gi",
+);
+/** `half of all`, `two thirds of the` — proportion framing. */
+const SPELLED_FRACTION = new RegExp(
+  `\\b(?:a|one|two|three)?\\s*(${Object.keys(FRACTION_VALUES).join("|")})\\s+of\\b`,
+  "gi",
+);
+/** `double your money`, `twice as many`, `tripled` — multiplier framing. */
+const SPELLED_MULTIPLIER = new RegExp(
+  `\\b(${Object.keys(MULTIPLIER_VALUES).join("|")})\\b`,
+  "gi",
+);
+/** `forty percent`, `nine billion dollars` — spelled number + magnitude. */
+const SPELLED_MAGNITUDE = new RegExp(
+  `\\b(${WORD_NUMBER_SOURCE})\\s+(${MAGNITUDE_SOURCE})\\b`,
+  "gi",
+);
+
+type NumericClaim = {
+  /** Normalized digits. */
+  value: string;
+  /** "" when the number carries no magnitude/unit word. */
+  magnitude: string;
+  /** Up to three stemmed content tokens the number quantifies (magnitude included). */
+  nouns: readonly string[];
+  /** Human-readable form for the error message. */
+  label: string;
+};
+
+function stemToken(token: string): string {
+  const lowered = token.toLowerCase().replace(/['’]s$/, "");
+  return lowered.length > 3 && lowered.endsWith("s") && !lowered.endsWith("ss")
+    ? lowered.slice(0, -1)
+    : lowered;
+}
+
+/** Tokens after `offset`, skipping function words, capped at three. */
+function quantifiedTokens(text: string, offset: number): string[] {
+  const nouns: string[] = [];
+  const tail = text.slice(offset, offset + 90);
+  for (const match of tail.matchAll(/[A-Za-z][A-Za-z'’]*/g)) {
+    const stem = stemToken(match[0]);
+    if (NUMERIC_WINDOW_SKIP.has(stem) || NUMERIC_WINDOW_SKIP.has(match[0].toLowerCase())) continue;
+    nouns.push(stem);
+    if (nouns.length >= 3) break;
+  }
+  return nouns;
+}
+
+function magnitudeOf(nouns: readonly string[], precededByDollar: boolean): string {
+  for (const noun of nouns) {
+    const magnitude = NUMERIC_MAGNITUDES[noun];
+    if (magnitude) return magnitude;
+  }
+  return precededByDollar ? "dollars" : "";
+}
+
+/** Every numeric claim in a text: digit-written and the claim-shaped
+ * spelled-out forms ("nine out of ten", "half of all", "double"). Plain scene
+ * counts ("four screenshots", "forty pages") are deliberately NOT claims — the
+ * rail exists to stop invented statistics, not to ban ordinary speech. */
+function numericClaims(text: string): NumericClaim[] {
+  const normalized = text
+    .normalize("NFKC")
+    .replace(ZERO_WIDTH_MARKS, "")
+    .replace(/%/g, " percent ");
+  const claims: NumericClaim[] = [];
+  for (const match of normalized.matchAll(/\d[\d,]*(?:\.\d+)?/g)) {
+    const start = match.index ?? 0;
+    const nouns = quantifiedTokens(normalized, start + match[0].length);
+    const precededByDollar = /[$€£]\s*$/.test(normalized.slice(Math.max(0, start - 3), start));
+    const value = normalizedNumberValue(match[0]);
+    const magnitude = magnitudeOf(nouns, precededByDollar);
+    claims.push({
+      value,
+      magnitude,
+      nouns,
+      label: magnitude ? `${value} ${magnitude}` : value,
+    });
+  }
+  const pushSpelled = (value: string, magnitude: string, offset: number, label: string) => {
+    const nouns = quantifiedTokens(normalized, offset);
+    const resolved = magnitude || magnitudeOf(nouns, false);
+    claims.push({
+      value,
+      magnitude: resolved,
+      nouns: resolved && !nouns.includes(resolved) ? [resolved, ...nouns].slice(0, 3) : nouns,
+      label,
+    });
+  };
+  for (const match of normalized.matchAll(SPELLED_RATIO)) {
+    const end = (match.index ?? 0) + match[0].length;
+    const left = WORD_NUMBER_VALUES[match[1]!.toLowerCase()]!;
+    const right = WORD_NUMBER_VALUES[match[2]!.toLowerCase()] ??
+      normalizedNumberValue(match[2]!);
+    pushSpelled(left, "", end, `${match[1]} (${left})`);
+    pushSpelled(right, "", end, `${match[2]} (${right})`);
+  }
+  for (const match of normalized.matchAll(SPELLED_FRACTION)) {
+    const end = (match.index ?? 0) + match[0].length;
+    pushSpelled(FRACTION_VALUES[match[1]!.toLowerCase()]!, "", end, match[0].trim());
+  }
+  for (const match of normalized.matchAll(SPELLED_MULTIPLIER)) {
+    const end = (match.index ?? 0) + match[0].length;
+    pushSpelled(MULTIPLIER_VALUES[match[1]!.toLowerCase()]!, "x", end, match[0].trim());
+  }
+  for (const match of normalized.matchAll(SPELLED_MAGNITUDE)) {
+    const start = match.index ?? 0;
+    // "12 billion dollars": "billion" is the magnitude of a digit number the
+    // loop above already claimed, not a spelled number of its own.
+    if (/\d[\d,]*(?:\.\d+)?\s*$/.test(normalized.slice(Math.max(0, start - 24), start))) continue;
+    const end = start + match[0].length;
+    const value = WORD_NUMBER_VALUES[match[1]!.toLowerCase()]!;
+    const magnitude = NUMERIC_MAGNITUDES[match[2]!.toLowerCase()]!;
+    pushSpelled(value, magnitude, end, `${match[1]} ${match[2]} (${value} ${magnitude})`);
+  }
+  return claims;
+}
+
+/**
+ * Deterministic second factual rail after the writer. The distiller already
  * proves its brief numbers against source receipts; this proves the paid
- * writer did not add a new number while turning that brief into dialogue.
- * Semantic/named-event fidelity remains Luna's job, but fabricated numeric
- * detail cannot ship even if the reviewer is unavailable. */
+ * writer did not add a new number — or silently re-unit an allowed one — while
+ * turning that brief into dialogue. Semantic/named-event fidelity remains
+ * Luna's job, but fabricated numeric detail cannot ship even if the reviewer is
+ * unavailable.
+ *
+ * A spoken numeric claim must match a FACTS claim on the number AND on what
+ * the number counts. Three separate ways to fail:
+ *   1. the number itself is absent from FACTS ("73 percent" vs "40 percent");
+ *   2. the number is present but re-magnituded ("12 percent" -> "12 billion");
+ *   3. the number and magnitude are present but attached to a different thing
+ *      ("300 workers" -> "300 lawsuits").
+ * Spelled-out claim shapes ("nine out of ten", "half of all", "double") are
+ * digitized through a small lexicon and judged the same way, so a script with
+ * zero digits is no longer vacuously valid.
+ *
+ * False positives are acceptable here (the writer retries on the next attempt);
+ * false negatives ship a fabricated statistic, so ties go to rejection.
+ */
 export function validateTopicBoundScriptFacts(
   script: string,
   factClaims: readonly string[],
 ): string[] {
-  const allowed = new Set(factClaims.flatMap(normalizedNumberTokens));
-  const invented = [...new Set(normalizedNumberTokens(script).filter((token) => !allowed.has(token)))];
-  return invented.length > 0
-    ? [`topic-bound script names numbers absent from its FACTS receipts: ${invented.join(", ")}`]
-    : [];
+  const factNumerics = factClaims.flatMap(numericClaims);
+  const allowedValues = new Set(factNumerics.map((claim) => claim.value));
+  const issues: string[] = [];
+  const invented: string[] = [];
+  const remagnituded: string[] = [];
+  const misattached: string[] = [];
+  for (const claim of numericClaims(script)) {
+    if (!allowedValues.has(claim.value)) {
+      if (!invented.includes(claim.label)) invented.push(claim.label);
+      continue;
+    }
+    const sameValue = factNumerics.filter((fact) => fact.value === claim.value);
+    const sameMagnitude = sameValue.filter((fact) => fact.magnitude === claim.magnitude);
+    if (sameMagnitude.length === 0) {
+      const label = claim.magnitude ? claim.label : `${claim.value} (bare)`;
+      if (!remagnituded.includes(label)) remagnituded.push(label);
+      continue;
+    }
+    const compatible = sameMagnitude.some((fact) =>
+      claim.nouns.length === 0 ||
+      fact.nouns.length === 0 ||
+      fact.nouns.some((noun) => claim.nouns.includes(noun))
+    );
+    if (!compatible && !misattached.includes(claim.label)) misattached.push(claim.label);
+  }
+  if (invented.length > 0) {
+    issues.push(`topic-bound script names numbers absent from its FACTS receipts: ${invented.join(", ")}`);
+  }
+  if (remagnituded.length > 0) {
+    issues.push(
+      `topic-bound script restates a FACTS number with a unit or magnitude the FACTS never used: ${remagnituded.join(", ")}`,
+    );
+  }
+  if (misattached.length > 0) {
+    issues.push(
+      `topic-bound script attaches a FACTS number to something the FACTS never counted: ${misattached.join(", ")}`,
+    );
+  }
+  return issues;
 }
 
 /** Read the freshest valid card: today's UTC file, then yesterday's (an
@@ -260,10 +512,12 @@ export function buildExclusiveTopicAssignmentBrief(params: {
     `COMEDY AXIS: every joke must be ON this actual event — ${comedyAxis} A generic bit that could attach to any topic is a failure.`,
     `CLOSER: ${params.integrationStyle === "none" ? "the final turn" : "the last pre-CTA beat"} must take a side or pose a two-sided question that provokes replies: ${closer}`,
     `PRODUCT ROLE IN THIS STORY (${params.integrationStyle} integration): ${integrationStyleGuidance(params.companyId ?? "dapital", params.integrationStyle)}`,
-    receipted
-      ? `FACTS — every number, date, or named event spoken in the dialogue must come from this receipted list; never invent, round, or extend a stat:\n${factLines.join("\n")}`
-      : `FACTS (narrative-grade, no receipts) — paraphrase these as the characters' own plain-language understanding; do NOT state literal numbers, dates, or named-source claims:\n${factLines.join("\n")}`,
-    "HARD FLOOR: no named-third-party attacks, no guaranteed outcomes, no stat absent from the FACTS list above.",
+    // Both grades now authorize the literal fact. The old narrative-grade line
+    // told the writer NOT to state numbers, dates, or named sources, which
+    // contradicted the SCRIPT THESIS's own "open on this concrete number"
+    // instruction and made a real news script impossible to write.
+    `FACTS — every number, date, or named event spoken in the dialogue must come from this list, and everything in it may be stated literally, including the real company or person the story is about; never invent, round, or extend a stat:\n${factLines.join("\n")}`,
+    "HARD FLOOR: no named-third-party attacks (report and joke about the EVENT, never call a real company or person a scam, fraud, or criminal), no guaranteed or promised outcomes, no trading/investment/career instructions, and no stat absent from the FACTS list above.",
   ].join("\n");
 }
 

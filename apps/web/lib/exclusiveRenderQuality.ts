@@ -6,6 +6,7 @@ import {
   EXCLUSIVE_DYNAMIC_MULTI_AI_PLAN_VERSION,
   isExclusiveVisualContractAuthority,
   isExclusiveVisualContract,
+  isTopicAuthoredExclusiveContract,
   type ExclusiveVisualContract,
   type ExclusiveVisualContractAuthority,
   validateExclusiveVisualContractBinding,
@@ -253,6 +254,12 @@ export async function rebuildExclusiveRenderQualityContract(params: {
       params.companyId,
       params.script,
       submittedContract,
+      // On the segment-repair path the authority arrives as authoringAuthority
+      // and submittedContract is undefined, so the topic scope has to be read
+      // from the resolved authoring contract instead.
+      isTopicAuthoredExclusiveContract(authoringContract)
+        ? { topicSourced: true }
+        : {},
     ),
     ...validateStrictSourceFreeCanonicalCopy(
       params.companyId,
@@ -277,6 +284,14 @@ export async function rebuildExclusiveRenderQualityContract(params: {
     authoringPlanVersion: authoringContract.authoringPlanVersion,
     ...(authoringContract.integrationStyle
       ? { integrationStyle: authoringContract.integrationStyle }
+      : {}),
+    // Topic provenance MUST survive the rebuild. Without it the rebuilt
+    // contract no longer knows it came from a news card, and every topic-card
+    // relaxation would re-block here — after the script already passed
+    // authoring. Absent on every legacy contract, so the rebuild stays
+    // byte-identical (and digest-identical) for evergreen scripts.
+    ...(isTopicAuthoredExclusiveContract(authoringContract)
+      ? { topicId: authoringContract.topicId }
       : {}),
     sourceReceipts: authoringContract.lines.flatMap((line) =>
       line.sourceReceiptId && line.assetIds[0]
@@ -317,5 +332,22 @@ export async function rebuildExclusiveRenderQualityContract(params: {
       issues: rebuiltDeterministicIssues,
     });
   }
-  return rebuilt;
+  // topicId is a build input, but the rest of the topic attribution is accept-
+  // time metadata the rebuild never sees. Dropping it left every rebuilt news
+  // render with blank hookFamily/niche/score in forgeFeatureSync's attribution
+  // scan. Carried only alongside a resolved topic scope, so evergreen rebuilds
+  // stay byte- and digest-identical.
+  if (!isTopicAuthoredExclusiveContract(rebuilt)) return rebuilt;
+  return {
+    ...rebuilt,
+    ...(authoringContract.hookFamily !== undefined
+      ? { hookFamily: authoringContract.hookFamily }
+      : {}),
+    ...(authoringContract.topicNicheFrame !== undefined
+      ? { topicNicheFrame: authoringContract.topicNicheFrame }
+      : {}),
+    ...(authoringContract.topicScore !== undefined
+      ? { topicScore: authoringContract.topicScore }
+      : {}),
+  };
 }

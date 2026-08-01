@@ -13,6 +13,7 @@ import { exclusiveGoldenProductionAssignments } from "@/lib/exclusiveGoldenCorpu
 import { exclusiveScriptProvenanceIssues } from "@/lib/exclusiveScriptProvenance";
 import {
   EXCLUSIVE_DYNAMIC_MULTI_AI_PLAN_VERSION,
+  isTopicAuthoredExclusiveContract,
   validateExclusiveVisualContractBinding,
 } from "@/lib/exclusiveVisualContract";
 import { parseScript } from "@/lib/parseScript";
@@ -100,7 +101,11 @@ export function exclusiveProductionInventoryRowIssues(
   const quality = validateExclusiveBatchScript(
     clientId,
     row.script,
-    row.qualityContract?.lines.some((line) => Boolean(line.sourceReceiptId))
+    // Topic-card scope: `topicId` (script authored from a harvested news card)
+    // grants the external-fact allowance on its own; a screenshot receipt is an
+    // optional upgrade, not the entry condition.
+    isTopicAuthoredExclusiveContract(row.qualityContract) ||
+      row.qualityContract?.lines.some((line) => Boolean(line.sourceReceiptId))
       ? {
           allowReceiptedExternalFacts: true,
           ...(row.qualityContract?.integrationStyle === "none" ? { contentOnly: true } : {}),

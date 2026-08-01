@@ -229,11 +229,16 @@ describe("topic-card assignment swap (L2/L3)", () => {
           assert.equal(l3.topic!.receiptGrade, "screenshot");
           assert.ok(result.assignments[0].brief.includes("[receipt:topic-a-f1]"));
           assert.ok(result.assignments[0].brief.includes("never invent, round, or extend a stat"));
-          // L2: text_only topic has no receipt ids and narrative-grade FACTS.
+          // L2: text_only topic has no receipt ids, but its FACTS are still
+          // literally speakable — the receipt burden was removed, so the brief
+          // no longer tells the writer to avoid numbers, dates, and names.
           const l2 = result.bindings.get(2)!;
           assert.deepEqual(l2.topic!.receiptIds, []);
           assert.equal(l2.topic!.receiptGrade, "text_only");
-          assert.ok(result.assignments[1].brief.includes("FACTS (narrative-grade, no receipts)"));
+          assert.ok(!result.assignments[1].brief.includes("narrative-grade"));
+          assert.ok(!result.assignments[1].brief.includes("do NOT state literal numbers"));
+          assert.ok(result.assignments[1].brief.includes("never invent, round, or extend a stat"));
+          assert.ok(result.assignments[1].brief.includes("may be stated literally"));
           assert.ok(!result.assignments[1].brief.includes("[receipt:"));
           // Deterministic re-run.
           const rerun = await applyExclusiveTopicCardAssignments({

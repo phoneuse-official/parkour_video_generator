@@ -4,6 +4,7 @@ import { createHash } from "node:crypto";
 
 import {
   classifyEvidenceExpectation,
+  classifyTopicSourcedEvidenceExpectation,
   defaultCtaTokens,
 } from "@/lib/beatTimeline";
 import {
@@ -15,6 +16,7 @@ import {
 } from "@/lib/dapitalBrollLibrary";
 import type { IntegrationStyle } from "@/lib/integrationStyle";
 import { parseScript } from "@/lib/parseScript";
+import { isHarvestedTopicId } from "@/lib/topicCards/topicCardScope";
 import type { EvidenceExpectation, PlannedSegment } from "@/lib/types";
 
 export type ExclusiveVisualExpectation = EvidenceExpectation;
@@ -178,12 +180,85 @@ export function classifyExclusiveVisualExpectation(params: {
   companyId: string;
   text: string;
   approvedCtaTokens?: readonly string[];
+  /** PARKOURFORGE_TOPIC_CARDS only. The line belongs to a script authored from
+   * a harvested topic card, so its external facts are already bound to that
+   * card's FACTS block and never need a source receipt. Omitted/false =>
+   * byte-identical legacy classification. */
+  topicSourced?: boolean;
 }): ExclusiveVisualExpectation {
-  return classifyEvidenceExpectation(
+  const classify = params.topicSourced === true
+    ? classifyTopicSourcedEvidenceExpectation
+    : classifyEvidenceExpectation;
+  return classify(
     normalizedBody(params.text),
     params.companyId,
     params.approvedCtaTokens ?? [],
   );
+}
+
+/**
+ * THE scope key for every topic-card relaxation on a persisted contract
+ * (topic-card design §3/§5), resolved SERVER-SIDE.
+ *
+ * `topicId` reaches this process as unvalidated passthrough from caller-supplied
+ * JSON (exclusiveBatchWorkbook.readJsonExclusiveScripts and the generate route
+ * body), so a non-empty string is an assertion, not evidence: adding
+ * `"topicId":"x"` to an evergreen workbook row used to flip approved=false into
+ * approved=true. The id is therefore looked up against the topic cards this
+ * server actually harvested for that company (today's and yesterday's UTC file),
+ * and an unresolvable id is NOT topic-authored.
+ *
+ * Fail-closed by construction: no card dir, no card file, a stale id, or a
+ * company that has no topic lane all return false and keep today's exact legacy
+ * behaviour — including for rows persisted with a `topicId` before this check
+ * existed.
+ */
+export function isTopicAuthoredExclusiveContract(
+  contract: Pick<ExclusiveVisualContract, "companyId" | "topicId"> | undefined,
+): boolean {
+  return resolvedTopicScopeId(contract?.companyId, contract?.topicId) !== undefined;
+}
+
+/** The trimmed topic id when it names a real harvested topic for that company,
+ * otherwise undefined. Single choke point for the scope key. */
+function resolvedTopicScopeId(
+  companyId: string | undefined,
+  topicId: string | undefined,
+): string | undefined {
+  const trimmed = typeof topicId === "string" ? topicId.trim() : "";
+  if (trimmed.length === 0) return undefined;
+  return isHarvestedTopicId(companyId, trimmed) ? trimmed : undefined;
+}
+
+/**
+ * Per-line expectation for a topic-authored contract. A literal external claim
+ * that owns a trusted screenshot receipt (topic-card L3) keeps `literal_source`
+ * and its exact proof binding; a card-sourced claim with no receipt (L2 — the
+ * only grade this VPS can harvest, because chromium will not install) is
+ * classified as if the literal-proof prong did not exist. That downgrade is the
+ * scoped removal of the receipt-id and proof-asset requirements: the line lands
+ * on hook_graphic/concept_visual, becomes AI-concept eligible, and never enters
+ * a proof_source slot it cannot honestly fill. CTA and official-product lines
+ * are unaffected, so the product/CTA official-asset hierarchy is untouched.
+ */
+function topicSourcedLineExpectation(params: {
+  companyId: string;
+  text: string;
+  approvedCtaTokens?: readonly string[];
+  hasTrustedReceipt: boolean;
+}): ExclusiveVisualExpectation {
+  const raw = classifyExclusiveVisualExpectation({
+    companyId: params.companyId,
+    text: params.text,
+    approvedCtaTokens: params.approvedCtaTokens,
+  });
+  if (raw !== "literal_source" || params.hasTrustedReceipt) return raw;
+  return classifyExclusiveVisualExpectation({
+    companyId: params.companyId,
+    text: params.text,
+    approvedCtaTokens: params.approvedCtaTokens,
+    topicSourced: true,
+  });
 }
 
 function slotForLine(params: {
@@ -650,6 +725,11 @@ export async function buildExclusiveVisualContract(params: {
    * never another approved proof clip from the same library pool. */
   sourceReceipts?: readonly ExclusiveTrustedSourceReceipt[];
   sourceReceiptIds?: readonly string[];
+  /** Harvested topic card that authored this script (PARKOURFORGE_TOPIC_CARDS
+   * only). Supplying it both scopes the news relaxations below and stamps the
+   * key onto the returned contract, so the render-time rebuild can inherit the
+   * exact same scope instead of silently losing it. */
+  topicId?: string;
   authoringPlanVersion?: typeof EXCLUSIVE_DYNAMIC_MULTI_AI_PLAN_VERSION;
   candidateLoader?: CandidateLoader;
 }): Promise<ExclusiveVisualContract> {
@@ -666,16 +746,33 @@ export async function buildExclusiveVisualContract(params: {
     receipt.receiptId.trim() && receipt.proofAssetId.trim() && receipt.claim.trim()
   );
   const legacySourceReceiptIds = [...new Set((params.sourceReceiptIds ?? []).filter(Boolean))];
+  // Resolved, never asserted: a forged topicId on a rebuild request produces an
+  // evergreen contract, exactly as if the key had never been supplied.
+  const topicId = resolvedTopicScopeId(params.companyId, params.topicId) ?? "";
+  const topicSourced = topicId.length > 0;
   const lines: ExclusiveVisualContractLine[] = [];
   const approvedByLine = new Map<number, DapitalLibraryCandidateSummary[]>();
   const strongGalleryByLine = new Map<number, DapitalLibraryCandidateSummary[]>();
   const semanticFallbackByLine = new Map<number, DapitalLibraryCandidateSummary[]>();
   for (const [index, segment] of parsed.entries()) {
-    const expectation = classifyExclusiveVisualExpectation({
+    const literalExpectation = classifyExclusiveVisualExpectation({
       companyId: params.companyId,
       text: segment.text,
       approvedCtaTokens: params.approvedCtaTokens,
     });
+    const selectedTrustedReceipt = literalExpectation === "literal_source"
+      ? selectTrustedSourceReceipt(segment.text, trustedSourceReceipts)
+      : undefined;
+    // Topic-card scope only: a card-sourced claim without a trusted receipt is
+    // no longer a proof line. See topicSourcedLineExpectation.
+    const expectation = topicSourced
+      ? topicSourcedLineExpectation({
+          companyId: params.companyId,
+          text: segment.text,
+          approvedCtaTokens: params.approvedCtaTokens,
+          hasTrustedReceipt: selectedTrustedReceipt !== undefined,
+        })
+      : literalExpectation;
     const slot = slotForLine({
       companyId: params.companyId,
       text: segment.text,
@@ -702,9 +799,6 @@ export async function buildExclusiveVisualContract(params: {
             slot,
           }),
         }).catch(() => []);
-    const selectedTrustedReceipt = expectation === "literal_source"
-      ? selectTrustedSourceReceipt(segment.text, trustedSourceReceipts)
-      : undefined;
     const approved = uniqueCandidates(
       approvedCandidates(candidates, expectation, segment.text, slot, true, params.companyId),
     ).filter((candidate) =>
@@ -745,6 +839,11 @@ export async function buildExclusiveVisualContract(params: {
     const sourceReceiptId = expectation === "literal_source"
       ? selectedTrustedReceipt?.receiptId ?? legacySourceReceiptIds[0]
       : undefined;
+    // Both literal-proof gates below are now scoped OFF for topic-card news by
+    // construction: a card-sourced claim without a trusted receipt is never
+    // `literal_source`, so it needs neither a receipt id nor a real proof
+    // asset. They stay fully armed for evergreen/legacy scripts and for a
+    // receipted L3 topic line, which still binds its own exact screenshot.
     if (expectation === "literal_source" && !sourceReceiptId) {
       errors.push(`Line ${segment.lineNumber} makes a literal external claim without a trusted source receipt.`);
     }
@@ -859,6 +958,11 @@ export async function buildExclusiveVisualContract(params: {
       ? { authoringPlanVersion: EXCLUSIVE_DYNAMIC_MULTI_AI_PLAN_VERSION }
       : {}),
     ...(params.integrationStyle ? { integrationStyle: params.integrationStyle } : {}),
+    // Carrying the key on the contract itself is what keeps the topic scope
+    // alive through the render-time rebuild; without it every relaxation above
+    // would re-block at preflight on a contract that no longer knows it is a
+    // news script. Absent (and therefore digest-identical) for legacy builds.
+    ...(topicSourced ? { topicId } : {}),
   };
 }
 
@@ -869,6 +973,7 @@ export function validateExclusiveVisualContractBinding(
 ): string[] {
   const errors: string[] = [];
   if (contract.version !== "golden-v1") errors.push("Unsupported exclusive visual contract version.");
+  const topicAuthored = isTopicAuthoredExclusiveContract(contract);
   const usesCurrentAuthoringPlan =
     contract.authoringPlanVersion === EXCLUSIVE_DYNAMIC_MULTI_AI_PLAN_VERSION;
   const contentOnly = contract.integrationStyle === "none";
@@ -912,11 +1017,21 @@ export function validateExclusiveVisualContractBinding(
           `Exclusive visual contract line ${line.lineNumber} spoken text does not match the script line.`,
         );
       }
-      const expectedExpectation = classifyExclusiveVisualExpectation({
-        companyId,
-        text: parsedLine.text,
-        approvedCtaTokens: defaultCtaTokens(companyId),
-      });
+      // A topic-authored contract re-derives with the same receipt-aware
+      // downgrade the build used, so expectation/slot agree instead of firing
+      // a spurious mismatch at every render boundary.
+      const expectedExpectation = topicAuthored
+        ? topicSourcedLineExpectation({
+            companyId,
+            text: parsedLine.text,
+            approvedCtaTokens: defaultCtaTokens(companyId),
+            hasTrustedReceipt: Boolean(line.sourceReceiptId?.trim()),
+          })
+        : classifyExclusiveVisualExpectation({
+            companyId,
+            text: parsedLine.text,
+            approvedCtaTokens: defaultCtaTokens(companyId),
+          });
       if (line.expectation !== expectedExpectation) {
         errors.push(
           `Exclusive visual contract line ${line.lineNumber} expectation ${line.expectation} does not match script expectation ${expectedExpectation}.`,
@@ -1068,7 +1183,16 @@ export function isExclusiveVisualContract(value: unknown): value is ExclusiveVis
       (Array.isArray(candidate.authoringAnchors) && candidate.authoringAnchors.every(isAnchor))) &&
     (candidate.authoringPlanVersion === undefined ||
       candidate.authoringPlanVersion === EXCLUSIVE_DYNAMIC_MULTI_AI_PLAN_VERSION ||
-      candidate.authoringPlanVersion === EXCLUSIVE_LEGACY_DYNAMIC_MULTI_AI_PLAN_VERSION);
+      candidate.authoringPlanVersion === EXCLUSIVE_LEGACY_DYNAMIC_MULTI_AI_PLAN_VERSION) &&
+    // Topic attribution is caller-supplied on this boundary, so it must at
+    // least be the right shape. Whether the id is REAL is decided separately by
+    // isTopicAuthoredExclusiveContract, which resolves it against the harvested
+    // cards; this only stops a malformed value from being carried around.
+    (candidate.topicId === undefined || typeof candidate.topicId === "string") &&
+    (candidate.hookFamily === undefined || typeof candidate.hookFamily === "string") &&
+    (candidate.topicNicheFrame === undefined || typeof candidate.topicNicheFrame === "string") &&
+    (candidate.topicScore === undefined ||
+      (typeof candidate.topicScore === "number" && Number.isFinite(candidate.topicScore)));
 }
 
 function canonicalJson(value: unknown): string {

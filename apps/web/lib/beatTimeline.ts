@@ -315,6 +315,25 @@ export function defaultCtaTokens(companyId: string | undefined): readonly string
   return [];
 }
 
+/** Everything classifyEvidenceExpectation decides after the CTA and
+ * literal-proof prongs. Extracted verbatim so the topic-card classifier can
+ * reuse the identical product-recognition order without duplicating it. */
+function nonLiteralEvidenceExpectation(
+  text: string,
+  companyId: string | undefined,
+): EvidenceExpectation {
+  if (/\b(?:dapital|cluely)\b/i.test(text)) return "official_product";
+  if (companyId === "dapital" && DAPITAL_OFFICIAL_PRODUCT_SIGNAL.test(text)) {
+    return "official_product";
+  }
+  if (companyId === "cluely" && CLUELY_OFFICIAL_PRODUCT_SIGNAL.test(text)) {
+    return "official_product";
+  }
+  // Questions, acknowledgements, reactions, transitions, and personal scene
+  // narration still need a relevant visual, but not a fabricated source card.
+  return "semantic";
+}
+
 export function classifyEvidenceExpectation(
   text: string,
   companyId: string | undefined,
@@ -337,16 +356,25 @@ export function classifyEvidenceExpectation(
   if (literalMeasuredClaim || literalSourceSignal || literalUniversalScope) {
     return "literal_source";
   }
-  if (/\b(?:dapital|cluely)\b/i.test(text)) return "official_product";
-  if (companyId === "dapital" && DAPITAL_OFFICIAL_PRODUCT_SIGNAL.test(text)) {
-    return "official_product";
-  }
-  if (companyId === "cluely" && CLUELY_OFFICIAL_PRODUCT_SIGNAL.test(text)) {
-    return "official_product";
-  }
-  // Questions, acknowledgements, reactions, transitions, and personal scene
-  // narration still need a relevant visual, but not a fabricated source card.
-  return "semantic";
+  return nonLiteralEvidenceExpectation(text, companyId);
+}
+
+/**
+ * Topic-card scoped classifier (PARKOURFORGE_TOPIC_CARDS only). A line whose
+ * facts come from a harvested topic card is already fact-checked against that
+ * card's FACTS block by validateTopicBoundScriptFacts and the reviewer's
+ * FACTS-ONLY rule, so it does not need a screenshot receipt to be spoken. This
+ * skips ONLY the literal-proof prong; CTA and official-product recognition are
+ * byte-identical, so the canonical brand bridge and CTA keep their real/official
+ * asset requirements. Never call this for an evergreen/legacy script.
+ */
+export function classifyTopicSourcedEvidenceExpectation(
+  text: string,
+  companyId: string | undefined,
+  approvedCtaTokens: readonly string[],
+): EvidenceExpectation {
+  if (isCallToActionText(text, approvedCtaTokens)) return "cta";
+  return nonLiteralEvidenceExpectation(text, companyId);
 }
 
 function classifyBeat(

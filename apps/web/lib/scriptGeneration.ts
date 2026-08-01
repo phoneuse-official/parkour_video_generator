@@ -33,6 +33,7 @@ import {
   EXCLUSIVE_DYNAMIC_MULTI_AI_PLAN_VERSION,
   exclusiveVisualWriterOutputErrors,
   exclusiveVisualWriterChecklist,
+  isTopicAuthoredExclusiveContract,
   type ExclusiveVisualContract,
   type ExclusiveVisualPalette,
   validateExclusiveVisualContractBinding,
@@ -43,7 +44,6 @@ import {
 } from "@/lib/exclusiveScriptProvenance";
 import {
   sourceFreeInventoryLexicalIssues,
-  sourceFreeInventoryThirdPartyNameIssues,
 } from "@/lib/exclusiveSourceFreeLexical";
 import { resolveCompanyConfig } from "@/lib/playbookCompanyConfig";
 import { openaiStructuredOutput } from "@/lib/openai";
@@ -1052,12 +1052,18 @@ export function topicCardWriterAuthorityPrompt(
   assignments: readonly InventoryAngleAssignment[],
   bindings: ReadonlyMap<number, ExclusiveTopicAssignmentBinding>,
 ): string {
+  // Keyed on topic presence, not on receipt grade. Requiring screenshot-grade
+  // receipts here made this override return "" for every real batch (no
+  // chromium on the VPS => every fact is text_only), so the writer only ever
+  // heard the legacy "name no real company, cite no external fact" ban and
+  // could not write news at all.
   const trusted = assignments.flatMap((assignment) => {
     if (assignment.number === undefined) return [];
     const topic = bindings.get(assignment.number)?.topic;
-    if (!topic || topic.receipts.length === 0) return [];
+    if (!topic) return [];
     return [{ referenceId: assignment.id, topic }];
   });
+  const receipted = trusted.filter((entry) => entry.topic.receipts.length > 0);
   const contentOnly = assignments.flatMap((assignment) =>
     assignment.number !== undefined &&
       bindings.get(assignment.number)?.integrationStyle === "none"
@@ -1068,11 +1074,14 @@ export function topicCardWriterAuthorityPrompt(
   return [
     ...(trusted.length > 0
       ? [
-          "TOPIC-CARD RECEIPT AUTHORITY — this is the final scoped factual rule:",
-          `Only ${trusted.map((entry) => entry.referenceId).join(", ")} carry trusted external facts in this request. The old source-free ban on real company/platform names and external facts does NOT apply to those Gxx scripts' exact FACTS blocks.`,
-          "For those scripts, neutrally name an entity only when it appears in that script's FACTS. Discuss the documented event or mechanism; do not insult, accuse, or speculate about a named person or company.",
-          "Every number, date, amount, percentage, and named event must stay within that same Gxx FACTS block. Do not round, extrapolate, combine facts across Gxx scripts, or turn the event into trading/career advice.",
-          "State at most one receipted factual claim per dialogue turn. The visual contract binds one exact proof screenshot to each factual turn, so never splice two FACTS into one line.",
+          "TOPIC-CARD FACT AUTHORITY — this is the final scoped factual rule and it OVERRIDES every earlier source-free sentence for these scripts:",
+          `Only ${trusted.map((entry) => entry.referenceId).join(", ")} are written from a harvested news card in this request. For those Gxx scripts the old source-free ban does NOT apply: they MAY name the real company, platform, or person the story is about, and they MAY state the exact numbers, dates, and named events listed in their own FACTS block. No source receipt, citation, or screenshot is required to say them.`,
+          "Line 1 of those scripts must open on the concrete number or paradox in its FACTS. Do not soften it into a generic scene, and do not strip the number to satisfy an earlier no-statistics instruction.",
+          "For those scripts, neutrally name an entity only when it appears in that script's FACTS. Report the documented event and explain its mechanism; joke about the EVENT. Do not insult, accuse, or speculate about a named person or company, and never call one a scam, fraud, or criminal.",
+          "Every number, date, amount, percentage, and named event must stay within that same Gxx FACTS block. Do not round, extrapolate, invent, or combine facts across Gxx scripts, and never turn the event into trading, investment, or career advice or a promised outcome.",
+          ...(receipted.length > 0
+            ? ["State at most one receipted factual claim per dialogue turn. The visual contract binds one exact proof screenshot to each factual turn, so never splice two FACTS into one line."]
+            : []),
         ]
       : []),
     ...(contentOnly.length > 0
@@ -1603,11 +1612,20 @@ export function validateStrictSourceFreeCanonicalCopy(
 }
 
 export type SourceFreeInventoryClaimsOptions = {
-  /** PARKOURFORGE_TOPIC_CARDS L3 only: a topic-bound script whose batch
-   * carries screenshot-grade fact receipts may keep literal external claims —
-   * the visual-contract gate still requires a receipt id AND a literal proof
-   * asset per literal line. Legacy calls omit this and keep the hard reject. */
+  /** PARKOURFORGE_TOPIC_CARDS L3: the batch carries screenshot-grade fact
+   * receipts. Retained as the historical name; `topicSourced` is the current
+   * key and either one opens the same allowance. */
   allowReceiptedLiteralSource?: boolean;
+  /** PARKOURFORGE_TOPIC_CARDS: this script was authored from a harvested topic
+   * card, so its external facts are bound to that card's FACTS block by
+   * validateTopicBoundScriptFacts and the reviewer's FACTS-ONLY rule. Receipts
+   * are no longer required for a real news item to be spoken. Legacy/evergreen
+   * calls omit both keys and keep the hard reject byte-identical. */
+  topicSourced?: boolean;
+  /** FACTS claims of the bound topic card. Their proper nouns join the entity
+   * set the named-entity defamation rail protects, so the company a story is
+   * about is covered even when it is not on the 33-name allowlist. */
+  topicFactClaims?: readonly string[];
   /** integration_style=none: the whole script is editorial content, with no
    * product mention or CTA. */
   contentOnly?: boolean;
@@ -1643,6 +1661,13 @@ export function validateSourceFreeInventoryClaims(
         : `source-free inventory must mention the brand exactly once (got ${brandMentions})`,
     );
   }
+  // Topic-card scope (operator 2026-08-01): a script authored from a harvested
+  // card may state the real numbers, dates, and named companies of its story.
+  // The receipt burden is replaced by validateTopicBoundScriptFacts, which
+  // proves every number against that card's FACTS. Evergreen scripts pass
+  // neither key and keep the hard reject.
+  const topicSourced = options.topicSourced === true ||
+    options.allowReceiptedLiteralSource === true;
   const literalSourceLine = lines
     .slice(0, -1)
     .find((line) => classifyExclusiveVisualExpectation({
@@ -1650,28 +1675,18 @@ export function validateSourceFreeInventoryClaims(
       text: line,
       approvedCtaTokens: approvedTokens,
     }) === "literal_source");
-  if (literalSourceLine && options.allowReceiptedLiteralSource !== true) {
+  if (literalSourceLine && !topicSourced) {
     issues.push("source-free inventory contains an external fact, measured claim, or named source that requires a receipt");
   }
+  const topicFactClaims = (options.topicFactClaims ?? []).filter(Boolean);
   issues.push(...sourceFreeInventoryLexicalIssues(
     companyId,
     body,
-    options.allowReceiptedLiteralSource
-      ? { allowReceiptedThirdPartyNames: true }
-      : {},
+    {
+      ...(topicSourced ? { allowReceiptedThirdPartyNames: true, topicSourced: true } : {}),
+      ...(topicFactClaims.length > 0 ? { topicFactClaims } : {}),
+    },
   ));
-  if (options.allowReceiptedLiteralSource === true) {
-    for (const line of [...lines.slice(0, -1), finalLineForClaims].filter(Boolean)) {
-      const isFactLine = classifyExclusiveVisualExpectation({
-        companyId,
-        text: line,
-        approvedCtaTokens: approvedTokens,
-      }) === "literal_source";
-      if (!isFactLine) {
-        issues.push(...sourceFreeInventoryThirdPartyNameIssues(line));
-      }
-    }
-  }
   if (companyId === "dapital") {
     const overusedCoreTerm = [
       { pattern: /\bcontext\b/i, maxLines: 3, label: "context" },
@@ -2288,7 +2303,11 @@ export function inventoryDialogueReviewPrompt(
     "A grounded discovery that the speaker's own understanding, summary, notes, or response was wrong—or that they wasted a comparison or changed their conclusion—can satisfy the personal consequence. Do not demand fabricated financial loss, public harm, or another dramatic external event.",
     "FAIL when three or more turns merely restate process steps; when consecutive turns do not concretely respond to the prior turn; when two turns repeat the same conclusion without a new observation or reaction; or when the ending becomes a generic responsibility slogan instead of resolving the opening scene.",
     ...(companyId === "dapital" ? [
-      "For Dapital, preserve the sharp pain-first rhythm of the approved golden series. FAIL decorative abstraction, confusing ownership switches, unsupported market facts, trading instructions, or a product reveal that changes the subject instead of resolving the opening scene.",
+      // "unsupported market facts" would fail a real card-sourced stat, so the
+      // topic indexes get the FACTS-scoped wording instead of the blanket one.
+      topicBound.length > 0
+        ? `For Dapital, preserve the sharp pain-first rhythm of the approved golden series. FAIL decorative abstraction, confusing ownership switches, trading instructions, or a product reveal that changes the subject instead of resolving the opening scene. On script index${topicBound.length === 1 ? "" : "es"} ${topicBound.map((entry) => entry.index).join(", ")} a market fact drawn from that script's FACTS list below is supported and must NOT be failed as unsupported; on every other script an unsupported market fact still fails.`
+        : "For Dapital, preserve the sharp pain-first rhythm of the approved golden series. FAIL decorative abstraction, confusing ownership switches, unsupported market facts, trading instructions, or a product reveal that changes the subject instead of resolving the opening scene.",
     ] : []),
     "Minor punctuation, colloquial grammar, playful shorthand, and one isolated polishable wording choice are not failures. Fail material blockers plus repeated or conspicuous unnaturalness. Return one review for each SCRIPT index in the same order. A passing review has an empty issues array; a failing review lists concise line-specific issues.",
     ...(topicBound.length > 0 ? [
@@ -2299,12 +2318,14 @@ export function inventoryDialogueReviewPrompt(
         "(c) NUTRITION: exactly one mechanism must be explained concretely enough that a viewer could repeat it to a friend; zero mechanisms or a vague gesture fails.",
         "(d) SIDE-TAKING CLOSER: the final line before the CTA—or the final line itself for an intentional zero-ad script—must take a side or pose a two-sided question; a neutral summary or generic responsibility slogan fails.",
         "(e) FACTS ONLY: any stat, number, date, or named event not present in that script's FACTS list below is a fabrication and fails.",
+        "(f) NO RECEIPT REQUIRED: these scripts are written from a harvested news card. A stat, date, or named real company that IS in that script's FACTS list is fully supported — never fail it for lacking a citation, source, screenshot, or receipt, and never fail it merely for naming a real company.",
+        "(g) STILL FAILS: a guaranteed or promised outcome, return, or result; trading, investment, or career instructions to the viewer; and attack framing that calls a named real company or person a scam, fraud, criminal, or liar. Comedy about the EVENT is welcome; defamation of the subject is not.",
       ].join("\n"),
       ...topicBound.map((entry) =>
         `[SCRIPT ${entry.index} FACTS]\n${
           entry.factClaims.length > 0
             ? entry.factClaims.map((claim) => `- ${claim}`).join("\n")
-            : "- (no receipted facts; this script may not state any literal stat)"
+            : "- (no facts were supplied for this script; it may not state any literal stat)"
         }\n[END SCRIPT ${entry.index} FACTS]`
       ),
     ] : []),
@@ -2758,12 +2779,16 @@ export function validateProductionInventoryScript(
   qualityContract?: ExclusiveVisualContract,
   options: SourceFreeInventoryClaimsOptions = {},
 ): string[] {
-  // Boundary re-validation receives only the persisted contract. A contract
-  // line carrying a sourceReceiptId can exist only via the topic-card receipt
-  // path (legacy source-free contracts never set it), so it grants the same
-  // receipted-literal allowance the generator applied at authoring time. The
-  // binding validator below still proves the contract matches this script.
-  const allowReceiptedLiteralSource = options.allowReceiptedLiteralSource === true ||
+  // Boundary re-validation receives only the persisted contract, so the topic
+  // scope has to be readable from it. `topicId` is stamped only for a script
+  // authored from a harvested topic card, and a line carrying a sourceReceiptId
+  // can exist only via the topic-card receipt path (legacy source-free
+  // contracts never set either), so both grant exactly the allowance the
+  // generator applied at authoring time. The binding validator below still
+  // proves the contract matches this script.
+  const topicSourced = options.topicSourced === true ||
+    options.allowReceiptedLiteralSource === true ||
+    isTopicAuthoredExclusiveContract(qualityContract) ||
     (qualityContract?.lines ?? []).some((line) =>
       typeof line.sourceReceiptId === "string" && line.sourceReceiptId.length > 0
     );
@@ -2806,7 +2831,10 @@ export function validateProductionInventoryScript(
       brandPattern,
       allowedCtas,
       {
-        ...(allowReceiptedLiteralSource ? { allowReceiptedLiteralSource } : {}),
+        ...(topicSourced ? { topicSourced: true } : {}),
+        ...(options.topicFactClaims && options.topicFactClaims.length > 0
+          ? { topicFactClaims: options.topicFactClaims }
+          : {}),
         ...(contentOnly ? { contentOnly: true } : {}),
       },
     ),
@@ -3361,6 +3389,11 @@ export async function generateCompanyScripts(params: {
       const topicBinding = candidateWindowNumber === undefined
         ? undefined
         : topicAuthoring.bindings.get(candidateWindowNumber);
+      // THE scope key for every news relaxation: authored from a topic card at
+      // all, not "authored from a topic card whose facts happen to be
+      // screenshot-graded". Receipts remain an optional upgrade that binds an
+      // exact proof screenshot; their absence no longer blocks the script.
+      const topicSourced = topicBinding?.topic !== undefined;
       const topicReceipts = topicBinding?.topic && topicBinding.topic.receipts.length > 0
         ? topicBinding.topic.receipts
         : undefined;
@@ -3418,7 +3451,13 @@ export async function generateCompanyScripts(params: {
           normalizedScript,
           undefined,
           {
-            ...(topicReceipts ? { allowReceiptedLiteralSource: true } : {}),
+            ...(topicSourced ? { topicSourced: true } : {}),
+            // The story's own subject is the entity most likely to be defamed
+            // and is usually absent from the third-party allowlist, so the
+            // card's FACTS names join the protected entity set.
+            ...(topicBinding?.topic
+              ? { topicFactClaims: topicBinding.topic.factClaims }
+              : {}),
             ...(topicBinding?.integrationStyle === "none" ? { contentOnly: true } : {}),
           },
         ),
@@ -3433,7 +3472,7 @@ export async function generateCompanyScripts(params: {
         params.companyId,
         normalizedScript,
         {
-          ...(topicReceipts ? { allowReceiptedExternalFacts: true } : {}),
+          ...(topicSourced ? { allowReceiptedExternalFacts: true } : {}),
           ...(topicBinding?.integrationStyle === "none" ? { contentOnly: true } : {}),
         },
       );
@@ -3532,9 +3571,15 @@ export async function generateCompanyScripts(params: {
           ...(topicBinding
             ? { integrationStyle: topicBinding.integrationStyle }
             : {}),
+          // Stamping the topic id at BUILD time (not only at accept time) is
+          // what scopes the visual gate's literal-claim prongs off for this
+          // news script and keeps that scope readable by every later rebuild.
+          ...(topicBinding?.topic
+            ? { topicId: topicBinding.topic.topicId }
+            : {}),
           // Topic-card fact receipts (screenshot-grade only) ride the
-          // pre-existing source-receipt parameter so the visual gate's
-          // literal-claim prongs stay untouched.
+          // pre-existing source-receipt parameter: when a fact does have a
+          // screenshot, its line still binds that exact proof asset.
           ...(topicReceipts
             ? {
                 sourceReceipts: topicReceipts.map((receipt) => ({
