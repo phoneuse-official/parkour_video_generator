@@ -29,15 +29,20 @@ from app.creator_contamination import (  # noqa: E402
     text_has_creator_visual_identity_leak,
 )
 from app.broll_recovery import (  # noqa: E402
+    build_no_broll_plan,
     build_safe_fallback_plan,
     choose_best_extraction_candidate,
     delivery_qa_after_safe_fallback,
     finalize_safe_fallback_post_qa,
+    safe_fallback_plan_has_broll,
+    terminal_delivery_permitted,
+    terminal_rung_reachable,
 )
 from app.extraction_release_policy import (  # noqa: E402
     blocking_broll_issues,
     broll_quality_block_reason,
     issue_is_fatal_broll_failure,
+    issue_survives_terminal_no_broll,
 )
 from app.hard_ad_qa_scope import (  # noqa: E402
     HARD_AD_QA_SCOPE_VERSION,
@@ -215,6 +220,7 @@ def ensure_hard_ad_scope_cache_version(
         "final_qa_v4",
         "final_qa_v5",
         "final_qa_v6",
+        "final_qa_v7",
     ):
         shutil.rmtree(run_dir / directory_name, ignore_errors=True)
     for pattern in (
@@ -227,6 +233,9 @@ def ensure_hard_ad_scope_cache_version(
         f"{stem}_full_video_case_v6_safe_fallback.mp4",
         f"{stem}_full_video_case_v6_safe_fallback.plan.json",
         f"{stem}_full_video_delivery_qa_v6*.json",
+        f"{stem}_full_video_case_v7_terminal_no_broll.mp4",
+        f"{stem}_full_video_case_v7_terminal_no_broll.plan.json",
+        f"{stem}_full_video_delivery_qa_v7*.json",
         f"{stem}_dense_keep_repair_source_v4.json",
     ):
         for candidate in run_dir.glob(pattern):
@@ -603,11 +612,32 @@ def constrain_release_gate(
         or qa_has_creator_identity_leak(qa_payload)
         or qa_has_creator_identity_leak(dense_payload or {})
     )
+    fatal_blocking = any(
+        issue_is_fatal_broll_failure(issue) for issue in blocking_extraction_issues
+    )
+    # The terminal rung ships a video with zero B-roll. Residual findings that
+    # describe material INSIDE a stripped region are reported but must not veto
+    # the delivery. Two classes are never survivable this way: the fatal set
+    # (wrong region, someone else's face, risky QA fallback) and
+    # subtitle_leak/character_leak — a caption or a person still flagged after
+    # every region is gone is baked into the base video, so stripping cannot
+    # have removed it and shipping would deliver the source's captions or a
+    # stranger on screen.
+    terminal_unwaivable = any(
+        issue_survives_terminal_no_broll(issue) for issue in blocking_extraction_issues
+    )
+    terminal = bool(gate.get("terminal_no_broll_delivery"))
+    terminal_honored = (
+        terminal
+        and not fatal_blocking
+        and not terminal_unwaivable
+        and not creator_identity_blocked
+    )
     release_ready = (
         bool(gate.get("release_ready"))
-        and not fallback_blocked
-        and not dense_blocked
-        and not broll_quality_blocked
+        and (terminal_honored or not fallback_blocked)
+        and (terminal_honored or not dense_blocked)
+        and (terminal_honored or not broll_quality_blocked)
         and not creator_identity_blocked
     )
     reasons = [str(gate.get("reason") or "").strip()]
@@ -623,6 +653,16 @@ def constrain_release_gate(
                 {"issues": blocking_extraction_issues}
             )
         )
+    if terminal_honored:
+        reasons.append(
+            "Terminal no-B-roll delivery: repair budget was exhausted, so all "
+            "B-roll was stripped and the main video ships without it."
+        )
+    elif terminal:
+        reasons.append(
+            "Terminal no-B-roll delivery refused: a base-video or fatal extraction "
+            "class remains, which stripping B-roll cannot clear."
+        )
     return {
         **gate,
         "release_ready": release_ready,
@@ -637,7 +677,45 @@ def constrain_release_gate(
         "broll_quality_blocked": broll_quality_blocked,
         "blocking_broll_issue_count": len(blocking_extraction_issues),
         "creator_identity_blocked": creator_identity_blocked,
+        "terminal_no_broll_delivery": terminal_honored,
     }
+
+
+def terminal_rung_entry_decision(
+    *,
+    gate_result: dict[str, object],
+    fatal_recovery_blocked: bool,
+    qa_payload: dict[str, object],
+    dense_payload: dict[str, object] | None,
+) -> tuple[bool, str]:
+    """Whether the last rung of the escape ladder may run, and why not.
+
+    Entered only when repair-first has genuinely run out of moves: the bounded
+    safe-fallback budget is spent, or v6 finished and blocking B-roll issues
+    survive it. A gate that is already releasable never needs the rung, and a
+    fatal class can never be resolved by removing B-roll.
+    """
+
+    if fatal_recovery_blocked:
+        return False, (
+            "Terminal no-B-roll delivery refused: recovery was already blocked by "
+            "a fatal extraction class."
+        )
+    if bool(gate_result.get("release_ready")):
+        return False, ""
+    exhausted = bool(gate_result.get("recovery_budget_exhausted"))
+    if not exhausted and not blocking_broll_issues(qa_payload):
+        return False, ""
+    # Entry uses the pre-strip predicate on purpose: these findings describe a
+    # render that still has B-roll, so leaks inside a kept region are exactly
+    # what the strip is about to remove. The stricter post-strip check runs on
+    # the v7 re-audit, where "still flagged" actually means "baked in".
+    if not terminal_rung_reachable(qa_payload, dense_payload):
+        return False, (
+            "Terminal no-B-roll delivery refused: a fatal extraction class "
+            "remains and removing B-roll cannot resolve it."
+        )
+    return True, ""
 
 
 def run_dense_keep_gate(
@@ -1578,6 +1656,259 @@ def main() -> int:
             ),
         }
 
+    # ------------------------------------------------------------------
+    # v7 — terminal no-B-roll delivery (the last rung of the escape ladder)
+    #
+    # Repair-first has run out of moves: the bounded safe-fallback budget is
+    # spent and non-fatal blockers survive the v6 re-audit. Rather than refuse
+    # to ship, strip ALL B-roll and deliver the main video (subtitles,
+    # characters and the hard ad are composed downstream and are untouched).
+    # This is an escape hatch, not a candidate: it never enters
+    # choose_best_extraction_candidate and is never scored against real output.
+    # ------------------------------------------------------------------
+    terminal_no_broll_plan_path: Path | None = None
+    terminal_no_broll_video_path: Path | None = None
+    terminal_no_broll_qa_path: Path | None = None
+    terminal_no_broll_bookkeeping_path: Path | None = None
+    terminal_no_broll_applied = False
+    terminal_no_broll_stripped = 0
+    terminal_no_broll_refused_reason = ""
+
+    terminal_candidate, terminal_no_broll_refused_reason = terminal_rung_entry_decision(
+        gate_result=gate_result,
+        fatal_recovery_blocked=fatal_recovery_blocked,
+        qa_payload=selected_final_qa_payload,
+        dense_payload=dict(selected_dense_keep.get("payload") or {}),
+    )
+
+    if terminal_candidate:
+        terminal_blocked_reason = str(gate_result.get("reason") or "").strip()
+        no_broll_plan, terminal_no_broll_stripped = build_no_broll_plan(
+            read_json(selected_plan)
+        )
+        if safe_fallback_plan_has_broll(no_broll_plan):
+            # Post-condition failure: refuse rather than claim a no-B-roll
+            # delivery we did not actually produce.
+            terminal_candidate = False
+            terminal_no_broll_refused_reason = (
+                "Terminal no-B-roll delivery refused: the stripped plan still "
+                "retains B-roll."
+            )
+        elif terminal_no_broll_stripped <= 0:
+            # The selected render already ships zero B-roll. Its QA payload is
+            # therefore already a post-strip verdict, so it faces the strict
+            # acceptance check directly: promote the artifact on disk instead
+            # of paying for an identical second render, but only if nothing
+            # baked into the base video survived.
+            if terminal_delivery_permitted(
+                selected_final_qa_payload,
+                dict(selected_dense_keep.get("payload") or {}),
+            ):
+                terminal_no_broll_applied = True
+            else:
+                terminal_candidate = False
+                terminal_no_broll_refused_reason = (
+                    "Terminal no-B-roll delivery refused: a leak survived a plan "
+                    "that already retains no B-roll, so it is baked into the "
+                    "base video."
+                )
+        else:
+            terminal_no_broll_plan_path = (
+                run_dir / f"{stem}_full_video_plan_v7_terminal_no_broll.json"
+            )
+            terminal_no_broll_video_path = (
+                run_dir / f"{stem}_full_video_case_v7_terminal_no_broll.mp4"
+            )
+            terminal_no_broll_bookkeeping_path = (
+                run_dir / f"{stem}_full_video_delivery_qa_v7_bookkeeping.json"
+            )
+            terminal_qa_dir = run_dir / "final_qa_v7"
+            terminal_no_broll_qa_path = (
+                terminal_qa_dir
+                / f"{terminal_no_broll_video_path.stem}_full_video_final_qa.json"
+            )
+            write_json(terminal_no_broll_plan_path, no_broll_plan)
+            try:
+                steps.append(
+                    run_step(
+                        "render_v7_terminal_no_broll",
+                        [
+                            PYTHON,
+                            str(CODEX_ROOT / "run_apply_full_video_plan.py"),
+                            "--original",
+                            str(original),
+                            "--full-plan",
+                            str(terminal_no_broll_plan_path),
+                            "--output",
+                            str(terminal_no_broll_video_path),
+                        ],
+                    )
+                )
+                terminal_render_ok = True
+            except Exception as exc:
+                # A failed escape hatch must not also destroy the report that
+                # explains why the job was blocked in the first place.
+                steps.append(
+                    {
+                        "name": "render_v7_terminal_no_broll",
+                        "cmd": [],
+                        "seconds": 0.0,
+                        "returncode": 1,
+                        "stdout": "",
+                        "stderr": str(exc),
+                        "release_blocked": True,
+                    }
+                )
+                terminal_render_ok = False
+                terminal_no_broll_refused_reason = (
+                    f"Terminal no-B-roll delivery refused: the v7 render failed ({exc})."
+                )
+            terminal_bookkeeping_payload = {
+                "pass": False,
+                "summary": (
+                    terminal_blocked_reason
+                    or "Bounded B-roll recovery was exhausted with blocking issues remaining."
+                ),
+                "issues": list(selected_final_qa_payload.get("issues") or []),
+                "safe_fallback": dict(no_broll_plan.get("safe_fallback") or {}),
+            }
+            write_json(terminal_no_broll_bookkeeping_path, terminal_bookkeeping_payload)
+            terminal_qa_cmd = [
+                PYTHON,
+                str(FINAL_QA),
+                "--original",
+                str(original),
+                "--plan",
+                str(terminal_no_broll_video_path.with_suffix(".plan.json")),
+                "--processed",
+                str(terminal_no_broll_video_path),
+                "--work-dir",
+                str(terminal_qa_dir),
+                "--model",
+                str(args.model),
+                "--fallback-models",
+                str(args.fallback_models),
+                *(
+                    ["--hard-ad-start-sec", f"{args.hard_ad_start_sec:.3f}"]
+                    if args.hard_ad_start_sec is not None
+                    else []
+                ),
+            ]
+            try:
+                if not terminal_render_ok:
+                    raise RuntimeError("v7 render did not produce a video to review")
+                steps.append(
+                    run_step_cached_with_timeout(
+                        "full_video_final_qa_v7",
+                        terminal_qa_cmd,
+                        [terminal_no_broll_qa_path],
+                        timeout_sec=final_qa_timeout_sec,
+                    )
+                )
+                terminal_qa_payload = scope_creator_identity_payload(
+                    read_json(terminal_no_broll_qa_path),
+                    args.hard_ad_start_sec,
+                )
+            except TimeoutError as exc:
+                timeout_payload = json.loads(str(exc))
+                timeout_payload["name"] = "full_video_final_qa_v7"
+                timeout_payload["timeout_fallback"] = False
+                timeout_payload["release_blocked"] = True
+                steps.append(timeout_payload)
+                terminal_qa_payload = write_timeout_blocking_final_qa(
+                    terminal_no_broll_qa_path,
+                    int(final_qa_timeout_sec or 0),
+                    "v7 terminal no-B-roll review timed out",
+                )
+            except Exception as exc:
+                steps.append(
+                    {
+                        "name": "full_video_final_qa_v7",
+                        "cmd": terminal_qa_cmd,
+                        "seconds": 0.0,
+                        "returncode": 1,
+                        "stdout": "",
+                        "stderr": str(exc),
+                        "release_blocked": True,
+                    }
+                )
+                terminal_qa_payload = {
+                    "overall_score": None,
+                    "pass": False,
+                    "summary": "Final QA v7 execution failed; release remains blocked.",
+                    "issues": [
+                        {
+                            "start": 0.0,
+                            "end": 0.0,
+                            "severity": "high",
+                            "type": "qa_timeout_risky_fallback",
+                            "description": f"v7 terminal no-B-roll review failed: {exc}",
+                            "safe_to_apply": False,
+                            "suggested_action": "manual_review",
+                        }
+                    ],
+                    "meta": {"execution_error": str(exc)},
+                }
+            if terminal_delivery_permitted(terminal_qa_payload, None):
+                selected_final_qa_payload = finalize_safe_fallback_post_qa(
+                    terminal_bookkeeping_payload,
+                    terminal_qa_payload,
+                    plan_payload=no_broll_plan,
+                )
+                write_json(terminal_no_broll_qa_path, selected_final_qa_payload)
+                selected_plan = terminal_no_broll_plan_path
+                selected_video = terminal_no_broll_video_path
+                selected_final_qa_path = terminal_no_broll_qa_path
+                selected_version = "v7_terminal_no_broll"
+                selected_dense_keep = {
+                    **selected_dense_keep,
+                    "payload": {
+                        "pass": bool(selected_final_qa_payload.get("pass")),
+                        "flagged_count": len(
+                            blocking_broll_issues(selected_final_qa_payload)
+                        ),
+                        "issues": blocking_broll_issues(selected_final_qa_payload),
+                        "safe_fallback": selected_final_qa_payload.get("safe_fallback"),
+                    },
+                }
+                terminal_no_broll_applied = True
+            else:
+                # The v7 review itself failed or timed out into a fatal class.
+                # Abort the rung and leave the pre-existing blocked gate intact
+                # rather than shipping an unreviewed render, and remove the
+                # rejected artifacts so no downstream glob can adopt them as a
+                # batch master.
+                terminal_no_broll_refused_reason = (
+                    terminal_no_broll_refused_reason
+                    or "Terminal no-B-roll delivery refused: the v7 review did not "
+                    "complete cleanly."
+                )
+                for rejected in (
+                    terminal_no_broll_video_path,
+                    terminal_no_broll_video_path.with_suffix(".plan.json"),
+                    terminal_no_broll_plan_path,
+                ):
+                    try:
+                        rejected.unlink(missing_ok=True)
+                    except OSError:
+                        pass
+                terminal_no_broll_plan_path = None
+                terminal_no_broll_video_path = None
+
+        if terminal_no_broll_applied:
+            # forced_delivery stays off on purpose. This is not the retired
+            # ship-dirty-B-roll path: the delivered plan contains zero B-roll,
+            # which is a different claim and gets its own gate field.
+            gate_result = {
+                **gate_result,
+                "release_ready": True,
+                "forced_delivery": False,
+                "terminal_no_broll_delivery": True,
+                "terminal_no_broll_stripped_units": terminal_no_broll_stripped,
+                "recovery_budget_exhausted": True,
+                "warning": terminal_blocked_reason,
+            }
+
     gate_result = constrain_release_gate(
         gate_result,
         qa_payload=selected_final_qa_payload,
@@ -1631,6 +1962,12 @@ def main() -> int:
             "final_qa_v5": str(repair_fallback.get("final_qa_v5_path") or ""),
             "dense_keep_audit_v5": str((repair_fallback.get("dense_keep_v5") or {}).get("frames") or ""),
             "dense_keep_issues_v5": str((repair_fallback.get("dense_keep_v5") or {}).get("issues") or ""),
+            "plan_v6": str(safe_fallback_plan_path or ""),
+            "video_v6": str(safe_fallback_video_path or ""),
+            "final_qa_v6": str(safe_fallback_qa_path or ""),
+            "plan_v7": str(terminal_no_broll_plan_path or ""),
+            "video_v7": str(terminal_no_broll_video_path or ""),
+            "final_qa_v7": str(terminal_no_broll_qa_path or ""),
             "selected_plan": str(selected_plan),
             "selected_video": str(selected_video),
             "selected_final_qa": str(selected_final_qa_path),
@@ -1661,6 +1998,15 @@ def main() -> int:
             "video": str(safe_fallback_video_path or ""),
             "delivery_qa": str(safe_fallback_qa_path or ""),
             "bookkeeping_qa": str(safe_fallback_bookkeeping_path or ""),
+        },
+        "terminal_no_broll": {
+            "applied": terminal_no_broll_applied,
+            "stripped_units": terminal_no_broll_stripped,
+            "refused_reason": terminal_no_broll_refused_reason,
+            "plan": str(terminal_no_broll_plan_path or ""),
+            "video": str(terminal_no_broll_video_path or ""),
+            "delivery_qa": str(terminal_no_broll_qa_path or ""),
+            "bookkeeping_qa": str(terminal_no_broll_bookkeeping_path or ""),
         },
     }
     report_path = run_dir / f"{stem}_{tag}_v1_precise_report.json"

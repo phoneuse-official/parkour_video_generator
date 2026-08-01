@@ -66,6 +66,31 @@ def issue_is_fatal_broll_failure(issue: Any) -> bool:
     return normalize_extraction_issue_type(issue.get("type")) in FATAL_BROLL_ISSUE_TYPES
 
 
+# Terminal no-B-roll delivery waives residual findings on the theory that they
+# describe material stripping already removed. That theory holds for leaks that
+# live INSIDE an extracted region (background bleed, over/under-trim, missing
+# material) and fails for these: a subtitle or a person still flagged after
+# every region is gone is baked into the base video, so shipping would put the
+# source's captions or a stranger's face in the delivered render.
+TERMINAL_UNWAIVABLE_ISSUE_TYPES = frozenset(
+    {
+        "subtitle_leak",
+        "character_leak",
+    }
+)
+
+
+def issue_survives_terminal_no_broll(issue: Any) -> bool:
+    """True when stripping every B-roll region cannot clear this finding."""
+    if not isinstance(issue, dict):
+        return False
+    issue_type = normalize_extraction_issue_type(issue.get("type"))
+    return (
+        issue_type in FATAL_BROLL_ISSUE_TYPES
+        or issue_type in TERMINAL_UNWAIVABLE_ISSUE_TYPES
+    )
+
+
 def broll_safe_fallback_strategy(issue: Any) -> str:
     if not issue_blocks_broll_release(issue) or issue_is_fatal_broll_failure(issue):
         return ""
@@ -101,10 +126,12 @@ def broll_quality_block_reason(payload: Any) -> str:
 __all__ = [
     "HARD_BROLL_ISSUE_TYPES",
     "FATAL_BROLL_ISSUE_TYPES",
+    "TERMINAL_UNWAIVABLE_ISSUE_TYPES",
     "broll_safe_fallback_strategy",
     "blocking_broll_issues",
     "broll_quality_block_reason",
     "issue_is_fatal_broll_failure",
+    "issue_survives_terminal_no_broll",
     "issue_blocks_broll_release",
     "normalize_extraction_issue_type",
 ]

@@ -4,10 +4,15 @@ import copy
 import math
 from typing import Any
 
+from .creator_contamination import (
+    normalize_creator_visual_issue_type,
+    text_has_creator_visual_identity_leak,
+)
 from .extraction_release_policy import (
     broll_safe_fallback_strategy,
     blocking_broll_issues,
     issue_is_fatal_broll_failure,
+    issue_survives_terminal_no_broll,
     normalize_extraction_issue_type,
 )
 
@@ -17,6 +22,7 @@ SAFE_FALLBACK_PAD_SEC = 0.08
 OMIT_REVIEW_TOLERANCE_SEC = 0.12
 MAX_SAFE_FALLBACK_SPANS = 12
 SOURCE_CARD_PRESENTATION = "source_card"
+TERMINAL_STRIP_FALLBACK = "terminal_omit"
 
 
 def _finite_float(value: object, default: float = 0.0) -> float:
@@ -109,6 +115,12 @@ def _merge_intervals(
     return merged
 
 
+def _is_omit_fallback(value: object) -> bool:
+    """Whether a row/event marker records a deliberate B-roll omission."""
+
+    return str(value or "").strip().casefold() in {"omit", TERMINAL_STRIP_FALLBACK}
+
+
 def deliberate_omit_intervals(
     plan_payload: dict[str, object] | None,
     events: list[dict[str, object]] | None = None,
@@ -127,7 +139,7 @@ def deliberate_omit_intervals(
     )
     if frames:
         for index, frame in enumerate(frames):
-            if str(frame.get("safe_fallback") or "").strip().casefold() != "omit":
+            if not _is_omit_fallback(frame.get("safe_fallback")):
                 continue
             start = _finite_float(frame.get("time_sec"))
             if index + 1 < len(frames):
@@ -140,7 +152,7 @@ def deliberate_omit_intervals(
             if isinstance(segment, dict)
         ]
         for segment in segments:
-            if str(segment.get("safe_fallback") or "").strip().casefold() != "omit":
+            if not _is_omit_fallback(segment.get("safe_fallback")):
                 continue
             start = _finite_float(segment.get("start"))
             intervals.append((start, _finite_float(segment.get("end"), start)))
@@ -150,7 +162,7 @@ def deliberate_omit_intervals(
     # every post-render missing-material report as intentional.
     if not intervals:
         for event in events or []:
-            if str(event.get("strategy") or "").strip().casefold() != "omit":
+            if not _is_omit_fallback(event.get("strategy")):
                 continue
             start = max(
                 0.0,
@@ -202,7 +214,11 @@ def _interval_is_deliberately_omitted(
     return False
 
 
-def safe_fallback_plan_has_broll(plan_payload: dict[str, object] | None) -> bool:
+def _plan_units(
+    plan_payload: dict[str, object] | None,
+) -> tuple[str, list[dict[str, object]]]:
+    """Return the plan's unit kind and its rows in render order."""
+
     plan = plan_payload if isinstance(plan_payload, dict) else {}
     frames = sorted(
         (
@@ -213,30 +229,207 @@ def safe_fallback_plan_has_broll(plan_payload: dict[str, object] | None) -> bool
         key=lambda unit: _finite_float(unit.get("time_sec")),
     )
     if frames:
-        # A terminal restore row is a boundary marker and renders no interval.
-        # Do not mistake that zero-duration state for retained B-roll.
-        units = [
+        return "frames", frames
+    return "segments", [
+        unit
+        for unit in list(plan.get("segments") or [])
+        if isinstance(unit, dict)
+    ]
+
+
+def _render_visible_units(
+    kind: str,
+    units: list[dict[str, object]],
+) -> list[dict[str, object]]:
+    """Rows that actually paint an interval in the rendered output.
+
+    A terminal restore row is a boundary marker and renders no interval; the
+    same is true for any zero-duration row. Callers must not mistake those
+    states for retained B-roll.
+    """
+
+    if kind == "frames":
+        return [
             unit
-            for index, unit in enumerate(frames[:-1])
-            if _finite_float(frames[index + 1].get("time_sec"))
+            for index, unit in enumerate(units[:-1])
+            if _finite_float(units[index + 1].get("time_sec"))
             - _finite_float(unit.get("time_sec"))
             > 1e-6
         ]
-    else:
-        units = [
-            unit
-            for unit in list(plan.get("segments") or [])
-            if isinstance(unit, dict)
-            and _finite_float(unit.get("end"))
-            - _finite_float(unit.get("start"))
-            > 1e-6
-        ]
-    for unit in units:
-        if "keep" not in str(unit.get("action") or "").strip().casefold():
+    return [
+        unit
+        for unit in units
+        if _finite_float(unit.get("end")) - _finite_float(unit.get("start")) > 1e-6
+    ]
+
+
+def _unit_retains_broll(unit: dict[str, object]) -> bool:
+    if "keep" not in str(unit.get("action") or "").strip().casefold():
+        return False
+    return bool(
+        unit.get("bbox_norm")
+        or unit.get("regions_norm")
+        or unit.get("regions_keyframes")
+    )
+
+
+def safe_fallback_plan_has_broll(plan_payload: dict[str, object] | None) -> bool:
+    kind, units = _plan_units(plan_payload)
+    return any(
+        _unit_retains_broll(unit) for unit in _render_visible_units(kind, units)
+    )
+
+
+def build_no_broll_plan(
+    plan_payload: dict[str, object] | None,
+) -> tuple[dict[str, object], int]:
+    """Strip every B-roll keep from a plan so only the main video ships.
+
+    This is the last rung of the escape ladder. Repair-first has run out of
+    moves and non-fatal blockers survive, so the delivery claim degrades from
+    "clean B-roll" to "no B-roll at all" — a different, honest claim, not a
+    forced delivery of dirty extraction. Subtitles, characters and the hard ad
+    are composed downstream and are untouched by this rewrite.
+
+    Returns the rewritten plan and the number of render-visible units that had
+    carried B-roll. A count of zero means the plan already shipped none, so the
+    caller can promote the existing render instead of paying for another one.
+    """
+
+    plan = copy.deepcopy(plan_payload) if isinstance(plan_payload, dict) else {}
+    kind, units = _plan_units(plan)
+    visible = {id(unit) for unit in _render_visible_units(kind, units)}
+
+    stripped = 0
+    events: list[dict[str, object]] = []
+    for index, unit in enumerate(units):
+        retained = _unit_retains_broll(unit)
+        if retained and id(unit) in visible:
+            stripped += 1
+            events.append(
+                {
+                    "id": f"terminal-no-broll-{index + 1}",
+                    "strategy": TERMINAL_STRIP_FALLBACK,
+                    "start": round(
+                        _finite_float(
+                            unit.get("time_sec", unit.get("start", 0.0))
+                        ),
+                        3,
+                    ),
+                    "end": round(
+                        _finite_float(
+                            unit.get("end", unit.get("time_sec", 0.0))
+                        ),
+                        3,
+                    ),
+                    "changed_units": 1,
+                }
+            )
+        # Strip unconditionally, including the terminal boundary row, so the
+        # written plan cannot re-introduce B-roll through a row the visibility
+        # predicate ignores. The boundary row itself is preserved: dropping it
+        # would make safe_fallback_plan_has_broll misread the result.
+        unit["action"] = "full_green"
+        unit["regions_norm"] = []
+        unit["bbox_norm"] = None
+        if "regions_keyframes" in unit:
+            unit["regions_keyframes"] = []
+        unit["safe_fallback"] = TERMINAL_STRIP_FALLBACK
+        if retained:
+            _append_note(unit, "terminal no-broll delivery: B-roll stripped")
+
+    plan[kind] = units
+    existing = (
+        dict(plan.get("safe_fallback") or {})
+        if isinstance(plan.get("safe_fallback"), dict)
+        else {}
+    )
+    plan["safe_fallback"] = {
+        **existing,
+        "version": SAFE_FALLBACK_VERSION,
+        "bounded": True,
+        "terminal_strip_all": True,
+        "terminal_stripped_units": stripped,
+        "events": events,
+    }
+    return plan, stripped
+
+
+def payload_has_creator_identity_leak(payload: dict[str, object] | None) -> bool:
+    """Creator-identity signal detection mirroring the release gate's own."""
+
+    data = payload if isinstance(payload, dict) else {}
+    if text_has_creator_visual_identity_leak(data.get("summary")):
+        return True
+    issues = data.get("issues")
+    if not isinstance(issues, list):
+        return False
+    for issue in issues:
+        if not isinstance(issue, dict):
             continue
-        if unit.get("bbox_norm") or unit.get("regions_norm") or unit.get("regions_keyframes"):
+        issue_type = normalize_extraction_issue_type(issue.get("type"))
+        description = str(issue.get("description") or "")
+        if normalize_creator_visual_issue_type(
+            issue_type
+        ) or text_has_creator_visual_identity_leak(f"{issue_type} {description}"):
             return True
     return False
+
+
+def terminal_rung_reachable(
+    qa_payload: dict[str, object] | None,
+    dense_payload: dict[str, object] | None = None,
+) -> bool:
+    """Whether stripping all B-roll could even help, judged BEFORE the strip.
+
+    This is the entry check, and it is deliberately looser than the acceptance
+    check below. Here the findings still describe a render that HAS B-roll, so
+    a subtitle_leak or character_leak is most likely inside a kept region —
+    exactly the thing stripping removes. Refusing entry on those would put the
+    pipeline right back in the state this rung exists to escape.
+
+    Only the fatal set is hopeless up front: someone else's face, the wrong
+    content, a risky QA fallback. Removing B-roll fixes none of them.
+    """
+
+    for payload in (qa_payload, dense_payload):
+        data = payload if isinstance(payload, dict) else {}
+        for issue in list(data.get("issues") or []):
+            if issue_is_fatal_broll_failure(issue):
+                return False
+        if payload_has_creator_identity_leak(data):
+            return False
+    return True
+
+
+def terminal_delivery_permitted(
+    qa_payload: dict[str, object] | None,
+    dense_payload: dict[str, object] | None = None,
+) -> bool:
+    """Whether a no-B-roll delivery may ship, judged AFTER the strip.
+
+    Two classes survive the strip and keep their hard block regardless of how
+    exhausted the repair budget is:
+
+    * the fatal set — someone else's face, the wrong content, a risky QA
+      fallback; removing B-roll fixes none of them;
+    * subtitle_leak and character_leak — a caption or a person STILL flagged
+      once every region is gone is baked into the base video, not the removed
+      overlay, so the strip provably did not clear it.
+
+    Call this on a post-strip payload only. On a pre-strip payload it would
+    reject leaks the strip was about to fix; use ``terminal_rung_reachable``
+    for that decision.
+    """
+
+    for payload in (qa_payload, dense_payload):
+        data = payload if isinstance(payload, dict) else {}
+        for issue in list(data.get("issues") or []):
+            if issue_survives_terminal_no_broll(issue):
+                return False
+        if payload_has_creator_identity_leak(data):
+            return False
+    return True
 
 
 def _card_regions(regions: object, fallback_id: str, issue_type: str) -> list[dict[str, object]]:
@@ -698,6 +891,8 @@ __all__ = [
     "SAFE_FALLBACK_VERSION",
     "MAX_SAFE_FALLBACK_SPANS",
     "SOURCE_CARD_PRESENTATION",
+    "TERMINAL_STRIP_FALLBACK",
+    "build_no_broll_plan",
     "build_safe_fallback_plan",
     "candidate_quality_score",
     "choose_best_extraction_candidate",
@@ -705,5 +900,8 @@ __all__ = [
     "delivery_qa_after_safe_fallback",
     "finalize_safe_fallback_post_qa",
     "issue_key",
+    "payload_has_creator_identity_leak",
     "safe_fallback_plan_has_broll",
+    "terminal_delivery_permitted",
+    "terminal_rung_reachable",
 ]
