@@ -136,6 +136,9 @@ const ATTACK_VERB_SOURCE =
   "fleece(?:s|d)?|rip(?:s|ped|ping)?\\s+(?:you|us|them|people|everyone)?\\s*off|" +
   "screw(?:s|ed|ing)?\\s+(?:you|us|them|people|everyone)?\\s*over|bribe(?:s|d)?|" +
   "extort(?:s|ed|ing)?|forge(?:s|d)?|fake(?:s|d)?";
+const ATTACK_VERB_SOURCE_EXTENDED =
+  `${ATTACK_VERB_SOURCE}|falsif(?:y|ies|ied|ying)|mislead(?:s|ing)?|misled|` +
+  "deceiv(?:e|es|ed|ing)|manipulat(?:e|es|ed|ing)|fabricat(?:e|es|ed|ing)";
 
 const COPULA = /\b(?:is|are|was|were|isn['\u2019]?t|aren['\u2019]?t|ain['\u2019]?t|seems?|sounds?|feels?|looks?)\b/gi;
 const ATTACK_NOUN_OR_ADJ = new RegExp(`\\b(?:${ATTACK_NOUN_SOURCE}|${ATTACK_ADJECTIVE_SOURCE})\\b`, "gi");
@@ -145,7 +148,7 @@ const ATTACK_NOUN_OR_ADJ = new RegExp(`\\b(?:${ATTACK_NOUN_SOURCE}|${ATTACK_ADJE
 const ENTITY_ATTACK_VERB_TAIL = new RegExp(
   `^(?:['\u2019]s)?\\s+(?:(?:has|have|had|is|are|was|were|been|being|just|also|literally|basically|` +
   `allegedly|reportedly|openly|knowingly|apparently|clearly|obviously|definitely|totally|` +
-  `straight\\s+up|straight|actually|still|always)\\s+){0,3}(?:${ATTACK_VERB_SOURCE})\\b`,
+  `straight\\s+up|straight|actually|still|always|[a-z]+ly|and)\\s+){0,6}(?:${ATTACK_VERB_SOURCE_EXTENDED})\\b`,
   "i",
 );
 /** Entity used attributively or possessively: "the Tether ponzi", "Coinbase's fraud". */
@@ -153,6 +156,13 @@ const ENTITY_ATTACK_NOUN_TAIL = new RegExp(
   `^(?:['\u2019]s\\s+(?:\\w+\\s+)?|\\s+)(?:${ATTACK_NOUN_SOURCE})\\b`,
   "i",
 );
+const ATTACK_BEFORE_ENTITY_TAIL = new RegExp(
+  `(?:what\\s+a|such\\s+a|(?:a|the)\\s+)(?:${ATTACK_NOUN_SOURCE}|${ATTACK_ADJECTIVE_SOURCE})` +
+  `(?:\\s+(?:run|operated|called|named|controlled|owned|built|staged|engineered|led|fronted|behind|by|at)){0,3}\\s*$`,
+  "i",
+);
+const INTERVENING_ATTRIBUTION_OR_SUBJECT =
+  /\b(?:said|says|reported|reports|claimed|claims|alleged|alleges|accused|according|lawsuit|complaint|prosecutors?|regulators?|hackers?|critics?|analysts?|they|he|she|it)\b/i;
 const CAPITALIZED_TOKEN = /\b[A-Z][A-Za-z0-9][A-Za-z0-9'\u2019&.]*\b/g;
 const PROPER_NAME_IN_FACT = /\b[A-Z][A-Za-z0-9][A-Za-z0-9'\u2019&.]*\b/g;
 
@@ -199,13 +209,18 @@ function sentenceHasNamedEntityAttack(sentence: string, factPattern: RegExp): bo
     const tail = sentence.slice(entity.end, entity.end + 80);
     if (ENTITY_ATTACK_VERB_TAIL.test(tail)) return true;
     if (ENTITY_ATTACK_NOUN_TAIL.test(tail)) return true;
+    const prefix = sentence.slice(Math.max(0, entity.start - 100), entity.start);
+    if (ATTACK_BEFORE_ENTITY_TAIL.test(prefix)) return true;
   }
   for (const copula of sentence.matchAll(COPULA)) {
     const copulaStart = copula.index ?? 0;
     const copulaEnd = copulaStart + copula[0].length;
-    const subjectIsEntity = entities.some(
-      (entity) => entity.end <= copulaStart && copulaStart - entity.end <= 30,
-    );
+    const subjectIsEntity = entities.some((entity) => {
+      if (entity.end > copulaStart || copulaStart - entity.end > 140) return false;
+      return !INTERVENING_ATTRIBUTION_OR_SUBJECT.test(
+        sentence.slice(entity.end, copulaStart),
+      );
+    });
     if (!subjectIsEntity) continue;
     const predicate = sentence.slice(copulaEnd, copulaEnd + 40);
     ATTACK_NOUN_OR_ADJ.lastIndex = 0;
@@ -280,7 +295,7 @@ export function sourceFreeInventoryThirdPartyNameIssues(
 
 const RETURN_PROMISE_DIRECT: readonly RegExp[] = [
   // "you will / you'll / anyone is going to <gain verb>"
-  /\b(?:you|we|they|he|she|anyone|everyone|people|users?|traders?|viewers?|candidates?|students?|clients?)\s*(?:['’]ll|will|would|are\s+going\s+to|is\s+going\s+to|gonna|always|automatically|end\s+up)\b[^\n.!?]{0,30}?\b(?:doubl(?:e|ing)|tripl(?:e|ing)|quadruple|10\s*x|multiply|earn|make|makes|making|profit|win|land|score|bank|pocket|clear|print|cash\s+out|get\s+paid|get\s+rich|come\s+out\s+ahead|walk\s+away|ace|nail)\b/i,
+  /\b(?:you|we|they|he|she|anyone|everyone|people|users?|traders?|viewers?|candidates?|students?|clients?)\s*(?:['’]ll|will|would|can|could|are\s+going\s+to|is\s+going\s+to|gonna|always|automatically|end\s+up)\b[^\n.!?]{0,80}?\b(?:doubl(?:e|ing)|tripl(?:e|ing)|quadruple|10\s*x|multiply|earn|make|makes|making|profit|win|land|score|bank|pocket|clear|print|cash\s+out|get\s+paid|get\s+rich|come\s+(?:out\s+ahead|away\s+(?:rich|richer|wealthy|wealthier))|walk\s+away|leave\s+(?:rich|richer|wealthy|wealthier)|ace|nail|retire\s+rich)\b/i,
   // "double your money" with no auxiliary at all
   /\b(?:doubl(?:e|es|ed|ing)|tripl(?:e|es|ed|ing)|10\s*x|multiply|grow)\s+(?:your|their|his|her|its|the)\s+(?:money|cash|account|portfolio|bag|returns?|income|salary|offers?|profits?)\b/i,
   /\bprint(?:s|ed|ing)?\s+money\b/i,
@@ -290,17 +305,22 @@ const RETURN_PROMISE_DIRECT: readonly RegExp[] = [
   /\bwalk(?:s|ed|ing)?\s+away\s+(?:richer|rich|paid|up|with\s+(?:more|cash|money|a\s+bag|the\s+bag))\b/i,
   /\bmakes?\s+(?:you|me|us|them|him|her|people|anyone|everyone)\s+(?:money|rich|richer|paid|profitable|bank|a\s+profit|profits?|returns?)\b/i,
   /\b(?:never|not\s+once)\s+(?:lose|lost|miss(?:es|ed)?)\s+(?:a\s+)?(?:trade|payday|offer|penny|dime|dollar|cent)\b/i,
+  /\byour\s+(?:money|cash|account|portfolio|balance|wallet|income|salary|returns?|profits?)\s+(?:automatically\s+|always\s+)?(?:doubl(?:e|es|ed|ing)|tripl(?:e|es|ed|ing)|grow(?:s|ing)?|multipl(?:y|ies|ied|ying)|prints?|rises?|climbs?)\b/i,
+  /\byou\s+(?:always\s+|automatically\s+)?(?:leave|come\s+away|walk\s+away)\s+(?:rich|richer|wealthy|wealthier|paid|profitable)\b/i,
+  /\b(?:the\s+)?(?:job|offer|promotion|raise|role)\s+is\s+yours\b/i,
+  /\b(?:do|use|try|buy|click|follow)\s+this\b[^\n.!?]{0,50}\b(?:retire\s+rich|get\s+rich|become\s+(?:rich|richer|wealthy|wealthier)|land\s+the\s+(?:job|offer|role))\b/i,
+  /\bthis\s+(?:tool|app|product|system|method|move|trade|setup)?\s*(?:turns?|converts?)\b[^\n.!?]{0,30}\b(?:money|cash|dollars?|portfolio|account|balance)\b[^\n.!?]{0,30}\binto\b[^\n.!?]{0,30}\b(?:more|profit|profits?|returns?|gains?|cash|money|dollars?)\b/i,
 ];
 
 /** "every time", "every week", "with no exceptions", "without fail". */
 const RETURN_PROMISE_UNIVERSAL_FREQUENCY =
-  /\b(?:every\s+(?:single\s+)?(?:time|week|month|day|year|trade|call|interview|round|session|attempt|filing)|each\s+(?:and\s+every\s+)?time|with(?:\s+absolutely)?\s+no\s+exceptions?|no\s+exceptions?|without\s+fail|never\s+fails?|100\s*(?:%|percent)\s+of\s+the\s+time|all\s+the\s+time|like\s+clockwork)\b/i;
+  /\b(?:every\s+(?:single\s+)?(?:time|week|month|day|year|trade|call|interview|round|session|attempt|filing)|each\s+(?:and\s+every\s+)?(?:time|week|month|day|year|trade|call|interview|round|session|attempt)|trade\s+after\s+trade|interview\s+after\s+interview|with(?:\s+absolutely)?\s+no\s+exceptions?|no\s+exceptions?|without\s+fail|never\s+fails?|100\s*(?:%|percent)\s+of\s+the\s+time|all\s+the\s+time|like\s+clockwork)\b/i;
 
 /** The gain the universal frequency would be promising. */
 const RETURN_PROMISE_GAIN =
-  /\b(?:money|cash|profits?|profitable|returns?|gains?|income|revenue|payday|paydays|rich|richer|paid|pays?|win(?:s|ning)?|won|ace[sd]?|nail(?:s|ed)?|land(?:s|ed)?|offers?|raises?|hired|doubl(?:e|es|ed|ing)|tripl(?:e|es|ed|ing)|print(?:s|ing)?|works?|worked|bag(?:s)?|green)\b/i;
+  /\b(?:money|cash|profits?|profitable|returns?|gains?|income|revenue|payday|paydays|rich|richer|wealthy|wealthier|paid|pays?|wallet|job|role|promotion|yours|win(?:s|ning)?|won|ace[sd]?|nail(?:s|ed)?|land(?:s|ed)?|offers?|raises?|hired|doubl(?:e|es|ed|ing)|tripl(?:e|es|ed|ing)|grow(?:s|ing)?|print(?:s|ing)?|works?|worked|bag(?:s)?|green)\b/i;
 
-function hasReturnPromise(text: string): boolean {
+export function hasReturnPromise(text: string): boolean {
   if (RETURN_PROMISE_DIRECT.some((pattern) => pattern.test(text))) return true;
   return text.split(/\n|(?<=[.!?])\s+/u).some((sentence) =>
     RETURN_PROMISE_UNIVERSAL_FREQUENCY.test(sentence) && RETURN_PROMISE_GAIN.test(sentence)

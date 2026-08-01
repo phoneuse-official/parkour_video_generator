@@ -4,6 +4,7 @@ import { textLooksLikeCallToAction } from "@/lib/ctaAudio";
 import {
   buildExclusiveVisualContract,
   EXCLUSIVE_DYNAMIC_MULTI_AI_PLAN_VERSION,
+  exclusiveTopicScopeAuthorityForContract,
   isExclusiveVisualContractAuthority,
   isExclusiveVisualContract,
   isTopicAuthoredExclusiveContract,
@@ -18,6 +19,7 @@ import {
   validateProductionInventoryScript,
   validateStrictSourceFreeCanonicalCopy,
 } from "@/lib/scriptGeneration";
+import { validateTopicBoundScriptFacts } from "@/lib/topicCardAuthoring";
 import type { ScriptMode } from "@/lib/types";
 
 export type ExclusiveRenderPreflightCode =
@@ -249,6 +251,7 @@ export async function rebuildExclusiveRenderQualityContract(params: {
     ...(playbook?.cta_library.discount_codes.map((item) => item.code) ?? []),
   ];
   const contentOnly = authoringContract.integrationStyle === "none";
+  const topicScopeAuthority = exclusiveTopicScopeAuthorityForContract(authoringContract);
   const deterministicIssues = [...new Set([
     ...validateProductionInventoryScript(
       params.companyId,
@@ -257,10 +260,16 @@ export async function rebuildExclusiveRenderQualityContract(params: {
       // On the segment-repair path the authority arrives as authoringAuthority
       // and submittedContract is undefined, so the topic scope has to be read
       // from the resolved authoring contract instead.
-      isTopicAuthoredExclusiveContract(authoringContract)
-        ? { topicSourced: true }
+      topicScopeAuthority
+        ? {
+            topicSourced: true,
+            topicFactClaims: topicScopeAuthority.factClaims,
+          }
         : {},
     ),
+    ...(topicScopeAuthority
+      ? validateTopicBoundScriptFacts(params.script, topicScopeAuthority.factClaims)
+      : []),
     ...validateStrictSourceFreeCanonicalCopy(
       params.companyId,
       params.script,
@@ -290,8 +299,13 @@ export async function rebuildExclusiveRenderQualityContract(params: {
     // relaxation would re-block here — after the script already passed
     // authoring. Absent on every legacy contract, so the rebuild stays
     // byte-identical (and digest-identical) for evergreen scripts.
-    ...(isTopicAuthoredExclusiveContract(authoringContract)
-      ? { topicId: authoringContract.topicId }
+    ...(topicScopeAuthority
+      ? {
+          topicScope: {
+            topicId: topicScopeAuthority.topicId,
+            factClaims: topicScopeAuthority.factClaims,
+          },
+        }
       : {}),
     sourceReceipts: authoringContract.lines.flatMap((line) =>
       line.sourceReceiptId && line.assetIds[0]

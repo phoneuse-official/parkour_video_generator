@@ -181,11 +181,17 @@ const NUMERIC_MAGNITUDES: Readonly<Record<string, string>> = {
   x: "x",
   times: "x",
   fold: "x",
-  dollar: "dollars",
-  dollars: "dollars",
-  usd: "dollars",
-  buck: "dollars",
-  bucks: "dollars",
+  dollar: "usd",
+  dollars: "usd",
+  usd: "usd",
+  buck: "usd",
+  bucks: "usd",
+  euro: "eur",
+  euros: "eur",
+  eur: "eur",
+  pound: "gbp",
+  pounds: "gbp",
+  gbp: "gbp",
   cent: "cents",
   cents: "cents",
   point: "points",
@@ -214,10 +220,10 @@ const WORD_NUMBER_VALUES: Readonly<Record<string, string>> = {
   billion: "1000000000", trillion: "1000000000000", dozen: "12",
 };
 
-const FRACTION_VALUES: Readonly<Record<string, string>> = {
-  half: "0.5", halves: "0.5", third: "0.33", thirds: "0.33",
-  quarter: "0.25", quarters: "0.25", fifth: "0.2", fifths: "0.2",
-  tenth: "0.1", tenths: "0.1",
+const FRACTION_DENOMINATORS: Readonly<Record<string, number>> = {
+  half: 2, halves: 2, third: 3, thirds: 3,
+  quarter: 4, quarters: 4, fifth: 5, fifths: 5,
+  tenth: 10, tenths: 10,
 };
 
 const MULTIPLIER_VALUES: Readonly<Record<string, string>> = {
@@ -229,15 +235,17 @@ const MULTIPLIER_VALUES: Readonly<Record<string, string>> = {
 
 const WORD_NUMBER_SOURCE = Object.keys(WORD_NUMBER_VALUES).join("|");
 const MAGNITUDE_SOURCE = Object.keys(NUMERIC_MAGNITUDES).join("|");
+const WORD_NUMBER_PHRASE_SOURCE =
+  `(?:${WORD_NUMBER_SOURCE})(?:\\s+(?:and\\s+)?(?:${WORD_NUMBER_SOURCE})){0,7}`;
 
 /** `<word-number> out of <word-number|digits>` — "nine out of ten". */
 const SPELLED_RATIO = new RegExp(
-  `\\b(${WORD_NUMBER_SOURCE})\\s+(?:out\\s+of|in|of)\\s+(?:every\\s+)?(${WORD_NUMBER_SOURCE}|\\d[\\d,]*)\\b`,
+  `\\b(${WORD_NUMBER_PHRASE_SOURCE})\\s+(?:out\\s+of|in|of|per)\\s+(?:a\\s+|every\\s+)?(${WORD_NUMBER_PHRASE_SOURCE}|\\d[\\d,]*)\\b`,
   "gi",
 );
 /** `half of all`, `two thirds of the` — proportion framing. */
 const SPELLED_FRACTION = new RegExp(
-  `\\b(?:a|one|two|three)?\\s*(${Object.keys(FRACTION_VALUES).join("|")})\\s+of\\b`,
+  `\\b(?:(a|${WORD_NUMBER_PHRASE_SOURCE})\\s+)?(${Object.keys(FRACTION_DENOMINATORS).join("|")})\\s+of\\b`,
   "gi",
 );
 /** `double your money`, `twice as many`, `tripled` — multiplier framing. */
@@ -247,7 +255,7 @@ const SPELLED_MULTIPLIER = new RegExp(
 );
 /** `forty percent`, `nine billion dollars` — spelled number + magnitude. */
 const SPELLED_MAGNITUDE = new RegExp(
-  `\\b(${WORD_NUMBER_SOURCE})\\s+(${MAGNITUDE_SOURCE})\\b`,
+  `\\b(${WORD_NUMBER_PHRASE_SOURCE})\\s+(${MAGNITUDE_SOURCE})\\b`,
   "gi",
 );
 
@@ -282,12 +290,61 @@ function quantifiedTokens(text: string, offset: number): string[] {
   return nouns;
 }
 
-function magnitudeOf(nouns: readonly string[], precededByDollar: boolean): string {
-  for (const noun of nouns) {
-    const magnitude = NUMERIC_MAGNITUDES[noun];
-    if (magnitude) return magnitude;
+function numberWordsValue(raw: string): string | undefined {
+  const words = raw.toLowerCase().trim().split(/\s+/).filter((word) => word !== "and");
+  if (words.length === 0) return undefined;
+  let total = 0;
+  let current = 0;
+  for (const word of words) {
+    if (word === "a") {
+      current += 1;
+      continue;
+    }
+    const mapped = WORD_NUMBER_VALUES[word];
+    if (mapped === undefined) return undefined;
+    const value = Number(mapped);
+    if (word === "hundred") {
+      current = Math.max(1, current) * 100;
+    } else if (word === "thousand" || word === "million" || word === "billion" || word === "trillion") {
+      total += Math.max(1, current) * value;
+      current = 0;
+    } else {
+      current += value;
+    }
   }
-  return precededByDollar ? "dollars" : "";
+  return normalizedNumberValue(String(total + current));
+}
+
+const CURRENCY_SYMBOL_UNIT: Readonly<Record<string, string>> = {
+  "$": "usd",
+  "€": "eur",
+  "£": "gbp",
+};
+
+/** A number may carry more than one semantic unit: `$12 million` is both USD
+ * and million-scale. Preserve the complete sorted signature so neither a
+ * currency swap nor a percent/percentage-point swap can collapse to equality. */
+function unitSignatureOf(nouns: readonly string[], currencySymbol = ""): string {
+  const units = new Set<string>();
+  const symbolUnit = CURRENCY_SYMBOL_UNIT[currencySymbol];
+  if (symbolUnit) units.add(symbolUnit);
+  for (let index = 0; index < nouns.length; index += 1) {
+    const noun = nouns[index]!;
+    const next = nouns[index + 1];
+    if (noun === "percentage" && (next === "point" || next === "points")) {
+      units.add("percentage_points");
+      index += 1;
+      continue;
+    }
+    if (noun === "basis" && (next === "point" || next === "points")) {
+      units.add("bps");
+      index += 1;
+      continue;
+    }
+    const unit = NUMERIC_MAGNITUDES[noun];
+    if (unit) units.add(unit);
+  }
+  return [...units].sort().join("+");
 }
 
 /** Every numeric claim in a text: digit-written and the claim-shaped
@@ -298,14 +355,18 @@ function numericClaims(text: string): NumericClaim[] {
   const normalized = text
     .normalize("NFKC")
     .replace(ZERO_WIDTH_MARKS, "")
+    .replace(/[\u2010-\u2015-]+/g, " ")
+    .replace(/\bper\s+cent\b/gi, "percent")
     .replace(/%/g, " percent ");
   const claims: NumericClaim[] = [];
   for (const match of normalized.matchAll(/\d[\d,]*(?:\.\d+)?/g)) {
     const start = match.index ?? 0;
     const nouns = quantifiedTokens(normalized, start + match[0].length);
-    const precededByDollar = /[$€£]\s*$/.test(normalized.slice(Math.max(0, start - 3), start));
+    const currencySymbol = /([$€£])\s*$/.exec(
+      normalized.slice(Math.max(0, start - 3), start),
+    )?.[1] ?? "";
     const value = normalizedNumberValue(match[0]);
-    const magnitude = magnitudeOf(nouns, precededByDollar);
+    const magnitude = unitSignatureOf(nouns, currencySymbol);
     claims.push({
       value,
       magnitude,
@@ -313,27 +374,50 @@ function numericClaims(text: string): NumericClaim[] {
       label: magnitude ? `${value} ${magnitude}` : value,
     });
   }
-  const pushSpelled = (value: string, magnitude: string, offset: number, label: string) => {
+  const pushSpelled = (
+    value: string,
+    magnitudeTokens: string | readonly string[],
+    offset: number,
+    label: string,
+  ) => {
     const nouns = quantifiedTokens(normalized, offset);
-    const resolved = magnitude || magnitudeOf(nouns, false);
+    const tokens = typeof magnitudeTokens === "string"
+      ? (magnitudeTokens ? [magnitudeTokens] : [])
+      : [...magnitudeTokens];
+    const resolved = unitSignatureOf(
+      [...tokens, ...nouns],
+    );
     claims.push({
       value,
       magnitude: resolved,
-      nouns: resolved && !nouns.includes(resolved) ? [resolved, ...nouns].slice(0, 3) : nouns,
+      nouns,
       label,
     });
   };
   for (const match of normalized.matchAll(SPELLED_RATIO)) {
     const end = (match.index ?? 0) + match[0].length;
-    const left = WORD_NUMBER_VALUES[match[1]!.toLowerCase()]!;
-    const right = WORD_NUMBER_VALUES[match[2]!.toLowerCase()] ??
-      normalizedNumberValue(match[2]!);
-    pushSpelled(left, "", end, `${match[1]} (${left})`);
-    pushSpelled(right, "", end, `${match[2]} (${right})`);
+    const left = numberWordsValue(match[1]!);
+    const right = /\d/.test(match[2]!)
+      ? normalizedNumberValue(match[2]!)
+      : numberWordsValue(match[2]!);
+    if (left && right) {
+      pushSpelled(`ratio:${left}/${right}`, "", end, `${match[0]} (${left}/${right})`);
+    }
   }
   for (const match of normalized.matchAll(SPELLED_FRACTION)) {
     const end = (match.index ?? 0) + match[0].length;
-    pushSpelled(FRACTION_VALUES[match[1]!.toLowerCase()]!, "", end, match[0].trim());
+    const numerator = !match[1] || match[1].toLowerCase() === "a"
+      ? "1"
+      : numberWordsValue(match[1]);
+    const denominator = FRACTION_DENOMINATORS[match[2]!.toLowerCase()];
+    if (numerator && denominator) {
+      pushSpelled(
+        `fraction:${numerator}/${denominator}`,
+        "",
+        end,
+        `${match[0].trim()} (${numerator}/${denominator})`,
+      );
+    }
   }
   for (const match of normalized.matchAll(SPELLED_MULTIPLIER)) {
     const end = (match.index ?? 0) + match[0].length;
@@ -345,9 +429,23 @@ function numericClaims(text: string): NumericClaim[] {
     // loop above already claimed, not a spelled number of its own.
     if (/\d[\d,]*(?:\.\d+)?\s*$/.test(normalized.slice(Math.max(0, start - 24), start))) continue;
     const end = start + match[0].length;
-    const value = WORD_NUMBER_VALUES[match[1]!.toLowerCase()]!;
+    const phraseWords = match[1]!.toLowerCase().split(/\s+/);
+    const trailingScale = phraseWords.at(-1);
+    const splitScale = trailingScale && /^(?:thousand|million|billion|trillion)$/.test(trailingScale)
+      ? trailingScale
+      : undefined;
+    const value = numberWordsValue(
+      splitScale ? phraseWords.slice(0, -1).join(" ") : match[1]!,
+    );
     const magnitude = NUMERIC_MAGNITUDES[match[2]!.toLowerCase()]!;
-    pushSpelled(value, magnitude, end, `${match[1]} ${match[2]} (${value} ${magnitude})`);
+    if (value) {
+      pushSpelled(
+        value,
+        splitScale ? [splitScale, match[2]!.toLowerCase()] : match[2]!.toLowerCase(),
+        end,
+        `${match[1]} ${match[2]} (${value} ${magnitude})`,
+      );
+    }
   }
   return claims;
 }

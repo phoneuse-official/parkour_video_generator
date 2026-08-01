@@ -1,6 +1,6 @@
 import "server-only";
 
-import { createHash } from "node:crypto";
+import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 
 import {
   classifyEvidenceExpectation,
@@ -14,9 +14,11 @@ import {
   type DapitalLibraryCandidateSummary,
   type DapitalLibrarySlot,
 } from "@/lib/dapitalBrollLibrary";
-import type { IntegrationStyle } from "@/lib/integrationStyle";
+import {
+  isTopicCardsEnabled,
+  type IntegrationStyle,
+} from "@/lib/integrationStyle";
 import { parseScript } from "@/lib/parseScript";
-import { isHarvestedTopicId } from "@/lib/topicCards/topicCardScope";
 import type { EvidenceExpectation, PlannedSegment } from "@/lib/types";
 
 export type ExclusiveVisualExpectation = EvidenceExpectation;
@@ -55,6 +57,29 @@ export type ExclusiveVisualContractLine = {
   continuePreviousVisual?: boolean;
 };
 
+export const EXCLUSIVE_TOPIC_SCOPE_AUTHORITY_VERSION = "exclusive-topic-scope-v1" as const;
+
+/**
+ * Persisted, script-bound topic authority. A bare topic id is attribution, not
+ * proof that a script came through topic authoring: ids are visible and can be
+ * replayed in caller-supplied workbook/API JSON. The bounded FACTS snapshot is
+ * carried with the exact accepted script hash so every later inventory,
+ * rebuild, and segment-repair boundary can rerun the numeric rail without
+ * depending on rolling today/yesterday discovery files.
+ *
+ * The digest is an HMAC using the existing operator secret. Unlike a bare hash,
+ * a caller who can submit workbook/API JSON cannot recalculate it after changing
+ * the topic, FACTS, company, or script binding.
+ */
+export type ExclusiveTopicScopeAuthority = {
+  version: typeof EXCLUSIVE_TOPIC_SCOPE_AUTHORITY_VERSION;
+  companyId: string;
+  topicId: string;
+  scriptSha256: string;
+  factClaims: string[];
+  digest: string;
+};
+
 export type ExclusiveVisualContract = {
   version: "golden-v1";
   companyId: string;
@@ -83,6 +108,7 @@ export type ExclusiveVisualContract = {
    * every pre-flag contract. */
   hookFamily?: string;
   topicId?: string;
+  topicScopeAuthority?: ExclusiveTopicScopeAuthority;
   topicNicheFrame?: string;
   topicScore?: number;
 };
@@ -196,38 +222,149 @@ export function classifyExclusiveVisualExpectation(params: {
   );
 }
 
-/**
- * THE scope key for every topic-card relaxation on a persisted contract
- * (topic-card design §3/§5), resolved SERVER-SIDE.
- *
- * `topicId` reaches this process as unvalidated passthrough from caller-supplied
- * JSON (exclusiveBatchWorkbook.readJsonExclusiveScripts and the generate route
- * body), so a non-empty string is an assertion, not evidence: adding
- * `"topicId":"x"` to an evergreen workbook row used to flip approved=false into
- * approved=true. The id is therefore looked up against the topic cards this
- * server actually harvested for that company (today's and yesterday's UTC file),
- * and an unresolvable id is NOT topic-authored.
- *
- * Fail-closed by construction: no card dir, no card file, a stale id, or a
- * company that has no topic lane all return false and keep today's exact legacy
- * behaviour — including for rows persisted with a `topicId` before this check
- * existed.
- */
-export function isTopicAuthoredExclusiveContract(
-  contract: Pick<ExclusiveVisualContract, "companyId" | "topicId"> | undefined,
-): boolean {
-  return resolvedTopicScopeId(contract?.companyId, contract?.topicId) !== undefined;
+const TOPIC_SCOPE_SHA256 = /^[a-f0-9]{64}$/;
+const TOPIC_SCOPE_MAX_FACTS = 5;
+const TOPIC_SCOPE_MAX_CLAIM_CHARS = 1_000;
+const TOPIC_SCOPE_MIN_SECRET_CHARS = 32;
+const TOPIC_SCOPE_HMAC_CONTEXT = "parkourforge/exclusive-topic-scope/v1\0";
+
+function topicScopeDigestPayload(params: {
+  companyId: string;
+  topicId: string;
+  scriptSha256: string;
+  factClaims: readonly string[];
+}): string {
+  return JSON.stringify({
+    version: EXCLUSIVE_TOPIC_SCOPE_AUTHORITY_VERSION,
+    companyId: params.companyId,
+    topicId: params.topicId,
+    scriptSha256: params.scriptSha256,
+    factClaims: params.factClaims,
+  });
 }
 
-/** The trimmed topic id when it names a real harvested topic for that company,
- * otherwise undefined. Single choke point for the scope key. */
-function resolvedTopicScopeId(
-  companyId: string | undefined,
-  topicId: string | undefined,
-): string | undefined {
-  const trimmed = typeof topicId === "string" ? topicId.trim() : "";
-  if (trimmed.length === 0) return undefined;
-  return isHarvestedTopicId(companyId, trimmed) ? trimmed : undefined;
+function topicScopeDigest(params: {
+  companyId: string;
+  topicId: string;
+  scriptSha256: string;
+  factClaims: readonly string[];
+}): string | undefined {
+  const secret = process.env.OPERATOR_AUTH_SECRET?.trim() ?? "";
+  if (secret.length < TOPIC_SCOPE_MIN_SECRET_CHARS) return undefined;
+  return createHmac("sha256", secret)
+    .update(TOPIC_SCOPE_HMAC_CONTEXT)
+    .update(topicScopeDigestPayload(params))
+    .digest("hex");
+}
+
+function equalTopicScopeDigest(left: string, right: string): boolean {
+  if (!TOPIC_SCOPE_SHA256.test(left) || !TOPIC_SCOPE_SHA256.test(right)) return false;
+  return timingSafeEqual(Buffer.from(left, "hex"), Buffer.from(right, "hex"));
+}
+
+function normalizedTopicScopeInput(params: {
+  companyId: string;
+  topicId: string;
+  scriptSha256: string;
+  factClaims: readonly string[];
+}): Omit<ExclusiveTopicScopeAuthority, "version" | "digest"> | undefined {
+  const companyId = params.companyId.trim();
+  const topicId = params.topicId.trim();
+  const factClaims = params.factClaims.map((claim) => claim.normalize("NFKC").replace(/\s+/g, " ").trim());
+  if (
+    !companyId ||
+    !topicId ||
+    !TOPIC_SCOPE_SHA256.test(params.scriptSha256) ||
+    factClaims.length === 0 ||
+    factClaims.length > TOPIC_SCOPE_MAX_FACTS ||
+    factClaims.some((claim) => !claim || claim.length > TOPIC_SCOPE_MAX_CLAIM_CHARS)
+  ) {
+    return undefined;
+  }
+  return { companyId, topicId, scriptSha256: params.scriptSha256, factClaims };
+}
+
+export function createExclusiveTopicScopeAuthority(params: {
+  companyId: string;
+  topicId: string;
+  scriptSha256: string;
+  factClaims: readonly string[];
+}): ExclusiveTopicScopeAuthority | undefined {
+  const normalized = normalizedTopicScopeInput(params);
+  if (!normalized) return undefined;
+  const digest = topicScopeDigest(normalized);
+  if (!digest) return undefined;
+  return {
+    version: EXCLUSIVE_TOPIC_SCOPE_AUTHORITY_VERSION,
+    ...normalized,
+    digest,
+  };
+}
+
+export function isExclusiveTopicScopeAuthority(
+  value: unknown,
+): value is ExclusiveTopicScopeAuthority {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const candidate = value as Partial<ExclusiveTopicScopeAuthority>;
+  if (
+    candidate.version !== EXCLUSIVE_TOPIC_SCOPE_AUTHORITY_VERSION ||
+    typeof candidate.companyId !== "string" ||
+    typeof candidate.topicId !== "string" ||
+    typeof candidate.scriptSha256 !== "string" ||
+    !Array.isArray(candidate.factClaims) ||
+    !candidate.factClaims.every((claim) => typeof claim === "string") ||
+    typeof candidate.digest !== "string" ||
+    !TOPIC_SCOPE_SHA256.test(candidate.digest)
+  ) {
+    return false;
+  }
+  const normalized = normalizedTopicScopeInput({
+    companyId: candidate.companyId,
+    topicId: candidate.topicId,
+    scriptSha256: candidate.scriptSha256,
+    factClaims: candidate.factClaims,
+  });
+  if (!normalized) return false;
+  const expectedDigest = topicScopeDigest(normalized);
+  if (!expectedDigest) return false;
+  return candidate.companyId === normalized.companyId &&
+    candidate.topicId === normalized.topicId &&
+    candidate.scriptSha256 === normalized.scriptSha256 &&
+    candidate.factClaims.every((claim, index) => claim === normalized.factClaims[index]) &&
+    equalTopicScopeDigest(candidate.digest, expectedDigest);
+}
+
+/**
+ * Resolve the persisted topic authority for this exact accepted contract.
+ * The master flag remains a real kill switch, while an enabled contract no
+ * longer expires merely because its discovery card rotated out after 24-48h.
+ */
+export function exclusiveTopicScopeAuthorityForContract(
+  contract: Pick<
+    ExclusiveVisualContract,
+    "companyId" | "topicId" | "scriptSha256" | "topicScopeAuthority"
+  > | undefined,
+): ExclusiveTopicScopeAuthority | undefined {
+  if (!isTopicCardsEnabled() || !isExclusiveTopicScopeAuthority(contract?.topicScopeAuthority)) {
+    return undefined;
+  }
+  const authority = contract.topicScopeAuthority;
+  return authority.companyId === contract.companyId &&
+      authority.topicId === contract.topicId &&
+      authority.scriptSha256 === contract.scriptSha256
+    ? authority
+    : undefined;
+}
+
+/** THE scope key for every persisted topic relaxation is the complete,
+ * digest-valid, script-bound authority — never a caller-supplied id alone. */
+export function isTopicAuthoredExclusiveContract(
+  contract: Pick<
+    ExclusiveVisualContract,
+    "companyId" | "topicId" | "scriptSha256" | "topicScopeAuthority"
+  > | undefined,
+): boolean {
+  return exclusiveTopicScopeAuthorityForContract(contract) !== undefined;
 }
 
 /**
@@ -726,10 +863,13 @@ export async function buildExclusiveVisualContract(params: {
   sourceReceipts?: readonly ExclusiveTrustedSourceReceipt[];
   sourceReceiptIds?: readonly string[];
   /** Harvested topic card that authored this script (PARKOURFORGE_TOPIC_CARDS
-   * only). Supplying it both scopes the news relaxations below and stamps the
-   * key onto the returned contract, so the render-time rebuild can inherit the
-   * exact same scope instead of silently losing it. */
-  topicId?: string;
+   * only). The builder converts this internal authoring input into a bounded,
+   * script-hash-bound authority. A persisted/caller-supplied topicId alone can
+   * never open the news relaxations. */
+  topicScope?: {
+    topicId: string;
+    factClaims: readonly string[];
+  };
   authoringPlanVersion?: typeof EXCLUSIVE_DYNAMIC_MULTI_AI_PLAN_VERSION;
   candidateLoader?: CandidateLoader;
 }): Promise<ExclusiveVisualContract> {
@@ -739,6 +879,7 @@ export async function buildExclusiveVisualContract(params: {
   const usesCurrentAuthoringPlan =
     requestedAuthoringPlanVersion === EXCLUSIVE_DYNAMIC_MULTI_AI_PLAN_VERSION;
   const contentOnly = params.integrationStyle === "none";
+  const scriptSha256 = createHash("sha256").update(params.script).digest("hex");
   const errors: string[] = requestedAuthoringPlanVersion !== undefined && !usesCurrentAuthoringPlan
     ? ["Unsupported exclusive visual authoring plan version."]
     : [];
@@ -746,10 +887,22 @@ export async function buildExclusiveVisualContract(params: {
     receipt.receiptId.trim() && receipt.proofAssetId.trim() && receipt.claim.trim()
   );
   const legacySourceReceiptIds = [...new Set((params.sourceReceiptIds ?? []).filter(Boolean))];
-  // Resolved, never asserted: a forged topicId on a rebuild request produces an
-  // evergreen contract, exactly as if the key had never been supplied.
-  const topicId = resolvedTopicScopeId(params.companyId, params.topicId) ?? "";
-  const topicSourced = topicId.length > 0;
+  // The master flag is a real kill switch. With it off, even an internal
+  // topicScope input is ignored and the returned contract remains byte-shaped
+  // like legacy authoring. With it on, the scope is bound to this exact script.
+  const topicScopeAuthority = isTopicCardsEnabled() && params.topicScope
+    ? createExclusiveTopicScopeAuthority({
+        companyId: params.companyId,
+        topicId: params.topicScope.topicId,
+        scriptSha256,
+        factClaims: params.topicScope.factClaims,
+      })
+    : undefined;
+  const topicId = topicScopeAuthority?.topicId ?? "";
+  const topicSourced = topicScopeAuthority !== undefined;
+  if (isTopicCardsEnabled() && params.topicScope && !topicScopeAuthority) {
+    errors.push("Topic scope authority could not be signed or its authoring input is invalid.");
+  }
   const lines: ExclusiveVisualContractLine[] = [];
   const approvedByLine = new Map<number, DapitalLibraryCandidateSummary[]>();
   const strongGalleryByLine = new Map<number, DapitalLibraryCandidateSummary[]>();
@@ -950,7 +1103,7 @@ export async function buildExclusiveVisualContract(params: {
     version: "golden-v1",
     companyId: params.companyId,
     referenceId: params.referenceId,
-    scriptSha256: createHash("sha256").update(params.script).digest("hex"),
+    scriptSha256,
     approved: errors.length === 0,
     errors: [...new Set(errors)],
     lines,
@@ -962,7 +1115,7 @@ export async function buildExclusiveVisualContract(params: {
     // alive through the render-time rebuild; without it every relaxation above
     // would re-block at preflight on a contract that no longer knows it is a
     // news script. Absent (and therefore digest-identical) for legacy builds.
-    ...(topicSourced ? { topicId } : {}),
+    ...(topicSourced ? { topicId, topicScopeAuthority } : {}),
   };
 }
 
@@ -974,6 +1127,9 @@ export function validateExclusiveVisualContractBinding(
   const errors: string[] = [];
   if (contract.version !== "golden-v1") errors.push("Unsupported exclusive visual contract version.");
   const topicAuthored = isTopicAuthoredExclusiveContract(contract);
+  if ((contract.topicId !== undefined || contract.topicScopeAuthority !== undefined) && !topicAuthored) {
+    errors.push("Exclusive visual contract topic scope authority is missing, disabled, malformed, or not bound to this script.");
+  }
   const usesCurrentAuthoringPlan =
     contract.authoringPlanVersion === EXCLUSIVE_DYNAMIC_MULTI_AI_PLAN_VERSION;
   const contentOnly = contract.integrationStyle === "none";
@@ -1185,10 +1341,16 @@ export function isExclusiveVisualContract(value: unknown): value is ExclusiveVis
       candidate.authoringPlanVersion === EXCLUSIVE_DYNAMIC_MULTI_AI_PLAN_VERSION ||
       candidate.authoringPlanVersion === EXCLUSIVE_LEGACY_DYNAMIC_MULTI_AI_PLAN_VERSION) &&
     // Topic attribution is caller-supplied on this boundary, so it must at
-    // least be the right shape. Whether the id is REAL is decided separately by
-    // isTopicAuthoredExclusiveContract, which resolves it against the harvested
-    // cards; this only stops a malformed value from being carried around.
+    // least be the right shape. Topic relaxation is decided separately by the
+    // complete script-bound authority; an id by itself is inert attribution.
     (candidate.topicId === undefined || typeof candidate.topicId === "string") &&
+    (candidate.topicScopeAuthority === undefined ||
+      (
+        isExclusiveTopicScopeAuthority(candidate.topicScopeAuthority) &&
+        candidate.topicScopeAuthority.companyId === candidate.companyId &&
+        candidate.topicScopeAuthority.topicId === candidate.topicId &&
+        candidate.topicScopeAuthority.scriptSha256 === candidate.scriptSha256
+      )) &&
     (candidate.hookFamily === undefined || typeof candidate.hookFamily === "string") &&
     (candidate.topicNicheFrame === undefined || typeof candidate.topicNicheFrame === "string") &&
     (candidate.topicScore === undefined ||

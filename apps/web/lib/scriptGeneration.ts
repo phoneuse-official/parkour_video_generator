@@ -31,9 +31,9 @@ import {
   buildExclusiveVisualPalette,
   classifyExclusiveVisualExpectation,
   EXCLUSIVE_DYNAMIC_MULTI_AI_PLAN_VERSION,
+  exclusiveTopicScopeAuthorityForContract,
   exclusiveVisualWriterOutputErrors,
   exclusiveVisualWriterChecklist,
-  isTopicAuthoredExclusiveContract,
   type ExclusiveVisualContract,
   type ExclusiveVisualPalette,
   validateExclusiveVisualContractBinding,
@@ -2779,19 +2779,13 @@ export function validateProductionInventoryScript(
   qualityContract?: ExclusiveVisualContract,
   options: SourceFreeInventoryClaimsOptions = {},
 ): string[] {
-  // Boundary re-validation receives only the persisted contract, so the topic
-  // scope has to be readable from it. `topicId` is stamped only for a script
-  // authored from a harvested topic card, and a line carrying a sourceReceiptId
-  // can exist only via the topic-card receipt path (legacy source-free
-  // contracts never set either), so both grant exactly the allowance the
-  // generator applied at authoring time. The binding validator below still
-  // proves the contract matches this script.
+  // Boundary re-validation receives only the persisted contract, so topic
+  // scope must come from its complete script-bound authority. Neither a bare
+  // topicId nor a caller-added sourceReceiptId grants the news allowance.
+  const persistedTopicScope = exclusiveTopicScopeAuthorityForContract(qualityContract);
   const topicSourced = options.topicSourced === true ||
     options.allowReceiptedLiteralSource === true ||
-    isTopicAuthoredExclusiveContract(qualityContract) ||
-    (qualityContract?.lines ?? []).some((line) =>
-      typeof line.sourceReceiptId === "string" && line.sourceReceiptId.length > 0
-    );
+    persistedTopicScope !== undefined;
   const contentOnly = options.contentOnly === true || qualityContract?.integrationStyle === "none";
   const company = resolveCompanyConfig(companyId as never);
   if (!company) return [`Unknown company ${companyId}.`];
@@ -2811,6 +2805,9 @@ export function validateProductionInventoryScript(
     .replace(/^(?:Peter|Stewie):\s*/gmi, "")
     .match(/[A-Za-z0-9']+/g)?.length ?? 0;
   const firstSpeaker = /^(Peter|Stewie):\s*/i.exec(script.trim())?.[1]?.toLowerCase();
+  const topicFactClaims = options.topicFactClaims && options.topicFactClaims.length > 0
+    ? options.topicFactClaims
+    : persistedTopicScope?.factClaims ?? [];
   return [
     ...validateGeneratedScript(script, {
       brandPattern,
@@ -2832,12 +2829,15 @@ export function validateProductionInventoryScript(
       allowedCtas,
       {
         ...(topicSourced ? { topicSourced: true } : {}),
-        ...(options.topicFactClaims && options.topicFactClaims.length > 0
-          ? { topicFactClaims: options.topicFactClaims }
+        ...(topicFactClaims.length > 0
+          ? { topicFactClaims }
           : {}),
         ...(contentOnly ? { contentOnly: true } : {}),
       },
     ),
+    ...(persistedTopicScope
+      ? validateTopicBoundScriptFacts(script, persistedTopicScope.factClaims)
+      : []),
     ...(qualityContract?.authoringPlanVersion === EXCLUSIVE_DYNAMIC_MULTI_AI_PLAN_VERSION
       ? validateStrictSourceFreeCanonicalCopy(
           companyId,
@@ -3571,11 +3571,15 @@ export async function generateCompanyScripts(params: {
           ...(topicBinding
             ? { integrationStyle: topicBinding.integrationStyle }
             : {}),
-          // Stamping the topic id at BUILD time (not only at accept time) is
-          // what scopes the visual gate's literal-claim prongs off for this
-          // news script and keeps that scope readable by every later rebuild.
+          // Build a bounded script-hash-bound topic authority now. A bare
+          // topicId on caller JSON is deliberately inert at every later gate.
           ...(topicBinding?.topic
-            ? { topicId: topicBinding.topic.topicId }
+            ? {
+                topicScope: {
+                  topicId: topicBinding.topic.topicId,
+                  factClaims: topicBinding.topic.factClaims,
+                },
+              }
             : {}),
           // Topic-card fact receipts (screenshot-grade only) ride the
           // pre-existing source-receipt parameter: when a fact does have a

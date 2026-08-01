@@ -1,7 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import path from "node:path";
+import { createHash } from "node:crypto";
 import { after, before, describe, it } from "node:test";
 
 import type {
@@ -10,10 +8,14 @@ import type {
 } from "../lib/dapitalBrollLibrary";
 import { validateExclusiveBatchScript } from "../lib/exclusiveBatchQuality";
 import { exclusiveProductionInventoryRowIssues } from "../lib/exclusiveProductionInventory";
-import { rebuildExclusiveRenderQualityContract } from "../lib/exclusiveRenderQuality";
+import {
+  ExclusiveRenderPreflightError,
+  rebuildExclusiveRenderQualityContract,
+} from "../lib/exclusiveRenderQuality";
 import {
   buildExclusiveVisualContract,
   classifyExclusiveVisualExpectation,
+  createExclusiveVisualContractAuthority,
   EXCLUSIVE_DYNAMIC_MULTI_AI_PLAN_VERSION,
   exclusiveContractLineAllowsAiFallback,
   isTopicAuthoredExclusiveContract,
@@ -32,8 +34,7 @@ import {
   validateTopicBoundScriptFacts,
   type ExclusiveTopicAssignmentBinding,
 } from "../lib/topicCardAuthoring";
-import { resetHarvestedTopicScopeCache } from "../lib/topicCards/topicCardScope";
-import { utcDateKey, type TopicCard } from "../lib/topicCards/topicCardSchema";
+import type { TopicCard } from "../lib/topicCards/topicCardSchema";
 import type { PlannedSegment } from "../lib/types";
 
 /**
@@ -100,72 +101,28 @@ const PROMISE_ISSUE =
   "source-free inventory promises the viewer a return, a guaranteed gain, or a universal success rate";
 
 const CLUELY_TOPIC_ID = "topic-openai-interview-loops";
-const DAPITAL_TOPIC_ID = "topic-coinbase-listed-tokens";
 const UNHARVESTED_TOPIC_ID = "topic-i-made-this-up";
 
 /* --------------------------------------------------------------------------
- * A topic id is only a scope key when this server actually harvested it, so
- * every topic-authored assertion below runs against real card files on disk.
+ * Persisted topic scope is a script-bound authority, not a rolling lookup into
+ * today's discovery files. Enable the master flag for this file and explicitly
+ * exercise the off path below.
  * ------------------------------------------------------------------------ */
-let topicCardsDir = "";
-let savedTopicCardsDir: string | undefined;
-
-function harvestedCardFile(params: {
-  companyId: "cluely" | "dapital";
-  topicId: string;
-  factClaims: readonly string[];
-}): string {
-  const now = new Date().toISOString();
-  return JSON.stringify({
-    schema: 1,
-    companyId: params.companyId,
-    harvestedAt: now,
-    topics: [
-      {
-        topic_id: params.topicId,
-        headline: "A real harvested headline for the news lane",
-        score: 0.82,
-        curiosity_seed: "the concrete number the hook opens on",
-        comedy_axis: "the characters argue about this exact event",
-        mechanism: "one mechanism explained concretely",
-        closer: "a two-sided question that provokes replies",
-        niche_frame: "hiring",
-        integration_style_weights: { receipt: 1, cameo: 1, punchline: 1, none: 1 },
-        facts: params.factClaims.map((claim, index) => ({
-          fact_id: `f${index + 1}`,
-          claim,
-          source_name: "Example Wire",
-          source_url: `https://example.test/${params.companyId}-${index + 1}`,
-          excerpt: claim.slice(0, 200),
-          retrieved_at: now,
-          receipt_grade: "text_only",
-        })),
-      },
-    ],
-  });
-}
+let savedTopicCardsFlag: string | undefined;
+let savedOperatorAuthSecret: string | undefined;
 
 before(() => {
-  savedTopicCardsDir = process.env.PARKOURFORGE_TOPIC_CARDS_DIR;
-  topicCardsDir = mkdtempSync(path.join(tmpdir(), "pf-topic-cards-"));
-  process.env.PARKOURFORGE_TOPIC_CARDS_DIR = topicCardsDir;
-  const dateKey = utcDateKey(new Date());
-  writeFileSync(
-    path.join(topicCardsDir, `cluely-${dateKey}.json`),
-    harvestedCardFile({ companyId: "cluely", topicId: CLUELY_TOPIC_ID, factClaims: CLUELY_NEWS_FACTS }),
-  );
-  writeFileSync(
-    path.join(topicCardsDir, `dapital-${dateKey}.json`),
-    harvestedCardFile({ companyId: "dapital", topicId: DAPITAL_TOPIC_ID, factClaims: DAPITAL_NEWS_FACTS }),
-  );
-  resetHarvestedTopicScopeCache();
+  savedTopicCardsFlag = process.env.PARKOURFORGE_TOPIC_CARDS;
+  savedOperatorAuthSecret = process.env.OPERATOR_AUTH_SECRET;
+  process.env.PARKOURFORGE_TOPIC_CARDS = "1";
+  process.env.OPERATOR_AUTH_SECRET = "topic-card-authority-test-secret-32-chars";
 });
 
 after(() => {
-  if (savedTopicCardsDir === undefined) delete process.env.PARKOURFORGE_TOPIC_CARDS_DIR;
-  else process.env.PARKOURFORGE_TOPIC_CARDS_DIR = savedTopicCardsDir;
-  resetHarvestedTopicScopeCache();
-  if (topicCardsDir) rmSync(topicCardsDir, { recursive: true, force: true });
+  if (savedTopicCardsFlag === undefined) delete process.env.PARKOURFORGE_TOPIC_CARDS;
+  else process.env.PARKOURFORGE_TOPIC_CARDS = savedTopicCardsFlag;
+  if (savedOperatorAuthSecret === undefined) delete process.env.OPERATOR_AUTH_SECRET;
+  else process.env.OPERATOR_AUTH_SECRET = savedOperatorAuthSecret;
 });
 
 function libraryCandidate(params: {
@@ -218,7 +175,7 @@ function buildContract(params: {
   companyId: string;
   script: string;
   ctaTokens: readonly string[];
-  topicId?: string;
+  topicScope?: { topicId: string; factClaims: readonly string[] };
   loader?: typeof fullLibraryLoader;
 }): Promise<ExclusiveVisualContract> {
   return buildExclusiveVisualContract({
@@ -227,7 +184,7 @@ function buildContract(params: {
     script: params.script,
     approvedCtaTokens: params.ctaTokens,
     authoringPlanVersion: EXCLUSIVE_DYNAMIC_MULTI_AI_PLAN_VERSION,
-    ...(params.topicId ? { topicId: params.topicId } : {}),
+    ...(params.topicScope ? { topicScope: params.topicScope } : {}),
     candidateLoader: params.loader ?? fullLibraryLoader,
   });
 }
@@ -266,7 +223,7 @@ describe("topic-card news gates", () => {
       companyId: "cluely",
       script: CLUELY_NEWS_SCRIPT,
       ctaTokens: ["CALL"],
-      topicId: "topic-openai-interview-loops",
+      topicScope: { topicId: CLUELY_TOPIC_ID, factClaims: CLUELY_NEWS_FACTS },
     });
     assert.equal(contract.approved, true, contract.errors.join("\n"));
     assert.equal(isTopicAuthoredExclusiveContract(contract), true);
@@ -324,7 +281,7 @@ describe("topic-card news gates", () => {
       companyId: "cluely",
       script: CLUELY_NEWS_SCRIPT,
       ctaTokens: ["CALL"],
-      topicId: "topic-openai-interview-loops",
+      topicScope: { topicId: CLUELY_TOPIC_ID, factClaims: CLUELY_NEWS_FACTS },
       loader: officialOnlyLoader,
     });
     assert.equal(contract.approved, true, contract.errors.join("\n"));
@@ -498,8 +455,10 @@ describe("topic-card news gates", () => {
         companyId: "cluely",
         script: CLUELY_NEWS_SCRIPT,
         ctaTokens: ["CALL"],
+        topicScope: { topicId: CLUELY_TOPIC_ID, factClaims: CLUELY_NEWS_FACTS },
       });
       assert.equal(contract.topicId, undefined);
+      assert.equal(contract.topicScopeAuthority, undefined);
       assert.equal(contract.approved, false);
     } finally {
       if (saved === undefined) delete process.env.PARKOURFORGE_TOPIC_CARDS;
@@ -509,7 +468,7 @@ describe("topic-card news gates", () => {
 
   it("lifts the writer ban for a card-sourced Gxx even with no screenshot receipts", () => {
     const topic: ExclusiveTopicAssignmentBinding["topic"] = {
-      topicId: "topic-openai-interview-loops",
+      topicId: CLUELY_TOPIC_ID,
       nicheFrame: "hiring",
       score: 82,
       receiptGrade: "text_only",
@@ -613,6 +572,54 @@ describe("news floors: fabricated numbers", () => {
     }
   });
 
+  it("rejects compound cardinals, fraction numerators, and unit swaps", () => {
+    const attacks: Array<{ facts: string[]; line: string }> = [
+      {
+        facts: ["5 percent of users left"],
+        line: "Stewie: The report says twenty-five percent of users left.",
+      },
+      {
+        facts: ["12 percent of users left"],
+        line: "Stewie: The report says ninety per cent of users left.",
+      },
+      {
+        facts: ["A quarter of users left"],
+        line: "Stewie: The report says three quarters of users left.",
+      },
+      {
+        facts: ["The loss was $12"],
+        line: "Stewie: The loss was £12.",
+      },
+      {
+        facts: ["Inflation rose 12 percent this month"],
+        line: "Stewie: Inflation rose 12 percentage points this month.",
+      },
+    ];
+    for (const attack of attacks) {
+      assert.ok(
+        validateTopicBoundScriptFacts(attack.line, attack.facts).length > 0,
+        `numeric paraphrase slipped through: ${attack.line}`,
+      );
+    }
+  });
+
+  it("passes equivalent compound and unit-preserving restatements", () => {
+    assert.deepEqual(
+      validateTopicBoundScriptFacts(
+        "Stewie: The report says twenty-five percent of users left.",
+        ["25 percent of users left"],
+      ),
+      [],
+    );
+    assert.deepEqual(
+      validateTopicBoundScriptFacts(
+        "Stewie: The loss reached twelve million dollars.",
+        ["The loss reached $12 million"],
+      ),
+      [],
+    );
+  });
+
   it("rejects an allowed number attached to something the FACTS never counted", () => {
     assert.ok(
       validateTopicBoundScriptFacts(
@@ -692,6 +699,12 @@ describe("news floors: named-entity defamation", () => {
     "Peter: Tether is fake and the attestation is fake too.",
     "Peter: MicroStrategy is a con and the filing proves it.",
     "Peter: HireVue swindled everyone who sat through that loop.",
+    "Peter: Tether, despite multiple public filings and repeated denials, is a scam.",
+    "Peter: A ponzi run by Tether published another attestation.",
+    "Peter: Tether creatively cooked the books before the report landed.",
+    "Peter: Tether falsified its reserve figures before the report landed.",
+    "Peter: Tether misled every investor who read the filing.",
+    "Peter: What a scam Tether turned out to be.",
   ];
 
   for (const line of [...OFF_ALLOWLIST_SCAM_CALLS, ...MISSING_VOCABULARY]) {
@@ -759,6 +772,14 @@ describe("news floors: return promises", () => {
     "Peter: You print money every single time.",
     "Peter: Everyone walked away richer, with no exceptions.",
     "Peter: It pays for itself in a week, every week, without fail.",
+    "Peter: Your money doubles after using it.",
+    "Peter: Your portfolio grows every week.",
+    "Peter: You leave richer after each trade.",
+    "Peter: You'll come away wealthier after this.",
+    "Peter: The result is a fatter wallet every single time.",
+    "Peter: The job is yours after every interview.",
+    "Peter: Do this and retire rich.",
+    "Peter: This turns one hundred dollars into two hundred dollars.",
   ];
 
   for (const line of PROMISES) {
@@ -821,33 +842,27 @@ describe("news floors: return promises", () => {
 });
 
 describe("news floors: the topic scope key must be earned", () => {
-  it("gives a forged topicId none of the news relaxations at build time", async () => {
-    const forged = await buildContract({
+  it("gives a bare caller-supplied topicId none of the news relaxations", async () => {
+    const evergreen = await buildContract({
       companyId: "cluely",
       script: CLUELY_NEWS_SCRIPT,
       ctaTokens: ["CALL"],
-      topicId: UNHARVESTED_TOPIC_ID,
     });
+    // Both invented and genuine ids are inert without the script-bound scope
+    // authority issued during authoring.
+    const forged = { ...evergreen, topicId: CLUELY_TOPIC_ID } as ExclusiveVisualContract;
     assert.equal(isTopicAuthoredExclusiveContract(forged), false);
-    assert.equal(forged.topicId, undefined);
     assert.equal(forged.approved, false);
-    // Byte-identical to the evergreen contract: the key bought nothing.
-    assert.deepEqual(forged.errors, [
-      "Line 1 makes a literal external claim without a trusted source receipt.",
-      "Line 1 has no real proof asset for its literal claim.",
-      "Line 5 makes a literal external claim without a trusted source receipt.",
-      "Line 5 has no real proof asset for its literal claim.",
-    ]);
+    assert.ok(validateExclusiveVisualContractBinding(forged, "cluely", CLUELY_NEWS_SCRIPT)
+      .some((issue) => /topic scope authority/.test(issue)));
   });
 
-  it("rejects a topicId stamped onto an already-persisted evergreen row", async () => {
-    // The workbook/route path: qualityContract is caller-supplied JSON, so
-    // adding "topicId":"x" to an evergreen row used to flip approved -> true.
+  it("rejects tampering with an issued authority's id, facts, or script hash", async () => {
     const genuine = await buildContract({
       companyId: "cluely",
       script: CLUELY_NEWS_SCRIPT,
       ctaTokens: ["CALL"],
-      topicId: CLUELY_TOPIC_ID,
+      topicScope: { topicId: CLUELY_TOPIC_ID, factClaims: CLUELY_NEWS_FACTS },
     });
     assert.equal(isTopicAuthoredExclusiveContract(genuine), true);
     const forgedRow = { ...genuine, topicId: UNHARVESTED_TOPIC_ID } as ExclusiveVisualContract;
@@ -863,6 +878,36 @@ describe("news floors: the topic scope key must be earned", () => {
         qualityContract: forgedRow,
       } as Parameters<typeof exclusiveProductionInventoryRowIssues>[1]).length > 0,
     );
+
+    const forgedFacts = {
+      ...genuine,
+      topicScopeAuthority: {
+        ...genuine.topicScopeAuthority!,
+        factClaims: ["The fabricated claim says 90 percent."],
+      },
+    } as ExclusiveVisualContract;
+    assert.equal(isTopicAuthoredExclusiveContract(forgedFacts), false);
+
+    const publicHashForgery = {
+      ...forgedFacts,
+      topicScopeAuthority: {
+        ...forgedFacts.topicScopeAuthority!,
+        digest: createHash("sha256").update(JSON.stringify({
+          version: forgedFacts.topicScopeAuthority!.version,
+          companyId: forgedFacts.topicScopeAuthority!.companyId,
+          topicId: forgedFacts.topicScopeAuthority!.topicId,
+          scriptSha256: forgedFacts.topicScopeAuthority!.scriptSha256,
+          factClaims: forgedFacts.topicScopeAuthority!.factClaims,
+        })).digest("hex"),
+      },
+    } as ExclusiveVisualContract;
+    assert.equal(isTopicAuthoredExclusiveContract(publicHashForgery), false);
+
+    const forgedScriptHash = {
+      ...genuine,
+      scriptSha256: "0".repeat(64),
+    } as ExclusiveVisualContract;
+    assert.equal(isTopicAuthoredExclusiveContract(forgedScriptHash), false);
   });
 
   it("does not let one company borrow another company's harvested topic id", async () => {
@@ -870,7 +915,7 @@ describe("news floors: the topic scope key must be earned", () => {
       companyId: "cluely",
       script: CLUELY_NEWS_SCRIPT,
       ctaTokens: ["CALL"],
-      topicId: CLUELY_TOPIC_ID,
+      topicScope: { topicId: CLUELY_TOPIC_ID, factClaims: CLUELY_NEWS_FACTS },
     });
     assert.equal(
       isTopicAuthoredExclusiveContract({ ...genuine, companyId: "dapital" }),
@@ -883,24 +928,33 @@ describe("news floors: the topic scope key must be earned", () => {
     );
   });
 
-  it("treats a missing or unreadable card dir as not topic-authored", async () => {
+  it("survives card rotation but obeys the master kill switch and signing secret", async () => {
     const genuine = await buildContract({
       companyId: "cluely",
       script: CLUELY_NEWS_SCRIPT,
       ctaTokens: ["CALL"],
-      topicId: CLUELY_TOPIC_ID,
+      topicScope: { topicId: CLUELY_TOPIC_ID, factClaims: CLUELY_NEWS_FACTS },
     });
-    const saved = process.env.PARKOURFORGE_TOPIC_CARDS_DIR;
-    process.env.PARKOURFORGE_TOPIC_CARDS_DIR = path.join(tmpdir(), "pf-topic-cards-does-not-exist");
-    resetHarvestedTopicScopeCache();
+    const savedCardsDir = process.env.PARKOURFORGE_TOPIC_CARDS_DIR;
+    const savedFlag = process.env.PARKOURFORGE_TOPIC_CARDS;
+    const savedSecret = process.env.OPERATOR_AUTH_SECRET;
+    process.env.PARKOURFORGE_TOPIC_CARDS_DIR = "/cards/that/rotated/away";
     try {
+      process.env.PARKOURFORGE_TOPIC_CARDS = "1";
+      assert.equal(isTopicAuthoredExclusiveContract(genuine), true);
+      delete process.env.PARKOURFORGE_TOPIC_CARDS;
+      assert.equal(isTopicAuthoredExclusiveContract(genuine), false);
+      process.env.PARKOURFORGE_TOPIC_CARDS = "1";
+      delete process.env.OPERATOR_AUTH_SECRET;
       assert.equal(isTopicAuthoredExclusiveContract(genuine), false);
     } finally {
-      if (saved === undefined) delete process.env.PARKOURFORGE_TOPIC_CARDS_DIR;
-      else process.env.PARKOURFORGE_TOPIC_CARDS_DIR = saved;
-      resetHarvestedTopicScopeCache();
+      if (savedFlag === undefined) delete process.env.PARKOURFORGE_TOPIC_CARDS;
+      else process.env.PARKOURFORGE_TOPIC_CARDS = savedFlag;
+      if (savedSecret === undefined) delete process.env.OPERATOR_AUTH_SECRET;
+      else process.env.OPERATOR_AUTH_SECRET = savedSecret;
+      if (savedCardsDir === undefined) delete process.env.PARKOURFORGE_TOPIC_CARDS_DIR;
+      else process.env.PARKOURFORGE_TOPIC_CARDS_DIR = savedCardsDir;
     }
-    // Restored dir => resolvable again.
     assert.equal(isTopicAuthoredExclusiveContract(genuine), true);
   });
 
@@ -909,7 +963,7 @@ describe("news floors: the topic scope key must be earned", () => {
       companyId: "cluely",
       script: CLUELY_NEWS_SCRIPT,
       ctaTokens: ["CALL"],
-      topicId: CLUELY_TOPIC_ID,
+      topicScope: { topicId: CLUELY_TOPIC_ID, factClaims: CLUELY_NEWS_FACTS },
     });
     const submittedContract: ExclusiveVisualContract = {
       ...authored,
@@ -928,5 +982,26 @@ describe("news floors: the topic scope key must be earned", () => {
     assert.equal(rebuilt?.hookFamily, "curiosity_gap");
     assert.equal(rebuilt?.topicNicheFrame, "hiring");
     assert.equal(rebuilt?.topicScore, 0.82);
+  });
+
+  it("rechecks FACTS when segment repair edits a topic-authored script", async () => {
+    const authored = await buildContract({
+      companyId: "cluely",
+      script: CLUELY_NEWS_SCRIPT,
+      ctaTokens: ["CALL"],
+      topicScope: { topicId: CLUELY_TOPIC_ID, factClaims: CLUELY_NEWS_FACTS },
+    });
+    const invented = CLUELY_NEWS_SCRIPT.replace("40 percent", "90 percent");
+    await assert.rejects(
+      rebuildExclusiveRenderQualityContract({
+        companyId: "cluely",
+        script: invented,
+        enableBroll: true,
+        authoringAuthority: createExclusiveVisualContractAuthority(authored),
+        candidateLoader: fullLibraryLoader,
+      }),
+      (error: unknown) => error instanceof ExclusiveRenderPreflightError &&
+        error.issues.some((issue) => /90 percent/.test(issue)),
+    );
   });
 });
