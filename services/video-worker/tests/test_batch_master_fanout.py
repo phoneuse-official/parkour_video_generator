@@ -902,6 +902,10 @@ class CompletionTriggeredFanOutTests(unittest.TestCase):
             "final_path": "/jobs/job_master/final.mp4",
             "batch_variant_target": 65,
             "fanout_state": None,
+            "selected_character_ids": '["stewie_clean", "peter_interviewcoder"]',
+            "subtitle_template_id": "signal-yellow",
+            "subtitle_position": "safe",
+            "hard_ad_id": "ad_interviewcoder",
         }
 
     def _run(self, row, *, has_children: bool, fanner):
@@ -916,10 +920,10 @@ class CompletionTriggeredFanOutTests(unittest.TestCase):
             return job_completion.handle_job_completed("job_master")
 
     def test_declared_target_fans_immediately_on_completion(self) -> None:
-        calls: list[tuple[str, int]] = []
+        calls: list[tuple[str, object]] = []
 
         def fanner(job_id, request):
-            calls.append((job_id, request.count))
+            calls.append((job_id, request))
             return {
                 "ok": True,
                 "count": request.count,
@@ -929,7 +933,17 @@ class CompletionTriggeredFanOutTests(unittest.TestCase):
 
         result = self._run(self._master_row(), has_children=False, fanner=fanner)
 
-        self.assertEqual(calls, [("job_master", 65)])
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(calls[0][0], "job_master")
+        request = calls[0][1]
+        self.assertEqual(request.count, 65)
+        self.assertEqual(request.hardAdId, "ad_interviewcoder")
+        self.assertEqual(
+            request.selectedCharacterIds,
+            ["stewie_clean", "peter_interviewcoder"],
+        )
+        self.assertEqual(request.subtitleTemplateId, "signal-yellow")
+        self.assertEqual(request.subtitlePosition, "safe")
         self.assertTrue(result["fanout"]["ok"])
         self.assertEqual(result["fanout"]["count"], 65)
 

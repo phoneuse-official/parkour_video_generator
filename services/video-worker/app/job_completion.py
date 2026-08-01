@@ -277,7 +277,26 @@ def _fan_out_declared_variants(row: Any) -> dict[str, Any]:
         # fan-out entry point can only be reached lazily.
         from .main import BatchVariantsRequest, create_declared_batch_variants
 
-        result = create_declared_batch_variants(job_id, BatchVariantsRequest(count=target))
+        raw_character_ids = _row_value(row, "selected_character_ids", "[]")
+        try:
+            parsed_character_ids = json.loads(str(raw_character_ids or "[]"))
+        except (TypeError, ValueError):
+            parsed_character_ids = []
+        character_ids = (
+            [str(value).strip() for value in parsed_character_ids if str(value).strip()]
+            if isinstance(parsed_character_ids, list)
+            else []
+        )
+        result = create_declared_batch_variants(
+            job_id,
+            BatchVariantsRequest(
+                count=target,
+                subtitleTemplateId=str(_row_value(row, "subtitle_template_id", "") or ""),
+                subtitlePosition=str(_row_value(row, "subtitle_position", "") or ""),
+                selectedCharacterIds=character_ids,
+                hardAdId=str(_row_value(row, "hard_ad_id", "") or ""),
+            ),
+        )
     except Exception as exc:
         return {"ok": False, "skipped": False, "reason": str(exc)}
     created = int(result.get("count") or 0) if isinstance(result, dict) else 0

@@ -74,3 +74,10 @@
 - 本地新增 `batchVariantTarget` 创建合同：仅允许单个 growth master 声明 0–100；目标随 master 在同一 INSERT 边界持久化。后续 8 个 master 将声明 65，完成时在正式链路立即 fanout，轮询器仅作为幂等后备。
 - 验证：相关创建/数据库/原子 fanout 测试 73/73；video-worker 全套 700/700；web TypeScript 检查通过。改动尚未部署，必须等当前 65 波次无活动任务后走正常发布流程。
 - 同期生产推进至 `COMPLETED=12`、`PROCESSING=3`、`QUEUED=50`、`FAILED=0`；12/12 artifact 文件存在且大小匹配。
+
+### 2026-08-01 13:51–13:54 UTC — 发布前对抗检查拦住 hard-ad 继承漏洞
+
+- 在部署前沿 completion→fanout 实际调用链复核，发现声明式 handler 原本只构造 `BatchVariantsRequest(count=65)`；空 `hardAdId` 会被批量接口解释为“移除 parent 广告”，可能生成无 hard-ad 的 65 个变体。
+- 该问题只存在于尚未部署的本地新路径，生产上的当前波次由旧轮询器显式传入 `ad_c0594f3c`，未受影响。
+- 修复为 completion 从 parent 行显式继承 `hard_ad_id`、完整角色 ID、字幕模板与位置；测试同时断言 `peter_interviewcoder` 和 hard ad 进入正式 fanout 请求。相关 73/73、worker 全套 700/700 再次通过。
+- 同期生产 `COMPLETED=14`、`PROCESSING=3`、`QUEUED=48`、`FAILED=0`；14/14 artifact 存在且大小匹配。
