@@ -94,6 +94,101 @@ class FullVideoFinalQaTests(unittest.TestCase):
             self.assertTrue(qa_path.exists())
             self.assertTrue(json.loads(qa_path.read_text(encoding="utf-8"))["fallback"])
 
+    def test_terminal_mode_uses_its_contract_and_scopes_official_ad_content(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir)
+            original = root / "original.mp4"
+            processed = root / "processed.mp4"
+            plan = root / "plan.json"
+            work_dir = root / "qa"
+            write_solid_video(original, (0, 0, 255))
+            write_solid_video(processed, (0, 255, 0))
+            plan.write_text(
+                json.dumps(
+                    {
+                        "duration_sec": 2.0,
+                        "frames": [
+                            {
+                                "time_sec": 0.0,
+                                "action": "full_green",
+                                "regions_norm": [],
+                                "safe_fallback": "terminal_omit",
+                            },
+                            {
+                                "time_sec": 1.0,
+                                "action": "keep_regions",
+                                "regions_norm": [
+                                    {"shape": "rect", "x": 0.0, "y": 0.0, "w": 1.0, "h": 1.0}
+                                ],
+                            },
+                        ],
+                    }
+                ),
+                encoding="utf-8",
+            )
+            argv = [
+                "run_full_video_final_qa.py",
+                "--original",
+                str(original),
+                "--plan",
+                str(plan),
+                "--processed",
+                str(processed),
+                "--work-dir",
+                str(work_dir),
+                "--mode",
+                "terminal-no-broll-qa",
+                "--hard-ad-start-sec",
+                "1.0",
+            ]
+            captured_prompt: list[object] = []
+
+            def review(content, *_args, **_kwargs):
+                captured_prompt.extend(content)
+                return json.dumps(
+                    {
+                        "pass": False,
+                        "issues": [
+                            {"start": 0.2, "end": 0.8, "type": "missing_material"},
+                            {"start": 1.0, "end": 2.0, "type": "background_leak"},
+                        ],
+                    }
+                )
+
+            with (
+                mock.patch.object(sys, "argv", argv),
+                mock.patch.dict(
+                    os.environ,
+                    {
+                        "HEYTOKEN_API_BASE": "https://example.test/v1",
+                        "HEYTOKEN_API_KEY": "test-key",
+                        "PROVEN_FINAL_QA_LLM": "1",
+                    },
+                    clear=False,
+                ),
+                mock.patch.object(final_qa, "chat_completion", side_effect=review),
+            ):
+                self.assertEqual(final_qa.main(), 0)
+
+            prompt_text = " ".join(
+                str(item.get("text") or "")
+                for item in captured_prompt
+                if isinstance(item, dict) and item.get("type") == "text"
+            )
+            self.assertIn("TERMINAL NO-B-ROLL CONTRACT", prompt_text)
+            payload = json.loads(
+                (work_dir / "processed_full_video_final_qa.json").read_text(
+                    encoding="utf-8"
+                )
+            )
+            self.assertEqual(
+                [issue["type"] for issue in payload["issues"]],
+                ["missing_material"],
+            )
+            self.assertEqual(
+                payload["meta"]["terminal_no_broll_qa_contract_version"], 1
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

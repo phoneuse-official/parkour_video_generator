@@ -56,6 +56,9 @@ from app.subtitle_passthrough_scope import (  # noqa: E402
     load_subtitle_passthrough_windows,
     scope_subtitle_payload,
 )
+from app.terminal_no_broll_qa import (  # noqa: E402
+    terminal_no_broll_cache_is_current,
+)
 
 
 def parse_args() -> argparse.Namespace:
@@ -1852,7 +1855,10 @@ def main() -> int:
                     cached_terminal_qa = read_json(terminal_no_broll_qa_path)
                 except Exception:
                     cached_terminal_qa = {"fallback": True}
-                if payload_is_fallback(cached_terminal_qa):
+                if (
+                    payload_is_fallback(cached_terminal_qa)
+                    or not terminal_no_broll_cache_is_current(cached_terminal_qa)
+                ):
                     terminal_no_broll_qa_path.unlink(missing_ok=True)
             write_json(terminal_no_broll_plan_path, no_broll_plan)
             try:
@@ -1911,6 +1917,8 @@ def main() -> int:
                 str(terminal_no_broll_video_path),
                 "--work-dir",
                 str(terminal_qa_dir),
+                "--mode",
+                "terminal-no-broll-qa",
                 "--model",
                 str(args.model),
                 "--fallback-models",

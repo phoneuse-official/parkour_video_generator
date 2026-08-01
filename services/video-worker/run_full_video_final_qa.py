@@ -21,6 +21,10 @@ from app.subtitle_passthrough_scope import (
     scope_subtitle_payload,
     subtitle_passthrough_exception_block,
 )
+from app.terminal_no_broll_qa import (
+    scope_terminal_no_broll_payload,
+    terminal_no_broll_contract_block,
+)
 from app.video_case_loop import (
     chat_completion,
     draw_regions_on_frame,
@@ -40,7 +44,11 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--plan", required=True)
     parser.add_argument("--processed", required=True)
     parser.add_argument("--work-dir", required=True)
-    parser.add_argument("--mode", choices=("final-qa", "repair-plan"), default="final-qa")
+    parser.add_argument(
+        "--mode",
+        choices=("final-qa", "repair-plan", "terminal-no-broll-qa"),
+        default="final-qa",
+    )
     parser.add_argument("--coarse-qa")
     parser.add_argument("--timeout-sec", type=int, default=300)
     parser.add_argument("--model", default="gemini-3.1-pro-preview")
@@ -65,6 +73,24 @@ def provider_fallback_payload(mode: str, exc: Exception) -> dict[str, object]:
             "issues": [],
             "fallback": True,
             "summary": "External repair QA unavailable; no automatic repair applied.",
+            "warning": reason,
+        }
+    if mode == "terminal-no-broll-qa":
+        return {
+            "overall_score": None,
+            "pass": False,
+            "summary": "External terminal no-B-roll QA unavailable; release remains blocked.",
+            "issues": [
+                {
+                    "start": 0.0,
+                    "end": 0.0,
+                    "severity": "high",
+                    "type": "qa_timeout_risky_fallback",
+                    "description": reason,
+                    "suggested_action": "manual_review",
+                }
+            ],
+            "fallback": True,
             "warning": reason,
         }
     return {
@@ -240,6 +266,41 @@ def build_full_video_qa_prompt(
     ]
 
 
+def build_terminal_no_broll_qa_prompt(
+    duration: float,
+    plan_summary: list[dict[str, object]],
+    hard_ad_start_sec: float | None = None,
+) -> list[dict[str, object]]:
+    prompt = (
+        "You are the FINAL QA auditor for the terminal no-B-roll escape rung of "
+        "a vertical-video extraction pipeline. "
+        f"{terminal_no_broll_contract_block(duration, hard_ad_start_sec)} "
+        "Video 1 is the full original reference, including the configured hard-ad "
+        "tail when a boundary is declared. Video 2 is the plan overlay. Video 3 "
+        "is the processed terminal extraction layer. Video 4 is a lower-band zoom. "
+        "Judge only whether the processed layer satisfies the terminal contract; "
+        "do not apply the ordinary rule that genuine source material must be kept. "
+        "Return strict JSON only with this schema: "
+        '{"overall_score":100,"pass":true,"summary":"short","issues":['
+        '{"start":0.0,"end":0.0,"severity":"high|medium|low",'
+        '"type":"terminal_residue|creator_identity_leak|subtitle_leak|character_leak|hard_ad_missing|hard_ad_mismatch|render_corruption",'
+        '"description":"short","suggested_action":"manual_review"}]}. '
+        "Set pass=true only when the non-ad interval is clean green and the hard-ad "
+        "interval, if configured, is complete and full-frame. If acceptable, issues "
+        "must be an empty array."
+    )
+    return [
+        {"type": "text", "text": prompt},
+        {
+            "type": "text",
+            "text": (
+                "Terminal plan summary (full_green outside the protected hard-ad "
+                f"tail is intentional):\n{json.dumps(plan_summary, ensure_ascii=False)}"
+            ),
+        },
+    ]
+
+
 def build_repair_plan_prompt(
     duration: float,
     plan_summary: list[dict[str, object]],
@@ -343,6 +404,12 @@ def main() -> int:
             args.hard_ad_start_sec,
             subtitle_passthrough_windows,
         )
+    elif args.mode == "terminal-no-broll-qa":
+        content = build_terminal_no_broll_qa_prompt(
+            duration,
+            plan_summary,
+            args.hard_ad_start_sec,
+        )
     else:
         content = build_full_video_qa_prompt(
             duration,
@@ -360,6 +427,8 @@ def main() -> int:
         content.append({"type": "text", "text": "Reference 4: zoomed upper-area processed review for source material shape and background leakage."})
         content.append(video_content(processed_upper_review, api_base=api_base))
         content.append({"type": "text", "text": "Reference 5: zoomed lower-band processed review for subtitle and character leakage."})
+    elif args.mode == "terminal-no-broll-qa":
+        content.append({"type": "text", "text": "Reference 4: lower-band terminal output review for unexpected residue and hard-ad completeness."})
     else:
         content.append({"type": "text", "text": "Reference 4: zoomed lower-band processed review for subtitle and character leakage."})
     content.append(video_content(processed_lower_band_review, api_base=api_base))
@@ -381,9 +450,11 @@ def main() -> int:
                 raise
             parsed = provider_fallback_payload(args.mode, exc)
             raw_text = f"provider_fallback\n{json.dumps(parsed, ensure_ascii=False, indent=2)}\n"
-    if args.hard_ad_start_sec is not None:
+    if args.mode == "terminal-no-broll-qa":
+        parsed = scope_terminal_no_broll_payload(parsed, args.hard_ad_start_sec)
+    elif args.hard_ad_start_sec is not None:
         parsed = scope_creator_identity_payload(parsed, args.hard_ad_start_sec)
-    if subtitle_passthrough_windows:
+    if subtitle_passthrough_windows and args.mode != "terminal-no-broll-qa":
         parsed = scope_subtitle_payload(parsed, subtitle_passthrough_windows)
     raw_path.write_text(raw_text, encoding="utf-8")
     parsed_path = work_dir / f"{processed.stem}_{suffix}.json"
