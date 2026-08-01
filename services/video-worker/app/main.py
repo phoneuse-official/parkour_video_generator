@@ -62,6 +62,9 @@ from .config import (
 from .backgrounds import background_source_summary, supabase_background_index_cache_payload
 from .db import (
     begin_remix_source_refresh_attempt,
+    FANOUT_STATE_BLOCKED,
+    FANOUT_STATE_COMPLETE,
+    update_job_fanout,
     DirectUploadQuotaError,
     ExclusiveDailyLimitError,
     ExclusiveRetryCooldownError,
@@ -84,6 +87,7 @@ from .db import (
     init_db,
     insert_job,
     insert_transaction,
+    list_job_rows,
     row_to_job,
     now_iso,
     requeue_processing_job_if_unchanged,
@@ -183,7 +187,16 @@ from .soft_ad_learning import (
     reject_soft_ad_patterns,
     run_soft_ad_learning_task,
 )
-from .storage_cleanup import cleanup_completed_job_cache, cleanup_runtime_storage, remove_job_storage
+from .batch_master_snapshot import (
+    batch_master_snapshot_available,
+    restore_batch_master_work_dir,
+)
+from .storage_cleanup import (
+    cleanup_completed_job_cache,
+    cleanup_runtime_storage,
+    job_dir_reclaim_verdict,
+    remove_job_storage,
+)
 from .url_safety import PublicUrlError, validate_public_http_url
 from .variant_visual_profile import (
     build_variant_visual_profile,
@@ -4288,6 +4301,25 @@ def remove_job(job_id: str) -> dict[str, Any]:
     return {"ok": True, "storage": storage}
 
 
+@app.get("/api/storage/reclaim-verdicts")
+def storage_reclaim_verdicts() -> dict[str, Any]:
+    """Which job work dirs a disk reclaimer may take, and which it must not.
+
+    Exists so an operator-side janitor can ask instead of inferring. Inferring
+    from "does this row have children" is what made two completed masters
+    unfannable: a master that has just completed has none yet.
+    """
+
+    verdicts = [job_dir_reclaim_verdict(row) for row in list_job_rows()]
+    return {
+        "ok": True,
+        "verdicts": verdicts,
+        "protectedJobIds": [
+            item["jobId"] for item in verdicts if not item["reclaimable"]
+        ],
+    }
+
+
 @app.post("/api/storage/cleanup")
 def cleanup_storage(request: StorageCleanupRequest) -> dict[str, Any]:
     return cleanup_runtime_storage(
@@ -4427,6 +4459,20 @@ def download_jobs_bundle(
     return StreamingResponse(_stream_file_then_delete(bundle), media_type="application/zip", headers=headers)
 
 
+def _mark_fanout(job_id: str, *, state: str, blocked_reason: str = "") -> None:
+    """Advisory fan-out bookkeeping — never fail a request over it.
+
+    The mark exists so reclaimers and pollers can tell a fanned master from an
+    unfanned one. Losing the write costs observability, but raising here would
+    fail a request whose variants already exist and invite a double fan.
+    """
+
+    try:
+        update_job_fanout(job_id, state=state, blocked_reason=blocked_reason)
+    except Exception as exc:
+        print(f"[batch-variants] could not record fan-out state for {job_id}: {exc}", flush=True)
+
+
 @app.post("/api/jobs/{job_id}/batch-variants")
 def create_batch_variants(job_id: str, request: BatchVariantsRequest) -> dict[str, Any]:
     row = get_job_row(job_id)
@@ -4442,7 +4488,29 @@ def create_batch_variants(job_id: str, request: BatchVariantsRequest) -> dict[st
 
     parent_work_dir = Path(str(row["work_dir"] or ""))
     if not full_remix_for_hard_ad_change and not parent_work_dir.exists():
-        raise HTTPException(status_code=400, detail="Parent job work dir is missing; this video cannot be used as a batch master.")
+        # The work dir can be reclaimed between completion and the first fan.
+        # Rebuild it from the master snapshot rather than failing; only report
+        # the master unusable when no snapshot survives either.
+        restored = restore_batch_master_work_dir(row)
+        if restored is not None:
+            parent_work_dir = restored
+        else:
+            reason = (
+                "The master's work dir was reclaimed before fan-out and no "
+                "artifact snapshot survives. Re-render the master to fan it."
+            )
+            _mark_fanout(job_id, state=FANOUT_STATE_BLOCKED, blocked_reason=reason)
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "code": "master_artifacts_reclaimed",
+                    "message": "Parent job work dir is missing; this video cannot be used as a batch master.",
+                    "remedy": reason,
+                    "retryable": False,
+                    "jobId": job_id,
+                    "snapshotAvailable": batch_master_snapshot_available(job_id),
+                },
+            )
     if project_mode == "growth":
         # A hard-ad change re-runs the whole remix from the source (the ad is
         # concatenated into the source before planning), so the parent's case
@@ -4561,6 +4629,10 @@ def create_batch_variants(job_id: str, request: BatchVariantsRequest) -> dict[st
         )
         created_ids.append(variant_id)
 
+    if created_ids:
+        # Durable mark: children now exist, so the master is no longer in the
+        # "completed but unfanned" window that reclaimers misread as disposable.
+        _mark_fanout(job_id, state=FANOUT_STATE_COMPLETE)
     trigger_queue()
     return {"ok": True, "parentJobId": job_id, "count": count, "variantJobIds": created_ids}
 
@@ -4608,8 +4680,21 @@ def fix_status(job_id: str) -> dict[str, Any]:
 
 @app.exception_handler(HTTPException)
 def http_exception_handler(_, exc: HTTPException):
+    detail = exc.detail
+    if isinstance(detail, dict):
+        # Structured detail: keep `error` a plain string so existing clients
+        # keep rendering it, and surface the machine-readable fields alongside
+        # so a poller can tell "retry later" from "this will never work".
+        content = {
+            **detail,
+            "error": str(
+                detail.get("message") or detail.get("error") or "Request failed"
+            ),
+        }
+    else:
+        content = {"error": detail}
     return JSONResponse(
         status_code=exc.status_code,
-        content={"error": exc.detail},
+        content=content,
         headers=exc.headers,
     )

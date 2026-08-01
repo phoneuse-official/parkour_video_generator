@@ -1,0 +1,837 @@
+"""Regressions for the growth-master fan-out race.
+
+2026-08-01 production evidence: job_042d51a5 and job_f9a7a5f4 both COMPLETED
+and both lost their work dir within ~90 seconds, before anything had fanned
+them. The fanner then returned HTTP 400 "Parent job work dir is missing" every
+three minutes forever, and because a master with no children can never acquire
+any, they were unfannable permanently. Net output from a 7-master run: 2
+videos instead of ~460. This was the second occurrence (2026-07-29 was first).
+
+The root cause is structural, not a single bad predicate: "has children yet"
+is a lagging signal, and the window between a master completing and its first
+fan is exactly where every reclaimer reads it as disposable. So the fix is
+three-part — snapshot the fan-out inputs out of the jobs tree at completion,
+fan from the completion path instead of a poll, and return an actionable
+terminal error when the inputs are genuinely gone.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import sys
+import tempfile
+import unittest
+from datetime import datetime, timezone
+from pathlib import Path
+from unittest import mock
+
+from fastapi import HTTPException
+
+
+WORKER_ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(WORKER_ROOT))
+
+from app import batch_master_snapshot, job_completion, pipeline, storage_cleanup  # noqa: E402
+from app.main import BatchVariantsRequest, create_batch_variants  # noqa: E402
+
+
+def write_file(path: Path, payload: bytes = b"x") -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(payload)
+    return path
+
+
+def build_master(jobs_dir: Path, job_id: str = "job_master") -> dict[str, object]:
+    """A completed growth master with the artifacts fan-out actually reads."""
+
+    work_dir = jobs_dir / job_id
+    run_dir = work_dir / "proven_runtime" / job_id
+    final_path = write_file(work_dir / f"{job_id}_subtitled.mp4", b"final")
+    write_file(run_dir / f"{job_id}_full_video_case_v4_precise.mp4", b"case")
+    write_file(run_dir / f"{job_id}_full_video_case_v4_precise.plan.json", b"{}")
+    write_file(run_dir / f"{job_id}_full_video_plan_v4_precise.json", b"{}")
+    write_file(run_dir / f"{job_id}_negative_profile.json", b"{}")
+    write_file(run_dir / f"{job_id}_v1_precise_report.json", b"{}")
+    write_file(work_dir / "subtitle_track.json", b'{"segments":[]}')
+    write_file(work_dir / "speaker_track.json", b"{}")
+    write_file(work_dir / "creator_contamination_manifest.json", b"{}")
+    write_file(work_dir / "creator_contamination_commit.json", b"{}")
+    write_file(work_dir / "subtitle_frames" / "frame_001.png", b"png")
+    write_file(run_dir / "dense_keep_raw" / "sample_001.txt", b"cache")
+    return {
+        "id": job_id,
+        "status": "COMPLETED",
+        "project_mode": "growth",
+        "parent_job_id": "",
+        "updated_at": "2026-08-01T02:42:18Z",
+        "work_dir": str(work_dir),
+        "final_path": str(final_path),
+        "original_path": str(work_dir / f"{job_id}_source_with_hard_ad.mp4"),
+    }
+
+
+class BatchMasterSnapshotTests(unittest.TestCase):
+    def test_completed_master_survives_a_work_dir_reclaim(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            tmp = Path(tmp_dir)
+            jobs_dir = tmp / "jobs"
+            snapshot_dir = tmp / "batch_masters"
+            row = build_master(jobs_dir)
+            work_dir = Path(str(row["work_dir"]))
+
+            with (
+                mock.patch.object(storage_cleanup, "JOBS_DIR", jobs_dir),
+                mock.patch.object(batch_master_snapshot, "JOBS_DIR", jobs_dir),
+                mock.patch.object(batch_master_snapshot, "BATCH_MASTER_SNAPSHOT_DIR", snapshot_dir),
+            ):
+                snapshot = batch_master_snapshot.snapshot_batch_master(row)
+                self.assertTrue(snapshot["ok"], snapshot)
+                self.assertTrue(batch_master_snapshot.batch_master_snapshot_available("job_master"))
+
+                # The janitor takes the whole work dir, exactly as production did.
+                shutil.rmtree(work_dir)
+                self.assertFalse(work_dir.exists())
+
+                restored = batch_master_snapshot.restore_batch_master_work_dir(row)
+
+            self.assertIsNotNone(restored)
+            case_video, case_plan, negative_profile = pipeline.resolve_batch_case_artifacts(restored)
+            self.assertIsNotNone(case_video)
+            self.assertIsNotNone(case_plan)
+            self.assertIsNotNone(negative_profile)
+            for required in (
+                "subtitle_track.json",
+                "speaker_track.json",
+                "creator_contamination_manifest.json",
+                "creator_contamination_commit.json",
+            ):
+                self.assertTrue((restored / required).is_file(), required)
+            self.assertTrue((restored / "subtitle_frames" / "frame_001.png").is_file())
+
+    def test_snapshot_costs_no_extra_bytes(self) -> None:
+        """Hard links, not copies: the reclaimer's pressure is real."""
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            tmp = Path(tmp_dir)
+            jobs_dir = tmp / "jobs"
+            snapshot_dir = tmp / "batch_masters"
+            row = build_master(jobs_dir)
+            case_video = (
+                Path(str(row["work_dir"])) / "proven_runtime" / "job_master"
+                / "job_master_full_video_case_v4_precise.mp4"
+            )
+
+            with (
+                mock.patch.object(storage_cleanup, "JOBS_DIR", jobs_dir),
+                mock.patch.object(batch_master_snapshot, "JOBS_DIR", jobs_dir),
+                mock.patch.object(batch_master_snapshot, "BATCH_MASTER_SNAPSHOT_DIR", snapshot_dir),
+            ):
+                result = batch_master_snapshot.snapshot_batch_master(row)
+                linked = (
+                    snapshot_dir
+                    / "job_master"
+                    / "files"
+                    / "proven_runtime"
+                    / "job_master"
+                    / "job_master_full_video_case_v4_precise.mp4"
+                )
+
+                self.assertEqual(result["copied"], 0)
+                self.assertGreater(result["linked"], 0)
+                self.assertEqual(linked.stat().st_ino, case_video.stat().st_ino)
+
+    def test_variant_rows_are_never_snapshotted(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            tmp = Path(tmp_dir)
+            jobs_dir = tmp / "jobs"
+            snapshot_dir = tmp / "batch_masters"
+            row = build_master(jobs_dir, "job_master_v3_abc123")
+            row["parent_job_id"] = "job_master"
+
+            with (
+                mock.patch.object(storage_cleanup, "JOBS_DIR", jobs_dir),
+                mock.patch.object(batch_master_snapshot, "JOBS_DIR", jobs_dir),
+                mock.patch.object(batch_master_snapshot, "BATCH_MASTER_SNAPSHOT_DIR", snapshot_dir),
+            ):
+                result = batch_master_snapshot.snapshot_batch_master(row)
+
+            self.assertTrue(result["skipped"])
+            self.assertFalse(snapshot_dir.exists())
+
+    def test_snapshot_is_dropped_only_when_the_job_is_deleted(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            tmp = Path(tmp_dir)
+            jobs_dir = tmp / "jobs"
+            snapshot_dir = tmp / "batch_masters"
+            remote_dir = tmp / "remote_worker_uploads"
+            row = build_master(jobs_dir)
+
+            with (
+                mock.patch.object(storage_cleanup, "JOBS_DIR", jobs_dir),
+                mock.patch.object(storage_cleanup, "REMOTE_WORKER_UPLOADS_DIR", remote_dir),
+                mock.patch.object(batch_master_snapshot, "JOBS_DIR", jobs_dir),
+                mock.patch.object(batch_master_snapshot, "BATCH_MASTER_SNAPSHOT_DIR", snapshot_dir),
+                mock.patch.object(storage_cleanup, "_child_status_counts", return_value={}),
+            ):
+                batch_master_snapshot.snapshot_batch_master(row)
+                # A cache sweep must leave the snapshot alone.
+                storage_cleanup.cleanup_completed_job_cache(row, ignore_root_grace=True)
+                self.assertTrue(batch_master_snapshot.batch_master_snapshot_available("job_master"))
+
+                storage_cleanup.remove_job_storage(row)
+                self.assertFalse(batch_master_snapshot.batch_master_snapshot_available("job_master"))
+
+
+class SnapshotReleaseTests(unittest.TestCase):
+    """B4: a snapshot that never releases makes reclaiming free nothing.
+
+    The snapshot hard-links every preserved artifact, so after the janitor
+    deletes the work dir those inodes stay referenced and ``rm -rf`` reports
+    success while freeing close to zero. Before this, the only release paths
+    were job deletion and "every variant COMPLETED" — so an unfanned master
+    (the default) or a single FAILED variant pinned the blocks forever.
+    """
+
+    def _snapshotted(self, tmp: Path, children: list[tuple[str, str]], row):
+        jobs_dir = tmp / "jobs"
+        snapshot_dir = tmp / "batch_masters"
+        with (
+            mock.patch.object(storage_cleanup, "JOBS_DIR", jobs_dir),
+            mock.patch.object(batch_master_snapshot, "JOBS_DIR", jobs_dir),
+            mock.patch.object(
+                batch_master_snapshot, "BATCH_MASTER_SNAPSHOT_DIR", snapshot_dir
+            ),
+            mock.patch.object(batch_master_snapshot, "get_job_row", return_value=row),
+            mock.patch.object(batch_master_snapshot, "_child_rows", return_value=children),
+        ):
+            batch_master_snapshot.snapshot_batch_master(build_master(jobs_dir))
+            verdict = batch_master_snapshot.snapshot_release_verdict("job_master")
+            sweep = batch_master_snapshot.sweep_batch_master_snapshots()
+            available = batch_master_snapshot.batch_master_snapshot_available("job_master")
+        return verdict, sweep, available
+
+    def test_orphan_snapshot_is_collected(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            verdict, sweep, available = self._snapshotted(Path(tmp_dir), [], None)
+
+        self.assertTrue(verdict["release"])
+        self.assertIn("job row is gone", verdict["reason"])
+        self.assertEqual(sweep["released"], 1)
+        self.assertFalse(available)
+
+    def test_one_failed_variant_no_longer_pins_the_snapshot(self) -> None:
+        row = {"id": "job_master", "status": "COMPLETED"}
+        children = [
+            ("COMPLETED", "2026-07-01T00:00:00Z"),
+            ("FAILED", "2026-07-01T00:00:00Z"),
+        ]
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            verdict, sweep, available = self._snapshotted(Path(tmp_dir), children, row)
+
+        self.assertTrue(verdict["release"])
+        self.assertEqual(sweep["released"], 1)
+        self.assertFalse(available)
+
+    def test_running_variants_still_hold_the_snapshot(self) -> None:
+        row = {"id": "job_master", "status": "COMPLETED"}
+        children = [("COMPLETED", "2026-07-01T00:00:00Z"), ("QUEUED", "")]
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            verdict, sweep, available = self._snapshotted(Path(tmp_dir), children, row)
+
+        self.assertFalse(verdict["release"])
+        self.assertIn("still running", verdict["reason"])
+        self.assertEqual(sweep["released"], 0)
+        self.assertTrue(available)
+
+    def test_grace_window_survives_a_retry_after_the_last_variant(self) -> None:
+        row = {"id": "job_master", "status": "COMPLETED"}
+        just_now = (
+            datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
+        )
+        children = [("COMPLETED", just_now), ("FAILED", just_now)]
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            verdict, sweep, available = self._snapshotted(Path(tmp_dir), children, row)
+
+        self.assertFalse(verdict["release"])
+        self.assertIn("grace", verdict["reason"])
+        self.assertTrue(available)
+
+    def test_unfanned_master_is_held_until_the_ttl(self) -> None:
+        row = {"id": "job_master", "status": "COMPLETED"}
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            verdict, sweep, available = self._snapshotted(Path(tmp_dir), [], row)
+
+        self.assertFalse(verdict["release"])
+        self.assertIn("not been fanned", verdict["reason"])
+        self.assertTrue(available)
+
+    def test_unfanned_master_is_collected_past_the_ttl(self) -> None:
+        row = {"id": "job_master", "status": "COMPLETED"}
+        with (
+            tempfile.TemporaryDirectory() as tmp_dir,
+            mock.patch.dict(os.environ, {"CODEX_BATCH_MASTER_SNAPSHOT_TTL_SEC": "1"}),
+        ):
+            snapshot_dir = Path(tmp_dir) / "batch_masters"
+            jobs_dir = Path(tmp_dir) / "jobs"
+            with (
+                mock.patch.object(storage_cleanup, "JOBS_DIR", jobs_dir),
+                mock.patch.object(batch_master_snapshot, "JOBS_DIR", jobs_dir),
+                mock.patch.object(
+                    batch_master_snapshot, "BATCH_MASTER_SNAPSHOT_DIR", snapshot_dir
+                ),
+                mock.patch.object(batch_master_snapshot, "get_job_row", return_value=row),
+                mock.patch.object(batch_master_snapshot, "_child_rows", return_value=[]),
+                mock.patch.object(
+                    batch_master_snapshot, "_age_sec", return_value=10_000.0
+                ),
+            ):
+                batch_master_snapshot.snapshot_batch_master(build_master(jobs_dir))
+                verdict = batch_master_snapshot.snapshot_release_verdict("job_master")
+
+        self.assertTrue(verdict["release"])
+        self.assertIn("TTL", verdict["reason"])
+
+    def test_runtime_cleanup_sweeps_the_snapshot_tree(self) -> None:
+        """cleanup_runtime_storage covered job dirs only; the linked blocks lived on."""
+
+        with mock.patch.object(
+            batch_master_snapshot,
+            "sweep_batch_master_snapshots",
+            return_value={"action": "sweep_batch_master_snapshots", "bytesRemoved": 7},
+        ):
+            with (
+                mock.patch.object(storage_cleanup, "cleanup_orphan_job_dirs", return_value={"bytesRemoved": 0}),
+                mock.patch.object(storage_cleanup, "cleanup_completed_job_caches", return_value={"bytesRemoved": 0}),
+            ):
+                result = storage_cleanup.cleanup_runtime_storage(dry_run=True)
+
+        actions = [str(section.get("action") or "") for section in result["sections"]]
+        self.assertIn("sweep_batch_master_snapshots", actions)
+        self.assertEqual(result["bytesRemoved"], 7)
+
+
+class ReclaimVerdictTests(unittest.TestCase):
+    """B1: retire 'has children yet' as the reclaim predicate."""
+
+    def test_completed_but_unfanned_master_is_protected(self) -> None:
+        with (
+            mock.patch.object(storage_cleanup, "_child_status_counts", return_value={}),
+            mock.patch.object(
+                batch_master_snapshot, "batch_master_snapshot_available", return_value=False
+            ),
+        ):
+            verdict = storage_cleanup.job_dir_reclaim_verdict(
+                {
+                    "id": "job_042d51a5",
+                    "status": "COMPLETED",
+                    "project_mode": "growth",
+                    "parent_job_id": "",
+                    "fanout_state": None,
+                }
+            )
+
+        self.assertFalse(verdict["reclaimable"])
+        self.assertIn("not been fanned", verdict["reason"])
+
+    def test_fanout_mark_alone_does_not_release_the_work_dir(self) -> None:
+        """_mark_fanout fires when the rows are INSERTED, not when they render.
+
+        render_batch_variant_job reads the parent work dir for every variant,
+        so acting on the mark deletes the inputs out from under in-flight
+        variants.
+        """
+
+        with (
+            mock.patch.object(storage_cleanup, "_child_status_counts", return_value={}),
+            mock.patch.object(
+                batch_master_snapshot, "batch_master_snapshot_available", return_value=False
+            ),
+        ):
+            verdict = storage_cleanup.job_dir_reclaim_verdict(
+                {
+                    "id": "job_a707136a",
+                    "status": "COMPLETED",
+                    "project_mode": "growth",
+                    "parent_job_id": "",
+                    "fanout_state": "complete",
+                }
+            )
+
+        self.assertFalse(verdict["reclaimable"])
+
+    def test_master_with_running_variants_is_protected(self) -> None:
+        with (
+            mock.patch.object(
+                storage_cleanup,
+                "_child_status_counts",
+                return_value={"COMPLETED": 12, "PROCESSING": 1, "QUEUED": 52},
+            ),
+            mock.patch.object(
+                batch_master_snapshot, "batch_master_snapshot_available", return_value=False
+            ),
+        ):
+            verdict = storage_cleanup.job_dir_reclaim_verdict(
+                {
+                    "id": "job_a707136a",
+                    "status": "COMPLETED",
+                    "project_mode": "growth",
+                    "parent_job_id": "",
+                    "fanout_state": "complete",
+                }
+            )
+
+        self.assertFalse(verdict["reclaimable"])
+        self.assertIn("still rendering", verdict["reason"])
+
+    def test_master_whose_variants_all_completed_is_reclaimable(self) -> None:
+        with (
+            mock.patch.object(
+                storage_cleanup, "_child_status_counts", return_value={"COMPLETED": 65}
+            ),
+            mock.patch.object(
+                batch_master_snapshot, "batch_master_snapshot_available", return_value=False
+            ),
+        ):
+            verdict = storage_cleanup.job_dir_reclaim_verdict(
+                {
+                    "id": "job_a707136a",
+                    "status": "COMPLETED",
+                    "project_mode": "growth",
+                    "parent_job_id": "",
+                    "fanout_state": None,
+                }
+            )
+
+        self.assertTrue(verdict["reclaimable"])
+
+    def test_snapshotted_master_is_reclaimable_before_any_fan(self) -> None:
+        """The snapshot is what makes the work dir disposable, not the mark."""
+
+        with (
+            mock.patch.object(storage_cleanup, "_child_status_counts", return_value={}),
+            mock.patch.object(
+                batch_master_snapshot, "batch_master_snapshot_available", return_value=True
+            ),
+        ):
+            verdict = storage_cleanup.job_dir_reclaim_verdict(
+                {
+                    "id": "job_042d51a5",
+                    "status": "COMPLETED",
+                    "project_mode": "growth",
+                    "parent_job_id": "",
+                    "fanout_state": None,
+                }
+            )
+
+        self.assertTrue(verdict["reclaimable"])
+        self.assertIn("snapshot", verdict["reason"])
+
+    def test_variants_are_always_reclaimable(self) -> None:
+        verdict = storage_cleanup.job_dir_reclaim_verdict(
+            {
+                "id": "job_master_v7_abc",
+                "status": "COMPLETED",
+                "project_mode": "growth",
+                "parent_job_id": "job_master",
+            }
+        )
+
+        self.assertTrue(verdict["reclaimable"])
+
+    def test_active_jobs_are_never_reclaimable(self) -> None:
+        for status in ("QUEUED", "PROCESSING", "PAUSED"):
+            with self.subTest(status=status):
+                verdict = storage_cleanup.job_dir_reclaim_verdict(
+                    {
+                        "id": "job_live",
+                        "status": status,
+                        "project_mode": "growth",
+                        "parent_job_id": "",
+                    }
+                )
+                self.assertFalse(verdict["reclaimable"])
+
+
+class TerminalMasterArtifactResolutionTests(unittest.TestCase):
+    def test_v7_terminal_master_is_discoverable_by_the_fanner(self) -> None:
+        """A5: a terminal no-B-roll master must not fall off the glob ladder."""
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            work_dir = Path(tmp_dir) / "job_master"
+            run_dir = work_dir / "proven_runtime" / "job_master"
+            case_video = write_file(
+                run_dir / "job_master_full_video_case_v7_terminal_no_broll.mp4", b"case"
+            )
+            plan = write_file(
+                run_dir / "job_master_full_video_plan_v7_terminal_no_broll.json", b"{}"
+            )
+            write_file(run_dir / "job_master_negative_profile.json", b"{}")
+
+            resolved_video, resolved_plan, _profile = pipeline.resolve_batch_case_artifacts(work_dir)
+
+            self.assertEqual(resolved_video, case_video)
+            self.assertEqual(resolved_plan, plan)
+
+    def test_report_artifacts_prefer_the_selected_terminal_render(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            work_dir = Path(tmp_dir) / "job_master"
+            run_dir = work_dir / "proven_runtime" / "job_master"
+            v4_video = write_file(run_dir / "job_master_full_video_case_v4_precise.mp4", b"v4")
+            v7_video = write_file(
+                run_dir / "job_master_full_video_case_v7_terminal_no_broll.mp4", b"v7"
+            )
+            v7_plan = write_file(
+                run_dir / "job_master_full_video_plan_v7_terminal_no_broll.json", b"{}"
+            )
+            write_file(
+                run_dir / "job_master_v1_precise_report.json",
+                json.dumps(
+                    {
+                        "artifacts": {
+                            "video_v4": str(v4_video),
+                            "video_v7": str(v7_video),
+                            "plan_v7": str(v7_plan),
+                            "selected_video": str(v7_video),
+                            "selected_plan": str(v7_plan),
+                        }
+                    }
+                ).encode("utf-8"),
+            )
+
+            resolved_video, resolved_plan, _profile = pipeline.resolve_batch_case_artifacts(work_dir)
+
+            self.assertEqual(resolved_video, v7_video)
+            self.assertEqual(resolved_plan, v7_plan)
+
+
+class FanOutApiTests(unittest.TestCase):
+    """B4: the fanner must be able to tell 'retry' from 'never going to work'."""
+
+    def _patched_variant_creation(self, row, *, restored, snapshot_available, resolved_from=None):
+        inserted: list[dict[str, object]] = []
+
+        def resolve(parent_work_dir):
+            if resolved_from is not None:
+                resolved_from.append(parent_work_dir)
+            return Path("/case.mp4"), Path("/case.plan.json"), None
+
+        return inserted, (
+            mock.patch("app.main.get_job_row", return_value=row),
+            mock.patch("app.main.restore_batch_master_work_dir", return_value=restored),
+            mock.patch("app.main.batch_master_snapshot_available", return_value=snapshot_available),
+            mock.patch("app.main.resolve_batch_case_artifacts", side_effect=resolve),
+            mock.patch(
+                "app.main._all_character_options",
+                return_value=[{"id": "stewie_clean", "slot": "left"}, {"id": "peter_clean", "slot": "right"}],
+            ),
+            mock.patch("app.main.list_jobs", return_value=[]),
+            mock.patch("app.main.insert_job", side_effect=inserted.append),
+            mock.patch("app.main.trigger_queue"),
+            mock.patch("app.main.update_job_fanout"),
+        )
+
+    @staticmethod
+    def _row(work_dir: str) -> dict[str, object]:
+        return {
+            "id": "job_master",
+            "status": "COMPLETED",
+            "project_mode": "growth",
+            "work_dir": work_dir,
+            "source_video_id": "source",
+            "title": "Master",
+            "duration_label": "00:30",
+            "source_type": "profile",
+            "source_label": "@handle",
+            "poster_seed": "seed",
+            "source_ref": "https://www.instagram.com/reel/REEL123/",
+            "preview_url": None,
+            "selected_character_ids": json.dumps(["stewie_clean", "peter_clean"]),
+            "subtitle_template_id": "signal-yellow",
+            "subtitle_position": "bottom",
+            "resolution": "1080x1920",
+            "original_path": "/original.mp4",
+            "video_style_id": "educational",
+            "script_input_mode": "remix",
+            "product_name": None,
+            "product_summary": None,
+            "product_url": None,
+            "target_audience": None,
+            "cta_text": None,
+            "editor_state_json": None,
+            "hard_ad_id": None,
+            "remix_source_key": "instagram:REEL123",
+            "source_identity_json": None,
+            "contamination_manifest_path": None,
+            "delivery_root_id": "remix:job_master",
+        }
+
+    def test_reclaimed_work_dir_with_a_snapshot_still_fans(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            restored = Path(tmp_dir) / "restored"
+            restored.mkdir()
+            row = self._row("/gone/job_master")
+            resolved_from: list[Path] = []
+            inserted, patches = self._patched_variant_creation(
+                row, restored=restored, snapshot_available=True, resolved_from=resolved_from
+            )
+
+            with mock.patch("app.main._validated_hard_ad_id", return_value=""):
+                for patch in patches:
+                    patch.start()
+                try:
+                    result = create_batch_variants("job_master", BatchVariantsRequest(count=2))
+                finally:
+                    for patch in patches:
+                        patch.stop()
+
+            self.assertTrue(result["ok"])
+            self.assertEqual(result["count"], 2)
+            self.assertEqual(len(inserted), 2)
+            # The rebuilt dir — not the reclaimed path — is what fan-out reads.
+            self.assertEqual(resolved_from, [restored])
+
+    def test_reclaimed_work_dir_without_a_snapshot_is_a_terminal_409(self) -> None:
+        row = self._row("/gone/job_master")
+        _inserted, patches = self._patched_variant_creation(
+            row, restored=None, snapshot_available=False
+        )
+
+        with mock.patch("app.main._validated_hard_ad_id", return_value=""):
+            for patch in patches:
+                patch.start()
+            try:
+                with self.assertRaises(HTTPException) as caught:
+                    create_batch_variants("job_master", BatchVariantsRequest(count=2))
+            finally:
+                for patch in patches:
+                    patch.stop()
+
+        exc = caught.exception
+        self.assertEqual(exc.status_code, 409)
+        self.assertIsInstance(exc.detail, dict)
+        self.assertEqual(exc.detail["code"], "master_artifacts_reclaimed")
+        self.assertFalse(exc.detail["retryable"])
+        self.assertIn("re-render the master", str(exc.detail["remedy"]).lower())
+
+    def test_terminal_failure_is_recorded_on_the_row(self) -> None:
+        row = self._row("/gone/job_master")
+        _inserted, patches = self._patched_variant_creation(
+            row, restored=None, snapshot_available=False
+        )
+        marked: list[dict[str, object]] = []
+
+        with (
+            mock.patch("app.main._validated_hard_ad_id", return_value=""),
+            mock.patch(
+                "app.main.update_job_fanout",
+                side_effect=lambda job_id, **kwargs: marked.append({"jobId": job_id, **kwargs}),
+            ),
+        ):
+            for patch in patches[:-1]:
+                patch.start()
+            try:
+                with self.assertRaises(HTTPException):
+                    create_batch_variants("job_master", BatchVariantsRequest(count=2))
+            finally:
+                for patch in patches[:-1]:
+                    patch.stop()
+
+        self.assertEqual(len(marked), 1)
+        self.assertEqual(marked[0]["state"], "blocked")
+        self.assertIn("reclaimed", str(marked[0]["blocked_reason"]))
+
+
+class CompletionTriggeredFanOutTests(unittest.TestCase):
+    """B2: fan at completion so no reclaimer ever sees an unfanned master."""
+
+    @staticmethod
+    def _master_row() -> dict[str, object]:
+        return {
+            "id": "job_master",
+            "status": "COMPLETED",
+            "project_mode": "growth",
+            "parent_job_id": "",
+            "work_dir": "/jobs/job_master",
+            "final_path": "/jobs/job_master/final.mp4",
+            "batch_variant_target": 65,
+            "fanout_state": None,
+        }
+
+    def _run(self, row, *, has_children: bool, fanner):
+        with (
+            mock.patch.object(job_completion, "get_job_row", return_value=row),
+            mock.patch.object(job_completion, "snapshot_batch_master", return_value={"ok": True}),
+            mock.patch.object(job_completion, "sweep_batch_master_snapshots", return_value={"checked": 0}),
+            mock.patch.object(job_completion, "cleanup_after_job_completed", return_value=[]),
+            mock.patch.object(job_completion, "_start_render_artifact_sync", return_value={"ok": True}),
+            mock.patch.object(job_completion, "_has_children", return_value=has_children),
+            mock.patch.object(job_completion, "update_job_fanout"),
+            mock.patch("app.main.create_batch_variants", side_effect=fanner),
+        ):
+            return job_completion.handle_job_completed("job_master")
+
+    def test_declared_target_fans_immediately_on_completion(self) -> None:
+        calls: list[tuple[str, int]] = []
+
+        def fanner(job_id, request):
+            calls.append((job_id, request.count))
+            return {"ok": True, "count": request.count}
+
+        result = self._run(self._master_row(), has_children=False, fanner=fanner)
+
+        self.assertEqual(calls, [("job_master", 65)])
+        self.assertTrue(result["fanout"]["ok"])
+        self.assertEqual(result["fanout"]["count"], 65)
+
+    def test_master_without_a_declared_target_is_left_to_the_poller(self) -> None:
+        row = self._master_row()
+        row["batch_variant_target"] = None
+        calls: list[str] = []
+
+        with mock.patch.dict("os.environ", {}, clear=False):
+            result = self._run(row, has_children=False, fanner=lambda job_id, request: calls.append(job_id))
+
+        self.assertEqual(calls, [])
+        self.assertTrue(result["fanout"]["skipped"])
+
+    def test_already_fanned_master_is_not_fanned_twice(self) -> None:
+        calls: list[str] = []
+        result = self._run(
+            self._master_row(),
+            has_children=True,
+            fanner=lambda job_id, request: calls.append(job_id),
+        )
+
+        self.assertEqual(calls, [])
+        self.assertEqual(result["fanout"]["reason"], "variants already exist")
+
+    def test_variant_completion_never_fans(self) -> None:
+        row = self._master_row()
+        row["parent_job_id"] = "job_master"
+        row["id"] = "job_master_v1_abc"
+        calls: list[str] = []
+
+        result = self._run(row, has_children=False, fanner=lambda job_id, request: calls.append(job_id))
+
+        self.assertEqual(calls, [])
+        self.assertTrue(result["fanout"]["skipped"])
+
+    def test_a_failing_fan_never_fails_the_completed_render(self) -> None:
+        def boom(job_id, request):
+            raise RuntimeError("worker busy")
+
+        result = self._run(self._master_row(), has_children=False, fanner=boom)
+
+        self.assertTrue(result["ok"])
+        self.assertFalse(result["fanout"]["ok"])
+        self.assertIn("worker busy", result["fanout"]["reason"])
+
+    def test_snapshot_is_released_once_every_variant_has_landed(self) -> None:
+        variant = self._master_row()
+        variant["id"] = "job_master_v65_abc"
+        variant["parent_job_id"] = "job_master"
+        pruned: list[str] = []
+
+        with (
+            mock.patch.object(job_completion, "get_job_row", return_value=variant),
+            mock.patch.object(job_completion, "snapshot_batch_master", return_value={"ok": True}),
+            mock.patch.object(job_completion, "sweep_batch_master_snapshots", return_value={"checked": 0}),
+            mock.patch.object(job_completion, "cleanup_after_job_completed", return_value=[]),
+            mock.patch.object(job_completion, "_start_render_artifact_sync", return_value={"ok": True}),
+            mock.patch.object(
+                job_completion,
+                "snapshot_release_verdict",
+                return_value={"release": True, "reason": "every variant reached a terminal state"},
+            ),
+            mock.patch.object(
+                job_completion,
+                "prune_batch_master_snapshot",
+                side_effect=lambda job_id: pruned.append(job_id) or {"removed": True},
+            ),
+        ):
+            result = job_completion.handle_job_completed("job_master_v65_abc")
+
+        self.assertEqual(pruned, ["job_master"])
+        self.assertTrue(result["snapshotRelease"]["removed"])
+
+    def test_snapshot_is_held_while_siblings_are_still_running(self) -> None:
+        variant = self._master_row()
+        variant["id"] = "job_master_v3_abc"
+        variant["parent_job_id"] = "job_master"
+        pruned: list[str] = []
+
+        with (
+            mock.patch.object(job_completion, "get_job_row", return_value=variant),
+            mock.patch.object(job_completion, "snapshot_batch_master", return_value={"ok": True}),
+            mock.patch.object(job_completion, "sweep_batch_master_snapshots", return_value={"checked": 0}),
+            mock.patch.object(job_completion, "cleanup_after_job_completed", return_value=[]),
+            mock.patch.object(job_completion, "_start_render_artifact_sync", return_value={"ok": True}),
+            mock.patch.object(
+                job_completion,
+                "snapshot_release_verdict",
+                return_value={"release": False, "reason": "variants are still running"},
+            ),
+            mock.patch.object(
+                job_completion,
+                "prune_batch_master_snapshot",
+                side_effect=lambda job_id: pruned.append(job_id) or {"removed": True},
+            ),
+        ):
+            result = job_completion.handle_job_completed("job_master_v3_abc")
+
+        self.assertEqual(pruned, [])
+        self.assertTrue(result["snapshotRelease"]["skipped"])
+
+    def test_master_completion_never_releases_its_own_snapshot(self) -> None:
+        pruned: list[str] = []
+
+        with (
+            mock.patch.object(job_completion, "get_job_row", return_value=self._master_row()),
+            mock.patch.object(job_completion, "snapshot_batch_master", return_value={"ok": True}),
+            mock.patch.object(job_completion, "sweep_batch_master_snapshots", return_value={"checked": 0}),
+            mock.patch.object(job_completion, "cleanup_after_job_completed", return_value=[]),
+            mock.patch.object(job_completion, "_start_render_artifact_sync", return_value={"ok": True}),
+            mock.patch.object(job_completion, "_has_children", return_value=True),
+            mock.patch.object(
+                job_completion,
+                "prune_batch_master_snapshot",
+                side_effect=lambda job_id: pruned.append(job_id) or {"removed": True},
+            ),
+        ):
+            job_completion.handle_job_completed("job_master")
+
+        self.assertEqual(pruned, [])
+
+    def test_snapshot_runs_before_anything_can_reclaim_the_work_dir(self) -> None:
+        order: list[str] = []
+
+        with (
+            mock.patch.object(job_completion, "get_job_row", return_value=self._master_row()),
+            mock.patch.object(
+                job_completion,
+                "snapshot_batch_master",
+                side_effect=lambda row: order.append("snapshot") or {"ok": True},
+            ),
+            mock.patch.object(
+                job_completion,
+                "cleanup_after_job_completed",
+                side_effect=lambda job_id: order.append("cleanup") or [],
+            ),
+            mock.patch.object(job_completion, "_start_render_artifact_sync", return_value={"ok": True}),
+            mock.patch.object(job_completion, "sweep_batch_master_snapshots", return_value={"checked": 0}),
+            mock.patch.object(job_completion, "_has_children", return_value=False),
+            mock.patch.object(job_completion, "update_job_fanout"),
+            mock.patch(
+                "app.main.create_batch_variants",
+                side_effect=lambda job_id, request: order.append("fanout") or {"count": request.count},
+            ),
+        ):
+            job_completion.handle_job_completed("job_master")
+
+        self.assertEqual(order, ["snapshot", "fanout", "cleanup"])
+
+
+if __name__ == "__main__":
+    unittest.main()

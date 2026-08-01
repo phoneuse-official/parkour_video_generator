@@ -172,6 +172,94 @@ def _preserved_batch_master_paths(row: Any, work_dir: Path, final_path: Path) ->
     return preserve_files, preserve_dirs
 
 
+def job_dir_reclaim_verdict(row: Any) -> dict[str, Any]:
+    """Whether a job's work dir may be reclaimed, and why.
+
+    This is the predicate any disk reclaimer must use — including operator-side
+    ones outside this repo. "Does the row have children yet" is NOT that
+    predicate: it is a lagging signal. A growth master that has just completed
+    and has not been fanned has zero children, so a children-based rule reads
+    exactly the class of directory the fanner is about to need as disposable.
+    On 2026-07-29 and 2026-08-01 that mistake made completed masters unfannable
+    forever, because a master with no children can never acquire any.
+
+    "Does it have children" is not the only lagging signal here. Neither
+    ``fanout_state`` nor "some child row exists" means the work dir is free:
+    ``main._mark_fanout`` records ``FANOUT_STATE_COMPLETE`` the instant the
+    variant rows are inserted, before a single variant has rendered, and
+    ``pipeline.render_batch_variant_job`` reads the parent work dir for every
+    one of them. A reclaimer acting on that mark deletes the inputs out from
+    under its own in-flight variants.
+
+    A completed growth root is reclaimable only when the work dir is no longer
+    an input: either a master snapshot holds its fan-out inputs outside the
+    jobs tree, or every variant has already completed.
+    """
+
+    job_id = str(_row_value(row, "id") or "").strip()
+    status = str(_row_value(row, "status") or "")
+    parent_job_id = str(_row_value(row, "parent_job_id") or "").strip()
+    verdict: dict[str, Any] = {"jobId": job_id, "reclaimable": False, "reason": ""}
+
+    if status in {"QUEUED", "PROCESSING", "PAUSED"}:
+        verdict["reason"] = "job is still active"
+        return verdict
+    if parent_job_id:
+        verdict.update({"reclaimable": True, "reason": "row is a variant"})
+        return verdict
+    if str(_row_value(row, "project_mode") or "growth") != "growth":
+        verdict.update({"reclaimable": True, "reason": "not a growth master"})
+        return verdict
+    if status != "COMPLETED":
+        verdict.update({"reclaimable": True, "reason": "growth root did not complete"})
+        return verdict
+
+    # Deferred import: batch_master_snapshot imports this module at load time.
+    try:
+        from .batch_master_snapshot import batch_master_snapshot_available
+
+        snapshotted = batch_master_snapshot_available(job_id)
+    except Exception:
+        snapshotted = False
+    if snapshotted:
+        verdict.update(
+            {"reclaimable": True, "reason": "fan-out inputs are snapshotted"}
+        )
+        return verdict
+
+    child_counts = _child_status_counts(job_id)
+    if not child_counts:
+        verdict["reason"] = "completed growth master has not been fanned yet"
+        return verdict
+    if sum(child_counts.values()) != int(child_counts.get("COMPLETED", 0)):
+        verdict["reason"] = "variants are still rendering from this work dir"
+        return verdict
+    verdict.update({"reclaimable": True, "reason": "every variant completed"})
+    return verdict
+
+
+def row_is_batch_master_candidate(row: Any) -> bool:
+    """Public alias: whether this row's fan-out inputs must be preserved."""
+
+    return _completed_row_should_preserve_batch_master(row)
+
+
+def preserved_batch_master_paths(
+    row: Any,
+    work_dir: Path,
+    final_path: Path,
+) -> tuple[set[Path], set[Path]]:
+    """Public alias for the fan-out input set a growth master must keep."""
+
+    return _preserved_batch_master_paths(row, work_dir, final_path)
+
+
+def safe_job_work_dir(path: Path | None) -> Path | None:
+    """Public alias: a work dir path that is safely inside JOBS_DIR."""
+
+    return _safe_job_work_dir(path)
+
+
 def _is_preserved_path(item: Path, preserve_files: set[Path], preserve_dirs: set[Path]) -> bool:
     try:
         resolved = item.resolve()
@@ -264,6 +352,12 @@ def _completed_parent_ready_for_cache_cleanup(parent_job_id: str) -> bool:
     if not counts:
         return False
     return sum(counts.values()) == int(counts.get("COMPLETED", 0))
+
+
+def parent_fanout_fully_completed(parent_job_id: str) -> bool:
+    """Public alias: every variant of this master has finished successfully."""
+
+    return _completed_parent_ready_for_cache_cleanup(parent_job_id)
 
 
 def _completed_row_can_cleanup(row: Any, *, ignore_root_grace: bool) -> tuple[bool, str]:
@@ -382,6 +476,16 @@ def remove_job_storage(row: Any, *, dry_run: bool = False) -> dict[str, Any]:
         result["dirsRemoved"] += 1
         if not dry_run:
             shutil.rmtree(remote_dir, ignore_errors=True)
+
+    # The master snapshot exists to outlive the work dir, so it must only be
+    # dropped when the job itself is being deleted — never by a cache sweep.
+    if job_id:
+        try:
+            from .batch_master_snapshot import prune_batch_master_snapshot
+
+            result["snapshot"] = prune_batch_master_snapshot(job_id, dry_run=dry_run)
+        except Exception as exc:
+            result["snapshot"] = {"removed": False, "reason": str(exc)}
     return result
 
 
@@ -456,6 +560,22 @@ def cleanup_runtime_storage(
         sections.append(cleanup_completed_job_caches(dry_run=dry_run, ignore_root_grace=ignore_root_grace))
     if clean_orphans:
         sections.append(cleanup_orphan_job_dirs(dry_run=dry_run))
+        # Master snapshots hard-link the artifacts they protect, so a work dir
+        # deleted while its snapshot survives frees close to nothing. Sweeping
+        # them is part of reclaiming, not an afterthought.
+        try:
+            from .batch_master_snapshot import sweep_batch_master_snapshots
+
+            sections.append(sweep_batch_master_snapshots(dry_run=dry_run))
+        except Exception as exc:
+            sections.append(
+                {
+                    "action": "sweep_batch_master_snapshots",
+                    "ok": False,
+                    "reason": str(exc),
+                    "bytesRemoved": 0,
+                }
+            )
     return {
         "ok": True,
         "dryRun": dry_run,

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import copy
 import math
+import os
 from typing import Any
 
 from .creator_contamination import (
@@ -237,25 +238,64 @@ def _plan_units(
     ]
 
 
+def _plan_duration_sec(plan_payload: dict[str, object] | None) -> float | None:
+    """The plan's declared timeline length, when it carries one."""
+
+    plan = plan_payload if isinstance(plan_payload, dict) else {}
+    for key in ("duration_sec", "durationSec", "duration"):
+        if key not in plan:
+            continue
+        value = _finite_float(plan.get(key), -1.0)
+        if value > 0.0:
+            return value
+    return None
+
+
+def _ordered_frame_rows(units: list[dict[str, object]]) -> list[dict[str, object]]:
+    return sorted(
+        (unit for unit in units if isinstance(unit, dict)),
+        key=lambda unit: _finite_float(unit.get("time_sec")),
+    )
+
+
 def _render_visible_units(
     kind: str,
     units: list[dict[str, object]],
+    *,
+    duration_sec: float | None = None,
 ) -> list[dict[str, object]]:
     """Rows that actually paint an interval in the rendered output.
 
-    A terminal restore row is a boundary marker and renders no interval; the
-    same is true for any zero-duration row. Callers must not mistake those
-    states for retained B-roll.
+    The FINAL frame row is render-visible, not a boundary marker.
+    ``video_case_loop.resolve_action_at`` returns the last row's action and
+    regions for every frame at ``t >= rows[-1].time_sec`` (and for the whole
+    video when there is only one row), and ``apply_plan`` walks every frame of
+    the source through it. Treating that row as invisible — as this function
+    did until 2026-08-01 — makes a plan whose surviving keeps live in the last
+    row report "zero B-roll", which promoted an unstripped render under a
+    no-B-roll claim.
+
+    Only a row that is genuinely followed by another row at the same timestamp
+    (or that starts at or past the declared duration) paints nothing.
     """
 
     if kind == "frames":
-        return [
-            unit
-            for index, unit in enumerate(units[:-1])
-            if _finite_float(units[index + 1].get("time_sec"))
-            - _finite_float(unit.get("time_sec"))
-            > 1e-6
-        ]
+        ordered = _ordered_frame_rows(units)
+        visible: list[dict[str, object]] = []
+        for index, unit in enumerate(ordered):
+            start = _finite_float(unit.get("time_sec"))
+            if index + 1 < len(ordered):
+                end = _finite_float(ordered[index + 1].get("time_sec"), start)
+            elif duration_sec is not None:
+                end = duration_sec
+            else:
+                # No declared duration: the last row still paints to the end of
+                # the video, so assume it is visible rather than silently
+                # claiming the plan retains nothing.
+                end = start + 1.0
+            if end - start > 1e-6:
+                visible.append(unit)
+        return visible
     return [
         unit
         for unit in units
@@ -273,36 +313,179 @@ def _unit_retains_broll(unit: dict[str, object]) -> bool:
     )
 
 
-def safe_fallback_plan_has_broll(plan_payload: dict[str, object] | None) -> bool:
+def _normalized_protected_start(protected_start_sec: object) -> float | None:
+    """The hard-ad boundary, or ``None`` when there is nothing to protect."""
+
+    if protected_start_sec is None:
+        return None
+    value = _finite_float(protected_start_sec, -1.0)
+    return value if value > 0.0 else None
+
+
+def _unit_is_protected(
+    kind: str,
+    unit: dict[str, object],
+    protected_start_sec: float | None,
+) -> bool:
+    """Whether this unit renders inside the protected (hard-ad) tail."""
+
+    if protected_start_sec is None:
+        return False
+    key = "time_sec" if kind == "frames" else "start"
+    return _finite_float(unit.get(key)) >= protected_start_sec - 1e-6
+
+
+def safe_fallback_plan_has_broll(
+    plan_payload: dict[str, object] | None,
+    *,
+    protected_start_sec: float | None = None,
+) -> bool:
+    """Whether the plan still paints extraction B-roll.
+
+    ``protected_start_sec`` marks the pre-appended hard ad's window. B-roll
+    there is our own ad asset, not extracted material, so it is excluded from
+    the question this predicate answers.
+    """
+
     kind, units = _plan_units(plan_payload)
+    protected = _normalized_protected_start(protected_start_sec)
+    duration = _plan_duration_sec(plan_payload)
     return any(
-        _unit_retains_broll(unit) for unit in _render_visible_units(kind, units)
+        _unit_retains_broll(unit)
+        for unit in _render_visible_units(kind, units, duration_sec=duration)
+        if not _unit_is_protected(kind, unit, protected)
     )
+
+
+def plan_retains_hard_ad(
+    plan_payload: dict[str, object] | None,
+    *,
+    protected_start_sec: float | None = None,
+) -> bool:
+    """Whether the pre-appended hard ad is still painted on this timeline.
+
+    ``protected_start_sec`` is non-``None`` only when the ad was concatenated
+    into the source (``_hard_ad_start_for_visual_qa`` returns a boundary solely
+    for a genuinely pre-appended ad), so it reaches the deliverable only as keep
+    regions in ``[protected_start_sec, end]``. If nothing there paints, the
+    render carries the ad's audio over gameplay with no ad on screen.
+
+    A terminal no-B-roll delivery is defined as "the main video, hard ad
+    intact". Preserving the ad window through the strip is not enough when an
+    earlier rung already greened it out: 2026-08-01 job_da2f1a38 reached v6 with
+    all 112 units ``full_green`` — its own reviewer wrote that the plan had
+    removed "the hard ad starting at 43.6s" — and would otherwise have been
+    promoted as a no-B-roll delivery with zero units to strip.
+    """
+
+    protected = _normalized_protected_start(protected_start_sec)
+    if protected is None:
+        # No pre-appended ad on this timeline; nothing to keep.
+        return True
+    kind, units = _plan_units(plan_payload)
+    duration = _plan_duration_sec(plan_payload)
+    return any(
+        _unit_retains_broll(unit)
+        for unit in _render_visible_units(kind, units, duration_sec=duration)
+        if _unit_is_protected(kind, unit, protected)
+    )
+
+
+def _split_units_at_boundary(
+    kind: str,
+    units: list[dict[str, object]],
+    boundary: float,
+) -> list[dict[str, object]]:
+    """Cut the plan at ``boundary`` so no unit straddles the protected window.
+
+    Without this a single row/segment can start before the hard ad and paint
+    across into it; stripping that unit would green out the front of the ad.
+    """
+
+    if kind == "frames":
+        ordered = _ordered_frame_rows(units)
+        if any(
+            abs(_finite_float(row.get("time_sec")) - boundary) <= 1e-3
+            for row in ordered
+        ):
+            return ordered
+        active: dict[str, object] | None = None
+        for row in ordered:
+            if _finite_float(row.get("time_sec")) <= boundary + 1e-6:
+                active = row
+            else:
+                break
+        if active is None:
+            return ordered
+        marker = copy.deepcopy(active)
+        marker["time_sec"] = round(boundary, 3)
+        _append_note(marker, "terminal no-broll delivery: hard-ad window preserved")
+        return _ordered_frame_rows([*ordered, marker])
+
+    rebuilt: list[dict[str, object]] = []
+    for segment in units:
+        start = _finite_float(segment.get("start"))
+        end = _finite_float(segment.get("end"), start)
+        straddles = start < boundary - 1e-6 and end > boundary + 1e-6
+        if not straddles:
+            rebuilt.append(segment)
+            continue
+        before = _slice_segment(segment, start, boundary)
+        after = _slice_segment(segment, boundary, end)
+        rebuilt.extend(part for part in (before, after) if part is not None)
+    return rebuilt
 
 
 def build_no_broll_plan(
     plan_payload: dict[str, object] | None,
+    *,
+    protected_start_sec: float | None = None,
 ) -> tuple[dict[str, object], int]:
     """Strip every B-roll keep from a plan so only the main video ships.
 
     This is the last rung of the escape ladder. Repair-first has run out of
     moves and non-fatal blockers survive, so the delivery claim degrades from
     "clean B-roll" to "no B-roll at all" — a different, honest claim, not a
-    forced delivery of dirty extraction. Subtitles, characters and the hard ad
-    are composed downstream and are untouched by this rewrite.
+    forced delivery of dirty extraction. Subtitles and characters are composed
+    downstream and are untouched by this rewrite.
+
+    The hard ad is NOT downstream for a growth remix. ``hard_ads``
+    ``should_preappend_hard_ad_to_source`` concatenates it into the source
+    before planning, so it occupies ``[duration - adDuration, duration]`` of
+    this very timeline and reaches the deliverable only as keep regions here —
+    ``pipeline._append_hard_ad_if_configured`` returns the composed video
+    unchanged in that case and never re-adds it. Stripping that window would
+    play the ad's audio over parkour gameplay with no ad on screen. Callers
+    pass the boundary as ``protected_start_sec`` (the same value the pipeline
+    hands the QA reviewers as ``--hard-ad-start-sec``) and everything at or
+    after it is preserved verbatim.
 
     Returns the rewritten plan and the number of render-visible units that had
-    carried B-roll. A count of zero means the plan already shipped none, so the
-    caller can promote the existing render instead of paying for another one.
+    carried strippable B-roll. A count of zero means the plan already shipped
+    none, so the caller can promote the existing render instead of paying for
+    another one.
     """
 
     plan = copy.deepcopy(plan_payload) if isinstance(plan_payload, dict) else {}
     kind, units = _plan_units(plan)
-    visible = {id(unit) for unit in _render_visible_units(kind, units)}
+    protected = _normalized_protected_start(protected_start_sec)
+    if protected is not None:
+        units = _split_units_at_boundary(kind, units, protected)
+
+    duration = _plan_duration_sec(plan)
+    visible = {
+        id(unit) for unit in _render_visible_units(kind, units, duration_sec=duration)
+    }
 
     stripped = 0
+    protected_units = 0
     events: list[dict[str, object]] = []
     for index, unit in enumerate(units):
+        if _unit_is_protected(kind, unit, protected):
+            # The pre-appended hard ad. Our own asset, not extracted material:
+            # it is the one thing on this timeline that must survive the strip.
+            protected_units += 1
+            continue
         retained = _unit_retains_broll(unit)
         if retained and id(unit) in visible:
             stripped += 1
@@ -325,10 +508,9 @@ def build_no_broll_plan(
                     "changed_units": 1,
                 }
             )
-        # Strip unconditionally, including the terminal boundary row, so the
-        # written plan cannot re-introduce B-roll through a row the visibility
-        # predicate ignores. The boundary row itself is preserved: dropping it
-        # would make safe_fallback_plan_has_broll misread the result.
+        # Strip unconditionally outside the protected window, including any
+        # zero-length row, so the written plan cannot re-introduce B-roll
+        # through a row the visibility predicate ignores.
         unit["action"] = "full_green"
         unit["regions_norm"] = []
         unit["bbox_norm"] = None
@@ -350,6 +532,10 @@ def build_no_broll_plan(
         "bounded": True,
         "terminal_strip_all": True,
         "terminal_stripped_units": stripped,
+        "terminal_protected_units": protected_units,
+        "terminal_protected_start_sec": (
+            round(protected, 3) if protected is not None else None
+        ),
         "events": events,
     }
     return plan, stripped
@@ -374,6 +560,20 @@ def payload_has_creator_identity_leak(payload: dict[str, object] | None) -> bool
         ) or text_has_creator_visual_identity_leak(f"{issue_type} {description}"):
             return True
     return False
+
+
+def terminal_no_broll_delivery_enabled() -> bool:
+    """Operator kill switch for the last rung of the escape ladder.
+
+    Default ON: with it off, budget exhaustion has no exit and the pipeline
+    goes back to refusing to ship (the 2026-08-01 便秘 failure, 5 of 7 masters
+    dead). It is a switch rather than an opt-in flag precisely because the
+    blocked state is the one that costs output — but the rung does change what
+    ships, so it must be disableable without a redeploy.
+    """
+
+    raw = str(os.getenv("CODEX_TERMINAL_NO_BROLL_DELIVERY", "1")).strip().casefold()
+    return raw not in {"0", "false", "no", "off"}
 
 
 def terminal_rung_reachable(
@@ -806,6 +1006,7 @@ def finalize_safe_fallback_post_qa(
     post_qa_payload: dict[str, object],
     *,
     plan_payload: dict[str, object] | None = None,
+    protected_start_sec: float | None = None,
 ) -> dict[str, object]:
     """Reconcile rendered v6 review with deliberate omission provenance.
 
@@ -860,7 +1061,8 @@ def finalize_safe_fallback_post_qa(
             f"{len(retained_issues)} issue(s) remain."
         )
     terminal_no_broll = bool(plan_payload) and not safe_fallback_plan_has_broll(
-        plan_payload
+        plan_payload,
+        protected_start_sec=protected_start_sec,
     )
     return {
         **post_qa_payload,
@@ -901,7 +1103,9 @@ __all__ = [
     "finalize_safe_fallback_post_qa",
     "issue_key",
     "payload_has_creator_identity_leak",
+    "plan_retains_hard_ad",
     "safe_fallback_plan_has_broll",
     "terminal_delivery_permitted",
+    "terminal_no_broll_delivery_enabled",
     "terminal_rung_reachable",
 ]

@@ -10,6 +10,7 @@ import shutil
 import subprocess
 import sys
 import time
+from collections.abc import Sequence
 from pathlib import Path
 
 from pipeline_review_windows import run_issue_repair_plans, run_segmented_targeted_audit
@@ -34,8 +35,10 @@ from app.broll_recovery import (  # noqa: E402
     choose_best_extraction_candidate,
     delivery_qa_after_safe_fallback,
     finalize_safe_fallback_post_qa,
+    plan_retains_hard_ad,
     safe_fallback_plan_has_broll,
     terminal_delivery_permitted,
+    terminal_no_broll_delivery_enabled,
     terminal_rung_reachable,
 )
 from app.extraction_release_policy import (  # noqa: E402
@@ -696,6 +699,11 @@ def terminal_rung_entry_decision(
     fatal class can never be resolved by removing B-roll.
     """
 
+    if not terminal_no_broll_delivery_enabled():
+        return False, (
+            "Terminal no-B-roll delivery disabled by "
+            "CODEX_TERMINAL_NO_BROLL_DELIVERY."
+        )
     if fatal_recovery_blocked:
         return False, (
             "Terminal no-B-roll delivery refused: recovery was already blocked by "
@@ -716,6 +724,57 @@ def terminal_rung_entry_decision(
             "remains and removing B-roll cannot resolve it."
         )
     return True, ""
+
+
+def resolve_terminal_strip_source(
+    *,
+    selected_plan: Path,
+    candidate_plans: Sequence[Path],
+    hard_ad_start_sec: float | None,
+) -> tuple[Path, str]:
+    """Pick the plan the terminal strip runs on, preferring one that has the ad.
+
+    The strip greens everything outside ``[hard_ad_start_sec, end]``, so the ad
+    window is the only place source pixels survive — and an earlier rung can
+    have greened that window already. 2026-08-01 job_da2f1a38 is the case: the
+    v6 safe fallback returned 112 ``full_green`` units and its own reviewer
+    wrote that the plan had removed "the hard ad starting at 43.6s". Stripping
+    that plan yields a delivery with no ad on screen and the ad's audio playing
+    over gameplay, which is not the rung's deliverable.
+
+    Falling back to an earlier candidate plan does not weaken the claim: every
+    unit outside the ad window still becomes ``full_green``, so the only source
+    material that reaches the render is our own ad asset regardless of which
+    plan it came from. The v7 re-review still runs on the result.
+
+    Returns the plan path and ``"selected"`` / ``"candidate"`` so the caller
+    knows whether the on-disk selected render still corresponds to the strip.
+    """
+
+    if hard_ad_start_sec is None:
+        return selected_plan, "selected"
+    try:
+        if plan_retains_hard_ad(
+            read_json(selected_plan), protected_start_sec=hard_ad_start_sec
+        ):
+            return selected_plan, "selected"
+    except Exception:
+        return selected_plan, "selected"
+    seen: set[str] = {str(selected_plan)}
+    for candidate in candidate_plans:
+        key = str(candidate)
+        if key in seen:
+            continue
+        seen.add(key)
+        try:
+            if not candidate.exists():
+                continue
+            payload = read_json(candidate)
+        except Exception:
+            continue
+        if plan_retains_hard_ad(payload, protected_start_sec=hard_ad_start_sec):
+            return candidate, "candidate"
+    return selected_plan, "selected"
 
 
 def run_dense_keep_gate(
@@ -1623,6 +1682,7 @@ def main() -> int:
             fallback_bookkeeping_payload,
             post_fallback_qa,
             plan_payload=safe_fallback_plan,
+            protected_start_sec=args.hard_ad_start_sec,
         )
         write_json(safe_fallback_qa_path, selected_final_qa_payload)
         selected_plan = safe_fallback_plan_path
@@ -1673,6 +1733,8 @@ def main() -> int:
     terminal_no_broll_applied = False
     terminal_no_broll_stripped = 0
     terminal_no_broll_refused_reason = ""
+    terminal_strip_plan_path: Path | None = None
+    terminal_strip_source = ""
 
     terminal_candidate, terminal_no_broll_refused_reason = terminal_rung_entry_decision(
         gate_result=gate_result,
@@ -1683,10 +1745,27 @@ def main() -> int:
 
     if terminal_candidate:
         terminal_blocked_reason = str(gate_result.get("reason") or "").strip()
-        no_broll_plan, terminal_no_broll_stripped = build_no_broll_plan(
-            read_json(selected_plan)
+        # The hard ad lives INSIDE this timeline for a growth remix (it is
+        # concatenated into the source before planning), so its window is
+        # excluded from the strip. Green it out and the delivered video plays
+        # the ad's audio over gameplay with no ad on screen.
+        terminal_strip_plan_path, terminal_strip_source = resolve_terminal_strip_source(
+            selected_plan=selected_plan,
+            candidate_plans=[
+                Path(str(candidate.get("plan")))
+                for candidate in (best_candidate, *candidates)
+                if candidate.get("plan")
+            ],
+            hard_ad_start_sec=args.hard_ad_start_sec,
         )
-        if safe_fallback_plan_has_broll(no_broll_plan):
+        no_broll_plan, terminal_no_broll_stripped = build_no_broll_plan(
+            read_json(terminal_strip_plan_path),
+            protected_start_sec=args.hard_ad_start_sec,
+        )
+        if safe_fallback_plan_has_broll(
+            no_broll_plan,
+            protected_start_sec=args.hard_ad_start_sec,
+        ):
             # Post-condition failure: refuse rather than claim a no-B-roll
             # delivery we did not actually produce.
             terminal_candidate = False
@@ -1694,12 +1773,28 @@ def main() -> int:
                 "Terminal no-B-roll delivery refused: the stripped plan still "
                 "retains B-roll."
             )
-        elif terminal_no_broll_stripped <= 0:
+        elif not plan_retains_hard_ad(
+            no_broll_plan,
+            protected_start_sec=args.hard_ad_start_sec,
+        ):
+            # No plan on this run paints the ad window. The rung ships "the
+            # main video, hard ad intact" — not a render that plays the ad's
+            # audio over gameplay with nothing on screen. Refuse and leave the
+            # blocked gate standing.
+            terminal_candidate = False
+            terminal_no_broll_refused_reason = (
+                "Terminal no-B-roll delivery refused: the hard-ad window "
+                f"[{float(args.hard_ad_start_sec):.3f}s, end] paints nothing in "
+                "any candidate plan, so the delivery would drop the hard ad."
+            )
+        elif terminal_no_broll_stripped <= 0 and terminal_strip_source == "selected":
             # The selected render already ships zero B-roll. Its QA payload is
             # therefore already a post-strip verdict, so it faces the strict
             # acceptance check directly: promote the artifact on disk instead
             # of paying for an identical second render, but only if nothing
-            # baked into the base video survived.
+            # baked into the base video survived. This shortcut is valid only
+            # for the selected plan: the on-disk render belongs to that plan,
+            # so a strip sourced from an earlier candidate must re-render.
             if terminal_delivery_permitted(
                 selected_final_qa_payload,
                 dict(selected_dense_keep.get("payload") or {}),
@@ -1854,6 +1949,7 @@ def main() -> int:
                     terminal_bookkeeping_payload,
                     terminal_qa_payload,
                     plan_payload=no_broll_plan,
+                    protected_start_sec=args.hard_ad_start_sec,
                 )
                 write_json(terminal_no_broll_qa_path, selected_final_qa_payload)
                 selected_plan = terminal_no_broll_plan_path
@@ -1885,6 +1981,13 @@ def main() -> int:
                 )
                 for rejected in (
                     terminal_no_broll_video_path,
+                    # apply_plan only unlinks its intermediate on success, so a
+                    # failed v7 render leaves an audio-less all-green
+                    # ..._case_v7_terminal_no_broll.silent.mp4 behind — which
+                    # matches both PRESERVED_BATCH_MASTER_GLOBS and the
+                    # *_full_video_case_v7*.mp4 fallback in
+                    # resolve_batch_case_artifacts.
+                    terminal_no_broll_video_path.with_suffix(".silent.mp4"),
                     terminal_no_broll_video_path.with_suffix(".plan.json"),
                     terminal_no_broll_plan_path,
                 ):
@@ -2003,6 +2106,8 @@ def main() -> int:
             "applied": terminal_no_broll_applied,
             "stripped_units": terminal_no_broll_stripped,
             "refused_reason": terminal_no_broll_refused_reason,
+            "strip_source_plan": str(terminal_strip_plan_path or ""),
+            "strip_source": terminal_strip_source,
             "plan": str(terminal_no_broll_plan_path or ""),
             "video": str(terminal_no_broll_video_path or ""),
             "delivery_qa": str(terminal_no_broll_qa_path or ""),

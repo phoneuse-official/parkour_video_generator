@@ -17,10 +17,12 @@ so they keep their hard block.
 from __future__ import annotations
 
 import json
+import os
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 
 WORKER_ROOT = Path(__file__).resolve().parents[1]
@@ -33,8 +35,11 @@ from app.broll_recovery import (  # noqa: E402
     MAX_SAFE_FALLBACK_SPANS,
     build_no_broll_plan,
     finalize_safe_fallback_post_qa,
+    plan_retains_hard_ad,
     safe_fallback_plan_has_broll,
     terminal_delivery_permitted,
+    terminal_no_broll_delivery_enabled,
+    terminal_rung_reachable,
 )
 from app.extraction_release_policy import (  # noqa: E402
     FATAL_BROLL_ISSUE_TYPES,
@@ -200,6 +205,300 @@ class BuildNoBrollPlanTests(unittest.TestCase):
         self.assertTrue(safe_fallback_plan_has_broll(original))
 
 
+class TerminalStripHardAdTests(unittest.TestCase):
+    """The pre-appended hard ad must survive the strip.
+
+    ``hard_ads.should_preappend_hard_ad_to_source`` is true for every growth
+    job with a hard ad, so the ad is concatenated into the source BEFORE
+    planning and occupies the tail of this timeline.
+    ``pipeline._append_hard_ad_if_configured`` then returns the composed video
+    unchanged, so the ad reaches the deliverable only as keep regions in the
+    case plan. Greening that window ships the ad's audio over parkour gameplay
+    with no ad on screen.
+    """
+
+    HARD_AD_START = 12.0
+
+    def ad_plan(self) -> dict[str, object]:
+        return {
+            "duration_sec": 20.0,
+            "frames": [
+                keep_frame(0.0),
+                keep_frame(4.0),
+                # This row is active across the ad boundary.
+                keep_frame(8.0),
+                keep_frame(16.0),
+            ],
+        }
+
+    def test_hard_ad_window_is_not_greened(self) -> None:
+        plan, stripped = build_no_broll_plan(
+            self.ad_plan(), protected_start_sec=self.HARD_AD_START
+        )
+
+        painted = {
+            round(float(frame["time_sec"]), 3): frame for frame in plan["frames"]
+        }
+        # A boundary row is cut in so the ad's own window is never inherited
+        # from a stripped row.
+        self.assertIn(self.HARD_AD_START, painted)
+        for time_sec, frame in painted.items():
+            if time_sec >= self.HARD_AD_START:
+                self.assertEqual(frame["action"], "keep_regions", time_sec)
+                self.assertTrue(frame["regions_norm"], time_sec)
+            else:
+                self.assertEqual(frame["action"], "full_green", time_sec)
+                self.assertEqual(frame["regions_norm"], [], time_sec)
+        self.assertEqual(stripped, 3)
+        self.assertEqual(plan["safe_fallback"]["terminal_protected_start_sec"], 12.0)
+
+    def test_post_condition_ignores_the_protected_window(self) -> None:
+        """Otherwise the rung refuses itself: the ad always "retains B-roll"."""
+
+        plan, _ = build_no_broll_plan(
+            self.ad_plan(), protected_start_sec=self.HARD_AD_START
+        )
+
+        self.assertFalse(
+            safe_fallback_plan_has_broll(plan, protected_start_sec=self.HARD_AD_START)
+        )
+        # Without the exclusion the same plan looks unstripped.
+        self.assertTrue(safe_fallback_plan_has_broll(plan))
+
+    def test_segment_plan_is_split_at_the_boundary(self) -> None:
+        plan, stripped = build_no_broll_plan(
+            {
+                "segments": [
+                    {
+                        "start": 0.0,
+                        "end": 20.0,
+                        "action": "keep_regions",
+                        "regions_keyframes": [
+                            {"t": 0.0, "regions_norm": [{"x": 0.1, "y": 0.1, "w": 0.3, "h": 0.3}]},
+                            {"t": 20.0, "regions_norm": [{"x": 0.1, "y": 0.1, "w": 0.3, "h": 0.3}]},
+                        ],
+                    }
+                ]
+            },
+            protected_start_sec=self.HARD_AD_START,
+        )
+
+        segments = plan["segments"]
+        self.assertEqual(len(segments), 2)
+        self.assertEqual(segments[0]["action"], "full_green")
+        self.assertEqual(segments[1]["start"], self.HARD_AD_START)
+        self.assertEqual(segments[1]["action"], "keep_regions")
+        self.assertTrue(segments[1]["regions_keyframes"])
+        self.assertEqual(stripped, 1)
+
+    def test_no_hard_ad_strips_the_whole_timeline(self) -> None:
+        plan, stripped = build_no_broll_plan(self.ad_plan(), protected_start_sec=None)
+
+        self.assertEqual(stripped, 4)
+        self.assertFalse(safe_fallback_plan_has_broll(plan))
+        for frame in plan["frames"]:
+            self.assertEqual(frame["action"], "full_green")
+
+
+class HardAdRetentionTests(unittest.TestCase):
+    """Preserving the ad window is worthless when the ad is already gone.
+
+    2026-08-01 job_da2f1a38 reached v6 with all 112 units ``full_green`` — its
+    reviewer wrote that the plan had removed "the hard ad starting at 43.6s".
+    Nothing was left to strip, so the rung would have promoted that render as a
+    no-B-roll delivery: the ad's audio over gameplay with no ad on screen.
+    """
+
+    HARD_AD_START = 12.0
+
+    def all_green_plan(self) -> dict[str, object]:
+        return {
+            "duration_sec": 20.0,
+            "frames": [
+                {"time_sec": t, "action": "full_green", "regions_norm": []}
+                for t in (0.0, 4.0, 8.0, 16.0)
+            ],
+        }
+
+    def test_all_green_plan_does_not_retain_the_hard_ad(self) -> None:
+        self.assertFalse(
+            plan_retains_hard_ad(
+                self.all_green_plan(), protected_start_sec=self.HARD_AD_START
+            )
+        )
+
+    def test_stripped_plan_still_retains_the_hard_ad(self) -> None:
+        plan, _stripped = build_no_broll_plan(
+            {
+                "duration_sec": 20.0,
+                "frames": [keep_frame(0.0), keep_frame(8.0), keep_frame(16.0)],
+            },
+            protected_start_sec=self.HARD_AD_START,
+        )
+
+        self.assertTrue(
+            plan_retains_hard_ad(plan, protected_start_sec=self.HARD_AD_START)
+        )
+        # ...while the strip itself is complete outside that window.
+        self.assertFalse(
+            safe_fallback_plan_has_broll(plan, protected_start_sec=self.HARD_AD_START)
+        )
+
+    def test_no_pre_appended_ad_has_nothing_to_retain(self) -> None:
+        """A non-growth job passes no boundary; the predicate must not block it."""
+
+        self.assertTrue(
+            plan_retains_hard_ad(self.all_green_plan(), protected_start_sec=None)
+        )
+
+    def test_strip_source_falls_back_to_a_plan_that_keeps_the_ad(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            tmp = Path(tmp_dir)
+            selected = tmp / "v6.json"
+            selected.write_text(json.dumps(self.all_green_plan()), encoding="utf-8")
+            candidate = tmp / "v4.json"
+            candidate.write_text(
+                json.dumps(
+                    {
+                        "duration_sec": 20.0,
+                        "frames": [keep_frame(0.0), keep_frame(16.0)],
+                    }
+                ),
+                encoding="utf-8",
+            )
+
+            resolved, source = precise_v1.resolve_terminal_strip_source(
+                selected_plan=selected,
+                candidate_plans=[candidate],
+                hard_ad_start_sec=self.HARD_AD_START,
+            )
+
+            self.assertEqual(resolved, candidate)
+            self.assertEqual(source, "candidate")
+
+    def test_strip_source_keeps_the_selected_plan_when_it_has_the_ad(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            tmp = Path(tmp_dir)
+            selected = tmp / "v6.json"
+            selected.write_text(
+                json.dumps(
+                    {
+                        "duration_sec": 20.0,
+                        "frames": [keep_frame(0.0), keep_frame(16.0)],
+                    }
+                ),
+                encoding="utf-8",
+            )
+            other = tmp / "v4.json"
+            other.write_text(json.dumps(self.all_green_plan()), encoding="utf-8")
+
+            resolved, source = precise_v1.resolve_terminal_strip_source(
+                selected_plan=selected,
+                candidate_plans=[other],
+                hard_ad_start_sec=self.HARD_AD_START,
+            )
+
+            self.assertEqual(resolved, selected)
+            self.assertEqual(source, "selected")
+
+    def test_strip_source_gives_up_when_no_plan_keeps_the_ad(self) -> None:
+        """The caller then refuses the rung rather than shipping an ad-less cut."""
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            tmp = Path(tmp_dir)
+            selected = tmp / "v6.json"
+            selected.write_text(json.dumps(self.all_green_plan()), encoding="utf-8")
+            other = tmp / "v4.json"
+            other.write_text(json.dumps(self.all_green_plan()), encoding="utf-8")
+
+            resolved, source = precise_v1.resolve_terminal_strip_source(
+                selected_plan=selected,
+                candidate_plans=[other],
+                hard_ad_start_sec=self.HARD_AD_START,
+            )
+
+            self.assertEqual(resolved, selected)
+            self.assertEqual(source, "selected")
+            stripped_plan, _stripped = build_no_broll_plan(
+                json.loads(selected.read_text()),
+                protected_start_sec=self.HARD_AD_START,
+            )
+            self.assertFalse(
+                plan_retains_hard_ad(
+                    stripped_plan, protected_start_sec=self.HARD_AD_START
+                )
+            )
+
+
+class TerminalStripVisibilityTests(unittest.TestCase):
+    """The FINAL frame row paints to the end of the video.
+
+    ``video_case_loop.resolve_action_at`` returns the last row's action and
+    regions for every frame at or past its timestamp, and ``apply_plan`` walks
+    every frame through it. Reporting ``stripped == 0`` for such a plan made
+    the rung promote the previous, unstripped render under a no-B-roll claim.
+    """
+
+    def test_trailing_keep_row_is_counted_and_stripped(self) -> None:
+        plan, stripped = build_no_broll_plan(
+            {
+                "duration_sec": 14.0,
+                "frames": [
+                    {"time_sec": 0.0, "action": "full_green", "regions_norm": []},
+                    keep_frame(10.0),
+                ],
+            }
+        )
+
+        self.assertEqual(stripped, 1)
+        self.assertFalse(safe_fallback_plan_has_broll(plan))
+
+    def test_single_row_keep_plan_is_counted(self) -> None:
+        plan, stripped = build_no_broll_plan({"frames": [keep_frame(0.0)]})
+
+        self.assertEqual(stripped, 1)
+        self.assertFalse(safe_fallback_plan_has_broll(plan))
+
+    def test_row_at_the_declared_duration_paints_nothing(self) -> None:
+        payload = {
+            "duration_sec": 10.0,
+            "frames": [
+                {"time_sec": 0.0, "action": "full_green", "regions_norm": []},
+                keep_frame(10.0),
+            ],
+        }
+
+        self.assertFalse(safe_fallback_plan_has_broll(payload))
+        _, stripped = build_no_broll_plan(payload)
+        self.assertEqual(stripped, 0)
+
+
+class TerminalRungKillSwitchTests(unittest.TestCase):
+    def test_rung_is_on_by_default(self) -> None:
+        with mock.patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("CODEX_TERMINAL_NO_BROLL_DELIVERY", None)
+            self.assertTrue(terminal_no_broll_delivery_enabled())
+
+    def test_operator_can_disable_without_a_redeploy(self) -> None:
+        for value in ("0", "false", "OFF", "no"):
+            with self.subTest(value=value):
+                with mock.patch.dict(
+                    os.environ, {"CODEX_TERMINAL_NO_BROLL_DELIVERY": value}
+                ):
+                    self.assertFalse(terminal_no_broll_delivery_enabled())
+                    candidate, reason = precise_v1.terminal_rung_entry_decision(
+                        gate_result={
+                            "release_ready": False,
+                            "recovery_budget_exhausted": True,
+                        },
+                        fatal_recovery_blocked=False,
+                        qa_payload=residual_non_fatal_qa(),
+                        dense_payload={"issues": []},
+                    )
+                    self.assertFalse(candidate)
+                    self.assertIn("CODEX_TERMINAL_NO_BROLL_DELIVERY", reason)
+
+
 class TerminalDeliveryPermissionTests(unittest.TestCase):
     def test_every_fatal_class_refuses_the_rung(self) -> None:
         # Pinned against the policy set so widening FATAL_BROLL_ISSUE_TYPES
@@ -265,6 +564,45 @@ class TerminalDeliveryPermissionTests(unittest.TestCase):
         issues.append({"type": "subtitle_leak", "severity": "medium", "start": 2.0, "end": 2.4})
         payload["issues"] = issues
         self.assertFalse(terminal_delivery_permitted(payload, None))
+
+    def test_entry_is_looser_than_acceptance_for_strippable_leaks(self) -> None:
+        """The split is load-bearing: collapsing it re-creates the stall.
+
+        Before the strip these leaks are almost certainly inside a kept region,
+        which is exactly what stripping removes. Judging them by the post-strip
+        rule would refuse the rung for the commonest recoverable case. After the
+        strip the same finding means the leak is baked into the base video.
+        """
+
+        for issue_type in TERMINAL_UNWAIVABLE_ISSUE_TYPES:
+            payload = {"issues": [{"type": issue_type, "severity": "high"}]}
+            with self.subTest(issue_type=issue_type):
+                self.assertTrue(terminal_rung_reachable(payload, None))
+                self.assertFalse(terminal_delivery_permitted(payload, None))
+
+    def test_entry_and_acceptance_agree_on_fatal_classes(self) -> None:
+        for issue_type in FATAL_BROLL_ISSUE_TYPES:
+            payload = {"issues": [{"type": issue_type, "severity": "high"}]}
+            with self.subTest(issue_type=issue_type):
+                self.assertFalse(terminal_rung_reachable(payload, None))
+                self.assertFalse(terminal_delivery_permitted(payload, None))
+
+    def test_strippable_leak_does_not_block_entry_to_the_rung(self) -> None:
+        entered, reason = precise_v1.terminal_rung_entry_decision(
+            gate_result={"release_ready": False, "recovery_budget_exhausted": True},
+            fatal_recovery_blocked=False,
+            qa_payload={
+                "pass": False,
+                "issues": [
+                    {"type": "background_leak", "severity": "high"},
+                    {"type": "subtitle_leak", "severity": "high"},
+                ],
+            },
+            dense_payload={},
+        )
+
+        self.assertTrue(entered)
+        self.assertEqual(reason, "")
 
 
 class TerminalRungEntryTests(unittest.TestCase):
@@ -555,6 +893,23 @@ class WorkerReleaseDecisionTests(unittest.TestCase):
         self.assertTrue(decision["broll_quality_blocked"])
         self.assertEqual(len(decision["fatal_issues"]), 1)
 
+    def test_worker_still_blocks_a_baked_in_subtitle_leak(self) -> None:
+        decision = pipeline.resolve_extraction_release_decision(
+            {"release_ready": True, "terminal_no_broll_delivery": True},
+            {
+                "pass": False,
+                "issues": [
+                    {"type": "missing_material", "severity": "high"},
+                    {"type": "subtitle_leak", "severity": "high"},
+                ],
+            },
+        )
+
+        self.assertFalse(decision["terminal_no_broll"])
+        self.assertTrue(decision["broll_quality_blocked"])
+        self.assertEqual(len(decision["unwaivable_issues"]), 1)
+        self.assertEqual(decision["fatal_issues"], [])
+
     def test_worker_still_blocks_creator_identity_under_the_terminal_flag(self) -> None:
         decision = pipeline.resolve_extraction_release_decision(
             {"release_ready": True, "terminal_no_broll_delivery": True},
@@ -602,6 +957,217 @@ class WorkerReleaseDecisionTests(unittest.TestCase):
         )
 
         self.assertFalse(gate["release_ready"])
+
+
+REPLAY_FIXTURE = (
+    Path(__file__).resolve().parent
+    / "fixtures"
+    / "terminal_rung_replay_2026_08_01.json"
+)
+
+
+class ProductionReplayTests(unittest.TestCase):
+    """Replay of the 2026-08-01 masters that died, on their own saved reports.
+
+    The fixture is reduced from
+    ``/data/parkourforge/runtime/video-worker/jobs/<job>/proven_runtime/<job>/
+    *_v1_precise_report.json`` and the plans those runs selected: the recorded
+    ``gate_result``, the selected final-QA payload, the dense payload the
+    orchestrator builds at the terminal rung, and every plan unit's action and
+    B-roll presence. Region geometry is replaced by a marker rect because only
+    presence changes a decision here.
+
+    ``replay`` drives the orchestrator's own functions in the orchestrator's
+    order. It stops where the real run would shell out to render and re-review
+    v7; for those jobs the acceptance check runs on the residual findings that
+    carry into that review, which is the deterministic part of the verdict.
+    """
+
+    maxDiff = None
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.fixture = json.loads(REPLAY_FIXTURE.read_text(encoding="utf-8"))
+
+    @staticmethod
+    def ad_units(plan: dict[str, object], ad_start: float) -> int:
+        rows = list(plan.get("segments") or plan.get("frames") or [])
+        count = 0
+        for row in rows:
+            start = float(row.get("time_sec", row.get("start", 0.0)) or 0.0)
+            if start < ad_start - 1e-6:
+                continue
+            if "keep" in str(row.get("action") or "") and (
+                row.get("regions_norm")
+                or row.get("bbox_norm")
+                or row.get("regions_keyframes")
+            ):
+                count += 1
+        return count
+
+    def replay(self, job: str) -> dict[str, object]:
+        entry = dict(self.fixture["jobs"][job])
+        ad_start = float(entry["hard_ad_start_sec"])
+        gate = dict(entry["gate_result"])
+        qa = dict(entry["qa_payload"])
+        dense = dict(entry["dense_payload"])
+        selected_version = str(entry["selected_version"])
+
+        entered, refusal = precise_v1.terminal_rung_entry_decision(
+            gate_result=gate,
+            fatal_recovery_blocked=bool(entry["fatal_recovery_blocked"]),
+            qa_payload=qa,
+            dense_payload=dense,
+        )
+        out: dict[str, object] = {
+            "entered": entered,
+            "refusal": refusal,
+            "ad_units_selected": self.ad_units(entry["selected_plan"], ad_start),
+        }
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            tmp = Path(tmp_dir)
+            negative_profile = tmp / "negative_profile.json"
+            negative_profile.write_text("{}", encoding="utf-8")
+            if not entered:
+                final = precise_v1.constrain_release_gate(
+                    gate,
+                    qa_payload=qa,
+                    negative_profile_path=negative_profile,
+                    dense_payload=dense,
+                    selected_version=selected_version,
+                )
+                out["delivered"] = bool(final["release_ready"])
+                out["gate"] = final
+                return out
+
+            selected_path = tmp / "selected_plan.json"
+            selected_path.write_text(json.dumps(entry["selected_plan"]), encoding="utf-8")
+            candidate_paths = []
+            for index, candidate in enumerate(entry["candidate_plans"]):
+                path = tmp / f"candidate_{index}.json"
+                path.write_text(json.dumps(candidate), encoding="utf-8")
+                candidate_paths.append(path)
+
+            strip_path, strip_source = precise_v1.resolve_terminal_strip_source(
+                selected_plan=selected_path,
+                candidate_plans=candidate_paths,
+                hard_ad_start_sec=ad_start,
+            )
+            source_plan = json.loads(strip_path.read_text(encoding="utf-8"))
+            no_broll_plan, stripped = build_no_broll_plan(
+                source_plan, protected_start_sec=ad_start
+            )
+            out.update(
+                {
+                    "strip_source": strip_source,
+                    "stripped": stripped,
+                    "ad_units_after_strip": self.ad_units(no_broll_plan, ad_start),
+                    "retains_broll": safe_fallback_plan_has_broll(
+                        no_broll_plan, protected_start_sec=ad_start
+                    ),
+                    "retains_hard_ad": plan_retains_hard_ad(
+                        no_broll_plan, protected_start_sec=ad_start
+                    ),
+                }
+            )
+            if out["retains_broll"] or not out["retains_hard_ad"]:
+                out["delivered"] = False
+                return out
+            if stripped <= 0 and strip_source == "selected":
+                out["promoted_existing_render"] = True
+                if not terminal_delivery_permitted(qa, dense):
+                    out["delivered"] = False
+                    return out
+            final = precise_v1.constrain_release_gate(
+                {
+                    **gate,
+                    "release_ready": True,
+                    "forced_delivery": False,
+                    "terminal_no_broll_delivery": True,
+                    "terminal_no_broll_stripped_units": stripped,
+                    "recovery_budget_exhausted": True,
+                },
+                qa_payload=qa,
+                negative_profile_path=negative_profile,
+                dense_payload=dense,
+                selected_version="v7_terminal_no_broll",
+            )
+            out["delivered"] = bool(final["release_ready"])
+            out["gate"] = final
+            return out
+
+    def test_job_739be41c_delivers_without_broll(self) -> None:
+        """11 background_leak + 1 missing_material outran the 12-span budget."""
+
+        result = self.replay("job_739be41c")
+
+        self.assertTrue(result["entered"])
+        self.assertEqual(result["strip_source"], "selected")
+        self.assertEqual(result["stripped"], 28)
+        self.assertTrue(result["delivered"])
+        self.assertTrue(result["gate"]["terminal_no_broll_delivery"])
+        # The pre-appended ad keeps every one of its units.
+        self.assertEqual(result["ad_units_selected"], 18)
+        self.assertEqual(result["ad_units_after_strip"], 18)
+
+    def test_job_08eb5d59_delivers_without_broll(self) -> None:
+        result = self.replay("job_08eb5d59")
+
+        self.assertTrue(result["entered"])
+        self.assertEqual(result["strip_source"], "selected")
+        self.assertEqual(result["stripped"], 6)
+        self.assertTrue(result["delivered"])
+        self.assertTrue(result["gate"]["terminal_no_broll_delivery"])
+        self.assertEqual(result["ad_units_after_strip"], 15)
+
+    def test_job_da2f1a38_delivers_with_the_hard_ad_restored(self) -> None:
+        """Its v6 plan was full_green end to end, hard ad included.
+
+        Stripping that plan has nothing to strip, so the rung would have
+        promoted a render with no ad on screen. The strip now runs on the
+        candidate plan that still paints the ad window.
+        """
+
+        result = self.replay("job_da2f1a38")
+
+        self.assertTrue(result["entered"])
+        self.assertEqual(result["ad_units_selected"], 0)
+        self.assertEqual(result["strip_source"], "candidate")
+        self.assertNotIn("promoted_existing_render", result)
+        self.assertEqual(result["stripped"], 44)
+        self.assertEqual(result["ad_units_after_strip"], 16)
+        self.assertTrue(result["retains_hard_ad"])
+        self.assertTrue(result["delivered"])
+
+    def test_job_7b036c0f_still_blocks_on_creator_identity(self) -> None:
+        """Its dense audit found a creator_identity_leak. Stripping cannot fix that."""
+
+        result = self.replay("job_7b036c0f")
+
+        self.assertFalse(result["entered"])
+        self.assertIn("fatal", str(result["refusal"]).lower())
+        self.assertFalse(result["delivered"])
+        self.assertTrue(result["gate"]["creator_identity_blocked"])
+        self.assertFalse(terminal_rung_reachable(
+            self.fixture["jobs"]["job_7b036c0f"]["qa_payload"],
+            self.fixture["jobs"]["job_7b036c0f"]["dense_payload"],
+        ))
+
+    def test_every_replayed_job_matches_its_recorded_expectation(self) -> None:
+        for job, entry in self.fixture["jobs"].items():
+            with self.subTest(job=job):
+                result = self.replay(job)
+                self.assertEqual(
+                    result["delivered"], entry["expect"] == "delivers", job
+                )
+
+    def test_kill_switch_re_blocks_every_replayed_delivery(self) -> None:
+        with mock.patch.dict(
+            os.environ, {"CODEX_TERMINAL_NO_BROLL_DELIVERY": "0"}, clear=False
+        ):
+            for job in self.fixture["jobs"]:
+                with self.subTest(job=job):
+                    self.assertFalse(self.replay(job)["delivered"], job)
 
 
 if __name__ == "__main__":

@@ -10,8 +10,23 @@ from urllib import error as urllib_error
 from urllib import request as urllib_request
 from urllib.parse import urlparse
 
-from .db import get_job_row, row_to_job
-from .storage_cleanup import cleanup_after_job_completed
+from .batch_master_snapshot import (
+    prune_batch_master_snapshot,
+    snapshot_batch_master,
+    snapshot_release_verdict,
+    sweep_batch_master_snapshots,
+)
+from .db import (
+    FANOUT_STATE_COMPLETE,
+    connect,
+    get_job_row,
+    row_to_job,
+    update_job_fanout,
+)
+from .storage_cleanup import (
+    cleanup_after_job_completed,
+    row_is_batch_master_candidate,
+)
 
 
 _EXTRACTION_ISSUE_TYPES = frozenset(
@@ -216,11 +231,153 @@ def _start_render_artifact_sync(row: Any) -> dict[str, Any]:
         return {"ok": False, "scheduled": False, "reason": str(exc)}
 
 
+def _env_int(name: str, default: int, minimum: int, maximum: int) -> int:
+    raw = os.getenv(name)
+    if raw is None:
+        return default
+    try:
+        value = int(str(raw).strip())
+    except (TypeError, ValueError):
+        return default
+    return min(maximum, max(minimum, value))
+
+
+def _declared_variant_target(row: Any) -> int:
+    """How many variants this growth master has declared.
+
+    Per-row declaration wins; ``BATCH_AUTO_FANOUT_COUNT`` is the fleet-wide
+    default and stays at 0 (off) unless the operator sets it.
+    """
+
+    declared = _row_value(row, "batch_variant_target")
+    if declared is not None:
+        try:
+            return max(0, min(100, int(declared)))
+        except (TypeError, ValueError):
+            pass
+    return _env_int("BATCH_AUTO_FANOUT_COUNT", 0, 0, 100)
+
+
+def _has_children(job_id: str) -> bool:
+    try:
+        with connect() as conn:
+            found = conn.execute(
+                "SELECT 1 FROM jobs WHERE parent_job_id = ? LIMIT 1",
+                (job_id,),
+            ).fetchone()
+    except Exception:
+        return True
+    return found is not None
+
+
+def _fan_out_declared_variants(row: Any) -> dict[str, Any]:
+    """Create a growth master's variants the moment it completes.
+
+    Polling for fannable masters loses a race it cannot win: between the
+    master completing and the poller's next tick, the master has no children
+    and every reclaimer reads it as disposable. Firing from the completion path
+    makes children exist within seconds, so both the fanner's and the janitor's
+    "has children" predicates become true immediately. The poller stays as a
+    backstop for masters that completed before this landed.
+    """
+
+    job_id = str(_row_value(row, "id") or "").strip()
+    if not job_id:
+        return {"ok": False, "skipped": True, "reason": "job has no id"}
+    if not row_is_batch_master_candidate(row):
+        return {"ok": False, "skipped": True, "reason": "not a completed growth master"}
+    if str(_row_value(row, "fanout_state") or "").strip():
+        return {"ok": False, "skipped": True, "reason": "fan-out already resolved"}
+    target = _declared_variant_target(row)
+    if target <= 0:
+        return {"ok": False, "skipped": True, "reason": "no declared variant target"}
+    if _has_children(job_id):
+        return {"ok": False, "skipped": True, "reason": "variants already exist"}
+
+    try:
+        # Deferred import: app.main imports this module at load time, so the
+        # fan-out entry point can only be reached lazily.
+        from .main import BatchVariantsRequest, create_batch_variants
+
+        result = create_batch_variants(job_id, BatchVariantsRequest(count=target))
+    except Exception as exc:
+        return {"ok": False, "skipped": False, "reason": str(exc)}
+    created = int(result.get("count") or 0) if isinstance(result, dict) else 0
+    if created > 0:
+        try:
+            update_job_fanout(job_id, state=FANOUT_STATE_COMPLETE, blocked_reason="")
+        except Exception:
+            pass
+    return {"ok": created > 0, "skipped": False, "count": created}
+
+
+def _release_master_snapshot_if_fanout_finished(row: Any) -> dict[str, Any]:
+    """Drop a master's snapshot once its fan-out can no longer need it.
+
+    The snapshot hard-links the master's artifacts, so it holds their blocks
+    alive against any reclaimer. That is the point while the master is still
+    fannable, and pure disk cost afterwards — and disk pressure is what put the
+    reclaimer in an armed state to begin with.
+
+    The release predicate is deliberately NOT "every variant COMPLETED": one
+    FAILED or CANCELLED variant would pin the snapshot forever. It is "every
+    variant reached a terminal state, and a grace window has passed since"
+    (see ``snapshot_release_verdict``), so a retry or a second fan wave inside
+    the window can still rebuild the work dir.
+    """
+
+    parent_job_id = str(_row_value(row, "parent_job_id") or "").strip()
+    if not parent_job_id:
+        return {"ok": False, "skipped": True, "reason": "row is not a variant"}
+    try:
+        verdict = snapshot_release_verdict(parent_job_id)
+        if not verdict.get("release"):
+            return {"ok": False, "skipped": True, **verdict}
+        return {"ok": True, "skipped": False, **verdict, **prune_batch_master_snapshot(parent_job_id)}
+    except Exception as exc:
+        return {"ok": False, "skipped": False, "reason": str(exc)}
+
+
+def _sweep_master_snapshots() -> dict[str, Any]:
+    """Collect snapshots nothing else will.
+
+    Job deletion and the variant-completion path only ever reach snapshots
+    whose master is still in the DB and whose fan-out ran. Masters that were
+    never fanned — the default, since ``BATCH_AUTO_FANOUT_COUNT`` is 0 — and
+    orphans whose job row is gone need a sweep, and completion is the only
+    thing that runs continuously in production.
+    """
+
+    try:
+        return sweep_batch_master_snapshots()
+    except Exception as exc:
+        return {"ok": False, "reason": str(exc)}
+
+
 def handle_job_completed(job_id: str) -> dict[str, Any]:
     row = get_job_row(job_id)
     if row is None:
         return {"ok": False, "reason": "job not found"}
 
+    # Snapshot before anything else touches storage: this is the window where a
+    # reclaimer can take the work dir out from under an unfanned master.
+    snapshot: dict[str, Any] = {"ok": False, "skipped": True, "reason": "not attempted"}
+    try:
+        snapshot = snapshot_batch_master(row)
+    except Exception as exc:
+        snapshot = {"ok": False, "skipped": False, "reason": str(exc)}
+
+    fanout = _fan_out_declared_variants(row)
+    snapshot_release = _release_master_snapshot_if_fanout_finished(row)
+    snapshot_sweep = _sweep_master_snapshots()
     cleanup = cleanup_after_job_completed(job_id)
     artifact_index = _start_render_artifact_sync(row)
-    return {"ok": True, "artifactIndex": artifact_index, "cleanup": cleanup}
+    return {
+        "ok": True,
+        "artifactIndex": artifact_index,
+        "cleanup": cleanup,
+        "masterSnapshot": snapshot,
+        "snapshotRelease": snapshot_release,
+        "snapshotSweep": snapshot_sweep,
+        "fanout": fanout,
+    }

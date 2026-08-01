@@ -295,6 +295,13 @@ def init_db() -> None:
             ("goal_status", "TEXT"),
             ("goal_circuit_reason", "TEXT"),
             ("replacement_for_job_id", "TEXT"),
+            # Fan-out lifecycle for growth masters. "Has children yet" is a
+            # lagging signal — a master that just completed has none — so the
+            # decision to fan and the decision to reclaim both need a durable
+            # mark instead. NULL means "not yet fanned".
+            ("batch_variant_target", "INTEGER"),
+            ("fanout_state", "TEXT"),
+            ("fanout_blocked_reason", "TEXT"),
         ]:
             if name not in columns:
                 conn.execute(f"ALTER TABLE jobs ADD COLUMN {name} {ddl}")
@@ -883,6 +890,13 @@ def row_to_job(row: sqlite3.Row) -> dict[str, Any]:
             else None
         ),
         "deliveryRootId": row["delivery_root_id"] if "delivery_root_id" in row.keys() else None,
+        "batchVariantTarget": (
+            row["batch_variant_target"] if "batch_variant_target" in row.keys() else None
+        ),
+        "fanoutState": row["fanout_state"] if "fanout_state" in row.keys() else None,
+        "fanoutBlockedReason": (
+            row["fanout_blocked_reason"] if "fanout_blocked_reason" in row.keys() else None
+        ),
         "pipeline": (
             str(row["pipeline"])
             if "pipeline" in row.keys() and row["pipeline"]
@@ -951,6 +965,16 @@ def list_jobs(limit: int | None = None) -> list[dict[str, Any]]:
 def get_job_row(job_id: str) -> sqlite3.Row | None:
     with connect() as conn:
         return conn.execute("SELECT * FROM jobs WHERE id = ?", (job_id,)).fetchone()
+
+
+def list_job_rows() -> list[sqlite3.Row]:
+    """Raw job rows, snake_case columns intact.
+
+    ``list_jobs`` returns camelCase API shapes; storage policy needs the
+    columns themselves.
+    """
+    with connect() as conn:
+        return conn.execute("SELECT * FROM jobs ORDER BY rowid DESC").fetchall()
 
 
 JOB_INSERT_SQL = """
@@ -1382,6 +1406,45 @@ def update_job_progress_if_processing(
     with connect() as conn:
         result = conn.execute(
             f"UPDATE jobs SET {', '.join(sets)} WHERE id = ? AND status = 'PROCESSING'",
+            (*params, job_id),
+        )
+        return int(result.rowcount or 0) == 1
+
+
+FANOUT_STATE_COMPLETE = "complete"
+FANOUT_STATE_BLOCKED = "blocked"
+
+
+def update_job_fanout(
+    job_id: str,
+    *,
+    state: str | None = None,
+    blocked_reason: str | None = None,
+    variant_target: int | None = None,
+) -> bool:
+    """Narrow writer for the fan-out lifecycle columns.
+
+    Kept off ``update_job``'s wide UPDATE on purpose: this runs from the
+    completion path and from the fan-out API, and neither should be able to
+    clobber an unrelated column it happened to read stale.
+    """
+
+    sets = ["updated_at = ?"]
+    params: list[Any] = [now_iso()]
+    if state is not None:
+        sets.append("fanout_state = ?")
+        params.append(str(state) or None)
+    if blocked_reason is not None:
+        sets.append("fanout_blocked_reason = ?")
+        params.append(str(blocked_reason) or None)
+    if variant_target is not None:
+        sets.append("batch_variant_target = ?")
+        params.append(max(0, int(variant_target)))
+    if len(sets) == 1:
+        return False
+    with connect() as conn:
+        result = conn.execute(
+            f"UPDATE jobs SET {', '.join(sets)} WHERE id = ?",
             (*params, job_id),
         )
         return int(result.rowcount or 0) == 1

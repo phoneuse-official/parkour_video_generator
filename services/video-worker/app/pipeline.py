@@ -65,6 +65,8 @@ from .creator_contamination import (
 from .extraction_release_policy import (
     blocking_broll_issues,
     broll_quality_block_reason,
+    issue_is_fatal_broll_failure,
+    issue_survives_terminal_no_broll,
 )
 from .broll_recovery import build_safe_fallback_plan
 from .backgrounds import (
@@ -102,6 +104,7 @@ from .green_screen_qa import (
 from .negative_profile import clamp_case_plan_with_negative_profile, load_negative_profile, row_bbox
 from .soft_ad_bridge import build_reference_soft_ad_editor_state, render_soft_ad_editor_state
 from .script_variants import rewrite_subtitle_track_for_variant
+from .batch_master_snapshot import restore_batch_master_work_dir
 from .job_completion import handle_job_completed
 from .variant_uniqueness import write_variant_uniqueness_report
 from .variant_visual_profile import (
@@ -3526,20 +3529,90 @@ def final_qa_has_creator_identity_leak(qa_payload: Any) -> bool:
     return False
 
 
+def resolve_extraction_release_decision(
+    gate_result: dict[str, Any] | None,
+    final_qa_summary: dict[str, Any] | None,
+) -> dict[str, Any]:
+    """Decide what the worker is allowed to do with an extraction gate result.
+
+    The orchestrator already ran the full escape ladder and stamped its
+    verdict. The worker's job here is to honor it, not to re-litigate it — the
+    2026-08-01 stall happened because this function's inline predecessor
+    recomputed ``blocking_broll_issues`` and raised even when the gate had
+    reached the terminal rung.
+
+    The terminal rung's residual findings describe B-roll that is no longer in
+    the output, so they must not block. Fatal classes and creator identity are
+    never survivable by stripping B-roll and keep their unconditional block.
+    """
+
+    gate = dict(gate_result or {})
+    summary = dict(final_qa_summary or {})
+    blocking_issues = blocking_broll_issues(summary)
+    fatal_issues = [
+        issue for issue in blocking_issues if issue_is_fatal_broll_failure(issue)
+    ]
+    # Same unwaivable set the orchestrator's gate uses: the fatal classes plus
+    # subtitle_leak/character_leak, which by definition cannot have come from
+    # B-roll that is no longer in the plan.
+    unwaivable_issues = [
+        issue for issue in blocking_issues if issue_survives_terminal_no_broll(issue)
+    ]
+    creator_identity_blocked = final_qa_has_creator_identity_leak(summary) or bool(
+        gate.get("creator_identity_blocked")
+    )
+    # ``fatal_issues`` is a subset of ``unwaivable_issues`` today, but it is
+    # named here so that narrowing TERMINAL_UNWAIVABLE_ISSUE_TYPES can never
+    # silently drop the fatal veto at this site.
+    terminal_no_broll = (
+        bool(gate.get("terminal_no_broll_delivery"))
+        and not fatal_issues
+        and not unwaivable_issues
+        and not creator_identity_blocked
+    )
+    broll_quality_blocked = (not terminal_no_broll) and bool(
+        gate.get("broll_quality_blocked") or blocking_issues
+    )
+    return {
+        "blocking_issues": blocking_issues,
+        "fatal_issues": fatal_issues,
+        "unwaivable_issues": unwaivable_issues,
+        "creator_identity_blocked": creator_identity_blocked,
+        "terminal_no_broll": terminal_no_broll,
+        "broll_quality_blocked": broll_quality_blocked,
+    }
+
+
 def apply_non_extraction_release_compatibility(
     gate_result: dict[str, Any],
     warning: str,
     *,
     broll_quality_blocked: bool,
     creator_identity_blocked: bool,
+    terminal_no_broll: bool = False,
 ) -> dict[str, Any]:
     """Keep legacy fallback/dense warnings deliverable without weakening B-roll safety."""
 
-    if (
-        bool(gate_result.get("release_ready"))
-        or broll_quality_blocked
-        or creator_identity_blocked
-    ):
+    if creator_identity_blocked:
+        return dict(gate_result)
+    if terminal_no_broll and not broll_quality_blocked:
+        # The terminal rung already decided this ships with zero B-roll. Do not
+        # relabel it as a forced delivery — that field means "shipped dirty",
+        # which is a different and stronger claim than "shipped clean-empty".
+        #
+        # The ``broll_quality_blocked`` guard makes this branch a pass-through
+        # of the caller's own verdict rather than an unconditional ship-it
+        # override behind one boolean: resolve_extraction_release_decision
+        # already forces broll_quality_blocked False whenever it sets
+        # terminal_no_broll, so the two disagreeing means someone new is
+        # calling this with a still-blocked gate.
+        return {
+            **dict(gate_result),
+            "release_ready": True,
+            "terminal_no_broll_delivery": True,
+            "warning": warning,
+        }
+    if bool(gate_result.get("release_ready")) or broll_quality_blocked:
         return dict(gate_result)
     return {
         **dict(gate_result),
@@ -3685,14 +3758,11 @@ def run_proven_extract(
         "release_ready": bool(final_qa_summary.get("pass")),
         "reason": str(final_qa_summary.get("summary") or "").strip(),
     }
-    blocking_extraction_issues = blocking_broll_issues(final_qa_summary)
-    broll_quality_blocked = bool(
-        gate_result.get("broll_quality_blocked")
-        or blocking_extraction_issues
-    )
-    creator_identity_blocked = final_qa_has_creator_identity_leak(final_qa_summary) or bool(
-        gate_result.get("creator_identity_blocked")
-    )
+    decision = resolve_extraction_release_decision(gate_result, final_qa_summary)
+    blocking_extraction_issues = decision["blocking_issues"]
+    creator_identity_blocked = decision["creator_identity_blocked"]
+    terminal_no_broll = decision["terminal_no_broll"]
+    broll_quality_blocked = decision["broll_quality_blocked"]
     if creator_identity_blocked:
         reason = "Source-creator profile, handle, Follow prompt, or creator end card remains in visual QA."
         report_payload["gate_result"] = {
@@ -3718,6 +3788,7 @@ def run_proven_extract(
             qa_warning,
             broll_quality_blocked=broll_quality_blocked,
             creator_identity_blocked=creator_identity_blocked,
+            terminal_no_broll=terminal_no_broll,
         )
         try:
             report_payload["gate_result"] = gate_result
@@ -3733,6 +3804,12 @@ def run_proven_extract(
         raise RuntimeError(
             str(gate_result.get("reason") or qa_warning or "Precise extraction QA blocked release.")
         )
+    if terminal_no_broll:
+        print(
+            "[proven-extract] terminal no-B-roll delivery: shipping the main video "
+            f"with zero B-roll ({int(gate_result.get('terminal_no_broll_stripped_units') or 0)} unit(s) stripped)",
+            flush=True,
+        )
     return {
         "report": str(report_path),
         "original": str(original_path),
@@ -3742,6 +3819,7 @@ def run_proven_extract(
         "run_dir": str(report_payload.get("run_dir") or report_path.parent),
         "final_qa_pass": bool(final_qa_summary.get("pass")),
         "final_qa_warning": qa_warning,
+        "terminal_no_broll_delivery": terminal_no_broll,
         "negative_profile_final_clamp": final_clamp_payload,
     }
 
@@ -5358,6 +5436,23 @@ def _existing_artifact_path(artifacts: dict, keys: tuple[str, ...]) -> Path | No
     return None
 
 
+def _newest_matching_artifact(root: Path, patterns: tuple[str, ...]) -> Path | None:
+    """First pattern in preference order that matches, newest file within it."""
+
+    for pattern in patterns:
+        try:
+            matches = sorted(
+                root.glob(pattern),
+                key=lambda item: item.stat().st_mtime,
+                reverse=True,
+            )
+        except OSError:
+            continue
+        if matches:
+            return matches[0]
+    return None
+
+
 def resolve_batch_case_artifacts(parent_work_dir: Path) -> tuple[Path | None, Path | None, Path | None]:
     """Find the source case video, scene plan, and negative profile for variants."""
     case_video: Path | None = None
@@ -5371,22 +5466,47 @@ def resolve_batch_case_artifacts(parent_work_dir: Path) -> tuple[Path | None, Pa
             artifacts = dict(report_payload.get("artifacts") or {})
             case_video = _existing_artifact_path(
                 artifacts,
-                ("selected_video", "video_v5", "video_v4", "video_v3", "video_v2", "video_v1", "case_video"),
+                (
+                    "selected_video",
+                    "video_v7",
+                    "video_v6",
+                    "video_v5",
+                    "video_v4",
+                    "video_v3",
+                    "video_v2",
+                    "video_v1",
+                    "case_video",
+                ),
             )
             case_plan = _existing_artifact_path(
                 artifacts,
-                ("selected_plan", "plan_v5", "plan_v4", "plan_v3", "plan_v2", "plan_v1", "case_plan", "plan"),
+                (
+                    "selected_plan",
+                    "plan_v7",
+                    "plan_v6",
+                    "plan_v5",
+                    "plan_v4",
+                    "plan_v3",
+                    "plan_v2",
+                    "plan_v1",
+                    "case_plan",
+                    "plan",
+                ),
             )
             negative_profile = _existing_artifact_path(artifacts, ("negative_profile",))
         except Exception:
             pass
 
     if case_video is None:
-        videos = sorted(parent_work_dir.glob("**/*_full_video_case_v5*.mp4"), key=lambda p: p.stat().st_mtime, reverse=True)
-        if not videos:
-            videos = sorted(parent_work_dir.glob("**/*_full_video_case_v4_precise.mp4"), key=lambda p: p.stat().st_mtime, reverse=True)
-        if videos:
-            case_video = videos[0]
+        case_video = _newest_matching_artifact(
+            parent_work_dir,
+            (
+                "**/*_full_video_case_v7*.mp4",
+                "**/*_full_video_case_v6*.mp4",
+                "**/*_full_video_case_v5*.mp4",
+                "**/*_full_video_case_v4_precise.mp4",
+            ),
+        )
 
     if case_plan is None and case_video is not None:
         plan_candidate = case_video.with_suffix(".plan.json")
@@ -5394,13 +5514,16 @@ def resolve_batch_case_artifacts(parent_work_dir: Path) -> tuple[Path | None, Pa
             case_plan = plan_candidate
 
     if case_plan is None:
-        plans = sorted(parent_work_dir.glob("**/*_full_video_plan_v5*.json"), key=lambda p: p.stat().st_mtime, reverse=True)
-        if not plans:
-            plans = sorted(parent_work_dir.glob("**/*_full_video_plan_v4*.json"), key=lambda p: p.stat().st_mtime, reverse=True)
-        if not plans:
-            plans = sorted(parent_work_dir.glob("**/*_full_video_plan.json"), key=lambda p: p.stat().st_mtime, reverse=True)
-        if plans:
-            case_plan = plans[0]
+        case_plan = _newest_matching_artifact(
+            parent_work_dir,
+            (
+                "**/*_full_video_plan_v7*.json",
+                "**/*_full_video_plan_v6*.json",
+                "**/*_full_video_plan_v5*.json",
+                "**/*_full_video_plan_v4*.json",
+                "**/*_full_video_plan.json",
+            ),
+        )
 
     if negative_profile is None:
         profiles = sorted(parent_work_dir.glob("**/*_negative_profile.json"), key=lambda p: p.stat().st_mtime, reverse=True)
@@ -5600,8 +5723,23 @@ def render_batch_variant_job(variant_job_id: str) -> None:
 
     parent_work_dir = Path(str(parent_row["work_dir"] or ""))
     if not parent_work_dir.exists():
-        update_job(variant_job_id, {"status": "FAILED", "phase": "Failed", "error_message": "Parent work dir missing"})
-        return
+        # A reclaimer may have taken the master's work dir after the variant
+        # rows were created. Rebuild it from the snapshot before giving up.
+        restored = restore_batch_master_work_dir(parent_row)
+        if restored is None:
+            update_job(
+                variant_job_id,
+                {
+                    "status": "FAILED",
+                    "phase": "Failed",
+                    "error_message": (
+                        "Parent work dir missing and no master snapshot survives; "
+                        "re-render the master to fan it."
+                    ),
+                },
+            )
+            return
+        parent_work_dir = restored
 
     case_video, case_plan, negative_profile = resolve_batch_case_artifacts(parent_work_dir)
 

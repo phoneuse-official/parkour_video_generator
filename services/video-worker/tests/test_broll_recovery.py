@@ -327,47 +327,49 @@ class BrollRecoveryTests(unittest.TestCase):
         self.assertFalse(fallback["post_render_pass"])
         self.assertTrue(fallback["post_render_effective_pass"])
 
-    def test_frame_plan_terminal_restore_row_does_not_fake_retained_broll(self) -> None:
+    def _trailing_keep_row_plan(self, duration_sec: float | None):
+        """A plan whose only surviving keep lives in the FINAL frame row."""
+
         issue = {
             "type": "missing_material",
             "severity": "high",
             "start": 0.0,
             "end": 9.92,
         }
-        recovered, events = build_safe_fallback_plan(
-            {
-                "frames": [
-                    {
-                        "time_sec": 0.0,
-                        "action": "keep_regions",
-                        "regions_norm": [
-                            {
-                                "shape": "rect",
-                                "x": 0.1,
-                                "y": 0.1,
-                                "w": 0.4,
-                                "h": 0.4,
-                            }
-                        ],
-                    },
-                    {
-                        "time_sec": 10.0,
-                        "action": "keep_regions",
-                        "regions_norm": [
-                            {
-                                "shape": "rect",
-                                "x": 0.1,
-                                "y": 0.1,
-                                "w": 0.4,
-                                "h": 0.4,
-                            }
-                        ],
-                    },
-                ]
-            },
-            [issue],
-        )
-        merged = finalize_safe_fallback_post_qa(
+        source: dict[str, object] = {
+            "frames": [
+                {
+                    "time_sec": 0.0,
+                    "action": "keep_regions",
+                    "regions_norm": [
+                        {
+                            "shape": "rect",
+                            "x": 0.1,
+                            "y": 0.1,
+                            "w": 0.4,
+                            "h": 0.4,
+                        }
+                    ],
+                },
+                {
+                    "time_sec": 10.0,
+                    "action": "keep_regions",
+                    "regions_norm": [
+                        {
+                            "shape": "rect",
+                            "x": 0.1,
+                            "y": 0.1,
+                            "w": 0.4,
+                            "h": 0.4,
+                        }
+                    ],
+                },
+            ]
+        }
+        if duration_sec is not None:
+            source["duration_sec"] = duration_sec
+        recovered, events = build_safe_fallback_plan(source, [issue])
+        return finalize_safe_fallback_post_qa(
             {
                 "pass": True,
                 "issues": [],
@@ -377,10 +379,28 @@ class BrollRecoveryTests(unittest.TestCase):
             plan_payload=recovered,
         )
 
+    def test_zero_length_final_row_does_not_fake_retained_broll(self) -> None:
+        """A final row at the declared duration paints nothing."""
+
+        merged = self._trailing_keep_row_plan(10.0)
+
         self.assertTrue(merged["pass"])
-        self.assertTrue(
-            merged["safe_fallback"]["terminal_no_broll_delivery"]
-        )
+        self.assertTrue(merged["safe_fallback"]["terminal_no_broll_delivery"])
+
+    def test_trailing_keep_row_is_not_a_zero_broll_claim(self) -> None:
+        """resolve_action_at holds the last row for every frame at or past it.
+
+        The last row is render-visible, so a plan whose surviving keep lives
+        there still paints B-roll to the end of the video. Claiming
+        terminal_no_broll_delivery here is what promoted an unstripped render.
+        """
+
+        for duration_sec in (12.5, None):
+            with self.subTest(duration_sec=duration_sec):
+                merged = self._trailing_keep_row_plan(duration_sec)
+                self.assertFalse(
+                    merged["safe_fallback"]["terminal_no_broll_delivery"]
+                )
 
     def test_post_render_missing_material_outside_omit_still_blocks(self) -> None:
         merged = finalize_safe_fallback_post_qa(
