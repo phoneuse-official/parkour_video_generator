@@ -42,10 +42,30 @@ OPERATOR_AUTH_SECRET=<66 字符>          # topic authority 的 HMAC 签名,缺�
 终极降级链路的验收用例 —— 用它而不是新源,是因为干净的源根本走不到降级路径,
 测了等于没测。
 
-**交接时刻的状态**:master 已经越过上次死掉的那道门(`Final QA (v5 repair)`),
-依次走到 `Background Composite 96%` → `Subtitle Render 97%`。**这说明 v7 QA
-合同修复生效了**,终极降级被接受,片子进入了正常的合成/字幕收尾阶段。剩下的
-未知数是最后一步:完成后**变体到底铺不铺得出来**(第 2、3 条通过标准)。
+### 结果:**通过**(2026-08-01 13:08 UTC)
+
+三条标准全中,`b54985e` 的终极降级 + 原子 fanout 在生产上跑通了:
+
+- master `COMPLETED`(13:06),变体**恰好 65 个**,其中 1 个已进入渲染。
+- 降级逐项核实:`applied=True`、`stripped_units=28`、`strip_source=selected`、
+  `terminal_no_broll_delivery=True`、**`forced_delivery=False`**(是正当的终极
+  交付,不是强制放行)。
+- 成片 29.0MB / 31.7s / 音频真实(mean -17.7 dB,非静音)。
+- 旧的 `pass=false` v7 QA 缓存没有被重用 → QA 合同版本作废机制确认生效。
+
+这条源正是三轮前"11 处漏点、预算耗尽、判死"的那个。**remix 停线的理由已经
+消除**,可以开批量(先补源目录)。
+
+### 两件接手时要知道的事
+
+1. **13:08:31 有一次 `batch-action` 把刚铺出的 64 个变体全部暂停了**
+   (phase = `Paused by user`,发生在 fanout 完成后约 20 秒,不是我操作的)。
+   如果是你为自己的动作清队列,忽略;否则需要查来源。恢复:对这 64 个发
+   `batch-action` 的 `start`。
+2. **VPS 上有一个仓库之外的常驻磁盘清理器 `pf-janitor`**
+   (`/root/claude-batch/janitor.py`,每 5 分钟一轮,会 drop/prune 目录,日志在
+   `/tmp/janitor.log`)。它就是快照方案要防的那类 janitor —— 硬链接快照已经让
+   它删工作目录也不影响铺片,但它的存在和位置值得知道。
 
 **通过标准(三条全中才算,不要放宽)**:
 
