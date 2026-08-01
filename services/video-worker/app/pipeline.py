@@ -1696,7 +1696,14 @@ def validate_case_only_not_empty(case_plan: Path, case_video: Path) -> tuple[boo
     except Exception as exc:
         return False, f"Unable to read extract plan for validation: {exc}"
 
-    frames = list(plan_payload.get("frames") or [])
+    frames = sorted(
+        (
+            frame
+            for frame in list(plan_payload.get("frames") or [])
+            if isinstance(frame, dict)
+        ),
+        key=lambda frame: float(frame.get("time_sec") or 0.0),
+    )
     keep_frames = [f for f in frames if str(f.get("action", "")).startswith("keep")]
     if not keep_frames:
         all_full_green = bool(frames) and all(str(f.get("action", "")) == "full_green" for f in frames)
@@ -1709,26 +1716,61 @@ def validate_case_only_not_empty(case_plan: Path, case_video: Path) -> tuple[boo
                 return True, f"Precise extract found no source panel; using full-green fallback ({duration:.1f}s)."
         return False, "Precise extract produced no keep frames."
 
-    sample_count = min(6, len(keep_frames))
-    if sample_count <= 0:
-        return False, "Precise extract keep-frame validation could not sample any frames."
-    if len(keep_frames) == sample_count:
-        sampled = keep_frames
-    else:
-        sampled = []
-        for index in range(sample_count):
-            pos = round(index * (len(keep_frames) - 1) / max(1, sample_count - 1))
-            sampled.append(keep_frames[pos])
-
     cap = cv2.VideoCapture(str(case_video))
     if not cap.isOpened():
         return False, "Unable to open precise extract video for validation."
 
+    fps = float(cap.get(cv2.CAP_PROP_FPS) or 0.0)
+    frame_count = float(cap.get(cv2.CAP_PROP_FRAME_COUNT) or 0.0)
+    video_duration = frame_count / fps if fps > 0.0 and frame_count > 0.0 else 0.0
+    if video_duration <= 0.0:
+        try:
+            video_duration = ffprobe_duration(str(case_video))
+        except Exception:
+            video_duration = 0.0
+    frame_step = 1.0 / fps if fps > 0.0 else 1.0 / 30.0
+
+    # A plan row describes the action from its timestamp until the next row.
+    # Sampling the row timestamp itself is unsafe at a transition: the decoder
+    # may still return the preceding green frame. Likewise, terminal marker
+    # rows at exactly the video duration are not render-visible at all. Build
+    # real keep intervals and sample their interior instead.
+    renderable_keeps: list[tuple[dict[str, Any], float]] = []
+    for index, row in enumerate(frames):
+        if not str(row.get("action", "")).startswith("keep"):
+            continue
+        start = max(0.0, float(row.get("time_sec") or 0.0))
+        end = (
+            max(start, float(frames[index + 1].get("time_sec") or start))
+            if index + 1 < len(frames)
+            else max(start, video_duration)
+        )
+        if video_duration > 0.0:
+            end = min(end, video_duration)
+        if end - start <= max(1e-3, frame_step * 0.25):
+            continue
+        inset = min(max(frame_step, 0.04), (end - start) * 0.25)
+        sample_time = min(end - frame_step * 0.5, start + inset)
+        if sample_time <= start + 1e-6:
+            sample_time = start + (end - start) * 0.5
+        renderable_keeps.append((row, sample_time))
+
+    if not renderable_keeps:
+        cap.release()
+        return False, "Precise extract produced no render-visible keep intervals."
+    sample_count = min(6, len(renderable_keeps))
+    if len(renderable_keeps) == sample_count:
+        sampled = renderable_keeps
+    else:
+        sampled = []
+        for index in range(sample_count):
+            pos = round(index * (len(renderable_keeps) - 1) / max(1, sample_count - 1))
+            sampled.append(renderable_keeps[pos])
+
     empty_rows: list[dict[str, Any]] = []
     keep_ratios: list[str] = []
     try:
-        for row in sampled:
-            t = float(row.get("time_sec", 0.0))
+        for row, t in sampled:
             cap.set(cv2.CAP_PROP_POS_MSEC, t * 1000.0)
             ok, frame = cap.read()
             ratio = 1.0

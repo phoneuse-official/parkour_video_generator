@@ -29,6 +29,25 @@ def _write_case_video(path: Path, *, seconds: float = 3.0, fps: int = 5) -> None
     writer.release()
 
 
+def _write_boundary_case_video(path: Path, *, seconds: float = 3.0, fps: int = 10) -> None:
+    """Green through the keep boundary, then real full-frame material.
+
+    This mirrors a terminal no-B-roll render: seeking to the exact boundary
+    can still return green, while the final plan row is an EOF marker and has
+    no decodable frame.
+    """
+    width, height = 216, 384
+    writer = cv2.VideoWriter(str(path), cv2.VideoWriter_fourcc(*"mp4v"), fps, (width, height))
+    for index in range(int(seconds * fps)):
+        frame = np.zeros((height, width, 3), dtype=np.uint8)
+        if index <= fps:
+            frame[:, :, 1] = 255
+        else:
+            frame[:, :] = (40, 80, 180)
+        writer.write(frame)
+    writer.release()
+
+
 class FinalClampPassthroughTests(unittest.TestCase):
     def test_residuals_become_omission_windows_instead_of_passthrough(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -225,6 +244,45 @@ class EmptyKeepDowngradeTests(unittest.TestCase):
 
             self.assertFalse(ok)
             self.assertIn("every sampled keep region is green", note)
+
+    def test_keep_interval_samples_inside_boundary_and_ignores_eof_marker(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            case_video = Path(tmp) / "case.mp4"
+            case_plan = Path(tmp) / "case.plan.json"
+            _write_boundary_case_video(case_video)
+            full = {"x": 0.0, "y": 0.0, "w": 1.0, "h": 1.0}
+            case_plan.write_text(
+                json.dumps(
+                    self._plan(
+                        [
+                            {
+                                "time_sec": 0.0,
+                                "action": "full_green",
+                                "regions_norm": [],
+                                "bbox_norm": None,
+                            },
+                            {
+                                "time_sec": 1.0,
+                                "action": "keep_regions",
+                                "regions_norm": [{"shape": "rect", **full}],
+                                "bbox_norm": full,
+                            },
+                            {
+                                "time_sec": 3.0,
+                                "action": "keep_regions",
+                                "regions_norm": [{"shape": "rect", **full}],
+                                "bbox_norm": full,
+                            },
+                        ]
+                    )
+                ),
+                encoding="utf-8",
+            )
+
+            ok, note = validate_case_only_not_empty(case_plan, case_video)
+
+            self.assertTrue(ok, note)
+            self.assertNotIn("every sampled keep region is green", note)
 
 
 if __name__ == "__main__":

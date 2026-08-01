@@ -81,3 +81,31 @@
 - 该问题只存在于尚未部署的本地新路径，生产上的当前波次由旧轮询器显式传入 `ad_c0594f3c`，未受影响。
 - 修复为 completion 从 parent 行显式继承 `hard_ad_id`、完整角色 ID、字幕模板与位置；测试同时断言 `peter_interviewcoder` 和 hard ad 进入正式 fanout 请求。相关 73/73、worker 全套 700/700 再次通过。
 - 同期生产 `COMPLETED=14`、`PROCESSING=3`、`QUEUED=48`、`FAILED=0`；14/14 artifact 存在且大小匹配。
+
+### 2026-08-01 13:54–15:41 UTC — 首个 65-variant 波次完整通过
+
+- 持续有界监测记录到 `25/65`、`40/65`、`50/65`、`59/65` 和最终 `65/65`；全程并发 3，最终 `COMPLETED=65`、`FAILED=0`、无排队或处理中任务，完成率 100%。
+- 65/65 内容寻址 artifact 均为 `available`，文件存在且大小匹配，总计约 1.83GB；65/65 使用 `ad_c0594f3c`，Peter 资产全部包含 `peter_interviewcoder`。
+- 多次 2–3 分钟无完成计数变化均通过 phase、updated_at、ffmpeg CPU/进程确认是字幕编码或 Packaging，未发生静默卡死。
+- 该波次满足并超过 90% 放量闸门，且多皮肤 hard-ad 抽检没有共同质量缺陷。
+
+### 2026-08-01 15:41–15:46 UTC — 部署 `ce75863` 并启动 1+7 canary
+
+- 发布前确认：HEAD/origin/Vercel current SHA 均为 `ce75863a4dc22c0ef7fef144920e1fe7c67c7376`，生产所有 lane 无活动任务，无部署锁，四个核心服务健康。
+- 通过 `scripts/deploy-vps.sh` 正常流程发布；1201 个跟踪文件 staging、依赖锁、Next.js build、TypeScript、nginx、原子激活与 smoke 全过。两份离机 SQLite 备份已验证：pre-build `20260801T154149Z-f9da112e`、pre-activation `20260801T154353Z-1632486c`。
+- 活动 release 已切换到 `ce75863`。创建首个真实声明式 fanout canary `job_57545b72`（来源 `instagram:DUAcGa8Aacr`，62.8 秒）：数据库/API 立即确认 `batchVariantTarget=65`、`hardAdId=ad_c0594f3c`、角色为 `stewie_clean+peter_interviewcoder`，任务已进入 `PROCESSING`。
+- 放量采用 1+7：该 canary 完成并由正式 completion handler 精确产生 65 个子任务、继承正确资产且至少一个真渲染后，才原子创建剩余 7 个独立来源 master。
+
+### 2026-08-01 15:46–16:26 UTC — Canary 触发终极降级后被 keep 采样器误杀
+
+- `job_57545b72` 依次完成 v4、v5 repair、dense audit，并进入 v7 终极无 B-roll 路径；v7 真实 QA 为 `pass=true`、`overall_score=100`、0 issues，gate 同意交付且报告剥离 32 个单元。
+- 任务随后在 worker 二次确定性验证失败：`every sampled keep region is green (62.8s=1.000, 72.0s=1.000)`。fail-closed 正常工作，master 为 `FAILED`，0 个变体被 fanout；剩余 7 个 master 未启动。
+- 逐帧复核证明 hard ad 本体正常：v7 视频 30fps、2159 帧、71.9667 秒；`62.815s` 恰为源片/广告交界的最后一帧绿幕，`62.85s` 起广告区绿幕比率为 0；`71.966s` 是不可解码的 EOF 标记。旧验证器只采 plan 行的起点，恰好采中了前一帧与 EOF，属于确定性边界误报，不是内容缺失。
+
+### 2026-08-01 16:26 UTC — keep 区间内部采样修复完成，待发布
+
+- `validate_case_only_not_empty` 改为按 plan action 的真实可渲染区间取内部帧；过渡点不再取行起点，零时长 EOF marker 不参与采样。真实全绿区间仍返回硬失败。
+- 新增合成回归：边界帧为绿、区间内部为真实内容、末行是 EOF marker 时必须通过；原有“所有 keep 都为绿”攻击仍被拦截。
+- 对生产失败现场的原始 v7 plan/video 直接用新代码回放：通过，采样证据 `62.9s=0.000`。
+- 验证：video-worker `701/701`、Python compileall、web TypeScript 全过。下一步是提交、正常部署、重试同一个 canary；完成前继续禁止启动剩余 7 个。
+- hard-ad 语义再次确认：growth 链路先把广告放进 remix 输入；若缺失会 fail closed，禁止事后原样拼接。最终 master/variant 仍需用成片尾段对官方广告做差异量化，并确认 `peter_interviewcoder`、品牌与 CTA 语义。
