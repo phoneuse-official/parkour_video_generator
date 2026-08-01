@@ -254,3 +254,17 @@
 
 - `job_8331051b_v1_36b008`、`job_8331051b_v2_363e51`、`job_8331051b_v3_34f6e5` 依次完成。三条都由旧 release 在暂停动作前 claim，统一加入部署后同 ID 重试清单；当前文件只算旧版诊断样本，不计入 65 个合格 variants。
 - 19:10 UTC 双重部署守卫：数据库全局 `PROCESSING=0 / QUEUED=0`，remix 与 exclusive 子集同为 0；进程表没有 Remotion、proven pipeline、compose、subtitle 或任务 ffmpeg；五个生产服务仍为 active。安全窗口成立，允许按正常 `scripts/deploy-vps.sh` 发布，不使用 force/skip guard。
+
+### 2026-08-01 19:10–19:18 UTC — `d8b3b51` 正常部署并启动单 variant canary
+
+- 第一次正常部署被版本守卫安全拒绝：Vercel Production 仍为 `b1d25c1`，main 为 `d8b3b51`；生产未改变，未使用 force。19:12:30 UTC Vercel 自动对齐后重跑同一正常流程。
+- `scripts/deploy-vps.sh` 完成 pre-build 与 pre-activation 两次可验证离机 SQLite 备份、锁定依赖安装、Next.js build/TypeScript、nginx、服务和 smoke 全链；生产 release 切为 `d8b3b519c14a7af68ce109aee28ffa133c231bad`。五服务 active，磁盘约 62GB free（72% used），切换后数据库仍为 0 live。
+- 只用正式 batch-action 启动 `job_d0a5c57e_v4_d1feec`；其合同为 `ad_c0594f3c`，角色含 `peter_interviewcoder`。这条必须同时通过：广告区无双 Peter/Stewie、无双字幕；Interview Peter 与 CTA 保留；与官方 hard ad 的对齐 SSIM 明显低于 1 且肉眼可见重新布局/背景变化，排除 raw append。
+
+### 2026-08-01 19:25–19:31 UTC — 部署后 canary 拦下 raw-append 退化
+
+- `job_d0a5c57e_v4_d1feec` 于 19:25 UTC `COMPLETED`，文件存在（67,998,800 bytes、73.983 秒、1080×1920、30fps、H.264 + AAC）；裁切后的 `speaker_track` 与 `subtitle_track` 都在 64.02 秒结束，广告区没有再次叠加 Peter/Stewie 或字幕，证明 `81af1e6` 修掉了双层污染。
+- 但广告段对官方 `ad_c0594f3c` 同帧 SSIM 为 `0.985593`，两张 10 帧 contact sheet 肉眼几乎相同；`variant_profile.hard_ad_mode=inset_dark` 没有在 batch-variant 路径执行。质量闸门判失败，大队列继续暂停，不能把“无重复层”误报成“广告已 remix”。
+- 根因：hard-ad 视觉模式只在首次 `append_hard_ad_to_video` 生效；batch variants 直接复用 parent 已预拼接 source，因此该函数永远不走。修复方向：角色/字幕仍在边界前裁切；完成 composite 后按可信边界切分，只对广告尾段应用 `inset_blur / color_pop / inset_dark`，再无损复用原音频并拼回；所有 65 个 variant 禁用 `original` 模式，缺边界/非变换模式继续 fail closed。
+- 本地修复已完成：batch composite 后新增带心跳的 hard-ad 尾段变换，输出 `hard_ad_variant_remix.json` 记录可信边界、模式和输入/输出；三种模式都保留完整广告画面，其中 color-pop 也增加可见边框，避免只做近似不可见调色。合成后的角色/字幕时间线仍在广告边界前结束。
+- 真实 ffmpeg 有纹理 smoke：输入/输出均 4.000 秒，H.264 + AAC 保留，输出 2,171,711 bytes；变换后尾段对原尾段 SSIM `0.761496`。纯色 2 秒探针因压缩后低于生产最小体积门槛被正确拒绝，随后有纹理探针完整通过。Python compile、定向 42/42、worker 全套 707/707 通过。

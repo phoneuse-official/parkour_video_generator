@@ -420,33 +420,44 @@ def _append_audio_input(command: list[str], duration: float) -> int:
     return (len([item for item in command if item == "-i"]) - 1)
 
 
-def _hard_ad_video_filter(mode: str) -> str:
+TRANSFORMED_HARD_AD_MODES = frozenset({"inset_blur", "color_pop", "inset_dark"})
+
+
+def _hard_ad_video_filter(
+    mode: str,
+    *,
+    input_label: str = "1:v",
+    output_label: str = "v1",
+) -> str:
     normalized = str(mode or "original")
+    source = f"[{input_label}]"
+    output = f"[{output_label}]"
     if normalized == "inset_blur":
         return (
-            "[1:v]split=2[adbgsrc][adfgsrc];"
+            f"{source}split=2[adbgsrc][adfgsrc];"
             "[adbgsrc]scale=1080:1920:force_original_aspect_ratio=increase,"
             "crop=1080:1920,gblur=sigma=18,eq=brightness=-0.08,"
             "setsar=1,fps=30,format=yuv420p[adbg];"
             "[adfgsrc]scale=972:1728:force_original_aspect_ratio=decrease,"
             "setsar=1,fps=30,format=yuv420p[adfg];"
-            "[adbg][adfg]overlay=(W-w)/2:(H-h)/2,format=yuv420p[v1]"
+            f"[adbg][adfg]overlay=(W-w)/2:(H-h)/2,format=yuv420p{output}"
         )
     if normalized == "color_pop":
         return (
-            "[1:v]scale=1080:1920:force_original_aspect_ratio=decrease,"
-            "pad=1080:1920:(ow-iw)/2:(oh-ih)/2,eq=contrast=1.06:saturation=1.08:brightness=0.01,"
-            "setsar=1,fps=30,format=yuv420p[v1]"
+            f"{source}scale=1026:1824:force_original_aspect_ratio=decrease,"
+            "pad=1080:1920:(ow-iw)/2:(oh-ih)/2:color=0x081A2B,"
+            "eq=contrast=1.06:saturation=1.08:brightness=0.01,"
+            f"setsar=1,fps=30,format=yuv420p{output}"
         )
     if normalized == "inset_dark":
         return (
-            "[1:v]scale=972:1728:force_original_aspect_ratio=decrease,"
+            f"{source}scale=972:1728:force_original_aspect_ratio=decrease,"
             "pad=1080:1920:(ow-iw)/2:(oh-ih)/2:color=0x111111,"
-            "setsar=1,fps=30,format=yuv420p[v1]"
+            f"setsar=1,fps=30,format=yuv420p{output}"
         )
     return (
-        "[1:v]scale=1080:1920:force_original_aspect_ratio=decrease,"
-        "pad=1080:1920:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=30,format=yuv420p[v1]"
+        f"{source}scale=1080:1920:force_original_aspect_ratio=decrease,"
+        f"pad=1080:1920:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=30,format=yuv420p{output}"
     )
 
 
@@ -458,6 +469,36 @@ def build_hard_ad_filter_complex(main_audio: str, ad_audio: str, mode: str) -> s
         f"[{main_audio}]aformat=sample_rates=44100:channel_layouts=stereo,aresample=44100[a0];"
         f"[{ad_audio}]aformat=sample_rates=44100:channel_layouts=stereo,aresample=44100[a1];"
         "[v0][a0][v1][a1]concat=n=2:v=1:a=1[v][a]"
+    )
+
+
+def build_preappended_hard_ad_visual_filter(hard_ad_start_sec: float, mode: str) -> str:
+    """Transform an already-appended ad tail without adding new overlays.
+
+    Batch variants reuse the master's pre-appended source, so the normal hard-ad
+    append filter never runs for them. Split the completed composite at the
+    trusted boundary, transform only the first-party ad tail, and join the video
+    back together. ``original`` is deliberately rejected: every variant must
+    visibly remix the hard ad while preserving its baked-in Peter, Stewie and CTA.
+    """
+
+    try:
+        boundary = float(hard_ad_start_sec)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("Batch variant hard-ad boundary is invalid.") from exc
+    if not (boundary > 0.0):
+        raise ValueError("Batch variant hard-ad boundary must be positive.")
+    normalized = str(mode or "original")
+    if normalized not in TRANSFORMED_HARD_AD_MODES:
+        raise ValueError("Batch variants require a transformed hard-ad mode.")
+    marker = f"{boundary:.3f}"
+    return (
+        f"[0:v]trim=start=0:end={marker},setpts=PTS-STARTPTS,"
+        "scale=1080:1920:force_original_aspect_ratio=decrease,"
+        "pad=1080:1920:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=30,format=yuv420p[v0];"
+        f"[0:v]trim=start={marker},setpts=PTS-STARTPTS[hardad];"
+        f"{_hard_ad_video_filter(normalized, input_label='hardad', output_label='v1')};"
+        "[v0][v1]concat=n=2:v=1:a=0[v]"
     )
 
 

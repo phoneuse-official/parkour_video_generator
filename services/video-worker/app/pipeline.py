@@ -90,6 +90,7 @@ from .db import (
 )
 from .hard_ads import (
     append_hard_ad_to_video,
+    build_preappended_hard_ad_visual_filter,
     get_hard_ad,
     hard_ad_source_path,
     row_hard_ad_id,
@@ -111,6 +112,7 @@ from .variant_visual_profile import (
     build_variant_visual_profile,
     diversify_opening_enabled,
     profile_compose_args,
+    profile_hard_ad_mode,
     profile_subtitle_position,
     profile_subtitle_template,
     profile_voice_variation,
@@ -5791,6 +5793,72 @@ def _apply_variant_outro_pad(
     return output_path if output_path.exists() and output_path.stat().st_size > 1024 else input_path
 
 
+def _remix_preappended_hard_ad_for_variant(
+    *,
+    input_path: Path,
+    work_dir: Path,
+    variant_job_id: str,
+    hard_ad_start_sec: float,
+    variant_profile: dict[str, Any] | None,
+    on_heartbeat: Callable[[], None] | None = None,
+) -> Path:
+    """Visibly transform a batch variant's baked-in hard-ad tail.
+
+    Character and subtitle timelines are clipped before this boundary, so this
+    pass changes the ad's presentation without duplicating its baked-in Peter,
+    Stewie, captions or CTA.
+    """
+
+    mode = profile_hard_ad_mode(variant_profile)
+    filter_complex = build_preappended_hard_ad_visual_filter(hard_ad_start_sec, mode)
+    output_path = work_dir / f"{variant_job_id}_hard_ad_remixed.mp4"
+    command = [
+        "ffmpeg",
+        "-y",
+        "-i",
+        str(input_path),
+        "-filter_complex",
+        filter_complex,
+        "-map",
+        "[v]",
+    ]
+    if ffprobe_has_audio(input_path):
+        command.extend(["-map", "0:a:0", "-c:a", "copy"])
+    command.extend(
+        [
+            "-c:v",
+            "libx264",
+            "-preset",
+            "veryfast",
+            "-crf",
+            "20",
+            "-pix_fmt",
+            "yuv420p",
+            "-movflags",
+            "+faststart",
+            str(output_path),
+        ]
+    )
+    run_process(command, on_heartbeat=on_heartbeat)
+    validate_render_duration(input_path, output_path, "Batch hard-ad remix")
+    (work_dir / "hard_ad_variant_remix.json").write_text(
+        json.dumps(
+            {
+                "version": 1,
+                "jobId": variant_job_id,
+                "hardAdStartSec": round(float(hard_ad_start_sec), 3),
+                "mode": mode,
+                "input": str(input_path),
+                "output": str(output_path),
+            },
+            ensure_ascii=False,
+            indent=2,
+        ),
+        encoding="utf-8",
+    )
+    return output_path
+
+
 def render_batch_variant_job(variant_job_id: str) -> None:
     """Render a single background-swap variant of a completed growth job.
 
@@ -6003,10 +6071,26 @@ def render_batch_variant_job(variant_job_id: str) -> None:
         )
         validate_render_duration(case_video, compose_output, "Batch composite")
 
+        packaging_source = compose_output
+        if hard_ad_start_sec is not None:
+            packaging_source = _remix_preappended_hard_ad_for_variant(
+                input_path=compose_output,
+                work_dir=work_dir,
+                variant_job_id=variant_job_id,
+                hard_ad_start_sec=hard_ad_start_sec,
+                variant_profile=variant_profile,
+                on_heartbeat=lambda: _advance_job_progress(
+                    variant_job_id,
+                    70,
+                    1,
+                    "Hard-ad Remix",
+                ),
+            )
+
         base_web_output = base_video_path_for_job(work_dir, variant_job_id)
         update_job(variant_job_id, {"progress": 70, "phase": "Packaging"})
         voice_source = apply_voice_variation_for_profile(
-            compose_output,
+            packaging_source,
             work_dir,
             variant_profile,
             on_heartbeat=lambda: _advance_job_progress(variant_job_id, 76, 1, "Voice Variation"),

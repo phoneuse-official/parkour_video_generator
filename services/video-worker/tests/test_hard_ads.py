@@ -15,6 +15,7 @@ sys.path.insert(0, str(WORKER_ROOT))
 
 from app.hard_ads import (  # noqa: E402
     build_hard_ad_filter_complex,
+    build_preappended_hard_ad_visual_filter,
     get_hard_ad,
     list_hard_ads,
     path_looks_like_hard_ad_source,
@@ -24,6 +25,26 @@ from app.hard_ads import (  # noqa: E402
 
 
 class HardAdVariantTests(unittest.TestCase):
+    def test_preappended_variant_filter_transforms_only_the_ad_tail(self) -> None:
+        filter_complex = build_preappended_hard_ad_visual_filter(8.25, "inset_dark")
+
+        self.assertIn("trim=start=0:end=8.250", filter_complex)
+        self.assertIn("trim=start=8.250", filter_complex)
+        self.assertIn("[hardad]scale=972:1728", filter_complex)
+        self.assertIn("color=0x111111", filter_complex)
+        self.assertIn("[v0][v1]concat=n=2:v=1:a=0[v]", filter_complex)
+
+    def test_preappended_variant_filter_rejects_raw_original_mode(self) -> None:
+        with self.assertRaisesRegex(ValueError, "require a transformed"):
+            build_preappended_hard_ad_visual_filter(8.25, "original")
+
+    def test_color_pop_keeps_full_ad_inside_a_visible_frame(self) -> None:
+        filter_complex = build_preappended_hard_ad_visual_filter(8.25, "color_pop")
+
+        self.assertIn("scale=1026:1824:force_original_aspect_ratio=decrease", filter_complex)
+        self.assertIn("color=0x081A2B", filter_complex)
+        self.assertIn("contrast=1.06:saturation=1.08", filter_complex)
+
     def test_inset_blur_filter_preserves_full_ad_foreground_and_audio_concat(self) -> None:
         filter_complex = build_hard_ad_filter_complex("0:a", "1:a", "inset_blur")
 
@@ -567,6 +588,39 @@ class HardAdHealthTests(unittest.TestCase):
 
 
 class BatchVariantHardAdOverlayTests(unittest.TestCase):
+    def test_variant_hard_ad_remix_uses_transformed_tail_and_preserves_audio(self) -> None:
+        from app import pipeline
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir)
+            source = root / "composite.mp4"
+            source.write_bytes(b"video")
+            profile = {"is_variant": True, "hard_ad_mode": "inset_dark"}
+            with mock.patch.object(pipeline, "ffprobe_has_audio", return_value=True), mock.patch.object(
+                pipeline, "run_process"
+            ) as run, mock.patch.object(pipeline, "validate_render_duration") as validate:
+                output = pipeline._remix_preappended_hard_ad_for_variant(
+                    input_path=source,
+                    work_dir=root,
+                    variant_job_id="job_demo_v4",
+                    hard_ad_start_sec=8.25,
+                    variant_profile=profile,
+                )
+
+            command = run.call_args.args[0]
+            filter_complex = command[command.index("-filter_complex") + 1]
+            self.assertIn("trim=start=0:end=8.250", filter_complex)
+            self.assertIn("trim=start=8.250", filter_complex)
+            self.assertIn("color=0x111111", filter_complex)
+            self.assertEqual(command[command.index("-map") + 1], "[v]")
+            self.assertIn("0:a:0", command)
+            self.assertIn("copy", command)
+            self.assertEqual(output, root / "job_demo_v4_hard_ad_remixed.mp4")
+            validate.assert_called_once_with(source, output, "Batch hard-ad remix")
+            audit = json.loads((root / "hard_ad_variant_remix.json").read_text(encoding="utf-8"))
+            self.assertEqual(audit["mode"], "inset_dark")
+            self.assertEqual(audit["hardAdStartSec"], 8.25)
+
     def test_clips_variant_character_and_caption_timelines_before_hard_ad(self) -> None:
         from app import pipeline
 

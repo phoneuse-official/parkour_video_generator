@@ -64,7 +64,17 @@ class VariantVisualProfileTests(unittest.TestCase):
             for index in range(1, 4)
         ]
         self.assertEqual([item["character_layout"] for item in profiles], expected_layouts)
-        self.assertEqual([item["hard_ad_mode"] for item in profiles], ["original", "inset_blur", "color_pop"])
+        self.assertEqual([item["hard_ad_mode"] for item in profiles], ["inset_blur", "color_pop", "inset_dark"])
+        self.assertNotIn("original", [item["hard_ad_mode"] for item in profiles])
+        all_modes = [
+            build_variant_visual_profile(
+                job_id=f"job_demo_v{index}",
+                parent_job_id="job_demo",
+                variant_index=index,
+            )["hard_ad_mode"]
+            for index in range(1, 66)
+        ]
+        self.assertNotIn("original", all_modes)
         self.assertGreater(len({item["subtitle_template_id"] for item in profiles}), 1)
         self.assertGreater(len({item["character_scale"] for item in profiles}), 1)
 

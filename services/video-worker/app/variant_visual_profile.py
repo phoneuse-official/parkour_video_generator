@@ -53,7 +53,10 @@ KARAOKE_TEMPLATE_GROUPS = {
     "karaoke-solo-white": ["karaoke-solo-white", "karaoke-solo-yellow-medium", "karaoke-solo-green-medium"],
 }
 
-HARD_AD_VARIANT_MODES = ["original", "inset_blur", "color_pop", "inset_dark"]
+# A batch variant must never reuse the official hard ad pixel-for-pixel. The
+# master may use ``original``; variants rotate only through transformations
+# that preserve baked-in CTA/characters while visibly changing presentation.
+HARD_AD_VARIANT_MODES = ["inset_blur", "color_pop", "inset_dark"]
 
 SUBTITLE_POSITION_CYCLE = ["safe", "bottom", "center", "safe", "bottom"]
 
