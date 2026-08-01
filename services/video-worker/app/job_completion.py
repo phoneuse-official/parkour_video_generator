@@ -17,11 +17,8 @@ from .batch_master_snapshot import (
     sweep_batch_master_snapshots,
 )
 from .db import (
-    FANOUT_STATE_COMPLETE,
-    connect,
     get_job_row,
     row_to_job,
-    update_job_fanout,
 )
 from .storage_cleanup import (
     cleanup_after_job_completed,
@@ -258,27 +255,13 @@ def _declared_variant_target(row: Any) -> int:
     return _env_int("BATCH_AUTO_FANOUT_COUNT", 0, 0, 100)
 
 
-def _has_children(job_id: str) -> bool:
-    try:
-        with connect() as conn:
-            found = conn.execute(
-                "SELECT 1 FROM jobs WHERE parent_job_id = ? LIMIT 1",
-                (job_id,),
-            ).fetchone()
-    except Exception:
-        return True
-    return found is not None
-
-
 def _fan_out_declared_variants(row: Any) -> dict[str, Any]:
     """Create a growth master's variants the moment it completes.
 
-    Polling for fannable masters loses a race it cannot win: between the
-    master completing and the poller's next tick, the master has no children
-    and every reclaimer reads it as disposable. Firing from the completion path
-    makes children exist within seconds, so both the fanner's and the janitor's
-    "has children" predicates become true immediately. The poller stays as a
-    backstop for masters that completed before this landed.
+    Completion closes the unfanned window immediately; a poller may still call
+    the same reconciliation as a backstop. The database transaction fills only
+    the gap to the declared target, so concurrent or repeated calls cannot
+    duplicate a wave and an old partial wave cannot strand the master short.
     """
 
     job_id = str(_row_value(row, "id") or "").strip()
@@ -286,29 +269,26 @@ def _fan_out_declared_variants(row: Any) -> dict[str, Any]:
         return {"ok": False, "skipped": True, "reason": "job has no id"}
     if not row_is_batch_master_candidate(row):
         return {"ok": False, "skipped": True, "reason": "not a completed growth master"}
-    if str(_row_value(row, "fanout_state") or "").strip():
-        return {"ok": False, "skipped": True, "reason": "fan-out already resolved"}
     target = _declared_variant_target(row)
     if target <= 0:
         return {"ok": False, "skipped": True, "reason": "no declared variant target"}
-    if _has_children(job_id):
-        return {"ok": False, "skipped": True, "reason": "variants already exist"}
-
     try:
         # Deferred import: app.main imports this module at load time, so the
         # fan-out entry point can only be reached lazily.
-        from .main import BatchVariantsRequest, create_batch_variants
+        from .main import BatchVariantsRequest, create_declared_batch_variants
 
-        result = create_batch_variants(job_id, BatchVariantsRequest(count=target))
+        result = create_declared_batch_variants(job_id, BatchVariantsRequest(count=target))
     except Exception as exc:
         return {"ok": False, "skipped": False, "reason": str(exc)}
     created = int(result.get("count") or 0) if isinstance(result, dict) else 0
-    if created > 0:
-        try:
-            update_job_fanout(job_id, state=FANOUT_STATE_COMPLETE, blocked_reason="")
-        except Exception:
-            pass
-    return {"ok": created > 0, "skipped": False, "count": created}
+    target_satisfied = bool(result.get("targetSatisfied")) if isinstance(result, dict) else False
+    return {
+        "ok": target_satisfied,
+        "skipped": False,
+        "count": created,
+        "totalCount": int(result.get("totalCount") or 0) if isinstance(result, dict) else 0,
+        "targetSatisfied": target_satisfied,
+    }
 
 
 def _release_master_snapshot_if_fanout_finished(row: Any) -> dict[str, Any]:

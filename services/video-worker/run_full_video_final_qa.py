@@ -230,7 +230,7 @@ def build_full_video_qa_prompt(
         "Use the zoomed lower-band review to inspect subtitle leakage and character leakage carefully. "
         "Do not flag internal UI/text that belongs inside the real source material. "
         "Return strict JSON only with this schema: "
-        '{"overall_score":100,"pass":true,"summary":"short","issues":[{"start":0.0,"end":0.0,"severity":"high|medium|low","type":"missing_material|background_leak|creator_identity_leak|wrong_region|overtrimmed|undertrimmed","description":"short","suggested_action":"keep_regions|full_green|adjust_regions","suggested_regions_keyframes":[{"t":0.0,"regions_norm":[{"shape":"rect","x":0.0,"y":0.0,"w":0.0,"h":0.0},{"shape":"circle","cx":0.0,"cy":0.0,"r":0.0}]}]}]}. '
+        '{"overall_score":100,"pass":true,"summary":"short","issues":[{"start":0.0,"end":0.0,"severity":"high|medium|low","type":"missing_material|background_leak|subtitle_leak|character_leak|creator_identity_leak|wrong_region|overtrimmed|undertrimmed","description":"short","suggested_action":"keep_regions|full_green|adjust_regions","suggested_regions_keyframes":[{"t":0.0,"regions_norm":[{"shape":"rect","x":0.0,"y":0.0,"w":0.0,"h":0.0},{"shape":"circle","cx":0.0,"cy":0.0,"r":0.0}]}]}]}. '
         "If the video is acceptable, set pass=true and issues to an empty array. "
         "Only include suggested_regions_keyframes when a region correction is really needed."
     )

@@ -63,7 +63,6 @@ from .backgrounds import background_source_summary, supabase_background_index_ca
 from .db import (
     begin_remix_source_refresh_attempt,
     FANOUT_STATE_BLOCKED,
-    FANOUT_STATE_COMPLETE,
     update_job_fanout,
     DirectUploadQuotaError,
     ExclusiveDailyLimitError,
@@ -85,6 +84,7 @@ from .db import (
     get_job_row,
     get_user,
     init_db,
+    insert_batch_variant_jobs,
     insert_job,
     insert_transaction,
     list_job_rows,
@@ -4473,8 +4473,12 @@ def _mark_fanout(job_id: str, *, state: str, blocked_reason: str = "") -> None:
         print(f"[batch-variants] could not record fan-out state for {job_id}: {exc}", flush=True)
 
 
-@app.post("/api/jobs/{job_id}/batch-variants")
-def create_batch_variants(job_id: str, request: BatchVariantsRequest) -> dict[str, Any]:
+def _create_batch_variants(
+    job_id: str,
+    request: BatchVariantsRequest,
+    *,
+    target_total: int | None = None,
+) -> dict[str, Any]:
     row = get_job_row(job_id)
     if row is None:
         raise HTTPException(status_code=404, detail="Job not found.")
@@ -4552,19 +4556,7 @@ def create_batch_variants(job_id: str, request: BatchVariantsRequest) -> dict[st
         base_selected_character_ids,
         available_characters,
     )
-    created_ids: list[str] = []
-    existing_variant_indexes: list[int] = []
-    for existing in list_jobs():
-        if existing.get("parentJobId") != job_id:
-            continue
-        try:
-            existing_variant_indexes.append(int(existing.get("variantIndex") or 0))
-        except Exception:
-            continue
-    start_variant_index = (max(existing_variant_indexes) if existing_variant_indexes else 0) + 1
-
-    for i in range(count):
-        variant_index = start_variant_index + i
+    def build_variant_payload(variant_index: int) -> dict[str, Any]:
         variant_id = f"{job_id}_v{variant_index}_{uuid.uuid4().hex[:6]}"
         variant_character_ids = _variant_selected_character_ids(
             base_selected_character_ids,
@@ -4574,8 +4566,7 @@ def create_batch_variants(job_id: str, request: BatchVariantsRequest) -> dict[st
         subtitle_template = select_variant_subtitle_template(base_subtitle_template, variant_index)
         subtitle_position = select_variant_subtitle_position(base_subtitle_position, variant_index)
         now = now_iso()
-        insert_job(
-            {
+        return {
                 "id": variant_id,
                 "source_video_id": str(row["source_video_id"] or ""),
                 "title": f"{row['title']} · variant {variant_index}",
@@ -4626,15 +4617,43 @@ def create_batch_variants(job_id: str, request: BatchVariantsRequest) -> dict[st
                     else f"remix:{job_id}"
                 ) or f"remix:{job_id}",
             }
-        )
-        created_ids.append(variant_id)
 
+    try:
+        inserted = insert_batch_variant_jobs(
+            job_id,
+            count,
+            build_variant_payload,
+            target_total=target_total,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    created_ids = [str(payload["id"]) for payload in inserted["created"]]
     if created_ids:
-        # Durable mark: children now exist, so the master is no longer in the
-        # "completed but unfanned" window that reclaimers misread as disposable.
-        _mark_fanout(job_id, state=FANOUT_STATE_COMPLETE)
-    trigger_queue()
-    return {"ok": True, "parentJobId": job_id, "count": count, "variantJobIds": created_ids}
+        trigger_queue()
+    return {
+        "ok": True,
+        "parentJobId": job_id,
+        "count": len(created_ids),
+        "variantJobIds": created_ids,
+        "existingCount": inserted["existingCount"],
+        "totalCount": inserted["totalCount"],
+        "targetTotal": inserted["targetTotal"],
+        "targetSatisfied": inserted["targetSatisfied"],
+    }
+
+
+@app.post("/api/jobs/{job_id}/batch-variants")
+def create_batch_variants(job_id: str, request: BatchVariantsRequest) -> dict[str, Any]:
+    return _create_batch_variants(job_id, request)
+
+
+def create_declared_batch_variants(
+    job_id: str,
+    request: BatchVariantsRequest,
+) -> dict[str, Any]:
+    """Fill a master's declared target without adding a duplicate wave."""
+
+    return _create_batch_variants(job_id, request, target_total=int(request.count))
 
 
 @app.get("/fix", response_class=HTMLResponse)

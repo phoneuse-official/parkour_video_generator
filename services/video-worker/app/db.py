@@ -9,7 +9,7 @@ import threading
 import uuid
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
-from typing import Any
+from typing import Any, Callable
 
 from .config import CREDIT_PACKS, DB_PATH, DEFAULT_USER, RUNTIME_DIR
 
@@ -1021,6 +1021,93 @@ def _job_insert_params(payload: dict[str, Any]) -> tuple[Any, ...]:
 def insert_job(payload: dict[str, Any]) -> None:
     with connect() as conn:
         conn.execute(JOB_INSERT_SQL, _job_insert_params(payload))
+
+
+def insert_batch_variant_jobs(
+    parent_job_id: str,
+    count: int,
+    payload_factory: Callable[[int], dict[str, Any]],
+    *,
+    target_total: int | None = None,
+) -> dict[str, Any]:
+    """Allocate variant indexes and insert the whole wave atomically.
+
+    The old fan-out path computed ``max(variant_index)`` outside a transaction
+    and then called ``insert_job`` once per child. Two completion/poller calls
+    could allocate the same wave, while a failure halfway through left a
+    permanently underfilled master that ``has children`` would skip forever.
+
+    ``BEGIN IMMEDIATE`` serializes every allocator. Manual requests add
+    ``count`` more variants; declared fan-out passes ``target_total`` and only
+    fills the gap to that target. Any exception rolls back the complete wave.
+    """
+
+    requested = max(0, min(100, int(count)))
+    desired_total = (
+        max(0, min(100, int(target_total)))
+        if target_total is not None
+        else None
+    )
+    with connect() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        parent = conn.execute(
+            "SELECT status FROM jobs WHERE id = ?",
+            (parent_job_id,),
+        ).fetchone()
+        if parent is None:
+            raise ValueError("Parent job not found.")
+        if str(parent["status"] or "") != "COMPLETED":
+            raise ValueError("Only completed jobs can be batch-varied.")
+
+        existing_rows = conn.execute(
+            """
+            SELECT variant_index
+            FROM jobs
+            WHERE parent_job_id = ?
+            ORDER BY variant_index
+            """,
+            (parent_job_id,),
+        ).fetchall()
+        existing_count = len(existing_rows)
+        existing_indexes = [
+            int(row["variant_index"])
+            for row in existing_rows
+            if row["variant_index"] is not None
+        ]
+        create_count = (
+            min(requested, max(0, desired_total - existing_count))
+            if desired_total is not None
+            else requested
+        )
+        start_index = (max(existing_indexes) if existing_indexes else 0) + 1
+        created: list[dict[str, Any]] = []
+        for offset in range(create_count):
+            variant_index = start_index + offset
+            payload = payload_factory(variant_index)
+            payload["parent_job_id"] = parent_job_id
+            payload["variant_index"] = variant_index
+            conn.execute(JOB_INSERT_SQL, _job_insert_params(payload))
+            created.append(payload)
+
+        total_after = existing_count + len(created)
+        target_satisfied = desired_total is not None and total_after >= desired_total
+        if created or target_satisfied:
+            conn.execute(
+                """
+                UPDATE jobs
+                SET fanout_state = ?, fanout_blocked_reason = NULL, updated_at = ?
+                WHERE id = ?
+                """,
+                (FANOUT_STATE_COMPLETE, now_iso(), parent_job_id),
+            )
+        return {
+            "created": created,
+            "count": len(created),
+            "existingCount": existing_count,
+            "totalCount": total_after,
+            "targetTotal": desired_total,
+            "targetSatisfied": target_satisfied,
+        }
 
 
 def update_job(job_id: str, patch: dict[str, Any]) -> None:

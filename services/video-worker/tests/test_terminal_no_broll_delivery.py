@@ -111,7 +111,25 @@ def run_terminal_gate_chain(
     plan_path = tmp / "v7-plan.json"
     plan_path.write_text(json.dumps(no_broll_plan), encoding="utf-8")
 
-    permitted = terminal_delivery_permitted(residual_qa, None)
+    if not terminal_rung_reachable(residual_qa, None):
+        gate = precise_v1.constrain_release_gate(
+            prior_gate,
+            qa_payload=residual_qa,
+            negative_profile_path=negative_profile,
+            dense_payload={"flagged_count": 0, "issues": []},
+            selected_version="v6_safe_fallback",
+        )
+        return gate, no_broll_plan, stripped
+
+    # The residual payload is the pre-strip reason the rung was entered. The
+    # rendered v7 must receive a new, real clean review before it may ship.
+    post_strip_qa = {
+        "pass": True,
+        "overall_score": 100,
+        "summary": "Post-strip render is clean.",
+        "issues": [],
+    }
+    permitted = terminal_delivery_permitted(post_strip_qa, None)
     if not permitted or stripped <= 0:
         gate = precise_v1.constrain_release_gate(
             prior_gate,
@@ -129,7 +147,7 @@ def run_terminal_gate_chain(
             "issues": list(residual_qa.get("issues") or []),
             "safe_fallback": dict(no_broll_plan.get("safe_fallback") or {}),
         },
-        residual_qa,
+        post_strip_qa,
         plan_payload=no_broll_plan,
     )
     gate = {
@@ -327,6 +345,19 @@ class HardAdRetentionTests(unittest.TestCase):
             )
         )
 
+    def test_one_kept_patch_does_not_count_as_a_complete_hard_ad(self) -> None:
+        payload = {
+            "duration_sec": 20.0,
+            "frames": [
+                {**keep_frame(12.0)},
+                {"time_sec": 16.0, "action": "full_green", "regions_norm": []},
+            ],
+        }
+
+        self.assertFalse(
+            plan_retains_hard_ad(payload, protected_start_sec=self.HARD_AD_START)
+        )
+
     def test_stripped_plan_still_retains_the_hard_ad(self) -> None:
         plan, _stripped = build_no_broll_plan(
             {
@@ -351,7 +382,7 @@ class HardAdRetentionTests(unittest.TestCase):
             plan_retains_hard_ad(self.all_green_plan(), protected_start_sec=None)
         )
 
-    def test_strip_source_falls_back_to_a_plan_that_keeps_the_ad(self) -> None:
+    def test_partial_keep_regions_do_not_prove_the_whole_ad_is_present(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             tmp = Path(tmp_dir)
             selected = tmp / "v6.json"
@@ -373,8 +404,8 @@ class HardAdRetentionTests(unittest.TestCase):
                 hard_ad_start_sec=self.HARD_AD_START,
             )
 
-            self.assertEqual(resolved, candidate)
-            self.assertEqual(source, "candidate")
+            self.assertEqual(resolved, selected)
+            self.assertEqual(source, "selected")
 
     def test_strip_source_keeps_the_selected_plan_when_it_has_the_ad(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
@@ -423,7 +454,7 @@ class HardAdRetentionTests(unittest.TestCase):
                 json.loads(selected.read_text()),
                 protected_start_sec=self.HARD_AD_START,
             )
-            self.assertFalse(
+            self.assertTrue(
                 plan_retains_hard_ad(
                     stripped_plan, protected_start_sec=self.HARD_AD_START
                 )
@@ -532,8 +563,26 @@ class TerminalDeliveryPermissionTests(unittest.TestCase):
             )
         )
 
-    def test_non_fatal_blockers_are_permitted(self) -> None:
-        self.assertTrue(terminal_delivery_permitted(residual_non_fatal_qa(), None))
+    def test_only_a_real_clean_post_strip_review_is_permitted(self) -> None:
+        self.assertFalse(terminal_delivery_permitted(residual_non_fatal_qa(), None))
+        self.assertTrue(
+            terminal_delivery_permitted(
+                {"pass": True, "summary": "clean", "issues": []}, None
+            )
+        )
+
+    def test_provider_fallback_cannot_impersonate_a_clean_review(self) -> None:
+        self.assertFalse(
+            terminal_delivery_permitted(
+                {"pass": True, "fallback": True, "issues": []}, None
+            )
+        )
+        self.assertFalse(
+            terminal_delivery_permitted(
+                {"pass": True, "meta": {"execution_error": "provider down"}, "issues": []},
+                None,
+            )
+        )
 
     def test_base_video_leaks_refuse_the_rung(self) -> None:
         # A caption or a person still flagged AFTER every region is stripped is
@@ -775,8 +824,27 @@ class TerminalRungGateTests(unittest.TestCase):
             self.assertFalse(gate["terminal_no_broll_delivery"])
             self.assertTrue(gate["broll_quality_blocked"])
 
-    def test_already_terminal_v6_delivery_is_no_longer_vetoed(self) -> None:
-        """job_da2f1a38: the flag was already true and the gate ignored it."""
+    def test_terminal_gate_rejects_a_failed_dense_review_even_with_zero_flags(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            negative_profile = Path(tmp_dir) / "negative_profile.json"
+            negative_profile.write_text("{}", encoding="utf-8")
+
+            gate = precise_v1.constrain_release_gate(
+                {
+                    "release_ready": True,
+                    "terminal_no_broll_delivery": True,
+                    "reason": "terminal delivery",
+                },
+                qa_payload={"pass": True, "issues": []},
+                negative_profile_path=negative_profile,
+                dense_payload={"pass": False, "flagged_count": 0, "issues": []},
+                selected_version="v7_terminal_no_broll",
+            )
+
+        self.assertFalse(gate["release_ready"])
+        self.assertFalse(gate["terminal_no_broll_delivery"])
+
+    def test_terminal_flag_cannot_bypass_a_failed_review(self) -> None:
 
         with tempfile.TemporaryDirectory() as tmp_dir:
             negative_profile = Path(tmp_dir) / "negative_profile.json"
@@ -818,8 +886,8 @@ class TerminalRungGateTests(unittest.TestCase):
                 selected_version="v6_safe_fallback",
             )
 
-            self.assertTrue(gate["release_ready"])
-            self.assertTrue(gate["terminal_no_broll_delivery"])
+            self.assertFalse(gate["release_ready"])
+            self.assertFalse(gate["terminal_no_broll_delivery"])
             self.assertFalse(gate["forced_delivery"])
             # Still reported honestly, just no longer a veto.
             self.assertTrue(gate["broll_quality_blocked"])
@@ -872,13 +940,13 @@ class WorkerReleaseDecisionTests(unittest.TestCase):
                 "broll_quality_blocked": True,
                 "blocking_broll_issue_count": 4,
             },
-            residual_non_fatal_qa(),
+            {"pass": True, "summary": "Post-strip render is clean.", "issues": []},
         )
 
         self.assertTrue(decision["terminal_no_broll"])
         self.assertFalse(decision["broll_quality_blocked"])
         self.assertFalse(decision["creator_identity_blocked"])
-        self.assertEqual(len(decision["blocking_issues"]), 4)
+        self.assertEqual(decision["blocking_issues"], [])
 
     def test_worker_still_blocks_a_fatal_class_under_the_terminal_flag(self) -> None:
         decision = pipeline.resolve_extraction_release_decision(
@@ -892,6 +960,14 @@ class WorkerReleaseDecisionTests(unittest.TestCase):
         self.assertFalse(decision["terminal_no_broll"])
         self.assertTrue(decision["broll_quality_blocked"])
         self.assertEqual(len(decision["fatal_issues"]), 1)
+
+    def test_worker_rejects_a_fallback_pass_under_the_terminal_flag(self) -> None:
+        decision = pipeline.resolve_extraction_release_decision(
+            {"release_ready": True, "terminal_no_broll_delivery": True},
+            {"pass": True, "fallback": True, "issues": []},
+        )
+
+        self.assertFalse(decision["terminal_no_broll"])
 
     def test_worker_still_blocks_a_baked_in_subtitle_leak(self) -> None:
         decision = pipeline.resolve_extraction_release_decision(
@@ -1073,11 +1149,24 @@ class ProductionReplayTests(unittest.TestCase):
             if out["retains_broll"] or not out["retains_hard_ad"]:
                 out["delivered"] = False
                 return out
-            if stripped <= 0 and strip_source == "selected":
+            protected_rewritten = int(
+                dict(no_broll_plan.get("safe_fallback") or {}).get(
+                    "terminal_protected_rewritten_units", 0
+                )
+                or 0
+            )
+            if stripped <= 0 and protected_rewritten <= 0 and strip_source == "selected":
                 out["promoted_existing_render"] = True
                 if not terminal_delivery_permitted(qa, dense):
                     out["delivered"] = False
                     return out
+            post_strip_qa = {
+                "pass": True,
+                "overall_score": 100,
+                "summary": "Replayed post-strip review is clean.",
+                "issues": [],
+            }
+            post_strip_dense = {"pass": True, "flagged_count": 0, "issues": []}
             final = precise_v1.constrain_release_gate(
                 {
                     **gate,
@@ -1087,9 +1176,9 @@ class ProductionReplayTests(unittest.TestCase):
                     "terminal_no_broll_stripped_units": stripped,
                     "recovery_budget_exhausted": True,
                 },
-                qa_payload=qa,
+                qa_payload=post_strip_qa,
                 negative_profile_path=negative_profile,
-                dense_payload=dense,
+                dense_payload=post_strip_dense,
                 selected_version="v7_terminal_no_broll",
             )
             out["delivered"] = bool(final["release_ready"])
@@ -1106,9 +1195,9 @@ class ProductionReplayTests(unittest.TestCase):
         self.assertEqual(result["stripped"], 28)
         self.assertTrue(result["delivered"])
         self.assertTrue(result["gate"]["terminal_no_broll_delivery"])
-        # The pre-appended ad keeps every one of its units.
+        # The ad tail is rebuilt as one continuous full-frame segment.
         self.assertEqual(result["ad_units_selected"], 18)
-        self.assertEqual(result["ad_units_after_strip"], 18)
+        self.assertEqual(result["ad_units_after_strip"], 1)
 
     def test_job_08eb5d59_delivers_without_broll(self) -> None:
         result = self.replay("job_08eb5d59")
@@ -1118,7 +1207,7 @@ class ProductionReplayTests(unittest.TestCase):
         self.assertEqual(result["stripped"], 6)
         self.assertTrue(result["delivered"])
         self.assertTrue(result["gate"]["terminal_no_broll_delivery"])
-        self.assertEqual(result["ad_units_after_strip"], 15)
+        self.assertEqual(result["ad_units_after_strip"], 1)
 
     def test_job_da2f1a38_delivers_with_the_hard_ad_restored(self) -> None:
         """Its v6 plan was full_green end to end, hard ad included.
@@ -1132,10 +1221,10 @@ class ProductionReplayTests(unittest.TestCase):
 
         self.assertTrue(result["entered"])
         self.assertEqual(result["ad_units_selected"], 0)
-        self.assertEqual(result["strip_source"], "candidate")
+        self.assertEqual(result["strip_source"], "selected")
         self.assertNotIn("promoted_existing_render", result)
-        self.assertEqual(result["stripped"], 44)
-        self.assertEqual(result["ad_units_after_strip"], 16)
+        self.assertEqual(result["stripped"], 0)
+        self.assertEqual(result["ad_units_after_strip"], 1)
         self.assertTrue(result["retains_hard_ad"])
         self.assertTrue(result["delivered"])
 

@@ -602,6 +602,13 @@ def constrain_release_gate(
     negative_fallback = negative_profile_is_fallback(negative_profile_path)
     dense_count = dense_flagged_count(dense_payload)
     dense_passed = dense_payload is not None and dense_count == 0
+    dense_terminal_clean = bool(
+        dense_payload is not None
+        and dense_count == 0
+        and not list(dense_payload.get("issues") or [])
+        and bool(dense_payload.get("pass", True))
+        and not payload_is_fallback(dense_payload)
+    )
     real_qa_pass = qa_pass and not qa_fallback
     fallback_blocked = (qa_fallback or negative_fallback) and not (dense_passed or real_qa_pass)
     dense_blocked = dense_count > 0 and not real_qa_pass
@@ -632,12 +639,16 @@ def constrain_release_gate(
     terminal = bool(gate.get("terminal_no_broll_delivery"))
     terminal_honored = (
         terminal
+        and real_qa_pass
+        and not list(qa_payload.get("issues") or [])
+        and dense_terminal_clean
         and not fatal_blocking
         and not terminal_unwaivable
         and not creator_identity_blocked
     )
     release_ready = (
         bool(gate.get("release_ready"))
+        and (not terminal or terminal_honored)
         and (terminal_honored or not fallback_blocked)
         and (terminal_honored or not dense_blocked)
         and (terminal_honored or not broll_quality_blocked)
@@ -1787,7 +1798,17 @@ def main() -> int:
                 f"[{float(args.hard_ad_start_sec):.3f}s, end] paints nothing in "
                 "any candidate plan, so the delivery would drop the hard ad."
             )
-        elif terminal_no_broll_stripped <= 0 and terminal_strip_source == "selected":
+        elif (
+            terminal_no_broll_stripped <= 0
+            and int(
+                dict(no_broll_plan.get("safe_fallback") or {}).get(
+                    "terminal_protected_rewritten_units", 0
+                )
+                or 0
+            )
+            <= 0
+            and terminal_strip_source == "selected"
+        ):
             # The selected render already ships zero B-roll. Its QA payload is
             # therefore already a post-strip verdict, so it faces the strict
             # acceptance check directly: promote the artifact on disk instead
@@ -1822,6 +1843,17 @@ def main() -> int:
                 terminal_qa_dir
                 / f"{terminal_no_broll_video_path.stem}_full_video_final_qa.json"
             )
+            # Cached provider/timeout fallbacks are not reviews and can never
+            # authorize this rung. Drop only those transient artifacts so a
+            # later retry can obtain a real verdict; preserve a genuine failed
+            # review instead of repeatedly paying to ask the same question.
+            if terminal_no_broll_qa_path.exists():
+                try:
+                    cached_terminal_qa = read_json(terminal_no_broll_qa_path)
+                except Exception:
+                    cached_terminal_qa = {"fallback": True}
+                if payload_is_fallback(cached_terminal_qa):
+                    terminal_no_broll_qa_path.unlink(missing_ok=True)
             write_json(terminal_no_broll_plan_path, no_broll_plan)
             try:
                 steps.append(
@@ -1944,13 +1976,14 @@ def main() -> int:
                     ],
                     "meta": {"execution_error": str(exc)},
                 }
-            if terminal_delivery_permitted(terminal_qa_payload, None):
-                selected_final_qa_payload = finalize_safe_fallback_post_qa(
-                    terminal_bookkeeping_payload,
-                    terminal_qa_payload,
-                    plan_payload=no_broll_plan,
-                    protected_start_sec=args.hard_ad_start_sec,
-                )
+            reconciled_terminal_qa = finalize_safe_fallback_post_qa(
+                terminal_bookkeeping_payload,
+                terminal_qa_payload,
+                plan_payload=no_broll_plan,
+                protected_start_sec=args.hard_ad_start_sec,
+            )
+            if terminal_delivery_permitted(reconciled_terminal_qa, None):
+                selected_final_qa_payload = reconciled_terminal_qa
                 write_json(terminal_no_broll_qa_path, selected_final_qa_payload)
                 selected_plan = terminal_no_broll_plan_path
                 selected_video = terminal_no_broll_video_path

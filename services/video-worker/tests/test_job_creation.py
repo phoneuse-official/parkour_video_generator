@@ -597,6 +597,18 @@ class JobCreationTests(unittest.TestCase):
                 hardAdId="ad_interviewcoder",
             )
 
+            def insert_variants(parent_job_id, count, payload_factory, *, target_total=None):
+                created = [payload_factory(index) for index in range(1, count + 1)]
+                inserted.extend(created)
+                return {
+                    "created": created,
+                    "count": len(created),
+                    "existingCount": 0,
+                    "totalCount": len(created),
+                    "targetTotal": target_total,
+                    "targetSatisfied": False,
+                }
+
             with (
                 mock.patch("app.main.get_job_row", return_value=row),
                 mock.patch("app.main.resolve_batch_case_artifacts", return_value=(case_video, case_plan, None)),
@@ -618,8 +630,7 @@ class JobCreationTests(unittest.TestCase):
                         "health": "available",
                     },
                 ),
-                mock.patch("app.main.list_jobs", return_value=[]),
-                mock.patch("app.main.insert_job", side_effect=inserted.append),
+                mock.patch("app.main.insert_batch_variant_jobs", side_effect=insert_variants),
                 mock.patch("app.main.trigger_queue"),
             ):
                 result = create_batch_variants("parent", request)

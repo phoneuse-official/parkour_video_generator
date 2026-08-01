@@ -192,8 +192,9 @@ def job_dir_reclaim_verdict(row: Any) -> dict[str, Any]:
     under its own in-flight variants.
 
     A completed growth root is reclaimable only when the work dir is no longer
-    an input: either a master snapshot holds its fan-out inputs outside the
-    jobs tree, or every variant has already completed.
+    an active input: no PROCESSING variant may hold paths inside it, and either
+    a complete master snapshot can rebuild queued work or every variant has
+    already completed.
     """
 
     job_id = str(_row_value(row, "id") or "").strip()
@@ -214,6 +215,14 @@ def job_dir_reclaim_verdict(row: Any) -> dict[str, Any]:
         verdict.update({"reclaimable": True, "reason": "growth root did not complete"})
         return verdict
 
+    # A snapshot can restore queued variants before they start, but it cannot
+    # protect a PROCESSING variant that already holds paths inside this work
+    # dir. Never delete those paths from underneath an active render.
+    child_counts = _child_status_counts(job_id)
+    if int(child_counts.get("PROCESSING", 0)) > 0:
+        verdict["reason"] = "variants are still rendering actively from this work dir"
+        return verdict
+
     # Deferred import: batch_master_snapshot imports this module at load time.
     try:
         from .batch_master_snapshot import batch_master_snapshot_available
@@ -227,7 +236,6 @@ def job_dir_reclaim_verdict(row: Any) -> dict[str, Any]:
         )
         return verdict
 
-    child_counts = _child_status_counts(job_id)
     if not child_counts:
         verdict["reason"] = "completed growth master has not been fanned yet"
         return verdict

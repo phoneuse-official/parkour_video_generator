@@ -18,8 +18,11 @@ survive under the snapshot and the work dir can be rebuilt on demand.
 from __future__ import annotations
 
 import json
+import hashlib
 import os
 import shutil
+import tempfile
+import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -36,7 +39,7 @@ from .storage_cleanup import (
 BATCH_MASTER_SNAPSHOT_DIR = RUNTIME_DIR / "batch_masters"
 SNAPSHOT_FILES_DIRNAME = "files"
 SNAPSHOT_MANIFEST_NAME = "manifest.json"
-SNAPSHOT_VERSION = 1
+SNAPSHOT_VERSION = 2
 
 # A snapshot hard-links every preserved artifact — the v1..v7 case renders, the
 # hard-ad source, subtitle_frames. Those inodes stay referenced after the work
@@ -143,11 +146,61 @@ def batch_master_snapshot_available(job_id: str) -> bool:
     manifest = read_snapshot_manifest(job_id)
     if not manifest:
         return False
+    try:
+        version = int(manifest.get("version") or 0)
+    except (TypeError, ValueError):
+        return False
+    if version != SNAPSHOT_VERSION:
+        return False
     files_root = snapshot_dir_for(job_id) / SNAPSHOT_FILES_DIRNAME
-    entries = [str(item) for item in list(manifest.get("files") or []) if str(item)]
+    entries = [item for item in list(manifest.get("files") or []) if isinstance(item, dict)]
     if not entries:
         return False
-    return any((files_root / entry).is_file() for entry in entries)
+    return all(_file_matches_entry(files_root, entry) for entry in entries)
+
+
+def _safe_relative_path(value: object) -> Path | None:
+    relative = Path(str(value or "").strip())
+    if not str(relative) or relative.is_absolute() or ".." in relative.parts:
+        return None
+    return relative
+
+
+def _sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _manifest_entry(relative: str, path: Path) -> dict[str, object]:
+    stat = path.stat()
+    return {
+        "path": relative,
+        "size": int(stat.st_size),
+        "sha256": _sha256(path),
+    }
+
+
+def _file_matches_entry(files_root: Path, entry: dict[str, object]) -> bool:
+    relative = _safe_relative_path(entry.get("path"))
+    expected_hash = str(entry.get("sha256") or "").strip().casefold()
+    try:
+        expected_size = int(entry.get("size"))
+    except (TypeError, ValueError):
+        return False
+    if relative is None or len(expected_hash) != 64 or expected_size < 0:
+        return False
+    path = files_root / relative
+    try:
+        return (
+            path.is_file()
+            and path.stat().st_size == expected_size
+            and _sha256(path) == expected_hash
+        )
+    except OSError:
+        return False
 
 
 def _link_or_copy(src: Path, dst: Path) -> str:
@@ -238,44 +291,67 @@ def snapshot_batch_master(row: Any, *, force: bool = False) -> dict[str, Any]:
         result["reason"] = str(exc)
         return result
 
-    files_root = root / SNAPSHOT_FILES_DIRNAME
-    # Rebuild from scratch so a re-snapshot cannot leave stale artifacts behind
-    # (the /fix flow can rewrite a master's plan after it completed).
-    shutil.rmtree(files_root, ignore_errors=True)
-    stored: list[str] = []
-    for relative, source in relative_sources:
-        outcome = _link_or_copy(source, files_root / relative)
-        if outcome == "failed":
-            result["failed"] += 1
-            continue
-        # "present" means the destination already existed; counting it as a
-        # fresh link would overstate the manifest's link count.
-        result[outcome if outcome in {"linked", "copied", "present"} else "linked"] += 1
-        stored.append(relative)
-
-    if not stored:
-        shutil.rmtree(root, ignore_errors=True)
-        result["reason"] = "no fan-out inputs could be snapshotted"
-        return result
-
-    manifest = {
-        "version": SNAPSHOT_VERSION,
-        "jobId": job_id,
-        "workDir": str(work_dir),
-        "originalPath": str(_row_value(row, "original_path") or ""),
-        "finalPath": final_path_value,
-        "createdAt": _now_iso(),
-        "files": stored,
-    }
     try:
-        root.mkdir(parents=True, exist_ok=True)
-        _manifest_path(job_id).write_text(
+        root.parent.mkdir(parents=True, exist_ok=True)
+        staging = Path(
+            tempfile.mkdtemp(prefix=f".{job_id}.snapshot-", dir=str(root.parent))
+        )
+    except OSError as exc:
+        result["reason"] = f"could not create snapshot staging directory: {exc}"
+        return result
+    files_root = staging / SNAPSHOT_FILES_DIRNAME
+    stored: list[dict[str, object]] = []
+    try:
+        for relative, source in relative_sources:
+            outcome = _link_or_copy(source, files_root / relative)
+            if outcome == "failed":
+                result["failed"] += 1
+                continue
+            result[outcome if outcome in {"linked", "copied", "present"} else "linked"] += 1
+            stored.append(_manifest_entry(relative, files_root / relative))
+
+        # A partial snapshot is worse than no snapshot: the reclaimer would
+        # delete the only complete copy after seeing it as "available".
+        if result["failed"] or len(stored) != len(relative_sources):
+            result["reason"] = (
+                f"snapshot incomplete: stored {len(stored)} of "
+                f"{len(relative_sources)} required file(s)"
+            )
+            return result
+
+        manifest = {
+            "version": SNAPSHOT_VERSION,
+            "jobId": job_id,
+            "workDir": str(work_dir),
+            "originalPath": str(_row_value(row, "original_path") or ""),
+            "finalPath": final_path_value,
+            "createdAt": _now_iso(),
+            "files": stored,
+        }
+        (staging / SNAPSHOT_MANIFEST_NAME).write_text(
             json.dumps(manifest, ensure_ascii=False, indent=2),
             encoding="utf-8",
         )
+        if not all(_file_matches_entry(files_root, entry) for entry in stored):
+            result["reason"] = "snapshot verification failed before publish"
+            return result
+
+        backup = root.with_name(f".{root.name}.replaced-{uuid.uuid4().hex}")
+        if root.exists():
+            os.replace(root, backup)
+        try:
+            os.replace(staging, root)
+        except OSError:
+            if backup.exists() and not root.exists():
+                os.replace(backup, root)
+            raise
+        shutil.rmtree(backup, ignore_errors=True)
     except OSError as exc:
-        result["reason"] = f"could not write snapshot manifest: {exc}"
+        result["reason"] = f"could not publish complete snapshot: {exc}"
         return result
+    finally:
+        if staging.exists():
+            shutil.rmtree(staging, ignore_errors=True)
 
     result.update({"ok": True, "skipped": False, "files": len(stored), "reason": ""})
     return result
@@ -284,9 +360,9 @@ def snapshot_batch_master(row: Any, *, force: bool = False) -> dict[str, Any]:
 def restore_batch_master_work_dir(row: Any) -> Path | None:
     """Rebuild a master's work dir from its snapshot.
 
-    Returns the work dir when it is usable afterwards, otherwise ``None``. A
-    work dir that still exists is returned untouched — the snapshot is a
-    fallback, never an overwrite.
+    Returns the work dir when every manifest entry is usable afterwards,
+    otherwise ``None``. Existing directories are verified and repaired too;
+    their presence alone does not prove that a reclaimer left every input.
     """
 
     job_id = str(_row_value(row, "id") or "").strip()
@@ -294,8 +370,6 @@ def restore_batch_master_work_dir(row: Any) -> Path | None:
         return None
     work_dir_value = str(_row_value(row, "work_dir") or "").strip()
     work_dir = safe_job_work_dir(Path(work_dir_value)) if work_dir_value else None
-    if work_dir is not None and work_dir.is_dir():
-        return work_dir
 
     manifest = read_snapshot_manifest(job_id)
     if not manifest:
@@ -314,24 +388,31 @@ def restore_batch_master_work_dir(row: Any) -> Path | None:
     if safe_job_work_dir(target) is None:
         return None
 
+    if not batch_master_snapshot_available(job_id):
+        return None
     files_root = snapshot_dir_for(job_id) / SNAPSHOT_FILES_DIRNAME
-    restored = 0
-    for entry in list(manifest.get("files") or []):
-        relative = str(entry or "").strip()
-        if not relative:
-            continue
+    entries = [item for item in list(manifest.get("files") or []) if isinstance(item, dict)]
+    target.mkdir(parents=True, exist_ok=True)
+    for entry in entries:
+        relative = _safe_relative_path(entry.get("path"))
+        if relative is None:
+            return None
         source = files_root / relative
-        if not source.is_file():
-            continue
         destination = target / relative
         try:
             destination.resolve().relative_to(target)
         except ValueError:
+            return None
+        if _file_matches_entry(target, entry):
             continue
-        if _link_or_copy(source, destination) != "failed":
-            restored += 1
+        try:
+            destination.unlink(missing_ok=True)
+        except OSError:
+            return None
+        if _link_or_copy(source, destination) == "failed":
+            return None
 
-    if restored <= 0:
+    if not all(_file_matches_entry(target, entry) for entry in entries):
         return None
     return target
 

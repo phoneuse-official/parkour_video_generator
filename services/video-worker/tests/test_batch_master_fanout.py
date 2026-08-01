@@ -22,6 +22,7 @@ import os
 import shutil
 import sys
 import tempfile
+import threading
 import unittest
 from datetime import datetime, timezone
 from pathlib import Path
@@ -33,7 +34,7 @@ from fastapi import HTTPException
 WORKER_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(WORKER_ROOT))
 
-from app import batch_master_snapshot, job_completion, pipeline, storage_cleanup  # noqa: E402
+from app import batch_master_snapshot, db, job_completion, pipeline, storage_cleanup  # noqa: E402
 from app.main import BatchVariantsRequest, create_batch_variants  # noqa: E402
 
 
@@ -141,6 +142,88 @@ class BatchMasterSnapshotTests(unittest.TestCase):
                 self.assertEqual(result["copied"], 0)
                 self.assertGreater(result["linked"], 0)
                 self.assertEqual(linked.stat().st_ino, case_video.stat().st_ino)
+
+    def test_partial_snapshot_is_never_published(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            tmp = Path(tmp_dir)
+            jobs_dir = tmp / "jobs"
+            snapshot_dir = tmp / "batch_masters"
+            row = build_master(jobs_dir)
+            real_link = batch_master_snapshot._link_or_copy
+
+            def fail_one(source, destination):
+                if source.name == "speaker_track.json":
+                    return "failed"
+                return real_link(source, destination)
+
+            with (
+                mock.patch.object(storage_cleanup, "JOBS_DIR", jobs_dir),
+                mock.patch.object(batch_master_snapshot, "JOBS_DIR", jobs_dir),
+                mock.patch.object(batch_master_snapshot, "BATCH_MASTER_SNAPSHOT_DIR", snapshot_dir),
+                mock.patch.object(batch_master_snapshot, "_link_or_copy", side_effect=fail_one),
+            ):
+                result = batch_master_snapshot.snapshot_batch_master(row)
+                available = batch_master_snapshot.batch_master_snapshot_available("job_master")
+
+            self.assertFalse(result["ok"])
+            self.assertEqual(result["failed"], 1)
+            self.assertIn("incomplete", result["reason"])
+            self.assertFalse(available)
+
+    def test_existing_work_dir_is_repaired_from_the_complete_snapshot(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            tmp = Path(tmp_dir)
+            jobs_dir = tmp / "jobs"
+            snapshot_dir = tmp / "batch_masters"
+            row = build_master(jobs_dir)
+            work_dir = Path(str(row["work_dir"]))
+            speaker = work_dir / "speaker_track.json"
+
+            with (
+                mock.patch.object(storage_cleanup, "JOBS_DIR", jobs_dir),
+                mock.patch.object(batch_master_snapshot, "JOBS_DIR", jobs_dir),
+                mock.patch.object(batch_master_snapshot, "BATCH_MASTER_SNAPSHOT_DIR", snapshot_dir),
+            ):
+                self.assertTrue(batch_master_snapshot.snapshot_batch_master(row)["ok"])
+                speaker.unlink()
+                self.assertFalse(speaker.exists())
+                restored = batch_master_snapshot.restore_batch_master_work_dir(row)
+
+            self.assertEqual(restored, work_dir.resolve())
+            self.assertEqual(speaker.read_bytes(), b"{}")
+
+    def test_snapshot_availability_requires_every_manifest_file(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            tmp = Path(tmp_dir)
+            jobs_dir = tmp / "jobs"
+            snapshot_dir = tmp / "batch_masters"
+            row = build_master(jobs_dir)
+            with (
+                mock.patch.object(storage_cleanup, "JOBS_DIR", jobs_dir),
+                mock.patch.object(batch_master_snapshot, "JOBS_DIR", jobs_dir),
+                mock.patch.object(batch_master_snapshot, "BATCH_MASTER_SNAPSHOT_DIR", snapshot_dir),
+            ):
+                self.assertTrue(batch_master_snapshot.snapshot_batch_master(row)["ok"])
+                manifest = batch_master_snapshot.read_snapshot_manifest("job_master")
+                missing = manifest["files"][0]["path"]
+                (snapshot_dir / "job_master" / "files" / missing).unlink()
+                self.assertFalse(batch_master_snapshot.batch_master_snapshot_available("job_master"))
+
+    def test_malformed_manifest_version_fails_closed(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            snapshot_dir = Path(tmp_dir) / "batch_masters"
+            root = snapshot_dir / "job_master"
+            root.mkdir(parents=True)
+            (root / "manifest.json").write_text(
+                json.dumps({"version": "not-an-integer", "files": []}),
+                encoding="utf-8",
+            )
+            with mock.patch.object(
+                batch_master_snapshot, "BATCH_MASTER_SNAPSHOT_DIR", snapshot_dir
+            ):
+                self.assertFalse(
+                    batch_master_snapshot.batch_master_snapshot_available("job_master")
+                )
 
     def test_variant_rows_are_never_snapshotted(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
@@ -428,6 +511,27 @@ class ReclaimVerdictTests(unittest.TestCase):
         self.assertTrue(verdict["reclaimable"])
         self.assertIn("snapshot", verdict["reason"])
 
+    def test_snapshot_does_not_allow_reclaim_during_an_active_variant(self) -> None:
+        with (
+            mock.patch.object(
+                storage_cleanup, "_child_status_counts", return_value={"PROCESSING": 1}
+            ),
+            mock.patch.object(
+                batch_master_snapshot, "batch_master_snapshot_available", return_value=True
+            ),
+        ):
+            verdict = storage_cleanup.job_dir_reclaim_verdict(
+                {
+                    "id": "job_master",
+                    "status": "COMPLETED",
+                    "project_mode": "growth",
+                    "parent_job_id": "",
+                }
+            )
+
+        self.assertFalse(verdict["reclaimable"])
+        self.assertIn("actively", verdict["reason"])
+
     def test_variants_are_always_reclaimable(self) -> None:
         verdict = storage_cleanup.job_dir_reclaim_verdict(
             {
@@ -517,6 +621,18 @@ class FanOutApiTests(unittest.TestCase):
                 resolved_from.append(parent_work_dir)
             return Path("/case.mp4"), Path("/case.plan.json"), None
 
+        def insert_variants(parent_job_id, count, payload_factory, *, target_total=None):
+            created = [payload_factory(index) for index in range(1, count + 1)]
+            inserted.extend(created)
+            return {
+                "created": created,
+                "count": len(created),
+                "existingCount": 0,
+                "totalCount": len(created),
+                "targetTotal": target_total,
+                "targetSatisfied": target_total is not None and len(created) >= target_total,
+            }
+
         return inserted, (
             mock.patch("app.main.get_job_row", return_value=row),
             mock.patch("app.main.restore_batch_master_work_dir", return_value=restored),
@@ -526,8 +642,7 @@ class FanOutApiTests(unittest.TestCase):
                 "app.main._all_character_options",
                 return_value=[{"id": "stewie_clean", "slot": "left"}, {"id": "peter_clean", "slot": "right"}],
             ),
-            mock.patch("app.main.list_jobs", return_value=[]),
-            mock.patch("app.main.insert_job", side_effect=inserted.append),
+            mock.patch("app.main.insert_batch_variant_jobs", side_effect=insert_variants),
             mock.patch("app.main.trigger_queue"),
             mock.patch("app.main.update_job_fanout"),
         )
@@ -643,6 +758,136 @@ class FanOutApiTests(unittest.TestCase):
         self.assertIn("reclaimed", str(marked[0]["blocked_reason"]))
 
 
+class AtomicFanOutDatabaseTests(unittest.TestCase):
+    """The target is reconciled in one transaction, including its row inserts."""
+
+    @staticmethod
+    def _payload(
+        job_id: str,
+        *,
+        status: str = "QUEUED",
+        parent_job_id: str | None = None,
+        variant_index: int | None = None,
+    ) -> dict[str, object]:
+        now = "2026-08-01T00:00:00Z"
+        return {
+            "id": job_id,
+            "source_video_id": "source",
+            "title": job_id,
+            "status": status,
+            "phase": "Queued",
+            "progress": 0,
+            "created_at": now,
+            "updated_at": now,
+            "duration_label": "00:30",
+            "source_type": "profile",
+            "source_label": "@source",
+            "poster_seed": job_id,
+            "credits_cost": 0,
+            "selected_character_ids": "[]",
+            "subtitle_template_id": "signal-yellow",
+            "subtitle_position": "bottom",
+            "resolution": "1080x1920",
+            "output_label": job_id,
+            "project_mode": "growth",
+            "parent_job_id": parent_job_id,
+            "variant_index": variant_index,
+        }
+
+    def _with_db(self, callback):
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            database = Path(tmp_dir) / "fanout.sqlite3"
+            with mock.patch.object(db, "DB_PATH", database):
+                db.init_db()
+                db.insert_job(self._payload("job_master", status="COMPLETED"))
+                return callback()
+
+    def test_declared_target_is_idempotent_and_manual_waves_still_add(self) -> None:
+        def exercise():
+            factory = lambda index: self._payload(f"job_master_v{index}")
+            first = db.insert_batch_variant_jobs(
+                "job_master", 3, factory, target_total=3
+            )
+            replay = db.insert_batch_variant_jobs(
+                "job_master", 3, factory, target_total=3
+            )
+            manual = db.insert_batch_variant_jobs("job_master", 2, factory)
+            with db.connect() as conn:
+                indexes = [
+                    int(row["variant_index"])
+                    for row in conn.execute(
+                        "SELECT variant_index FROM jobs WHERE parent_job_id = ? ORDER BY variant_index",
+                        ("job_master",),
+                    ).fetchall()
+                ]
+            return first, replay, manual, indexes
+
+        first, replay, manual, indexes = self._with_db(exercise)
+        self.assertEqual(first["count"], 3)
+        self.assertTrue(first["targetSatisfied"])
+        self.assertEqual(replay["count"], 0)
+        self.assertTrue(replay["targetSatisfied"])
+        self.assertEqual(manual["count"], 2)
+        self.assertEqual(indexes, [1, 2, 3, 4, 5])
+
+    def test_factory_failure_rolls_back_the_entire_wave(self) -> None:
+        def exercise():
+            def factory(index):
+                if index == 2:
+                    raise RuntimeError("payload build failed")
+                return self._payload(f"job_master_v{index}")
+
+            with self.assertRaisesRegex(RuntimeError, "payload build failed"):
+                db.insert_batch_variant_jobs("job_master", 3, factory)
+            with db.connect() as conn:
+                return int(
+                    conn.execute(
+                        "SELECT COUNT(*) AS n FROM jobs WHERE parent_job_id = ?",
+                        ("job_master",),
+                    ).fetchone()["n"]
+                )
+
+        self.assertEqual(self._with_db(exercise), 0)
+
+    def test_concurrent_declared_calls_create_exactly_one_target(self) -> None:
+        def exercise():
+            counts: list[int] = []
+            failures: list[Exception] = []
+
+            def run() -> None:
+                try:
+                    result = db.insert_batch_variant_jobs(
+                        "job_master",
+                        10,
+                        lambda index: self._payload(
+                            f"job_master_v{index}_{threading.get_ident()}"
+                        ),
+                        target_total=10,
+                    )
+                    counts.append(int(result["count"]))
+                except Exception as exc:  # pragma: no cover - asserted below
+                    failures.append(exc)
+
+            threads = [threading.Thread(target=run) for _ in range(2)]
+            for thread in threads:
+                thread.start()
+            for thread in threads:
+                thread.join()
+            with db.connect() as conn:
+                total = int(
+                    conn.execute(
+                        "SELECT COUNT(*) AS n FROM jobs WHERE parent_job_id = ?",
+                        ("job_master",),
+                    ).fetchone()["n"]
+                )
+            return counts, failures, total
+
+        counts, failures, total = self._with_db(exercise)
+        self.assertEqual(failures, [])
+        self.assertEqual(sorted(counts), [0, 10])
+        self.assertEqual(total, 10)
+
+
 class CompletionTriggeredFanOutTests(unittest.TestCase):
     """B2: fan at completion so no reclaimer ever sees an unfanned master."""
 
@@ -666,9 +911,7 @@ class CompletionTriggeredFanOutTests(unittest.TestCase):
             mock.patch.object(job_completion, "sweep_batch_master_snapshots", return_value={"checked": 0}),
             mock.patch.object(job_completion, "cleanup_after_job_completed", return_value=[]),
             mock.patch.object(job_completion, "_start_render_artifact_sync", return_value={"ok": True}),
-            mock.patch.object(job_completion, "_has_children", return_value=has_children),
-            mock.patch.object(job_completion, "update_job_fanout"),
-            mock.patch("app.main.create_batch_variants", side_effect=fanner),
+            mock.patch("app.main.create_declared_batch_variants", side_effect=fanner),
         ):
             return job_completion.handle_job_completed("job_master")
 
@@ -677,7 +920,12 @@ class CompletionTriggeredFanOutTests(unittest.TestCase):
 
         def fanner(job_id, request):
             calls.append((job_id, request.count))
-            return {"ok": True, "count": request.count}
+            return {
+                "ok": True,
+                "count": request.count,
+                "totalCount": request.count,
+                "targetSatisfied": True,
+            }
 
         result = self._run(self._master_row(), has_children=False, fanner=fanner)
 
@@ -696,16 +944,22 @@ class CompletionTriggeredFanOutTests(unittest.TestCase):
         self.assertEqual(calls, [])
         self.assertTrue(result["fanout"]["skipped"])
 
-    def test_already_fanned_master_is_not_fanned_twice(self) -> None:
+    def test_already_fanned_master_reconciles_without_a_second_wave(self) -> None:
         calls: list[str] = []
+
+        def already_satisfied(job_id, request):
+            calls.append(job_id)
+            return {"count": 0, "totalCount": request.count, "targetSatisfied": True}
+
         result = self._run(
             self._master_row(),
             has_children=True,
-            fanner=lambda job_id, request: calls.append(job_id),
+            fanner=already_satisfied,
         )
 
-        self.assertEqual(calls, [])
-        self.assertEqual(result["fanout"]["reason"], "variants already exist")
+        self.assertEqual(calls, ["job_master"])
+        self.assertTrue(result["fanout"]["ok"])
+        self.assertEqual(result["fanout"]["count"], 0)
 
     def test_variant_completion_never_fans(self) -> None:
         row = self._master_row()
@@ -793,7 +1047,6 @@ class CompletionTriggeredFanOutTests(unittest.TestCase):
             mock.patch.object(job_completion, "sweep_batch_master_snapshots", return_value={"checked": 0}),
             mock.patch.object(job_completion, "cleanup_after_job_completed", return_value=[]),
             mock.patch.object(job_completion, "_start_render_artifact_sync", return_value={"ok": True}),
-            mock.patch.object(job_completion, "_has_children", return_value=True),
             mock.patch.object(
                 job_completion,
                 "prune_batch_master_snapshot",
@@ -821,11 +1074,13 @@ class CompletionTriggeredFanOutTests(unittest.TestCase):
             ),
             mock.patch.object(job_completion, "_start_render_artifact_sync", return_value={"ok": True}),
             mock.patch.object(job_completion, "sweep_batch_master_snapshots", return_value={"checked": 0}),
-            mock.patch.object(job_completion, "_has_children", return_value=False),
-            mock.patch.object(job_completion, "update_job_fanout"),
             mock.patch(
-                "app.main.create_batch_variants",
-                side_effect=lambda job_id, request: order.append("fanout") or {"count": request.count},
+                "app.main.create_declared_batch_variants",
+                side_effect=lambda job_id, request: order.append("fanout") or {
+                    "count": request.count,
+                    "totalCount": request.count,
+                    "targetSatisfied": True,
+                },
             ),
         ):
             job_completion.handle_job_completed("job_master")

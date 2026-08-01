@@ -3561,11 +3561,25 @@ def resolve_extraction_release_decision(
     creator_identity_blocked = final_qa_has_creator_identity_leak(summary) or bool(
         gate.get("creator_identity_blocked")
     )
+    summary_meta = summary.get("meta") if isinstance(summary.get("meta"), dict) else {}
+    real_clean_qa = (
+        bool(summary.get("pass"))
+        and not list(summary.get("issues") or [])
+        and not bool(
+            summary.get("fallback")
+            or summary.get("timeout_fallback")
+            or summary.get("fallback_reason")
+            or summary.get("template_match_fallback")
+            or summary_meta.get("timeout_fallback")
+            or summary_meta.get("execution_error")
+        )
+    )
     # ``fatal_issues`` is a subset of ``unwaivable_issues`` today, but it is
     # named here so that narrowing TERMINAL_UNWAIVABLE_ISSUE_TYPES can never
     # silently drop the fatal veto at this site.
     terminal_no_broll = (
         bool(gate.get("terminal_no_broll_delivery"))
+        and real_clean_qa
         and not fatal_issues
         and not unwaivable_issues
         and not creator_identity_blocked

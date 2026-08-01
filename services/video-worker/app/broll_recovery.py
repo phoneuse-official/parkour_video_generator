@@ -24,6 +24,13 @@ OMIT_REVIEW_TOLERANCE_SEC = 0.12
 MAX_SAFE_FALLBACK_SPANS = 12
 SOURCE_CARD_PRESENTATION = "source_card"
 TERMINAL_STRIP_FALLBACK = "terminal_omit"
+FULL_FRAME_REGION = {
+    "shape": "rect",
+    "x": 0.0,
+    "y": 0.0,
+    "w": 1.0,
+    "h": 1.0,
+}
 
 
 def _finite_float(value: object, default: float = 0.0) -> float:
@@ -313,6 +320,44 @@ def _unit_retains_broll(unit: dict[str, object]) -> bool:
     )
 
 
+def _regions_cover_full_frame(regions: object) -> bool:
+    """Whether one region provably preserves the whole pre-appended ad.
+
+    The hard ad is a complete video frame, not an extracted crop. Requiring a
+    full-frame rectangle makes the retention claim fail closed: a handful of
+    old keep regions in the ad window is not the same thing as keeping the ad.
+    """
+
+    for region in regions if isinstance(regions, list) else []:
+        if not isinstance(region, dict):
+            continue
+        if str(region.get("shape") or "rect").strip().casefold() != "rect":
+            continue
+        x = _finite_float(region.get("x"), 1.0)
+        y = _finite_float(region.get("y"), 1.0)
+        right = x + _finite_float(region.get("w"), 0.0)
+        bottom = y + _finite_float(region.get("h"), 0.0)
+        if x <= 1e-3 and y <= 1e-3 and right >= 1.0 - 1e-3 and bottom >= 1.0 - 1e-3:
+            return True
+    return False
+
+
+def _unit_retains_full_frame(unit: dict[str, object]) -> bool:
+    if "keep" not in str(unit.get("action") or "").strip().casefold():
+        return False
+    keyframes = unit.get("regions_keyframes")
+    if isinstance(keyframes, list) and keyframes:
+        return all(
+            isinstance(keyframe, dict)
+            and _regions_cover_full_frame(keyframe.get("regions_norm"))
+            for keyframe in keyframes
+        )
+    return _regions_cover_full_frame(
+        unit.get("regions_norm")
+        or ([unit["bbox_norm"]] if isinstance(unit.get("bbox_norm"), dict) else [])
+    )
+
+
 def _normalized_protected_start(protected_start_sec: object) -> float | None:
     """The hard-ad boundary, or ``None`` when there is nothing to protect."""
 
@@ -384,11 +429,93 @@ def plan_retains_hard_ad(
         return True
     kind, units = _plan_units(plan_payload)
     duration = _plan_duration_sec(plan_payload)
-    return any(
-        _unit_retains_broll(unit)
-        for unit in _render_visible_units(kind, units, duration_sec=duration)
-        if _unit_is_protected(kind, unit, protected)
+    if kind == "frames":
+        ordered = _ordered_frame_rows(units)
+        active_index: int | None = None
+        for index, unit in enumerate(ordered):
+            if _finite_float(unit.get("time_sec")) <= protected + 1e-6:
+                active_index = index
+            else:
+                break
+        if active_index is None:
+            return False
+        visible = _render_visible_units(
+            kind,
+            ordered[active_index:],
+            duration_sec=duration,
+        )
+        return bool(visible) and all(
+            _unit_retains_full_frame(unit)
+            for unit in visible
+        )
+
+    timeline_end = duration or max(
+        (_finite_float(unit.get("end")) for unit in units),
+        default=protected,
     )
+    if timeline_end <= protected + 1e-6:
+        return False
+    cursor = protected
+    for unit in sorted(units, key=lambda item: _finite_float(item.get("start"))):
+        start = _finite_float(unit.get("start"))
+        end = _finite_float(unit.get("end"), start)
+        if end <= protected + 1e-6:
+            continue
+        if start > cursor + 1e-3 or not _unit_retains_full_frame(unit):
+            return False
+        cursor = max(cursor, end)
+        if cursor >= timeline_end - 1e-3:
+            return True
+    return False
+
+
+def _canonical_hard_ad_units(
+    kind: str,
+    units: list[dict[str, object]],
+    *,
+    protected_start_sec: float,
+    duration_sec: float | None,
+) -> tuple[list[dict[str, object]], int]:
+    """Replace the protected tail with one provably complete hard-ad keep."""
+
+    boundary = protected_start_sec
+    rewritten = sum(
+        1 for unit in units if _unit_is_protected(kind, unit, boundary)
+    )
+    before = [
+        unit for unit in units if not _unit_is_protected(kind, unit, boundary)
+    ]
+    if kind == "frames":
+        marker: dict[str, object] = {
+            "time_sec": round(boundary, 3),
+            "action": "keep_regions",
+            "regions_norm": [copy.deepcopy(FULL_FRAME_REGION)],
+            "bbox_norm": copy.deepcopy(FULL_FRAME_REGION),
+            "confidence": 1.0,
+        }
+        _append_note(marker, "terminal no-broll delivery: full hard-ad frame restored")
+        return _ordered_frame_rows([*before, marker]), max(1, rewritten)
+
+    timeline_end = duration_sec or max(
+        (_finite_float(unit.get("end")) for unit in units),
+        default=boundary,
+    )
+    if timeline_end <= boundary + 1e-6:
+        return before, rewritten
+    protected_segment: dict[str, object] = {
+        "start": round(boundary, 3),
+        "end": round(timeline_end, 3),
+        "action": "keep_regions",
+        "confidence": 1.0,
+        "regions_norm": [copy.deepcopy(FULL_FRAME_REGION)],
+        "bbox_norm": copy.deepcopy(FULL_FRAME_REGION),
+        "regions_keyframes": [
+            {"t": round(boundary, 3), "regions_norm": [copy.deepcopy(FULL_FRAME_REGION)]},
+            {"t": round(timeline_end, 3), "regions_norm": [copy.deepcopy(FULL_FRAME_REGION)]},
+        ],
+        "reason": "terminal no-broll delivery: full hard-ad frame restored",
+    }
+    return [*before, protected_segment], max(1, rewritten)
 
 
 def _split_units_at_boundary(
@@ -457,8 +584,9 @@ def build_no_broll_plan(
     unchanged in that case and never re-adds it. Stripping that window would
     play the ad's audio over parkour gameplay with no ad on screen. Callers
     pass the boundary as ``protected_start_sec`` (the same value the pipeline
-    hands the QA reviewers as ``--hard-ad-start-sec``) and everything at or
-    after it is preserved verbatim.
+    hands the QA reviewers as ``--hard-ad-start-sec``). The tail is rebuilt as
+    one continuous full-frame keep, because partial historical keep regions do
+    not prove that the complete ad remains visible.
 
     Returns the rewritten plan and the number of render-visible units that had
     carried strippable B-roll. A count of zero means the plan already shipped
@@ -469,10 +597,16 @@ def build_no_broll_plan(
     plan = copy.deepcopy(plan_payload) if isinstance(plan_payload, dict) else {}
     kind, units = _plan_units(plan)
     protected = _normalized_protected_start(protected_start_sec)
+    duration = _plan_duration_sec(plan)
+    protected_rewritten_units = 0
     if protected is not None:
         units = _split_units_at_boundary(kind, units, protected)
-
-    duration = _plan_duration_sec(plan)
+        units, protected_rewritten_units = _canonical_hard_ad_units(
+            kind,
+            units,
+            protected_start_sec=protected,
+            duration_sec=duration,
+        )
     visible = {
         id(unit) for unit in _render_visible_units(kind, units, duration_sec=duration)
     }
@@ -533,6 +667,7 @@ def build_no_broll_plan(
         "terminal_strip_all": True,
         "terminal_stripped_units": stripped,
         "terminal_protected_units": protected_units,
+        "terminal_protected_rewritten_units": protected_rewritten_units,
         "terminal_protected_start_sec": (
             round(protected, 3) if protected is not None else None
         ),
@@ -608,25 +743,51 @@ def terminal_delivery_permitted(
 ) -> bool:
     """Whether a no-B-roll delivery may ship, judged AFTER the strip.
 
-    Two classes survive the strip and keep their hard block regardless of how
-    exhausted the repair budget is:
-
-    * the fatal set — someone else's face, the wrong content, a risky QA
-      fallback; removing B-roll fixes none of them;
-    * subtitle_leak and character_leak — a caption or a person STILL flagged
-      once every region is gone is baked into the base video, not the removed
-      overlay, so the strip provably did not clear it.
+    Acceptance is fail-closed: a real, non-fallback review must pass with zero
+    residual issues. In particular, subtitle/character leakage still present
+    after stripping is baked into the base video and can never be waived.
 
     Call this on a post-strip payload only. On a pre-strip payload it would
     reject leaks the strip was about to fix; use ``terminal_rung_reachable``
     for that decision.
     """
 
-    for payload in (qa_payload, dense_payload):
+    qa = qa_payload if isinstance(qa_payload, dict) else {}
+    qa_meta = qa.get("meta") if isinstance(qa.get("meta"), dict) else {}
+    if (
+        not qa
+        or not bool(qa.get("pass"))
+        or bool(
+            qa.get("fallback")
+            or qa.get("timeout_fallback")
+            or qa.get("fallback_reason")
+            or qa.get("template_match_fallback")
+            or qa_meta.get("timeout_fallback")
+            or qa_meta.get("execution_error")
+        )
+        or list(qa.get("issues") or [])
+    ):
+        return False
+
+    for payload in (qa, dense_payload):
         data = payload if isinstance(payload, dict) else {}
-        for issue in list(data.get("issues") or []):
-            if issue_survives_terminal_no_broll(issue):
+        meta = data.get("meta") if isinstance(data.get("meta"), dict) else {}
+        if bool(
+            data.get("fallback")
+            or data.get("timeout_fallback")
+            or data.get("fallback_reason")
+            or data.get("template_match_fallback")
+            or meta.get("timeout_fallback")
+            or meta.get("execution_error")
+        ):
+            return False
+        try:
+            if int(data.get("flagged_count") or 0) > 0:
                 return False
+        except (TypeError, ValueError):
+            return False
+        if list(data.get("issues") or []):
+            return False
         if payload_has_creator_identity_leak(data):
             return False
     return True
