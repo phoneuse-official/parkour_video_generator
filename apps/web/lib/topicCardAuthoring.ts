@@ -264,11 +264,27 @@ type NumericClaim = {
   value: string;
   /** "" when the number carries no magnitude/unit word. */
   magnitude: string;
+  /** Whether FACTS stated this as exact, approximate, or a bound. Dropping
+   * "nearly" from "nearly 1,200" fabricates an exact count even though the
+   * digits are unchanged. */
+  qualifier: "exact" | "approximate" | "nearly" | "lower_bound" | "upper_bound";
   /** Nearby stemmed content tokens describing what the number quantifies. */
   nouns: readonly string[];
   /** Human-readable form for the error message. */
   label: string;
 };
+
+function numericQualifierAt(
+  text: string,
+  start: number,
+): NumericClaim["qualifier"] {
+  const prefix = text.slice(Math.max(0, start - 32), start).toLowerCase();
+  if (/(?:more\s+than|over|above|at\s+least)\s*$/.test(prefix)) return "lower_bound";
+  if (/(?:less\s+than|under|below|at\s+most)\s*$/.test(prefix)) return "upper_bound";
+  if (/(?:nearly|almost)\s*$/.test(prefix)) return "nearly";
+  if (/(?:about|roughly|around|approximately|approx\.?)\s*$/.test(prefix)) return "approximate";
+  return "exact";
+}
 
 function stemToken(token: string): string {
   const lowered = token.toLowerCase().replace(/['’]s$/, "");
@@ -401,6 +417,7 @@ function numericClaims(text: string): NumericClaim[] {
     claims.push({
       value,
       magnitude,
+      qualifier: numericQualifierAt(normalized, start),
       nouns,
       label: magnitude ? `${value} ${magnitude}` : value,
     });
@@ -423,6 +440,7 @@ function numericClaims(text: string): NumericClaim[] {
     claims.push({
       value,
       magnitude: resolved,
+      qualifier: numericQualifierAt(normalized, start),
       nouns,
       label,
     });
@@ -532,6 +550,7 @@ export function validateTopicBoundScriptFacts(
   const issues: string[] = [];
   const invented: string[] = [];
   const remagnituded: string[] = [];
+  const requantified: string[] = [];
   const misattached: string[] = [];
   for (const claim of numericClaims(script)) {
     if (!allowedValues.has(claim.value)) {
@@ -545,7 +564,15 @@ export function validateTopicBoundScriptFacts(
       if (!remagnituded.includes(label)) remagnituded.push(label);
       continue;
     }
-    const compatible = sameMagnitude.some((fact) =>
+    const sameQualifier = sameMagnitude.filter((fact) => fact.qualifier === claim.qualifier);
+    if (sameQualifier.length === 0) {
+      const label = claim.qualifier === "exact"
+        ? `${claim.label} (exact)`
+        : `${claim.label} (${claim.qualifier})`;
+      if (!requantified.includes(label)) requantified.push(label);
+      continue;
+    }
+    const compatible = sameQualifier.some((fact) =>
       claim.nouns.length === 0 ||
       fact.nouns.length === 0 ||
       fact.nouns.some((noun) => claim.nouns.includes(noun))
@@ -558,6 +585,11 @@ export function validateTopicBoundScriptFacts(
   if (remagnituded.length > 0) {
     issues.push(
       `topic-bound script restates a FACTS number with a unit or magnitude the FACTS never used: ${remagnituded.join(", ")}`,
+    );
+  }
+  if (requantified.length > 0) {
+    issues.push(
+      `topic-bound script drops or changes a FACTS numeric qualifier: ${requantified.join(", ")}`,
     );
   }
   if (misattached.length > 0) {
@@ -665,14 +697,14 @@ export function buildExclusiveTopicAssignmentBrief(params: {
     `${params.referenceId}: SCRIPT THESIS — ${headline} Open line 1 directly on this concrete number or paradox: ${curiositySeed}`,
     `EXPLANATORY ANGLE: explain exactly one mechanism concretely enough that a viewer could repeat it to a friend: ${mechanism}`,
     `COMEDY AXIS: every joke must be ON this actual event — ${comedyAxis} A generic bit that could attach to any topic is a failure.`,
-    `CLOSER: ${params.integrationStyle === "none" ? "the final turn" : "the last pre-CTA beat"} must take a side or pose a two-sided question that provokes replies: ${closer}`,
+    `CLOSER: ${params.integrationStyle === "none" ? "the final turn" : "the last pre-CTA beat"} must take a side or pose a two-sided question that provokes replies: ${closer} Preserve every mechanism qualifier from FACTS; never turn a narrow failure (for example weak seed generation) into a category-wide claim (for example all seeds or all cold wallets are unsafe).`,
     `PRODUCT ROLE IN THIS STORY (${params.integrationStyle} integration): ${integrationStyleGuidance(params.companyId ?? "dapital", params.integrationStyle)}`,
     // Both grades now authorize the literal fact. The old narrative-grade line
     // told the writer NOT to state numbers, dates, or named sources, which
     // contradicted the SCRIPT THESIS's own "open on this concrete number"
     // instruction and made a real news script impossible to write.
-    `FACTS — every number, date, or named event spoken in the dialogue must come from this list, and everything in it may be stated literally, including the real company or person the story is about; never invent, round, or extend a stat:\n${factLines.join("\n")}`,
-    "HARD FLOOR: no named-third-party attacks (report and joke about the EVENT, never call a real company or person a scam, fraud, or criminal), no guaranteed or promised outcomes, no trading/investment/career instructions, and no stat absent from the FACTS list above.",
+    `FACTS — every number, date, or named event spoken in the dialogue must come from this list, and everything in it may be stated literally, including the real company or person the story is about; never invent, round, or extend a stat. Preserve the complete unit when restating one: $70 million may be "$70 million" or "seventy million dollars," never bare "70 million" or "seventy million"; likewise never drop percent, basis points, wallet/user counts, or another stated unit. Preserve numeric qualifiers too: "nearly 1,200" may become "almost 1,200," never exact "1,200"; "more than" may become "over," never exact:\n${factLines.join("\n")}`,
+    "HARD FLOOR: no named-third-party attacks (report and joke about the EVENT, never call a real company or person a scam, fraud, or criminal), no guaranteed or promised outcomes, no trading/investment/career instructions, no stat absent from the FACTS list above, and no broader conclusion than the documented mechanism supports.",
   ].join("\n");
 }
 

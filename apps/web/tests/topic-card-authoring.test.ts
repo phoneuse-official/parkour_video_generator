@@ -232,6 +232,8 @@ describe("topic-card assignment swap (L2/L3)", () => {
           assert.ok(result.assignments[0].brief.includes("[receipt:topic-a-f1]"));
           assert.ok(result.assignments[0].brief.includes("SOURCE EXCERPT: Filing count reached record levels this week"));
           assert.ok(result.assignments[0].brief.includes("never invent, round, or extend a stat"));
+          assert.ok(result.assignments[0].brief.includes("Preserve the complete unit"));
+          assert.ok(result.assignments[0].brief.includes("never turn a narrow failure"));
           // L2: text_only topic has no receipt ids, but its FACTS are still
           // literally speakable — the receipt burden was removed, so the brief
           // no longer tells the writer to avoid numbers, dates, and names.
@@ -519,6 +521,8 @@ describe("topic-card receipt pass-through", () => {
     assert.ok(prompt.includes("- Filing count reached 3 on Tuesday"));
     assert.ok(prompt.includes("(a) CURIOSITY:"));
     assert.ok(prompt.includes("(e) FACTS ONLY:"));
+    assert.ok(prompt.includes("(h) FACT PRECISION:"));
+    assert.ok(prompt.includes("exact 1,200 when FACTS says nearly 1,200"));
     // Out-of-range indexes are dropped, restoring the byte-identical prompt.
     assert.equal(
       inventoryDialogueReviewPrompt("cluely", scripts, {

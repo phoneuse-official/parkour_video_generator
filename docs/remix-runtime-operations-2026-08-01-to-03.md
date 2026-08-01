@@ -296,3 +296,47 @@
 - 使用正式 `batch-action pause` 暂停当时 17 个 Dapital queued 行：`requested=17 / changed=17 / skipped=0 / missing=0`。已在付费链的 3 个 processing 行不打断，goal replacements 保持可逆 PAUSED。
 - 本地修复：FACTS prompt 和签名 binding 同时携带同一前五条 source excerpt；数字单位仍只从货币符号/数字后的单位推导，但被计数对象用数字前后各三个内容词匹配。这不放宽编数字、换量级或换对象底线。
 - 生产原句回归已钉住：`$70 million + nearly 1,200 wallets` 对 `seventy million bucks ... 1,200 cold wallets` 和 `... twelve hundred cold wallets` 两种等价改写都通过；`70 billion`、`70 million lawsuits`、`1,200 million wallets` 全拦。为避免相邻两个词数字串味，单位只取当前数字短语的直接单位，对象词窗口排除数字词。TypeScript 干净，topic 定向 81/81，web 全套 `1201/1201` 通过。修复尚未部署，等当前 master 和 3 个 Dapital paid chains 自然终态后走正常部署。
+
+### 2026-08-01 20:10–20:51 UTC — 活动链自然收敛，第四个 Interviewcoder master 通过
+
+- 为保证修复部署的真实空窗，使用正式 API 暂停尚未 claim 的 4 个 masters；正在跑的 `job_f4a9ee65` 和两条 Dapital 不中断。
+- 两条 Dapital evergreen 任务自然完成；批次在部署前最终为 `COMPLETED=4 / FAILED=3 / PAUSED=116`（completed 包含 1 条更早的基线）。三条 failed 均是同一 cold-wallet 新闻卡的已定位数字权威链误杀，没有新的付费后故障或 circuit open。
+- `job_f4a9ee65` 完成 136-sample v4 和 96-sample v5 dense 审计，越过 v5 Final QA，经 Background Composite / Packaging / Subtitle Render 于 20:50:35 UTC `COMPLETED`。fanout 精确 65 行：3 个被 worker 同时 claim，其余 62 个由监测器立即正式暂停。65/65 目标仍保留。
+- 当前三个在跑 children 为 `job_f4a9ee65_v1_8a323d` / `v2_d2538b` / `v3_204d96`；均继承 `ad_c0594f3c` 和 `peter_interviewcoder`，将继续自然终态并检查 `hard_ad_variant_remix.json`，之后才部署 `2dc8f40`。
+
+### 2026-08-01 20:51–21:14 UTC — 两支 variant 强验收后部署 `2dc8f40`
+
+- fanout 同时 claim 的 3 行中，v3 尚未进入重活，使用正式 API 暂停；v1/v2 已有真实 ffmpeg 进程，让其自然完成。两支均真实出现 `Hard-ad Remix` 阶段并 `COMPLETED`。
+- v1/v2 审计分别为 `inset_blur` / `color_pop`，边界都是 88.516s；最终文件为 82,752,433 / 86,113,393 bytes，97.853 / 98.107s，1080×1920 30fps H.264 + AAC。对官方 `ad_c0594f3c` 同帧 SSIM 为 `0.776522 / 0.757000`，明确排除 raw append。
+- 9 帧 tail contact sheet 肉眼复核：单套 Peter/Stewie、无双字幕；Interviewcoder、`20% OFF`、`interviewpeter20`、DSA/CTA 保留；画面有明显缩放/调色/布局变换。两行合同均为 `peter_interviewcoder`，artifact 快照 available、无 supersede。
+- 部署前守卫：全局 `PROCESSING=0 / QUEUED=0`，没有 Remotion/proven/compose/subtitle 进程，五服务 active，磁盘 60GB free。本地 ops log 用单文件 stash 临时保存，以满足 deploy 的 clean-tree 守卫；部署后立即 pop，日志未丢失。
+- 正常 `scripts/deploy-vps.sh` 完成 pre-build/pre-activation 两份可验证离机 SQLite 备份、pinned runtime install、Next.js build/TypeScript、nginx、服务、smoke 和旧 release prune；未使用 force/skip。生产 release 为 `2dc8f407fb1030d1596060ebef68955e630e3c4e`，五服务 active，磁盘 61GB free。
+- 部署后只正式启动 cold-wallet 首个失败行的 replacement `job_c734ae7de5f4`；必须用同一选题越过数字审稿并生成真正成片，才扩大 Dapital 采样。
+
+### 2026-08-01 21:14–21:23 UTC — 部署后首行是常青槽，纠正 canary 判定
+
+- `job_c734ae7de5f4` 的脚本于新 release 上通过审稿并进入 `Generating media`，但合同为 `G26 / hookFamily=golden_reference / topicId=null`，脚本号 1106；它不是 cold-wallet 新闻题，不能用来证明本次数字权威修复。
+- 原因不是 topic-card 丢失：VPS 上 2026-08-01 Dapital/Cluely card 均存在，`PARKOURFORGE_TOPIC_CARDS=1`。真正原因是生产 `PARKOURFORGE_NEWS_RATIO_DAPITAL=0.3`，只有每十个预留号的前三个是 topic slot；1101–1103 是 cold-wallet，1104–1110 是常青。replacement 保留 goal 补位身份，但不保留原 script number/topic binding。
+- 因此操作闸门改为：用本来就需完成的 Dapital 行有界推进 1107–1110，再以 1111 的真 topic slot 重放同一张 cold-wallet card。已通过正式 batch-action 启动 4 行，总 exclusive 并发仍为 3；剩余批量保持 paused。
+- 放量条件不变：1111 必须带签名 `topicId/topicScopeAuthority`，正确处理 `$70 million` 和 `1,200 wallets`，脚本审稿通过，且最终成片通过视觉/音频/内容抽检。
+
+### 2026-08-01 21:23–21:33 UTC — 1106 成片通过技术/视觉抽检，1107–1110 有界推进
+
+- 1107 `job_6f9a1c0f` 与 1108 `job_a141189a` 先后通过 writer/reviewer 并进入媒体阶段；均为预期的 evergreen 槽，`topicId=null`。1109 由 `job_a050af6d3a82` 取得，1110 对应行仍在等待 worker；剩余批量没有恢复。
+- 1106 `job_c734ae7de5f4` 于 21:31:42 UTC `COMPLETED`。文件存在，81,136,643 bytes / 46.466s / 1080×1920 / 30fps / H.264 + AAC；音频 mean -21.6 dB、peak -2.2 dB。
+- 9 帧 contact sheet 实看有明显语义素材切换、单套 Peter/Stewie、字幕清晰，Dapital 产品画面在后段出场；无黑屏、绿幕、双人物或素材长时间霸屏。脚本是常青虚构场景，只记为 evergreen 成品，不计作新闻路线验收。
+- 为避免 1110 终态后到 1111 之间的空转，又正式恢复一行 `job_5aa6cd20`；当时 live 仍只有 3 processing，queued 为 2。按原 created_at 顺序，它与已启动的 `job_3258d5547d51` 将在 worker 空出时依次取得 1110/1111；没有恢复其他 paused 行。
+
+### 2026-08-01 21:34 UTC — 1109 正当拒稿，goal 再次补位
+
+- `job_a050af6d3a82` 分配 1109，三次 writer/reviewer 候选均在付费媒体前被拒：第一次含无凭证外部/产品能力声称；第二次命中收益承诺短语且 hook 与历史过近；第三次前后都说 Nvidia，却改口为两人不交易同一股票，剧情自相矛盾。这些是应保留的质量/合规门，不放宽。
+- goal 同事务生成 replacement `job_848a9d5a8616`（queued）；当时 Dapital goal 为 `COMPLETED=5 / FAILED=4 / PROCESSING=3 / QUEUED=2 / PAUSED=110`，`status=active`、circuit 未开。
+- 因 1109 已消耗预留号，`job_5aa6cd20` 正式取得 1110 并进入 Script authoring；原 replacement `job_3258d5547d51` rowid 早于新补位，因此仍是下一个 1111 topic-slot canary。
+
+### 2026-08-01 21:42–21:51 UTC — 真新闻 canary 暴露单位/限定词与机制范围缝隙
+
+- `job_3258d5547d51` 正式分配 1111，确实命中 `dapital-2026-08-01-01` cold-wallet topic，但三稿均未通过：第一稿被语义 reviewer 正确拦下，因为把“weak seed generation”歪成“所有 cold wallets 都安全 / 所有 seeds 都能被黑”的虚假二元结尾；第二/三稿把 FACTS 的 `$70 million` 写成裸 `seventy million / 70 million`，被确定性单位门拦下。这说明 source excerpt/1,200 修复生效，但 writer 还会丢 currency unit。
+- goal 生成的 1111 replacement 已立即正式暂停；但 1109 replacement `job_848a9d5a8616` 已在前一行失败释放 slot 的竞态中被 claim 为 1112，不中断已开始的付费链。1112 旧 prompt 第 3 稿通过数字门，证明 `$70 million / seventy million bucks` 与 `nearly 1,200` 的核心 parser 路径能通。
+- 但 1112 又揭示更细的真实性漏洞：首句把凭证的 `nearly 1,200 wallets` 写成精确 `1,200 cold wallets`，且结尾再次做了“Cold Wallets Are Safe / Seeds Can Get Hacked”的过度归纳；该稿可做诊断样本，不计入最终质量样本。
+- 本地修复不放宽单位门：writer brief 和最终 reviewer 新增“保留完整 currency/unit”与“保留 weak seed 等机制限定”指令；数字权威链新增 qualifier 签名语义，`nearly≈almost`、`more than≈over`、`about≈roughly` 可通，但丢掉限定词变精确值必拦。
+- 验证：先级定向 82/82、TypeScript 干净；web 全套 `1202/1202`。第一次手工定向命令因漏 `--conditions=react-server` 发生 `server-only` 环境保护，未运行用例；随后使用仓库正式条件重跑全绿。待当前 1108/1110/1112 自然终态后才提交部署。

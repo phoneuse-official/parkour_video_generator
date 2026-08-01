@@ -539,6 +539,8 @@ describe("topic-card news gates", () => {
     // Retained rules stay in the same block.
     assert.match(prompt, /never call one a scam, fraud, or criminal/i);
     assert.match(prompt, /must stay within that same Gxx FACTS block/i);
+    assert.match(prompt, /Preserve its complete written unit/i);
+    assert.match(prompt, /weak seed generation cannot become a category-wide claim/i);
     // With no receipts there is no exact proof screenshot to bind, so the
     // one-fact-per-turn splice rule is not claimed.
     assert.doesNotMatch(prompt, /one exact proof screenshot/i);
@@ -573,6 +575,8 @@ describe("topic-card news gates", () => {
     assert.doesNotMatch(brief, /do NOT state literal numbers/);
     assert.match(brief, /may be stated literally/);
     assert.match(brief, /never invent, round, or extend a stat/);
+    assert.match(brief, /Preserve the complete unit/);
+    assert.match(brief, /never turn a narrow failure/);
     assert.doesNotMatch(brief, /\[receipt:/);
     // Retained floor.
     assert.match(brief, /no guaranteed or promised outcomes/i);
@@ -689,6 +693,14 @@ describe("news floors: fabricated numbers", () => {
       ),
       [],
     );
+    // Currency omission is not equivalent: the prompt must teach the writer
+    // to retain "dollars" instead of weakening this deterministic rail.
+    assert.ok(
+      validateTopicBoundScriptFacts(
+        "Stewie: Seventy million vanished from nearly twelve hundred cold wallets.",
+        facts,
+      ).some((issue) => /unit or magnitude/.test(issue)),
+    );
     assert.ok(
       validateTopicBoundScriptFacts(
         "Stewie: Seventy billion bucks vanished from nearly 1,200 cold wallets.",
@@ -707,6 +719,30 @@ describe("news floors: fabricated numbers", () => {
         facts,
       ).length > 0,
     );
+  });
+
+  it("preserves numeric qualifiers instead of turning estimates and bounds into exact facts", () => {
+    const qualifiedFacts = [
+      "The attacker swept more than 1,000 BTC from nearly 1,200 wallets while about 40 exchanges watched.",
+    ];
+    assert.deepEqual(
+      validateTopicBoundScriptFacts(
+        "Stewie: The attacker swept over 1,000 BTC from almost 1,200 wallets while roughly 40 exchanges watched.",
+        qualifiedFacts,
+      ),
+      [],
+    );
+    for (const line of [
+      "Stewie: The attacker swept 1,000 BTC from nearly 1,200 wallets while about 40 exchanges watched.",
+      "Stewie: The attacker swept more than 1,000 BTC from 1,200 wallets while about 40 exchanges watched.",
+      "Stewie: The attacker swept more than 1,000 BTC from nearly 1,200 wallets while 40 exchanges watched.",
+    ]) {
+      assert.ok(
+        validateTopicBoundScriptFacts(line, qualifiedFacts)
+          .some((issue) => /drops or changes a FACTS numeric qualifier/.test(issue)),
+        `numeric qualifier slipped through: ${line}`,
+      );
+    }
   });
 
   it("rejects an allowed number attached to something the FACTS never counted", () => {
