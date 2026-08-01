@@ -67,3 +67,10 @@
 - 从不同 Stewie 皮肤抽取 v2/v4/v6 三份最终硬广尾段，视觉均完成 remix，Interview Peter 和品牌/优惠码/20% CTA 保持一致。
 - 三份在约 31 秒都出现 `FOLLOW`，一度按潜在 creator end-card 共同泄漏调查。逐帧读取官方 `/runtime/video-worker/hard_ads/ad_c0594f3c_Interviewcoder-CTA.mov` 后确认：官方广告最后约 0.7 秒本身就是 `OFF. FOLLOW`，与最终成片一致；这不是源作者污染，也不是新增回归。
 - 来源准备（未下单）：现有目录无未使用的 ≤60 秒源，但有 10 条未使用的 60–90 秒合规源。其中 3 条是跨账号同主题复刻；计划只保留最高指标的一条，剩余正好 8 个独立选题，避免为了数量制造重复内容。
+
+### 2026-08-01 13:47–13:51 UTC — 为 8 个 master 补上声明式原子 fanout
+
+- 发现正式 completion handler 已支持按 `batch_variant_target` 立即、幂等、原子补足目标变体，但 `/api/jobs` 之前没有写入这个字段的入口；生产因而依赖 VPS 临时 `pf-auto-variants` 轮询器，后者还会每三分钟对两个历史 blocked master 产生 409 噪声。
+- 本地新增 `batchVariantTarget` 创建合同：仅允许单个 growth master 声明 0–100；目标随 master 在同一 INSERT 边界持久化。后续 8 个 master 将声明 65，完成时在正式链路立即 fanout，轮询器仅作为幂等后备。
+- 验证：相关创建/数据库/原子 fanout 测试 73/73；video-worker 全套 700/700；web TypeScript 检查通过。改动尚未部署，必须等当前 65 波次无活动任务后走正常发布流程。
+- 同期生产推进至 `COMPLETED=12`、`PROCESSING=3`、`QUEUED=50`、`FAILED=0`；12/12 artifact 文件存在且大小匹配。

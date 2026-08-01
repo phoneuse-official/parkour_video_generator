@@ -102,6 +102,16 @@ class RemixSourceCatalogTests(unittest.TestCase):
             db.create_jobs_with_debits([self._job("job_duplicate", "instagram:REEL123")])
         self.assertEqual(int(db.get_user()["credits"]), remaining)  # type: ignore[index]
 
+    def test_declared_variant_target_survives_the_insert_boundary(self) -> None:
+        master = self._job("job_master", "")
+        master["batch_variant_target"] = 65
+
+        db.insert_job(master)
+
+        stored = next(job for job in db.list_jobs() if job["id"] == "job_master")
+        self.assertEqual(stored["batchVariantTarget"], 65)
+        self.assertIsNone(stored["fanoutState"])
+
     def test_historical_manual_job_hides_and_blocks_the_same_reel(self) -> None:
         db.upsert_remix_source_catalog(
             [self._source("OLDREEL", "griffins.tech", 500_000, comments=100)]

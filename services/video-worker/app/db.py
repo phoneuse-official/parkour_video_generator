@@ -988,8 +988,8 @@ JOB_INSERT_SQL = """
       remix_source_key, source_identity_json, contamination_manifest_path, delivery_root_id,
       pipeline, company_id, script_json, contract_json, provenance_json, batch_day_key,
       request_key, generate_post_intent, goal_target, goal_status, goal_circuit_reason,
-      replacement_for_job_id
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      replacement_for_job_id, batch_variant_target, fanout_state, fanout_blocked_reason
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 """
 
 
@@ -1015,6 +1015,9 @@ def _job_insert_params(payload: dict[str, Any]) -> tuple[Any, ...]:
         payload.get("goal_target"), payload.get("goal_status"),
         payload.get("goal_circuit_reason"),
         payload.get("replacement_for_job_id"),
+        payload.get("batch_variant_target"),
+        payload.get("fanout_state"),
+        payload.get("fanout_blocked_reason"),
     )
 
 

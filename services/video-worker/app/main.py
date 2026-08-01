@@ -3819,6 +3819,13 @@ def _queue_job_payload(
         "cta_text": request.ctaText,
         "hard_ad_id": validated_hard_ad_id or _validated_hard_ad_id(request.hardAdId),
         "variant_index": variant_index if variant_count > 1 else None,
+        "batch_variant_target": (
+            int(request.batchVariantTarget)
+            if variant_count == 1
+            and request.projectMode == "growth"
+            and int(request.batchVariantTarget) > 0
+            else None
+        ),
         "remix_source_key": remix_source_key,
         "source_identity_json": source_identity_json,
         "delivery_root_id": delivery_root_id or f"remix:{job_id}",
@@ -3832,6 +3839,13 @@ def create_jobs(request: JobCreateRequest) -> dict[str, Any]:
         raise HTTPException(status_code=400, detail="Select at least one video.")
     request.selectedCharacterIds = _validated_character_ids(request.selectedCharacterIds)
     variant_count = max(1, min(100, int(request.variantCount or 1)))
+    if int(request.batchVariantTarget) > 0 and (
+        variant_count != 1 or request.projectMode != "growth"
+    ):
+        raise HTTPException(
+            status_code=400,
+            detail="A batch variant target requires one growth master per selected source.",
+        )
     if len(selected_videos) * variant_count > 100:
         raise HTTPException(status_code=400, detail="Queue up to 100 remix jobs at once.")
     selected_source_keys = [

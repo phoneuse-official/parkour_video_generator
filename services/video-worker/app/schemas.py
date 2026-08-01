@@ -25,6 +25,10 @@ class JobCreateRequest(BaseModel):
     targetAudience: str = ""
     ctaText: str = ""
     hardAdId: str = ""
+    # A growth master can declare its complete downstream delivery count.
+    # Completion consumes this target atomically; 0 preserves the interactive
+    # one-off behaviour and avoids surprising fan-out for ordinary requests.
+    batchVariantTarget: int = Field(default=0, ge=0, le=100)
 
 
 class TopUpRequest(BaseModel):

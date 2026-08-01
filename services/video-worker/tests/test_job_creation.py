@@ -222,6 +222,56 @@ class JobCreationTests(unittest.TestCase):
         self.assertNotEqual(roots_a, roots_b)
         self.assertTrue(str(next(iter(roots_a))).startswith("remix:job_"))
 
+    def test_growth_master_persists_declared_variant_target(self) -> None:
+        request = JobCreateRequest(
+            sourceVideos=[
+                {"id": "source_a", "title": "A", "sourceRef": "/uploads/a.mp4", "selected": True},
+            ],
+            selectedCharacterIds=["stewie_clean", "peter_interviewcoder"],
+            subtitleTemplateId="signal-yellow",
+            subtitlePosition="safe",
+            variantCount=1,
+            projectMode="growth",
+            scriptInputMode="remix",
+            hardAdId="ad_interviewcoder",
+            batchVariantTarget=65,
+        )
+        inserted: list[dict[str, object]] = []
+        with (
+            mock.patch("app.main._validated_character_ids", side_effect=lambda value: value),
+            mock.patch("app.main._validated_hard_ad_id", return_value="ad_interviewcoder"),
+            mock.patch("app.main.create_jobs_with_debits", side_effect=lambda rows: inserted.extend(rows)),
+            mock.patch("app.main.trigger_queue"),
+            mock.patch("app.main.list_jobs", return_value=[]),
+            mock.patch("app.main.get_user", return_value={}),
+            mock.patch("app.main.list_transactions", return_value=[]),
+        ):
+            create_jobs(request)
+
+        self.assertEqual(len(inserted), 1)
+        self.assertEqual(inserted[0]["batch_variant_target"], 65)
+
+    def test_declared_target_rejects_immediate_multi_variant_request(self) -> None:
+        from fastapi import HTTPException
+
+        request = JobCreateRequest(
+            sourceVideos=[
+                {"id": "source_a", "title": "A", "sourceRef": "/uploads/a.mp4", "selected": True},
+            ],
+            selectedCharacterIds=["stewie_clean", "peter_interviewcoder"],
+            subtitleTemplateId="signal-yellow",
+            subtitlePosition="safe",
+            variantCount=2,
+            projectMode="growth",
+            scriptInputMode="remix",
+            batchVariantTarget=65,
+        )
+        with mock.patch("app.main._validated_character_ids", side_effect=lambda value: value):
+            with self.assertRaises(HTTPException) as caught:
+                create_jobs(request)
+
+        self.assertEqual(caught.exception.status_code, 400)
+
     def test_balanced_variants_rotate_visual_settings(self) -> None:
         request = JobCreateRequest(
             sourceVideos=[],
