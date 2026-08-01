@@ -53,3 +53,10 @@
 - 对 `job_739be41c` 下 64 个 `PAUSED` 子任务执行一次 `batch-action start`：`changed=64`、`skipped=0`、`missing=0`。
 - 恢复后精确状态：`COMPLETED=1`、`PROCESSING=3`、`QUEUED=61`，总数仍为 65，无重复 fanout。
 - 本波次继续作为放量闸门；完成率达到至少 90%、artifact 可用且抽检无共同质量缺陷前，不启动新的 8 个 master 或 120+120 专属批。
+
+### 2026-08-01 13:26–13:28 UTC — 波次持续推进，第二份成片抽检通过
+
+- 运行健康：活动 release 仍为 `b54985e`，部署锁不存在，web/video-worker/exclusive-worker/production-worker/pf-auto-variants 均为 `active`；磁盘 225GB 中剩余 64GB（使用率 71%）。
+- 波次从 `1/65` 推进到 `2/65`，无失败；新完成 `job_739be41c_v1_6ff0bc` 已保存为可用内容寻址 artifact，26,015,918 字节、32.098 秒。
+- 第二份独立画面抽检再次确认：硬广不是原片直连，Minecraft、字幕、Interview Peter/Stewie 与素材切片均参与 remix；`INTERVIEW CODER`、`HACKERRANK`、`INTERVIEWPETER20`、`20% OFF` 可见，未发现共同 CTA 丢失。
+- 65 个子任务的资产全量核对：`hard_ad_id=ad_c0594f3c` 为 65/65；Peter 全部是 `peter_interviewcoder`，仅 Stewie 皮肤按变体轮换。
