@@ -42,6 +42,9 @@ export type ExclusiveWorkerConfig = {
   generateBaseUrl: string;
   /** Remotion browser workers per render, clamped 1-4 (§4.6). */
   renderConcurrency: number;
+  /** Whole-box exclusive renders allowed at once. Media generation can still
+   * overlap; this lease closes the admission-snapshot race between jobs. */
+  renderJobConcurrency: number;
   webRoot: string;
   /** Ledger path pinned from webRoot, never process.cwd() (A6). */
   ledgerPath: string;
@@ -144,6 +147,7 @@ export function resolveExclusiveWorkerConfig(
   // Server-owned render policy, mirroring the legacy batch defaults
   // (dapitalClientBatch serverRenderConcurrency / DEFAULT_BASE_URL).
   const renderConcurrencyRaw = Number(env.EXCLUSIVE_RENDER_CONCURRENCY ?? 1);
+  const renderJobConcurrencyRaw = Number(env.EXCLUSIVE_RENDER_JOB_CONCURRENCY ?? 1);
   return {
     enabled,
     concurrency,
@@ -161,6 +165,9 @@ export function resolveExclusiveWorkerConfig(
       .replace(/\/+$/, ""),
     renderConcurrency: Number.isInteger(renderConcurrencyRaw)
       ? Math.max(1, Math.min(4, renderConcurrencyRaw))
+      : 1,
+    renderJobConcurrency: Number.isInteger(renderJobConcurrencyRaw)
+      ? Math.max(1, Math.min(4, renderJobConcurrencyRaw))
       : 1,
     webRoot,
     ledgerPath: env.SCRIPT_GENERATION_LEDGER_PATH?.trim() ||

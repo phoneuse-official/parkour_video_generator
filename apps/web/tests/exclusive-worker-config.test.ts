@@ -87,4 +87,22 @@ describe("exclusive worker config resolution", () => {
     const config = resolveExclusiveWorkerConfig(enabledEnv(), WEB_ROOT);
     assert.ok(config.progressThrottleMs >= 500);
   });
+
+  it("defaults whole-box render jobs to one and clamps the explicit knob", () => {
+    assert.equal(resolveExclusiveWorkerConfig(enabledEnv(), WEB_ROOT).renderJobConcurrency, 1);
+    assert.equal(
+      resolveExclusiveWorkerConfig(
+        enabledEnv({ EXCLUSIVE_RENDER_JOB_CONCURRENCY: "3" }),
+        WEB_ROOT,
+      ).renderJobConcurrency,
+      3,
+    );
+    assert.equal(
+      resolveExclusiveWorkerConfig(
+        enabledEnv({ EXCLUSIVE_RENDER_JOB_CONCURRENCY: "99" }),
+        WEB_ROOT,
+      ).renderJobConcurrency,
+      4,
+    );
+  });
 });

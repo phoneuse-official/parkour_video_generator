@@ -121,6 +121,7 @@ async function main(): Promise<number> {
   const daemon = createExclusiveWorkerDaemon(
     {
       concurrency: config.concurrency,
+      renderJobConcurrency: config.renderJobConcurrency,
       claimIntervalMs: config.claimIntervalMs,
       heartbeatIntervalMs: config.heartbeatIntervalMs,
       progressThrottleMs: config.progressThrottleMs,
@@ -175,6 +176,7 @@ async function main(): Promise<number> {
   console.log(
     `[exclusive-worker] started: worker=${config.workerId} base=${config.workerBaseUrl} ` +
       `concurrency=${config.concurrency} speedMode=${config.speedMode ? "1" : "0"} ` +
+      `renderJobs=${config.renderJobConcurrency} ` +
       `generatedDir=${config.generatedDir}`,
   );
   await daemon.run();

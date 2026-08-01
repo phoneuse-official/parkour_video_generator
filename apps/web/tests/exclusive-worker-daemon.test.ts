@@ -11,6 +11,7 @@ import type { ExclusiveScriptGenerationProvenance } from "../lib/exclusiveScript
 import type { ExclusiveVisualContract } from "../lib/exclusiveVisualContract";
 import type { ExclusiveWorkerHttp, ExclusiveProgressPost } from "../lib/exclusiveWorkerClient";
 import {
+  createExclusiveRenderLeasePool,
   createExclusiveWorkerDaemon,
   processExclusiveJob,
   type ExclusiveJobContext,
@@ -226,6 +227,30 @@ describe("processExclusiveJob orchestration", () => {
     assert.match(recorded.failed[0]!.error, /TL gate outage/);
   });
 
+  it("always releases the whole-box render lease when rendering throws", async () => {
+    const recorded: Recorded = { progress: [], completed: [], failed: [] };
+    let acquired = 0;
+    let released = 0;
+    const ctx = makeContext(recorded, {
+      renderOne: async (input) => {
+        await input.onPhase?.({ phase: "Rendering", progress: 60 });
+        throw new Error("render exploded");
+      },
+    });
+    ctx.acquireRenderLease = async () => {
+      acquired += 1;
+      return () => {
+        released += 1;
+      };
+    };
+
+    await processExclusiveJob(makeJob(), ctx);
+    assert.equal(acquired, 1);
+    assert.equal(released, 1);
+    assert.equal(recorded.failed.length, 1);
+    assert.match(recorded.failed[0]!.error, /render exploded/);
+  });
+
   it("fails instead of completing when a done result lost its output path (A1)", async () => {
     const recorded: Recorded = { progress: [], completed: [], failed: [] };
     const ctx = makeContext(recorded, {
@@ -282,6 +307,38 @@ describe("processExclusiveJob orchestration", () => {
       ctx,
     );
     assert.equal(renderInputs[0]?.script.variantId, SCRIPT.variantId);
+  });
+});
+
+describe("exclusive whole-box render lease", () => {
+  it("keeps media work concurrent but admits render phases FIFO one at a time", async () => {
+    const pool = createExclusiveRenderLeasePool(1);
+    const firstRelease = await pool.acquire(async () => {
+      assert.fail("the first render must not wait");
+    });
+    let secondAdmitted = false;
+    let waitingReason = "";
+    const second = pool.acquire(async (reason) => {
+      waitingReason = reason;
+    }).then((release) => {
+      secondAdmitted = true;
+      return release;
+    });
+
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(secondAdmitted, false);
+    assert.equal(pool.activeCount(), 1);
+    assert.equal(pool.waitingCount(), 1);
+    assert.match(waitingReason, /1\/1/);
+
+    firstRelease();
+    const secondRelease = await second;
+    assert.equal(secondAdmitted, true);
+    assert.equal(pool.activeCount(), 1);
+    assert.equal(pool.waitingCount(), 0);
+    secondRelease();
+    secondRelease();
+    assert.equal(pool.activeCount(), 0, "release must be idempotent");
   });
 });
 

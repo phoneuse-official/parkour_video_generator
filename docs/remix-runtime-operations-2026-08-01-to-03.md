@@ -360,3 +360,19 @@
 - 本地修复新增 `exclusiveTopicSlotRank(scriptNumber, ratio)`：按绝对 reserved script number 计算其在全局 topic slots 中的 rank，再对 card topics 取模。因此同一号在 one-job 和 batch 模式必定选同一题，但连续新闻号不再永远选 topic 0。
 - 回归钉住 30% 配比的绝对 rank，并分别以三次单 job 调用和一次 batch 调用验证 1101/1102/1103 都是 `topic-c/topic-d/topic-a`，不会回到全 topic-a。定向 83/83、TypeScript 干净、web 全套 `1203/1203`。
 - 1113 失败后 goal replacement 在 slot 释放竞态中已被 claim 为 1114（evergreen）并进入媒体，不中断已开始付费链；其他 queued 为 0。待 1114 自然完成后部署 round-robin 修复。
+
+### 2026-08-01 22:21–22:39 UTC — topic 轮转修复正常部署，1115–1117 有界恢复
+
+- topic rank 修复与回归、当日运行记录提交并推送 `09e047f` (`exclusive: make topic rotation job-stable`)。1114 `job_3f1af9a17c98` 未被中断：外部媒体阶段持续正常 heartbeat，随后进入真实 Remotion 高 CPU 渲染，并于 22:33:23 UTC 完成（`Delivered unscored`）。
+- 部署前硬门全部满足：本地工作树干净，本地/origin/Vercel Production 全部为 `09e047f6ee46225d5e26a9be8abfd062db529cce`；全局 `PROCESSING=0 / QUEUED=0`；无真实 ffmpeg/Remotion；五服务 active。
+- 走正常 `scripts/deploy-vps.sh`，未使用 force/skip。Next build、TypeScript、nginx、smoke、版本身份均通过；pre-build 备份 `/Users/abdullaababakre/.parkourforge/backups/20260801T223425Z-be52f0d1`，pre-activation 备份 `/Users/abdullaababakre/.parkourforge/backups/20260801T223633Z-322aa5ec`，均离机验证。生产 release 已是 `09e047f6ee46225d5e26a9be8abfd062db529cce`，五服务 active，磁盘 60GB free / 73% used。
+- 部署后只通过正式 batch-action 恢复 Dapital 最早 3 个 paused goal 行：`job_c97b01cf`、`job_3a79730e`、`job_91ebd0a2`。三者于 22:39:02 UTC 同时进入 `Script authoring`，预计占 1115–1117（evergreen）；其余 Dapital、全部 Cluely、remix master/variant 继续暂停。计划再以 3+1 有界推进 1118–1120，随后用 1121–1123 验证 cold-wallet/PONS/CZ 三题确实轮转。
+- 操作员补充 hard-ad 硬标准：InterviewCoder master 和每个 variant 都必须实际视觉 remix，禁止 raw tail append。代码审计确认 growth master 会先把 hard ad 放进 Remix 输入再跑整条重构，variant 另有 `Hard-ad Remix` pass 且拒绝 `original` 模式；抽检已完成 master `job_f4a9ee65` 的最终 9.167 秒尾段对原始 ad，SSIM `0.654282`，证明并非像素级直贴。后续仍逐 master 抽样；每个 variant 同时要求 `hard_ad_variant_remix.json`、非 `original` mode 与视觉差异证据。
+
+### 2026-08-01 22:41–23:05 UTC — 真渲染抓到 admission 竞态，FIFO 整机 render lease 待部署
+
+- 1115/1116/1117 三条常青脚本全部通过并进入媒体；渲染开始后 1115/1116 在相隔 18 秒的两个资源快照里同时被 admission 放行。两个 Remotion compositor 各增长到约 11–13GiB RSS，主机 Mem available 从 23GiB 降至 598MiB，swap 从 6.7GiB 增至 8.8GiB。第三条 1117 正确显示 `Waiting for slot`，但“两条整机渲染同时进场”已违背架构 §4.6 的默认单 render job 语义。
+- 为避免 OOM 同时杀死两条，通过正式 batch-action 暂停较晚的 1116 `job_91ebd0a2`；数据库变为 PAUSED 后进程按 worker stop 协议退出，available 恢复至 13GiB，随后 1115 `job_c97b01cf` 于 22:58:30 完成，1117 `job_3a79730e` 单独渲染并于 23:03:08 完成。两条成片均为 `Delivered unscored`。
+- 暂停的 1116 已完成 Remotion、刚进入 `audio mix + mux`，但该中间态没有受信任完成缓存。再次 start 时 A3 正确拒绝同尝试第二次 generate POST，原行转 FAILED：`resume refused a second paid generation ... human retry required`。不手动 retry 同一行；goal 已创建替补 `job_aa45fc3675a8` 并自动 claim（下一预留号 1118），用新任务补足成功目标。此次人工保护付出 1 次已花费但未交付的媒体调用，避免了可能的双 OOM，按真实代价记账。
+- 根因不是单个 Remotion 泄漏，而是 snapshot admission 的 TOCTOU：两个并发 job 在第一个 compositor 尚未反映到内存快照前都看到健康资源。修复在 resident exclusive worker 内新增 FIFO whole-box render lease：媒体生成仍可并行，但 `Rendering` 到 renderOne 完成/异常全程默认只允许 1 条；`finally` 必释放，等待者收到明确 `exclusive render lease busy (1/1)`。新增 `EXCLUSIVE_RENDER_JOB_CONCURRENCY`，默认 1、夹在 1–4，独立于每条 Remotion 的 `EXCLUSIVE_RENDER_CONCURRENCY`。
+- 回归：lease FIFO/活动数/等待数/幂等 release、render throw 释放、配置默认与 clamp；定向 24/24、TypeScript 干净、web 全套 `1206/1206`。当前生产仍为 `09e047f`，代码待 commit/push；先让自动 claim 的 1118 自然终态，再按干净队列正常部署。

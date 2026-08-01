@@ -27,6 +27,7 @@ import type { ExclusiveScriptPhaseOutput } from "@/lib/exclusiveWorkerScriptPhas
 
 export type ExclusiveDaemonRuntimeConfig = {
   concurrency: number;
+  renderJobConcurrency?: number;
   claimIntervalMs: number;
   heartbeatIntervalMs: number;
   progressThrottleMs: number;
@@ -43,6 +44,7 @@ export type ExclusiveJobContext = {
     persistToJobRow: (output: ExclusiveScriptPhaseOutput) => Promise<void>;
   }) => Promise<ExclusiveScriptPhaseOutput>;
   waitForRenderAdmission: (params: ExclusiveAdmissionWaitParams) => Promise<void>;
+  acquireRenderLease?: (onWaiting: (reason: string) => Promise<void>) => Promise<() => void>;
   makeWorkDir: (jobId: string) => Promise<string>;
   cleanupWorkDir: (workDir: string) => Promise<void>;
   log: (message: string) => void;
@@ -65,6 +67,7 @@ export async function processExclusiveJob(
     throttleMs: config.progressThrottleMs,
   });
   let createdWorkDir = "";
+  let releaseRenderLease: (() => void) | undefined;
   try {
     // The job row stores the bare UTC day (the only shape the python queue
     // accepts); the company-scoped composite is stamped on artifacts only.
@@ -144,6 +147,11 @@ export async function processExclusiveJob(
     const onPhase: ExclusivePhaseReporter = async (update) => {
       if (update.phase === "Rendering" && !renderAdmissionChecked) {
         renderAdmissionChecked = true;
+        if (ctx.acquireRenderLease) {
+          releaseRenderLease = await ctx.acquireRenderLease((reason) =>
+            reporter({ phase: "Waiting for slot", message: reason })
+          );
+        }
         await ctx.waitForRenderAdmission({
           onWaiting: (reason) => reporter({ phase: "Waiting for slot", message: reason }),
           yieldToRemixRenders: true,
@@ -212,7 +220,53 @@ export async function processExclusiveJob(
         }`,
       );
     }
+  } finally {
+    releaseRenderLease?.();
   }
+}
+
+export type ExclusiveRenderLeasePool = {
+  acquire: (onWaiting: (reason: string) => Promise<void>) => Promise<() => void>;
+  activeCount: () => number;
+  waitingCount: () => number;
+};
+
+/** Serialize whole-box renders inside the resident worker. Host admission is
+ * snapshot-based; two jobs can otherwise both observe healthy RAM and start
+ * 11-13 GiB Remotion compositors before either snapshot reflects the first. */
+export function createExclusiveRenderLeasePool(limitRaw: number): ExclusiveRenderLeasePool {
+  const limit = Number.isInteger(limitRaw) ? Math.max(1, Math.min(4, limitRaw)) : 1;
+  let active = 0;
+  const waiters: Array<(release: () => void) => void> = [];
+
+  const makeRelease = (): (() => void) => {
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      const next = waiters.shift();
+      if (next) {
+        next(makeRelease());
+        return;
+      }
+      active = Math.max(0, active - 1);
+    };
+  };
+
+  return {
+    acquire: async (onWaiting) => {
+      if (active < limit) {
+        active += 1;
+        return makeRelease();
+      }
+      await onWaiting(`exclusive render lease busy (${active}/${limit})`);
+      return new Promise<() => void>((resolve) => {
+        waiters.push(resolve);
+      });
+    },
+    activeCount: () => active,
+    waitingCount: () => waiters.length,
+  };
 }
 
 export type ExclusiveWorkerDaemonDeps = {
@@ -241,6 +295,7 @@ export function createExclusiveWorkerDaemon(
   const log = deps.log ?? ((message: string) => console.log(message));
   const sleep = deps.sleep ?? ((ms: number) => new Promise((resolve) => setTimeout(resolve, ms)));
   const inFlight = new Map<string, Promise<void>>();
+  const renderLeases = createExclusiveRenderLeasePool(config.renderJobConcurrency ?? 1);
   let stopped = false;
   let loggedConnectionWait = false;
 
@@ -326,6 +381,7 @@ export function createExclusiveWorkerDaemon(
           renderOne: deps.renderOne,
           runScriptPhase: deps.runScriptPhase,
           waitForRenderAdmission: deps.waitForRenderAdmission,
+          acquireRenderLease: (onWaiting) => renderLeases.acquire(onWaiting),
           makeWorkDir: deps.makeWorkDir,
           cleanupWorkDir: deps.cleanupWorkDir,
           log,
