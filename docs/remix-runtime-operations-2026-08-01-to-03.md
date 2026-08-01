@@ -243,3 +243,14 @@
 - 唯一尚未终态的三条链：`job_8331051b` 在 V5 Repair、Cluely `job_0724805f` 与 Dapital `job_7ef8aaf2` 在 Generating media，三者心跳持续。后续 5 master、119 Dapital、114 Cluely 与 124 variants 均为操作性 paused，不会继续 claim。
 - 第一条 Dapital 真实脚本 `xlsx-1099-g19-rally-by-rumor` 已通过 writer/reviewer：用“60 个账号复制同一张截图、旧帖/错币种”解释信息回音室与核对原始作者/时间/标的的机制，Peter/Stewie 冲突和站队式结尾成立；`integrationStyle=none`。内容本身可用，但它由旧 release 生成，最终视觉仍需按 zero-ad 修复前基线单独标记，不能代替部署后样本。
 - `count_render_processes.py` 此刻返回 0，但数据库仍有三个 PROCESSING 且 master 心跳刷新，因此部署判断继续以 API/DB 与真实队列并集 fail closed，未把单一进程计数当作空闲证明。
+
+### 2026-08-01 18:30–18:50 UTC — 活动链收敛，第三个 master 精确 fanout
+
+- Cluely `job_0724805f` 于 18:30 UTC 完成，Dapital `job_7ef8aaf2` 于 18:35 UTC 完成；两条均由旧 release `2163e27` 生成，作为部署前基线，不用于证明 `none` 风格的新视觉语义。
+- Interviewcoder master `job_8331051b` 的 v6 safe fallback 复审仍发现背景漏和 hard-ad missing material，随后按设计进入 v7 terminal-no-broll。v7 真实 QA 为 `pass=true / score=100 / issues=0`，确认广告边界前为纯绿中间层、hard-ad 区间完整保留；之后顺利经过 Speaker Review、Background Composite、Packaging、Subtitle Render，于 18:49:55 UTC `COMPLETED`。
+- fanout 同事务创建恰好 65 个 children，variant index 1–65 唯一；65/65 继承 `ad_c0594f3c`，65/65 `selected_character_ids` 含 `peter_interviewcoder`。自动 worker 已 claim 前 3 个，正式 batch-action 随即暂停其余 62 个 queued children；这 3 个由旧 release 开始执行，必须按已知重复合成风险视为待重跑样本，不能计作质量通过。
+
+### 2026-08-01 19:03–19:10 UTC — 安全部署窗口成立
+
+- `job_8331051b_v1_36b008`、`job_8331051b_v2_363e51`、`job_8331051b_v3_34f6e5` 依次完成。三条都由旧 release 在暂停动作前 claim，统一加入部署后同 ID 重试清单；当前文件只算旧版诊断样本，不计入 65 个合格 variants。
+- 19:10 UTC 双重部署守卫：数据库全局 `PROCESSING=0 / QUEUED=0`，remix 与 exclusive 子集同为 0；进程表没有 Remotion、proven pipeline、compose、subtitle 或任务 ffmpeg；五个生产服务仍为 active。安全窗口成立，允许按正常 `scripts/deploy-vps.sh` 发布，不使用 force/skip guard。
