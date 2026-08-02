@@ -825,3 +825,20 @@
 - 保留真实 V7b case/QA/dense cache，仅正式 start canary。任务仍以同一个 background_leak FAILED；V7b QA 文件没有写入 accepted 元数据，说明生产 orchestrator 没进入接受分支，未误放成片。
 - 在 VPS 上对同一 QA + V5 dense + V7b selected plan + V5 reference plan 直接调用已部署函数：`pass=true / issues=0 / accepted=true`，证明判定函数正确。接线根因为 best candidate 选择 V4，`selected_dense_payload` 因而只指 V4 dense；V4 证据在 plan geometry 比较上正确失败，而拥有 45.5/45.875/46.88 三个 100 分 clean samples 的 V5 dense 根本没送入 adjudicator。
 - 修复为遍历 selected/V4/V5 三套**独立渲染过的 dense evidence**，按 reference full-plan 去重；每套仍必须逐 sample 与当前 selected plan 的 action/geometry 相等，第一套不匹配不会污染第二套。生产形状本地回放精确得到 `evidence_index=2`；负例与全部门槛不变。定向 108/108、worker `757/757`、compileall/diff clean；待提交/部署。
+
+### 2026-08-02 18:31–18:50 UTC — `1d0197a` 部署；真实 master 通过并原子铺出 65 variants
+
+- 多候选 dense 接线修复提交推送为 `1d0197a0e9c5b07fa9506ab9773b142ed685b43c`。正常 `scripts/deploy-vps.sh` 全流程通过；pre-build/pre-activation 离机备份分别为 `/Users/abdullaababakre/.parkourforge/backups/20260802T183642Z-2957373e` 与 `/Users/abdullaababakre/.parkourforge/backups/20260802T183848Z-a51a1268`，locked deps、Next/TypeScript、静态页、nginx、release identity、smoke 与五服务均通过。
+- 部署专属监测切换为 `pf-codex-monitor-1d0197a.service`，每 30 秒写 `/data/parkourforge/runtime/ops/monitor-2026-08-02-1d0197a.jsonl`；首样本 release 正确、全局 idle、ffmpeg=0，Cluely/Dapital 两个 120 goal 分别维持 114/92 个 PAUSED、live=0。
+- 同一生产 V7b QA 经第二套 V5 dense 证据得到 `pass=true / issues=0 / accepted=true / evidence_index=2`。该接受只覆盖 45.0–46.92s 的单一矩形 crop 误报；identity/subtitle/character/watermark、多 issue、几何变化与低分证据仍 fail closed。
+- master `job_ae579877` 继续完成 Speaker Review、Background Composite、Subtitle Render，于 18:49:19 UTC COMPLETED。最终 56.656009s、1080×1920、H.264 + AAC 双声道、52,655,046 bytes；`fanout_state=complete`，同事务创建恰好 65 个 variants。
+- 为先验收再放量，自动 claim 的前 3 个继续运行，随即通过正式 authenticated `batch-action pause` 暂停其余 62 个 queued children：requested/changed=`62/62`，skipped/missing=0。
+
+### 2026-08-02 18:50–19:05 UTC — master 与前三个 variants 通过实物合同；恢复剩余 62
+
+- master compose debug：`standalone_image_video_assets_no_chroma_key`，正文独立素材 233 帧；hard ad=`minecraft_plus_extracted_product_broll`，产品素材 272/272 帧、我方人物 263 帧；`masked_source_region_frames=0`、`safe_fallback_source_card_frames=0`、keep/reject failure=0、Interview Peter 禁止镜像、speaker track 为 explicit。
+- 正文 ledger 为 4 件逐件资产（3 段视频 + 1 张图片），按源时间线覆盖 0.0–1.0、8.0–10.3、22.05–24.55、45.0–46.92s，共 7.72s；源中其余旧 gameplay/template/characters 不进入最终画布。hard-ad manifest 恰好三件：`live_interview_demo` 视频、`dsa_solution_demo` 视频、`discount_code_card` 图片，按 0.0–4.8 / 4.8–7.0 / 7.0–9.167s 重组，广告起点 47.534s。
+- master 正文/CTA 实物 contact sheet 写入 `/data/parkourforge/runtime/ops/job_ae579877-review/` 并人工通过：原视频只贡献音频与逐件独立 B-roll；最终始终是新 Minecraft + Interview Peter/Stewie + 我方字幕。hard ad 为两段产品视频加优惠码图重新装入同一版式，不是整帧源视频、绿幕层或 raw CTA 尾接。
+- v1/v2/v3 于 18:58:21、19:00:29、19:02:39 UTC 依次 COMPLETED，0 FAILED。三份 debug 均为正文 standalone=233、hard ad=272/272、hard-ad characters=263、source-region/safe-fallback=0、Interview Peter 不镜像、explicit speaker track；v1/v2/v3 的正文与 CTA 抽帧人工通过同一合同。
+- artifact DB 已为 master 与 v1/v2/v3 记录四个 content-addressed 持久副本，全部 `availability=available` 且文件真实存在；scratch 被外部 janitor 清理不再等同于成片丢失。
+- 19:04 UTC 经正式 authenticated `batch-action start` 恢复剩余 62 个 children：requested/changed=`62/62`、skipped/missing=0。19:05 监测为 `COMPLETED=3 / PROCESSING=3 / QUEUED=59 / FAILED=0`，ffmpeg=1，root free≈56.2GB；exclusive 双 120 goal 继续 paused。后续失败率、artifact 落盘、画面合同或磁盘出现异常即暂停，不以吞吐覆盖质量闸门。
