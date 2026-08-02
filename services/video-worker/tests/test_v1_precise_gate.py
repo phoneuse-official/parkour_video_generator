@@ -15,6 +15,69 @@ import run_v1_precise_pipeline as precise_v1  # noqa: E402
 
 
 class V1PreciseGateTests(unittest.TestCase):
+    def test_dense_geometry_supersedes_broad_full_video_crop_guess(self) -> None:
+        final_issues = [
+            {
+                "type": "background_leak",
+                "start": 59.0,
+                "end": 62.0,
+                "suggested_action": "adjust_regions",
+                "suggested_regions_keyframes": [
+                    {
+                        "t": 60.5,
+                        "regions_norm": [
+                            {"shape": "circle", "cx": 0.5, "cy": 0.23, "r": 0.16}
+                        ],
+                    }
+                ],
+            }
+        ]
+        dense_issues = [
+            {
+                "type": "background_leak",
+                "start": 60.42,
+                "end": 60.58,
+                "suggested_action": "adjust_regions",
+                "suggested_regions_keyframes": [
+                    {
+                        "t": 60.5,
+                        "regions_norm": [
+                            {"shape": "rect", "x": 0.0, "y": 0.072, "w": 1.0, "h": 0.323}
+                        ],
+                    }
+                ],
+            }
+        ]
+
+        preferred = precise_v1.prefer_dense_repairs(final_issues, dense_issues)
+
+        self.assertEqual(len(preferred), 2)
+        self.assertTrue(preferred[0]["dense_geometry_override"])
+        self.assertEqual(preferred[0]["start"], 59.0)
+        self.assertEqual(preferred[0]["end"], 62.0)
+        self.assertEqual(
+            preferred[0]["suggested_regions_keyframes"][0]["regions_norm"][0]["shape"],
+            "rect",
+        )
+
+    def test_dense_geometry_does_not_supersede_high_risk_leak_types(self) -> None:
+        final_issue = {
+            "type": "character_leak",
+            "start": 10.0,
+            "end": 12.0,
+            "suggested_action": "full_green",
+        }
+        dense_issue = {
+            "type": "character_leak",
+            "start": 10.5,
+            "end": 10.7,
+            "suggested_action": "full_green",
+        }
+
+        preferred = precise_v1.prefer_dense_repairs([final_issue], [dense_issue])
+
+        self.assertEqual(preferred, [final_issue, dense_issue])
+
     def test_dense_keep_step_defaults_to_balanced(self) -> None:
         self.assertEqual(precise_v1.effective_dense_keep_step(None, "balanced"), 0.75)
         self.assertEqual(precise_v1.effective_dense_keep_step(None, "fast"), 1.25)

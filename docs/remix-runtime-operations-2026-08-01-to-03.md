@@ -577,3 +577,20 @@
 - 实际计划证据：V6 full plan 有 `70.386–79.533 keep_regions/full-frame`，但此前的 `70.15–70.40 full_green` segment 横跨边界。`run_apply_full_video_plan` 把 segment end 也转为 70.40 full_green frame；最近行解析于是从 70.40 一直控制到 79.533，几乎整段 CTA 被绿掉。旧 `plan_retains_hard_ad` 只看 canonical segment，没验证转换后的 sidecar，因此合同出现假阳性。
 - V7 residual cleanup 又把 reviewer 的 hard-ad `missing_material` 当普通 residual 送进 generic omit，直接把 canonical hard-ad segment 改为 full_green。08:05 UTC 在 V7 render 中主动 stop；监测确认无 final/proof/children，坏 CTA 没有泄出。
 - 本地修复两层：`preserve_hard_ad_full_frame` 先在 boundary 切开任何 straddling frame/segment，再 canonicalize，保证 protected side 没有旧 end marker；residual issues 先裁到 source timeline，完全位于 hard ad 的任何类型都排除，跨界只保留 source 侧。新增生产形状 `70.15–70.40` 精确回归与 `missing_material 70.4–79.533` 攻击回归；定向 83/83 通过，待完整回归/提交/部署后第五次冷重验。
+
+### 2026-08-02 08:13–08:21 UTC — `b03dbfa` 正常部署；第五次同源冷验启动
+
+- hard-ad 边界切分与 residual scope 修复提交推送为 `b03dbfa1d84c5e4694862cb43a5b97a1e5193001`（`remix: protect hard ad from residual cleanup`）；worker 完整回归 `728/728`，compileall 与 diff check 干净。首次部署等待 Vercel Production 与 main 对齐后走正常 `scripts/deploy-vps.sh`，未绕过身份、队列或渲染守卫。
+- pre-build 离机验证备份 `/Users/abdullaababakre/.parkourforge/backups/20260802T081319Z-203d4cbc`、pre-activation 备份 `/Users/abdullaababakre/.parkourforge/backups/20260802T081523Z-4fe59182`；Next/TypeScript、20 个静态页面、nginx、原子激活、版本身份和 smoke 全过。生产五个 ParkourForge 服务、scheduler 与外部 `pf-janitor` active；`pf-auto-variants` 保持 inactive。
+- 新增可复用的 `scripts/runtime_monitor.py`，部署专属 monitor 以 transient systemd service `pf-codex-monitor-b03dbfa` 运行；每 30 秒把 release、目标 master、children、全部 live job、exclusive goals、ffmpeg 和磁盘写入 `/data/parkourforge/runtime/ops/monitor-2026-08-02-b03dbfa.jsonl`。首样本确认 canary paused、全局 live=0、两个 120 goal live=0。
+- 为排除缓存，旧 workdir 可恢复移动到 `/data/parkourforge/runtime/ops/quarantine/job_b6216796-pre-b03dbfa`；08:20 UTC 通过正式 batch-action start 冷启动同一 `job_b6216796`，角色仍为 `stewie_clean + peter_interviewcoder`、hard ad=`ad_c0594f3c`、variant target 为空。08:21 UTC 已进 `Precise Extract · Negative Profile`，children=0；Dapital/Cluely 120 goal 继续暂停。
+- 实看输入 contact sheet：正文源含 Copilot/Recall 的静态卡片和录屏，目标是只把这些素材导出为独立 PNG/MP4 后按原时间线回贴；hard-ad 重编片实看只有两段产品录屏与折扣卡，没有 Peter、旧字幕或 Minecraft。最终判定仍取决于新 ledger 实物、完整输出 contact sheet 与 1 个 variant，不以 `COMPLETED` 字段代替视觉验收。
+
+### 2026-08-02 08:22–08:47 UTC — 第五次冷验主动停止；真实圆形/矩形冲突暴露素材化后二次污染
+
+- v4 规划完成 175 个 director samples，转换后 sidecar 实证 hard-ad boundary 修复生效：`70.15–70.386 full_green` 后立即是 `70.386/79.533 keep_regions full-frame`，没有旧的 70.40 endpoint 覆盖广告区。v4 dense audit 完成 96/96；最终 QA 进入 v5 repair 前由正式 batch-action stop，master 回到 PAUSED、children/final/proof 均为 0、ffmpeg 清空。
+- 在独立检查目录对 v4 sidecar 真正运行素材打包器：得到 10 件独立资产（2 PNG + 8 MP4）、正文覆盖 55.2s；抽帧均为 Copilot/Recall/Windows/spyware 的完整矩形截图或录屏，不含旧 Peter/字幕。证明 `3e5936e` 的正文路径确实已从逐帧原片散贴切到独立文件，不是命名变化。
+- 但 v4 full QA 对 59–62s 把整块绿色 binary + spyware 信息面板误判为“圆形图周围 Minecraft”，建议缩成 `circle(cx=.5, cy=.23, r=.16)`；真实原帧显示正确 B-roll 是完整矩形面板，唯一污染是其上方约 7.2% 的蓝色 Minecraft 条。dense audit 给出的 `rect(x=0,y=.072,w=1,h=.323)` 才是正确裁框。
+- 同时定位素材化二次污染：ledger v2 把 circle/multi-region 都降成外接矩形，再直接从 raw source 保存，导致提取 QA 已抠掉的圆角/区域间 Minecraft 在 PNG/MP4 阶段重新进入。修复将 ledger 升 v3，按源像素半径计算 circle 的正方形 bbox，并把 circle 外、多区域间像素变为中性深色 media-card matte；manifest 持久记录 `sourceRegions + mattePolicy`，旧 v2 包不能复用。
+- 修复 QA 冲突合并：广角 QA 的长区间 geometry 只负责定位，和 dense 同类型区间冲突时由逐帧 dense 几何裁决；若广角给 circle、dense 给 rect，则保留广角时间跨度但使用 dense 矩形，避免丢掉完整标题/背景。creator/subtitle/character 等高风险类型不进入该覆盖。
+- 真实 v4 报告离线回放：合并后 59–62s 全段采用 `x=0/y=.072/w=1/h=.323`；产出 ledger v3 为 14 件、覆盖 54.775s，尾件是完整清晰的 `spyware + binary` 矩形图，无蓝色 Minecraft、无裁成缺字小圆。另用真实源验证 circle fallback 为 346×346、四角与中性 matte 像素距离为 0。新增 circle、multi-region、真实冲突语义测试，worker 全套 `732/732`、compileall、diff check 全过；待提交、正常部署后第六次同源冷验。

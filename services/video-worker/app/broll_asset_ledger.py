@@ -21,8 +21,9 @@ import cv2
 import numpy as np
 
 
-BROLL_ASSET_LEDGER_VERSION = 2
+BROLL_ASSET_LEDGER_VERSION = 3
 BROLL_ASSET_LEDGER_NAME = "broll_asset_ledger.json"
+NEUTRAL_CARD_BGR = (20, 24, 31)
 
 
 def _finite(value: object, default: float = 0.0) -> float:
@@ -53,7 +54,11 @@ def _regions(row: dict[str, Any]) -> list[dict[str, Any]]:
     return [bbox] if isinstance(bbox, dict) else []
 
 
-def _bbox(regions: list[dict[str, Any]]) -> dict[str, float] | None:
+def _bbox(
+    regions: list[dict[str, Any]],
+    frame_width: int | None = None,
+    frame_height: int | None = None,
+) -> dict[str, float] | None:
     boxes: list[tuple[float, float, float, float]] = []
     for region in regions:
         if all(key in region for key in ("x", "y", "w", "h")):
@@ -63,8 +68,14 @@ def _bbox(regions: list[dict[str, Any]]) -> dict[str, float] | None:
             bottom = max(y, min(1.0, y + _finite(region.get("h"))))
         elif all(key in region for key in ("cx", "cy", "r")):
             cx, cy, radius = _finite(region.get("cx")), _finite(region.get("cy")), _finite(region.get("r"))
-            x, y = max(0.0, cx - radius), max(0.0, cy - radius)
-            right, bottom = min(1.0, cx + radius), min(1.0, cy + radius)
+            if frame_width and frame_height:
+                radius_px = radius * min(frame_width, frame_height)
+                radius_x = radius_px / frame_width
+                radius_y = radius_px / frame_height
+            else:
+                radius_x = radius_y = radius
+            x, y = max(0.0, cx - radius_x), max(0.0, cy - radius_y)
+            right, bottom = min(1.0, cx + radius_x), min(1.0, cy + radius_y)
         else:
             continue
         if right - x > 1e-4 and bottom - y > 1e-4:
@@ -95,7 +106,12 @@ def _iou(left: dict[str, float] | None, right: dict[str, float] | None) -> float
     return intersection / union if union > 1e-9 else 0.0
 
 
-def _timeline_units(plan: dict[str, Any], protected_start_sec: float | None) -> list[dict[str, Any]]:
+def _timeline_units(
+    plan: dict[str, Any],
+    protected_start_sec: float | None,
+    frame_width: int,
+    frame_height: int,
+) -> list[dict[str, Any]]:
     protected = _finite(protected_start_sec, -1.0)
     limit = protected if protected > 0.0 else float("inf")
     units: list[dict[str, Any]] = []
@@ -113,14 +129,28 @@ def _timeline_units(plan: dict[str, Any], protected_start_sec: float | None) -> 
             end = min(end, limit)
             regions = _regions(row)
             if _keeps(row) and regions and end - start > 1e-4 and start < limit:
-                units.append({"start": start, "end": end, "regions": regions, "bbox": _bbox(regions)})
+                units.append(
+                    {
+                        "start": start,
+                        "end": end,
+                        "regions": regions,
+                        "bbox": _bbox(regions, frame_width, frame_height),
+                    }
+                )
         return units
     for row in [item for item in list(plan.get("segments") or []) if isinstance(item, dict)]:
         start = _finite(row.get("start"))
         end = min(_finite(row.get("end"), start), limit)
         regions = _regions(row)
         if _keeps(row) and regions and end - start > 1e-4 and start < limit:
-            units.append({"start": start, "end": end, "regions": regions, "bbox": _bbox(regions)})
+            units.append(
+                {
+                    "start": start,
+                    "end": end,
+                    "regions": regions,
+                    "bbox": _bbox(regions, frame_width, frame_height),
+                }
+            )
     return sorted(units, key=lambda item: (item["start"], item["end"]))
 
 
@@ -163,6 +193,17 @@ def _bbox_at(item: dict[str, Any], timestamp: float) -> dict[str, float] | None:
     return chosen.get("bbox") if isinstance(chosen.get("bbox"), dict) else None
 
 
+def _regions_at(item: dict[str, Any], timestamp: float) -> list[dict[str, Any]]:
+    keyframes = list(item.get("keyframes") or [])
+    if not keyframes:
+        return []
+    chosen = min(
+        keyframes,
+        key=lambda row: abs((float(row["start"]) + float(row["end"])) / 2.0 - timestamp),
+    )
+    return [region for region in list(chosen.get("regions") or []) if isinstance(region, dict)]
+
+
 def _representative_bbox(item: dict[str, Any]) -> dict[str, float] | None:
     keyframes = [row for row in list(item.get("keyframes") or []) if isinstance(row.get("bbox"), dict)]
     if not keyframes:
@@ -170,20 +211,76 @@ def _representative_bbox(item: dict[str, Any]) -> dict[str, float] | None:
     return keyframes[len(keyframes) // 2]["bbox"]
 
 
-def _sample_crop(cap: cv2.VideoCapture, timestamp: float, bbox: dict[str, float] | None) -> np.ndarray | None:
+def _representative_regions(item: dict[str, Any]) -> list[dict[str, Any]]:
+    keyframes = [row for row in list(item.get("keyframes") or []) if row.get("regions")]
+    if not keyframes:
+        return []
+    return [
+        region
+        for region in list(keyframes[len(keyframes) // 2].get("regions") or [])
+        if isinstance(region, dict)
+    ]
+
+
+def _crop_frame(
+    frame: np.ndarray,
+    bbox: dict[str, float] | None,
+    regions: list[dict[str, Any]],
+) -> np.ndarray | None:
     if bbox is None:
-        return None
-    cap.set(cv2.CAP_PROP_POS_MSEC, max(0.0, timestamp) * 1000.0)
-    ok, frame = cap.read()
-    if not ok or frame is None:
         return None
     height, width = frame.shape[:2]
     x0 = max(0, min(width - 1, int(round(bbox["x"] * width))))
     y0 = max(0, min(height - 1, int(round(bbox["y"] * height))))
     x1 = max(x0 + 1, min(width, int(round((bbox["x"] + bbox["w"]) * width))))
     y1 = max(y0 + 1, min(height, int(round((bbox["y"] + bbox["h"]) * height))))
-    crop = frame[y0:y1, x0:x1]
-    return crop.copy() if crop.size else None
+    crop = frame[y0:y1, x0:x1].copy()
+    if not crop.size:
+        return None
+
+    # A single rectangle already fills its tight crop. Circles and multi-part
+    # source rows need a matte, otherwise the materialized rectangle silently
+    # reintroduces gameplay in circle corners or between separate regions.
+    needs_matte = len(regions) != 1 or str(regions[0].get("shape") or "rect").lower() != "rect"
+    if not needs_matte:
+        return crop
+    mask = np.zeros(crop.shape[:2], dtype=np.uint8)
+    for region in regions:
+        shape = str(region.get("shape") or "rect").lower()
+        if shape == "circle" and all(key in region for key in ("cx", "cy", "r")):
+            center = (
+                int(round(_finite(region.get("cx")) * width)) - x0,
+                int(round(_finite(region.get("cy")) * height)) - y0,
+            )
+            radius = max(1, int(round(_finite(region.get("r")) * min(width, height))))
+            cv2.circle(mask, center, radius, 255, -1, cv2.LINE_AA)
+            continue
+        if all(key in region for key in ("x", "y", "w", "h")):
+            left = int(round(_finite(region.get("x")) * width)) - x0
+            top = int(round(_finite(region.get("y")) * height)) - y0
+            right = int(round((_finite(region.get("x")) + _finite(region.get("w"))) * width)) - x0
+            bottom = int(round((_finite(region.get("y")) + _finite(region.get("h"))) * height)) - y0
+            cv2.rectangle(mask, (left, top), (right, bottom), 255, -1, cv2.LINE_AA)
+    alpha = mask.astype(np.float32)[:, :, None] / 255.0
+    matte = np.full_like(crop, NEUTRAL_CARD_BGR)
+    return np.clip(crop.astype(np.float32) * alpha + matte.astype(np.float32) * (1.0 - alpha), 0, 255).astype(
+        np.uint8
+    )
+
+
+def _sample_crop(
+    cap: cv2.VideoCapture,
+    timestamp: float,
+    bbox: dict[str, float] | None,
+    regions: list[dict[str, Any]],
+) -> np.ndarray | None:
+    if bbox is None:
+        return None
+    cap.set(cv2.CAP_PROP_POS_MSEC, max(0.0, timestamp) * 1000.0)
+    ok, frame = cap.read()
+    if not ok or frame is None:
+        return None
+    return _crop_frame(frame, bbox, regions)
 
 
 def _crop_to_size(crop: np.ndarray, width: int, height: int) -> np.ndarray:
@@ -214,7 +311,12 @@ def _classify_and_materialize(
             crops: list[np.ndarray] = []
             normalized: list[np.ndarray] = []
             for timestamp in timestamps:
-                crop = _sample_crop(cap, float(timestamp), _bbox_at(item, float(timestamp)))
+                crop = _sample_crop(
+                    cap,
+                    float(timestamp),
+                    _bbox_at(item, float(timestamp)),
+                    _regions_at(item, float(timestamp)),
+                )
                 if crop is None:
                     continue
                 crops.append(crop)
@@ -257,13 +359,8 @@ def _classify_and_materialize(
                         if not ok or frame is None:
                             break
                         bbox = _bbox_at(item, timestamp) or representative
-                        height, width = frame.shape[:2]
-                        x0 = max(0, min(width - 1, int(round(bbox["x"] * width))))
-                        y0 = max(0, min(height - 1, int(round(bbox["y"] * height))))
-                        x1 = max(x0 + 1, min(width, int(round((bbox["x"] + bbox["w"]) * width))))
-                        y1 = max(y0 + 1, min(height, int(round((bbox["y"] + bbox["h"]) * height))))
-                        crop = frame[y0:y1, x0:x1]
-                        if crop.size:
+                        crop = _crop_frame(frame, bbox, _regions_at(item, timestamp))
+                        if crop is not None and crop.size:
                             writer.write(_crop_to_size(crop, asset_width, asset_height))
                 finally:
                     writer.release()
@@ -280,6 +377,8 @@ def _classify_and_materialize(
                     "assetWidth": asset_width,
                     "assetHeight": asset_height,
                     "targetBbox": representative,
+                    "sourceRegions": _representative_regions(item),
+                    "mattePolicy": "neutral_card_outside_source_regions",
                     "assetFps": round(fps, 6) if media_type == "video" else None,
                 }
             )
@@ -297,7 +396,15 @@ def build_broll_asset_ledger(
     plan = json.loads(plan_path.read_text(encoding="utf-8"))
     if not isinstance(plan, dict):
         raise RuntimeError("B-roll plan is malformed.")
-    items = _group_items(_timeline_units(plan, protected_start_sec))
+    cap = cv2.VideoCapture(str(source))
+    if not cap.isOpened():
+        raise RuntimeError(f"Could not open B-roll source: {source}")
+    try:
+        frame_width = max(2, int(cap.get(cv2.CAP_PROP_FRAME_WIDTH) or 0))
+        frame_height = max(2, int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT) or 0))
+    finally:
+        cap.release()
+    items = _group_items(_timeline_units(plan, protected_start_sec, frame_width, frame_height))
     _classify_and_materialize(source, items, work_dir / "broll_assets")
     public_items: list[dict[str, Any]] = []
     for item in items:
@@ -321,6 +428,8 @@ def build_broll_asset_ledger(
                 "assetHeight": item["assetHeight"],
                 "assetFps": item["assetFps"],
                 "targetBbox": item["targetBbox"],
+                "sourceRegions": item["sourceRegions"],
+                "mattePolicy": item["mattePolicy"],
                 "renderStrategy": "standalone_timeline_asset",
             }
         )
@@ -390,6 +499,10 @@ def validate_broll_asset_ledger(
             return {"ok": False, "reason": "B-roll asset ledger media binding is invalid."}
         if not isinstance(item.get("targetBbox"), dict):
             return {"ok": False, "reason": "B-roll asset ledger has no target geometry."}
+        if not isinstance(item.get("sourceRegions"), list) or not item.get("sourceRegions"):
+            return {"ok": False, "reason": "B-roll asset ledger has no source-region mask."}
+        if item.get("mattePolicy") != "neutral_card_outside_source_regions":
+            return {"ok": False, "reason": "B-roll asset ledger has no contamination matte policy."}
     return {"ok": True, "reason": "", "ledger": payload}
 
 

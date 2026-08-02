@@ -41,6 +41,18 @@ def _write_source(path: Path, duration_sec: float = 8.0, fps: int = 10) -> Path:
     return path
 
 
+def _write_circle_source(path: Path, duration_sec: float = 2.0, fps: int = 10) -> Path:
+    writer = cv2.VideoWriter(str(path), cv2.VideoWriter_fourcc(*"mp4v"), fps, (320, 240))
+    if not writer.isOpened():
+        raise RuntimeError("test video writer did not open")
+    for _index in range(int(duration_sec * fps)):
+        frame = np.full((240, 320, 3), (210, 30, 180), dtype=np.uint8)
+        cv2.circle(frame, (160, 120), 48, (20, 220, 35), -1, cv2.LINE_AA)
+        writer.write(frame)
+    writer.release()
+    return path
+
+
 class BrollAssetLedgerTests(unittest.TestCase):
     def test_compose_proof_rejects_green_fallback_and_accepts_asset_renderer(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
@@ -126,6 +138,89 @@ class BrollAssetLedgerTests(unittest.TestCase):
             )
             self.assertTrue(all(Path(item["assetPath"]).is_file() for item in ledger["items"]))
             self.assertTrue(all(len(item["assetSha256"]) == 64 for item in ledger["items"]))
+
+    def test_circle_asset_uses_pixel_radius_and_mattes_contaminated_corners(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            work = Path(tmp_dir)
+            source = _write_circle_source(work / "source.mp4")
+            plan = work / "plan.json"
+            plan.write_text(
+                json.dumps(
+                    {
+                        "segments": [
+                            {
+                                "start": 0.0,
+                                "end": 2.0,
+                                "action": "keep_regions",
+                                "regions_norm": [
+                                    {"shape": "circle", "cx": 0.5, "cy": 0.5, "r": 0.2}
+                                ],
+                            }
+                        ]
+                    }
+                ),
+                encoding="utf-8",
+            )
+
+            ledger = build_broll_asset_ledger(
+                source=source,
+                plan_path=plan,
+                work_dir=work,
+                protected_start_sec=3.0,
+            )
+
+            self.assertEqual(ledger["itemCount"], 1)
+            item = ledger["items"][0]
+            self.assertEqual(item["sourceRegions"][0]["shape"], "circle")
+            self.assertEqual(item["mattePolicy"], "neutral_card_outside_source_regions")
+            self.assertLessEqual(abs(item["assetWidth"] - item["assetHeight"]), 2)
+            asset = cv2.imread(item["assetPath"], cv2.IMREAD_COLOR)
+            self.assertIsNotNone(asset)
+            assert asset is not None
+            neutral = np.array((20, 24, 31), dtype=np.int16)
+            corner = asset[2, 2].astype(np.int16)
+            center = asset[asset.shape[0] // 2, asset.shape[1] // 2]
+            self.assertLess(float(np.linalg.norm(corner - neutral)), 25.0)
+            self.assertGreater(int(center[1]), 150)
+
+    def test_multi_region_asset_mattes_the_gap_between_source_panels(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            work = Path(tmp_dir)
+            source = _write_source(work / "source.mp4", duration_sec=2.0)
+            plan = work / "plan.json"
+            plan.write_text(
+                json.dumps(
+                    {
+                        "segments": [
+                            {
+                                "start": 0.0,
+                                "end": 2.0,
+                                "action": "keep_regions",
+                                "regions_norm": [
+                                    {"shape": "rect", "x": 0.1, "y": 0.2, "w": 0.25, "h": 0.5},
+                                    {"shape": "rect", "x": 0.65, "y": 0.2, "w": 0.25, "h": 0.5},
+                                ],
+                            }
+                        ]
+                    }
+                ),
+                encoding="utf-8",
+            )
+
+            ledger = build_broll_asset_ledger(
+                source=source,
+                plan_path=plan,
+                work_dir=work,
+                protected_start_sec=3.0,
+            )
+
+            item = ledger["items"][0]
+            asset = cv2.imread(item["assetPath"], cv2.IMREAD_COLOR)
+            self.assertIsNotNone(asset)
+            assert asset is not None
+            gap = asset[asset.shape[0] // 2, asset.shape[1] // 2].astype(np.int16)
+            neutral = np.array((20, 24, 31), dtype=np.int16)
+            self.assertLess(float(np.linalg.norm(gap - neutral)), 25.0)
 
     def test_missing_materialized_asset_invalidates_the_package(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:

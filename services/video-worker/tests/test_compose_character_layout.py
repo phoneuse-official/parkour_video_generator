@@ -32,7 +32,7 @@ class ComposeCharacterLayoutTests(unittest.TestCase):
             ledger.write_text(
                 json.dumps(
                     {
-                        "version": 2,
+                        "version": 3,
                         "renderStrategy": "standalone_image_video_assets_no_chroma_key",
                         "protectedHardAdStartSec": 2.0,
                         "items": [

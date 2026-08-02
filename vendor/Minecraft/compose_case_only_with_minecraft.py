@@ -2808,7 +2808,7 @@ class StandaloneBrollAssets:
 
     def __init__(self, ledger_path: str) -> None:
         payload = json.loads(Path(ledger_path).read_text(encoding="utf-8"))
-        if int(payload.get("version") or 0) != 2:
+        if int(payload.get("version") or 0) != 3:
             raise RuntimeError("Standalone B-roll ledger is missing or stale.")
         if payload.get("renderStrategy") != "standalone_image_video_assets_no_chroma_key":
             raise RuntimeError("Standalone B-roll ledger uses an unsupported render strategy.")

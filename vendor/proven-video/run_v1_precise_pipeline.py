@@ -376,6 +376,74 @@ def merge_issues(issues: list[dict[str, object]], gap_sec: float = 0.15) -> list
     return merged
 
 
+def prefer_dense_repairs(
+    final_qa_issues: list[dict[str, object]],
+    dense_issues: list[dict[str, object]],
+) -> list[dict[str, object]]:
+    """Use frame-level geometry over broad full-video crop guesses.
+
+    Full-video QA is valuable for finding a bad interval, but it can describe a
+    multi-second thin-edge leak as one replacement crop.  The dense audit has
+    already sampled that same timeline at frame windows and supplies narrower
+    repairs.  Keeping both makes the broad repair run first and can turn a clean
+    rectangular screenshot into a tiny circle before the precise rows run.
+    High-risk identity/subtitle/character findings are deliberately excluded.
+    """
+
+    dense_authoritative_types = {"background_leak", "overtrimmed", "missing_material"}
+    kept: list[dict[str, object]] = []
+    for issue in final_qa_issues:
+        issue_type = str(issue.get("type") or "").strip().lower()
+        issue_start = float(issue.get("start", 0.0))
+        issue_end = float(issue.get("end", issue_start))
+        overlapping_dense = [
+            dense
+            for dense in dense_issues
+            if str(dense.get("type") or "").strip().lower() == issue_type
+            and max(
+                0.0,
+                min(issue_end, float(dense.get("end", dense.get("start", 0.0))))
+                - max(issue_start, float(dense.get("start", 0.0))),
+            )
+            > 0.0
+        ]
+        superseded = issue_type in dense_authoritative_types and bool(overlapping_dense)
+        final_regions = [
+            region
+            for keyframe in list(issue.get("suggested_regions_keyframes") or [])
+            if isinstance(keyframe, dict)
+            for region in list(keyframe.get("regions_norm") or [])
+            if isinstance(region, dict)
+        ]
+        dense_rect_regions = [
+            region
+            for dense in overlapping_dense
+            for keyframe in list(dense.get("suggested_regions_keyframes") or [])
+            if isinstance(keyframe, dict)
+            for region in list(keyframe.get("regions_norm") or [])
+            if isinstance(region, dict) and str(region.get("shape") or "rect").lower() == "rect"
+        ]
+        if (
+            superseded
+            and any(str(region.get("shape") or "rect").lower() == "circle" for region in final_regions)
+            and dense_rect_regions
+        ):
+            # Keep the broad diagnosis, but replace a destructive circle guess
+            # with the dense audit's clean rectangular panel. This preserves
+            # the screenshot's title/backdrop while removing its gameplay strip.
+            rewritten = dict(issue)
+            rewritten["suggested_regions_keyframes"] = [
+                {"t": issue_start, "regions_norm": [dict(dense_rect_regions[0])]},
+                {"t": issue_end, "regions_norm": [dict(dense_rect_regions[-1])]},
+            ]
+            rewritten["dense_geometry_override"] = True
+            kept.append(rewritten)
+            continue
+        if not superseded:
+            kept.append(issue)
+    return [*kept, *dense_issues]
+
+
 def build_dense_times(start: float, end: float, duration: float, step_sec: float, pad_sec: float) -> list[float]:
     lo = max(0.0, start - pad_sec)
     hi = min(duration, end + pad_sec)
@@ -1469,7 +1537,7 @@ def main() -> int:
             "overall_score": final_qa_payload.get("overall_score"),
             "pass": False,
             "summary": f"Dense keep-frame audit found {len(dense_issues)} issue(s) after v4 render.",
-            "issues": merge_issues([*final_qa_issues, *dense_issues]),
+            "issues": merge_issues(prefer_dense_repairs(final_qa_issues, dense_issues)),
             "meta": {
                 "dense_keep_source": str(dense_keep_v4.get("issues")),
                 "final_qa_source": str(final_qa_path),
