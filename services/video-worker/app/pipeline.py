@@ -94,6 +94,7 @@ from .hard_ads import (
     build_preappended_hard_ad_visual_filter,
     get_hard_ad,
     hard_ad_master_remix_manifest_path,
+    hard_ad_remix_uses_extracted_broll_only,
     hard_ad_path,
     hard_ad_source_path,
     prepare_interviewcoder_hard_ad_remix,
@@ -4462,7 +4463,7 @@ def process_queued_job(job_id: str) -> None:
                     work_dir / "speaker_track.pre_hard_ad.json",
                     hard_ad_start_for_ledger,
                 )
-            if subtitle_track.exists():
+            if subtitle_track.exists() and not hard_ad_remix_uses_extracted_broll_only(work_dir):
                 compose_subtitle_track = _write_timeline_before(
                     subtitle_track,
                     work_dir / "subtitle_track.pre_hard_ad.json",
@@ -6101,7 +6102,7 @@ def render_batch_variant_job(variant_job_id: str) -> None:
                 work_dir / "speaker_track.pre_hard_ad.json",
                 hard_ad_start_sec,
             )
-            if parent_track.exists():
+            if parent_track.exists() and not hard_ad_remix_uses_extracted_broll_only(parent_work_dir):
                 compose_subtitle_track = _write_timeline_before(
                     parent_track,
                     work_dir / "subtitle_track.pre_hard_ad.json",

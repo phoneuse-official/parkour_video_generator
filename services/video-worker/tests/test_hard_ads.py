@@ -24,6 +24,121 @@ from app.hard_ads import (  # noqa: E402
 )
 
 
+class InterviewCoderExtractedBrollTests(unittest.TestCase):
+    def test_authoritative_broll_contract_is_two_videos_and_one_image(self) -> None:
+        from app import hard_ads
+
+        specs = hard_ads.INTERVIEWCODER_HARD_AD_BROLL_SPECS
+
+        self.assertEqual([item["id"] for item in specs], [
+            "live_interview_demo",
+            "dsa_solution_demo",
+            "discount_code_card",
+        ])
+        self.assertEqual([item["mediaType"] for item in specs], ["video", "video", "image"])
+        self.assertEqual(specs[0]["crop"], {"x": 48, "y": 218, "width": 984, "height": 616})
+        self.assertEqual(specs[2]["crop"], {"x": 104, "y": 265, "width": 864, "height": 575})
+
+    def test_broll_package_is_source_hash_bound_and_extracted_only_once(self) -> None:
+        from app import hard_ads
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir)
+            source = root / "Interviewcoder-CTA.mov"
+            source.write_bytes(b"raw-hard-ad" * 512)
+            commands: list[list[str]] = []
+
+            def fake_run(command, **_kwargs):
+                commands.append(list(command))
+                Path(command[-1]).write_bytes((Path(command[-1]).name.encode("utf-8") + b"x" * 4096))
+                return subprocess.CompletedProcess(command, 0, "", "")
+
+            with mock.patch.object(hard_ads, "HARD_ADS_DIR", root), mock.patch.object(
+                hard_ads.subprocess, "run", side_effect=fake_run
+            ):
+                first = hard_ads._prepare_interviewcoder_broll_package(
+                    ad={"id": "ad_demo"}, source=source
+                )
+                second = hard_ads._prepare_interviewcoder_broll_package(
+                    ad={"id": "ad_demo"}, source=source
+                )
+
+            self.assertEqual(len(commands), 3)
+            self.assertEqual(first, second)
+            self.assertEqual([item["mediaType"] for item in first["items"]], ["video", "video", "image"])
+            self.assertTrue(all(Path(item["path"]).is_file() for item in first["items"]))
+            self.assertIn("crop=984:616:48:218", " ".join(commands[0]))
+            self.assertIn("crop=864:575:104:265", " ".join(commands[2]))
+
+    def test_master_cta_uses_extracted_broll_original_audio_and_no_blurred_raw_bed(self) -> None:
+        from app import hard_ads
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir)
+            source = root / "Interviewcoder-CTA.mov"
+            source.write_bytes(b"raw-hard-ad" * 512)
+            broll_items = []
+            for index, spec in enumerate(hard_ads.INTERVIEWCODER_HARD_AD_BROLL_SPECS, start=1):
+                asset = root / f"broll-{index}{'.png' if spec['mediaType'] == 'image' else '.mp4'}"
+                asset.write_bytes(f"asset-{index}".encode("utf-8") * 1024)
+                broll_items.append({**spec, "path": str(asset), "sha256": hard_ads._sha256(asset)})
+            captured: list[str] = []
+
+            def fake_run(command, **_kwargs):
+                captured.extend(command)
+                Path(command[-1]).write_bytes(b"remixed-video" * 512)
+                return subprocess.CompletedProcess(command, 0, "", "")
+
+            metadata = {
+                "durationSec": 9.167,
+                "width": 1080,
+                "height": 1920,
+                "hasAudio": True,
+            }
+            with mock.patch.object(hard_ads, "HARD_ADS_DIR", root), mock.patch.object(
+                hard_ads, "probe_video", return_value=metadata
+            ), mock.patch.object(
+                hard_ads,
+                "_prepare_interviewcoder_broll_package",
+                return_value={"version": 1, "items": broll_items},
+            ), mock.patch.object(hard_ads.subprocess, "run", side_effect=fake_run):
+                output = hard_ads.prepare_interviewcoder_hard_ad_remix(
+                    ad={
+                        "id": "ad_demo",
+                        "filename": source.name,
+                        "brand": "InterviewCoder",
+                    },
+                    work_dir=root / "work",
+                    job_id="job_demo",
+                )
+
+            self.assertTrue(output.is_file())
+            filter_complex = captured[captured.index("-filter_complex") + 1]
+            self.assertNotIn("gblur", filter_complex)
+            self.assertNotIn("homepage.png", " ".join(captured))
+            self.assertNotIn("peter_interviewcoder", " ".join(captured))
+            self.assertIn("0:a:0", captured)
+            self.assertTrue(all(str(item["path"]) in captured for item in broll_items))
+            manifest = json.loads((root / "work" / "hard_ad_master_remix.json").read_text())
+            self.assertEqual(manifest["version"], 2)
+            self.assertEqual(manifest["visualStrategy"], "extracted_source_broll_timeline_recomposition_v1")
+            self.assertEqual(len(manifest["productVisualWindows"]), 3)
+
+    def test_broll_only_manifest_keeps_generated_cta_subtitles_enabled(self) -> None:
+        from app import hard_ads
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir)
+            manifest = root / hard_ads.HARD_AD_MASTER_REMIX_MANIFEST
+            manifest.write_text(json.dumps({
+                "visualStrategy": "extracted_source_broll_timeline_recomposition_v1",
+            }))
+
+            self.assertTrue(hard_ads.hard_ad_remix_uses_extracted_broll_only(root))
+            manifest.write_text(json.dumps({"visualStrategy": "legacy_full_frame"}))
+            self.assertFalse(hard_ads.hard_ad_remix_uses_extracted_broll_only(root))
+
+
 class HardAdVariantTests(unittest.TestCase):
     def test_preappended_variant_filter_transforms_only_the_ad_tail(self) -> None:
         filter_complex = build_preappended_hard_ad_visual_filter(8.25, "inset_dark")

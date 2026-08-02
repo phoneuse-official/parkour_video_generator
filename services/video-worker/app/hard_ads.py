@@ -24,30 +24,33 @@ HARD_ADS_LOCK = threading.RLock()
 HARD_AD_MAX_DURATION_SEC = 60.0
 HARD_AD_MAX_DIMENSION = 4096
 HARD_AD_MAX_PIXELS = 4096 * 2160
-INTERVIEWCODER_HARD_AD_REMIX_VERSION = 1
-INTERVIEWCODER_PRODUCT_ASSET_DIR = (
-    Path(__file__).resolve().parents[3]
-    / "apps"
-    / "web"
-    / "public"
-    / "assets"
-    / "brand-reference"
-    / "interviewcoder"
+INTERVIEWCODER_HARD_AD_REMIX_VERSION = 2
+INTERVIEWCODER_HARD_AD_BROLL_VERSION = 1
+INTERVIEWCODER_HARD_AD_BROLL_SPECS = (
+    {
+        "id": "live_interview_demo",
+        "mediaType": "video",
+        "sourceStartSec": 1.5,
+        "sourceEndSec": 4.8,
+        "crop": {"x": 48, "y": 218, "width": 984, "height": 616},
+    },
+    {
+        "id": "dsa_solution_demo",
+        "mediaType": "video",
+        "sourceStartSec": 4.8,
+        "sourceEndSec": 7.0,
+        "crop": {"x": 48, "y": 218, "width": 984, "height": 616},
+    },
+    {
+        "id": "discount_code_card",
+        "mediaType": "image",
+        "sourceStartSec": 7.5,
+        "sourceEndSec": 9.167,
+        "crop": {"x": 104, "y": 265, "width": 864, "height": 575},
+    },
 )
-INTERVIEWCODER_PRODUCT_ASSET_NAMES = (
-    "live-coding-screen-share-01.png",
-    "live-coding-screen-share-02.png",
-    "homepage.png",
-)
-INTERVIEWCODER_PETER_ASSET = (
-    Path(__file__).resolve().parents[3]
-    / "vendor"
-    / "Minecraft"
-    / "character_assets"
-    / "peter_interviewcoder_yellow_transparent.png"
-)
-INTERVIEWCODER_BRAND_STRIP_ASSET_NAME = "homepage-brand-strip.png"
 HARD_AD_MASTER_REMIX_MANIFEST = "hard_ad_master_remix.json"
+HARD_AD_BROLL_PACKAGE_MANIFEST = "broll-package.json"
 
 
 def _now_iso() -> str:
@@ -283,22 +286,186 @@ def hard_ad_master_remix_manifest_path(work_dir: Path) -> Path:
     return work_dir / HARD_AD_MASTER_REMIX_MANIFEST
 
 
-def _interviewcoder_remix_assets() -> tuple[list[Path], Path, Path]:
-    product_assets = [
-        INTERVIEWCODER_PRODUCT_ASSET_DIR / name
-        for name in INTERVIEWCODER_PRODUCT_ASSET_NAMES
-    ]
-    peter = INTERVIEWCODER_PETER_ASSET
-    brand_strip = (
-        INTERVIEWCODER_PRODUCT_ASSET_DIR / INTERVIEWCODER_BRAND_STRIP_ASSET_NAME
-    )
-    missing = [path for path in [*product_assets, peter, brand_strip] if not path.is_file()]
-    if missing:
-        raise RuntimeError(
-            "InterviewCoder official hard-ad assets are missing: "
-            + ", ".join(path.name for path in missing)
+def hard_ad_remix_uses_extracted_broll_only(work_dir: Path) -> bool:
+    """Whether the prepared CTA needs downstream-generated subtitle styling."""
+
+    try:
+        payload = json.loads(
+            hard_ad_master_remix_manifest_path(work_dir).read_text(encoding="utf-8")
         )
-    return product_assets, peter, brand_strip
+    except (OSError, TypeError, ValueError):
+        return False
+    return bool(
+        isinstance(payload, dict)
+        and str(payload.get("visualStrategy") or "")
+        == "extracted_source_broll_timeline_recomposition_v1"
+    )
+
+
+def _interviewcoder_broll_package_dir(*, ad_id: str, source_sha256: str) -> Path:
+    return (
+        HARD_ADS_DIR
+        / ".derived-broll"
+        / _safe_slug(ad_id, "interviewcoder")
+        / f"v{INTERVIEWCODER_HARD_AD_BROLL_VERSION}-{source_sha256[:16]}"
+    )
+
+
+def _read_valid_interviewcoder_broll_package(
+    package_dir: Path,
+    *,
+    source: Path,
+    source_sha256: str,
+) -> dict[str, Any] | None:
+    manifest_path = package_dir / HARD_AD_BROLL_PACKAGE_MANIFEST
+    try:
+        payload = json.loads(manifest_path.read_text(encoding="utf-8"))
+    except (OSError, TypeError, ValueError):
+        return None
+    if not isinstance(payload, dict):
+        return None
+    if int(payload.get("version") or 0) != INTERVIEWCODER_HARD_AD_BROLL_VERSION:
+        return None
+    if str(payload.get("sourceAdSha256") or "") != source_sha256:
+        return None
+    try:
+        if Path(str(payload.get("sourceAdPath") or "")).resolve() != source.resolve():
+            return None
+    except OSError:
+        return None
+    rows = [item for item in list(payload.get("items") or []) if isinstance(item, dict)]
+    if len(rows) != len(INTERVIEWCODER_HARD_AD_BROLL_SPECS):
+        return None
+    expected = {str(item["id"]): item for item in INTERVIEWCODER_HARD_AD_BROLL_SPECS}
+    for row in rows:
+        item_id = str(row.get("id") or "")
+        spec = expected.get(item_id)
+        if (
+            spec is None
+            or str(row.get("mediaType") or "") != str(spec["mediaType"])
+            or float(row.get("sourceStartSec") or -1.0) != float(spec["sourceStartSec"])
+            or float(row.get("sourceEndSec") or -1.0) != float(spec["sourceEndSec"])
+            or dict(row.get("crop") or {}) != dict(spec["crop"])
+        ):
+            return None
+        asset = Path(str(row.get("path") or ""))
+        try:
+            if (
+                asset.parent.resolve() != package_dir.resolve()
+                or not asset.is_file()
+                or asset.stat().st_size <= 1024
+                or str(row.get("sha256") or "") != _sha256(asset)
+            ):
+                return None
+        except OSError:
+            return None
+    return payload
+
+
+def _prepare_interviewcoder_broll_package(
+    *,
+    ad: dict[str, Any],
+    source: Path,
+) -> dict[str, Any]:
+    """Extract the three authoritative CTA visuals once and reuse them.
+
+    The raw upload mixes product visuals with Minecraft, burned captions, and
+    characters.  Only the clean product rectangles are durable source assets.
+    The source hash is part of the cache key, so replacing the uploaded ad
+    automatically produces a fresh package without trusting stale crops.
+    """
+
+    source_sha256 = _sha256(source)
+    package_dir = _interviewcoder_broll_package_dir(
+        ad_id=str(ad.get("id") or "interviewcoder"),
+        source_sha256=source_sha256,
+    )
+    with HARD_ADS_LOCK:
+        cached = _read_valid_interviewcoder_broll_package(
+            package_dir,
+            source=source,
+            source_sha256=source_sha256,
+        )
+        if cached is not None:
+            return cached
+
+        package_dir.parent.mkdir(parents=True, exist_ok=True)
+        staged_dir = package_dir.with_name(f".{package_dir.name}.{uuid.uuid4().hex}.tmp")
+        staged_dir.mkdir(parents=True, exist_ok=False)
+        try:
+            items: list[dict[str, Any]] = []
+            for index, spec in enumerate(INTERVIEWCODER_HARD_AD_BROLL_SPECS, start=1):
+                media_type = str(spec["mediaType"])
+                suffix = ".png" if media_type == "image" else ".mp4"
+                output = staged_dir / f"{index:02d}-{spec['id']}{suffix}"
+                crop = dict(spec["crop"])
+                crop_filter = (
+                    f"crop={int(crop['width'])}:{int(crop['height'])}:"
+                    f"{int(crop['x'])}:{int(crop['y'])},"
+                    "scale=1080:-2:flags=lanczos,setsar=1"
+                )
+                if media_type == "image":
+                    command = [
+                        "ffmpeg", "-y", "-i", str(source),
+                        "-ss", f"{float(spec['sourceStartSec']):.3f}",
+                        "-frames:v", "1", "-vf", crop_filter, str(output),
+                    ]
+                else:
+                    duration = float(spec["sourceEndSec"]) - float(spec["sourceStartSec"])
+                    command = [
+                        "ffmpeg", "-y", "-i", str(source),
+                        "-ss", f"{float(spec['sourceStartSec']):.3f}",
+                        "-t", f"{duration:.3f}", "-an", "-vf",
+                        f"{crop_filter},fps=30,format=yuv420p",
+                        "-c:v", "libx264", "-preset", "veryfast", "-crf", "18",
+                        "-pix_fmt", "yuv420p", "-movflags", "+faststart", str(output),
+                    ]
+                result = subprocess.run(
+                    command,
+                    capture_output=True,
+                    text=True,
+                    stdin=subprocess.DEVNULL,
+                )
+                if result.returncode != 0 or not output.is_file() or output.stat().st_size <= 1024:
+                    detail = (result.stderr or result.stdout or "").strip()
+                    raise RuntimeError(
+                        f"InterviewCoder hard-ad B-roll extraction failed for {spec['id']}: "
+                        f"{detail[-1200:]}"
+                    )
+                items.append(
+                    {
+                        **spec,
+                        "path": str((package_dir / output.name).resolve()),
+                        "sha256": _sha256(output),
+                    }
+                )
+
+            payload = {
+                "version": INTERVIEWCODER_HARD_AD_BROLL_VERSION,
+                "createdAt": _now_iso(),
+                "adId": str(ad.get("id") or ""),
+                "sourceAdPath": str(source.resolve()),
+                "sourceAdSha256": source_sha256,
+                "items": items,
+            }
+            (staged_dir / HARD_AD_BROLL_PACKAGE_MANIFEST).write_text(
+                json.dumps(payload, ensure_ascii=False, indent=2),
+                encoding="utf-8",
+            )
+            if package_dir.exists():
+                shutil.rmtree(package_dir)
+            staged_dir.replace(package_dir)
+            validated = _read_valid_interviewcoder_broll_package(
+                package_dir,
+                source=source,
+                source_sha256=source_sha256,
+            )
+            if validated is None:
+                raise RuntimeError("InterviewCoder hard-ad B-roll package failed validation.")
+            return validated
+        finally:
+            if staged_dir.exists():
+                shutil.rmtree(staged_dir, ignore_errors=True)
 
 
 def validate_interviewcoder_hard_ad_remix_manifest(
@@ -311,8 +478,9 @@ def validate_interviewcoder_hard_ad_remix_manifest(
     """Validate the durable proof that an InterviewCoder ad was re-authored.
 
     Pixel deltas are not proof of useful product visuals. The proof binds the
-    remixed tail to three checked-in official UI images, the official Peter
-    asset, the selected ad, and (once appended) the exact master source path.
+    remixed tail to three clean B-roll assets extracted from the selected raw
+    ad and (once appended) the exact master source. Character/background layers
+    are deliberately outside this hard-ad asset contract.
     """
 
     try:
@@ -332,17 +500,52 @@ def validate_interviewcoder_hard_ad_remix_manifest(
     if job_id and str(payload.get("jobId") or "") != str(job_id):
         return {"ok": False, "reason": "InterviewCoder hard-ad remix proof targets another job."}
 
-    product_assets, peter, brand_strip = _interviewcoder_remix_assets()
-    expected_assets = [*product_assets, peter, brand_strip]
-    asset_rows = list(payload.get("assets") or [])
-    recorded = {
-        str(item.get("name") or ""): str(item.get("sha256") or "")
-        for item in asset_rows
+    source_path = Path(str(payload.get("sourceAdPath") or ""))
+    try:
+        if (
+            not source_path.is_file()
+            or str(payload.get("sourceAdSha256") or "") != _sha256(source_path)
+        ):
+            return {"ok": False, "reason": "InterviewCoder source hard-ad proof is stale."}
+    except OSError:
+        return {"ok": False, "reason": "InterviewCoder source hard ad is unavailable."}
+
+    package_path = Path(str(payload.get("brollPackagePath") or ""))
+    package_payload = _read_valid_interviewcoder_broll_package(
+        package_path.parent,
+        source=source_path,
+        source_sha256=str(payload.get("sourceAdSha256") or ""),
+    )
+    if package_payload is None or package_path.name != HARD_AD_BROLL_PACKAGE_MANIFEST:
+        return {"ok": False, "reason": "InterviewCoder extracted B-roll package proof is stale."}
+    packaged = {
+        str(item.get("id") or ""): item
+        for item in list(package_payload.get("items") or [])
         if isinstance(item, dict)
     }
-    for path in expected_assets:
-        if recorded.get(path.name) != _sha256(path):
-            return {"ok": False, "reason": f"Official hard-ad asset proof is stale: {path.name}."}
+    broll_rows = [item for item in list(payload.get("brollAssets") or []) if isinstance(item, dict)]
+    expected_specs = {str(item["id"]): item for item in INTERVIEWCODER_HARD_AD_BROLL_SPECS}
+    if len(broll_rows) != len(expected_specs):
+        return {"ok": False, "reason": "InterviewCoder hard ad lacks its three extracted B-roll assets."}
+    for row in broll_rows:
+        item_id = str(row.get("id") or "")
+        spec = expected_specs.get(item_id)
+        asset = Path(str(row.get("path") or ""))
+        try:
+            packaged_row = packaged.get(item_id) or {}
+            valid = (
+                spec is not None
+                and str(row.get("mediaType") or "") == str(spec["mediaType"])
+                and str(row.get("path") or "") == str(packaged_row.get("path") or "")
+                and str(row.get("sha256") or "") == str(packaged_row.get("sha256") or "")
+                and asset.is_file()
+                and asset.stat().st_size > 1024
+                and str(row.get("sha256") or "") == _sha256(asset)
+            )
+        except OSError:
+            valid = False
+        if not valid:
+            return {"ok": False, "reason": f"Extracted hard-ad B-roll proof is stale: {item_id or 'unknown'}."}
 
     output_path = Path(str(payload.get("remixedAdPath") or ""))
     try:
@@ -356,8 +559,8 @@ def validate_interviewcoder_hard_ad_remix_manifest(
         return {"ok": False, "reason": "InterviewCoder remixed hard-ad file is unavailable."}
 
     windows = [item for item in list(payload.get("productVisualWindows") or []) if isinstance(item, dict)]
-    if len(windows) < len(product_assets):
-        return {"ok": False, "reason": "InterviewCoder hard ad lacks the required official product visual windows."}
+    if len(windows) != len(expected_specs):
+        return {"ok": False, "reason": "InterviewCoder hard ad lacks the required three product visual windows."}
     if appended_source_path is not None:
         recorded_source = Path(str(payload.get("appendedSourcePath") or ""))
         try:
@@ -374,12 +577,15 @@ def prepare_interviewcoder_hard_ad_remix(
     work_dir: Path,
     job_id: str,
 ) -> Path:
-    """Re-author the raw InterviewCoder ad around official product B-roll.
+    """Recompose the CTA from its clean product B-roll and original audio.
 
-    The uploaded ad's audio/CTA remains authoritative, but its stacked raw
-    panels are reduced to a heavily blurred dark motion bed. Three official UI
-    screenshots, the official brand strip, and InterviewCoder Peter become the
-    visible story. This is a real remix, not a tail append with a color filter.
+    The raw upload is only an extraction source.  Minecraft, burned captions,
+    and character layers from that upload are never used as the new visual
+    bed.  Its three product visuals are cropped once into a durable package,
+    then pasted back on a clean timeline. Character/background/subtitle layers
+    belong to the main Remix renderer, not this durable hard-ad asset. This makes
+    the CTA reusable and keeps every later master/variant out of the fragile
+    green-screen/full-frame recovery path.
     """
 
     source = hard_ad_path(ad)
@@ -387,7 +593,6 @@ def prepare_interviewcoder_hard_ad_remix(
         return source
     if not source.is_file():
         raise RuntimeError(f"InterviewCoder hard-ad source is missing: {source}")
-    product_assets, peter, brand_strip = _interviewcoder_remix_assets()
     duration = float(probe_video(source).get("durationSec") or 0.0)
     if duration <= 0.0:
         raise RuntimeError("InterviewCoder hard-ad duration is invalid.")
@@ -402,31 +607,42 @@ def prepare_interviewcoder_hard_ad_remix(
     if cached.get("ok") and output.is_file():
         return output
 
-    third = duration / 3.0
+    broll_package = _prepare_interviewcoder_broll_package(ad=ad, source=source)
+    broll_items = [item for item in list(broll_package.get("items") or []) if isinstance(item, dict)]
+    if len(broll_items) != len(INTERVIEWCODER_HARD_AD_BROLL_SPECS):
+        raise RuntimeError("InterviewCoder hard-ad B-roll package is incomplete.")
+
+    # Product visuals cover the complete CTA. The first demo is looped across
+    # the spoken hook, the second takes over at its original cut, and the
+    # extracted coupon card remains visible through the final spoken CTA.
+    product_windows = (
+        {"startSec": 0.0, "endSec": 4.8, "item": broll_items[0]},
+        {"startSec": 4.8, "endSec": 7.0, "item": broll_items[1]},
+        {"startSec": 7.0, "endSec": duration, "item": broll_items[2]},
+    )
     command = ["ffmpeg", "-y", "-i", str(source)]
-    for asset in [*product_assets, peter, brand_strip]:
-        command.extend(["-loop", "1", "-framerate", "30", "-i", str(asset)])
+    for item in broll_items:
+        asset = Path(str(item.get("path") or ""))
+        if str(item.get("mediaType") or "") == "image":
+            command.extend(["-loop", "1", "-framerate", "30", "-i", str(asset)])
+        else:
+            command.extend(["-stream_loop", "-1", "-i", str(asset)])
     filters = [
-        "[0:v]scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,"
-        "gblur=sigma=34,eq=brightness=-0.42:saturation=0.55,"
-        "drawbox=x=0:y=0:w=iw:h=ih:color=0x03111F@0.55:t=fill,"
-        "setsar=1,fps=30,format=yuv420p[bg]",
+        f"color=c=0x06131F:s=1080x1920:r=30:d={duration:.3f},format=yuv420p[bg]",
     ]
-    for index in range(3):
+    for index, window in enumerate(product_windows):
+        window_duration = float(window["endSec"]) - float(window["startSec"])
         filters.append(
-            f"[{index + 1}:v]scale=940:1100:force_original_aspect_ratio=decrease,"
-            "pad=980:1140:(ow-iw)/2:(oh-ih)/2:color=0x071A2B,"
-            f"setsar=1,fps=30,format=rgba[ui{index}]"
+            f"[{index + 1}:v]scale=1080:-2:flags=lanczos,setsar=1,fps=30,"
+            f"trim=duration={window_duration:.3f},"
+            f"setpts=PTS-STARTPTS+{float(window['startSec']):.3f}/TB,format=rgba[ui{index}]"
         )
     filters.extend(
         [
-            "[4:v]scale=330:500:force_original_aspect_ratio=decrease,format=rgba[peter]",
-            "[5:v]scale=580:140:force_original_aspect_ratio=decrease,format=rgba[brand]",
-            f"[bg][ui0]overlay=50:285:enable='between(t,0,{third:.3f})'[stage0]",
-            f"[stage0][ui1]overlay=50:285:enable='between(t,{third:.3f},{2 * third:.3f})'[stage1]",
-            f"[stage1][ui2]overlay=50:285:enable='between(t,{2 * third:.3f},{duration + 0.05:.3f})'[stage2]",
-            "[stage2][brand]overlay=(W-w)/2:88[stage3]",
-            "[stage3][peter]overlay=W-w-36:H-h-24,format=yuv420p[v]",
+            "[bg][ui0]overlay=0:(H-h)/2:enable='between(t,0,4.800)'[stage0]",
+            "[stage0][ui1]overlay=0:(H-h)/2:enable='between(t,4.800,7.000)'[stage1]",
+            f"[stage1][ui2]overlay=0:(H-h)/2:enable='between(t,7.000,{duration + 0.05:.3f})',"
+            "format=yuv420p[v]",
         ]
     )
     command.extend(
@@ -476,20 +692,21 @@ def prepare_interviewcoder_hard_ad_remix(
         "remixedAdPath": str(output.resolve()),
         "remixedAdSha256": _sha256(output),
         "durationSec": round(duration, 3),
-        "assets": [
-            {"name": path.name, "path": str(path.resolve()), "sha256": _sha256(path)}
-            for path in [*product_assets, peter, brand_strip]
-        ],
+        "brollPackageVersion": int(broll_package.get("version") or 0),
+        "brollPackagePath": str(
+            (Path(str(broll_items[0]["path"])).parent / HARD_AD_BROLL_PACKAGE_MANIFEST).resolve()
+        ),
+        "brollAssets": broll_items,
         "productVisualWindows": [
             {
-                "startSec": round(index * third, 3),
-                "endSec": round(duration if index == 2 else (index + 1) * third, 3),
-                "asset": product_assets[index].name,
+                "startSec": round(float(window["startSec"]), 3),
+                "endSec": round(float(window["endSec"]), 3),
+                "brollId": str(window["item"].get("id") or ""),
+                "mediaType": str(window["item"].get("mediaType") or ""),
             }
-            for index in range(3)
+            for window in product_windows
         ],
-        "peterAsset": peter.name,
-        "visualStrategy": "official_ui_sequence_over_blurred_source_audio_bed",
+        "visualStrategy": "extracted_source_broll_timeline_recomposition_v1",
     }
     staged = manifest_path.with_suffix(".tmp")
     staged.write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")

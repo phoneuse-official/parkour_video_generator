@@ -523,3 +523,18 @@
 - 修复将 safe-fallback 上界对齐密集审计最大 96 点，每个问题只处理自己的精确区间；超出上界时留为未解决阻断，不再用巨型 overflow omit 假修复。密集审计只参与 hard-ad 边界前的源 B-roll 恢复；跨边界问题保留源侧，hard-ad 区间由整片 QA + 官方素材 manifest 裁决。
 - 另一合同冲突被同份真计划证实：发布门要求 hard ad 全帧保留，但提取规划器把已重编广告再次分裁为 logo/UI/Peter 三块，使 `plan_retains_hard_ad=false`。现在在提取边界强制保留**已重编过**的完整广告帧（三段官方 UI + brand strip + 黄色 Peter + 原 CTA 音频），不是恢复 raw 坏叠层；variant 仍必须对该尾段作像素变换并提交 SHA 差异证明。
 - 真实 v5 fixture 本地回放：17 raw issues → 15 source issues / 15 个精确 events，最远修复终点 61.99s，hard ad 完整保留，主体 B-roll 仍 52.748s（需求约 10.6s）。定向 42/42、worker 完整 `716/716`、compileall 与 diff check 全过；待正常部署后对同 job 第三次冷重验。
+
+### 2026-08-02 04:42–04:53 UTC — `3b7605d` 部署并第三次冷重验；操作员视觉审计叫停旧 CTA
+
+- safe-fallback 精确区间、dense scope v3 与已重编 hard-ad 全帧保护提交推送为 `3b7605d265d2dffdc78ef40d4b3b6a1d03bae3d7`。正常 `scripts/deploy-vps.sh` 全过；pre-build 备份 `/Users/abdullaababakre/.parkourforge/backups/20260802T044239Z-38b6d5db`，pre-activation 备份 `/Users/abdullaababakre/.parkourforge/backups/20260802T044443Z-3f82308a`。生产五服务与 scheduler/janitor active，`pf-auto-variants` 继续 inactive。
+- 正式 retry 同一 `job_b6216796`；scope marker 确认为 `version=2 / extraction_qa_scope_version=3 / hard_ad_start_sec=70.386`，旧 v4–v7 缓存再次失效。持久监测切到 `/data/parkourforge/runtime/ops/monitor-2026-08-02-3b7605d.jsonl`。
+- 04:52 UTC 操作员对 CTA contact sheet 做视觉否决：现有代码实际没有使用上传 hard ad 内的三个 B-roll，而是三张官网截图 + blurred raw bed + brand strip + Peter 的重新排版；即使技术门可能通过，也不符合“只取原视频 B-roll 与音频再按时间线回贴”的 Remix 定义。
+- 立即通过正式 stop endpoint 暂停 canary；04:53:26 监测确认 `PAUSED / Paused by user / progress=38`，live=0、proof/final/children 均未生成。没有继续媒体花费，也没有 variant 泄出。
+
+### 2026-08-02 04:54–05:11 UTC — 原 hard ad 三素材拆解完成；持久素材包与 B-roll-only CTA 本地通过
+
+- 对生产原文件 `ad_c0594f3c_Interviewcoder-CTA.mov` 以 10fps 全时线逐帧审计，权威产品素材确定为恰好三件：`live_interview_demo` 视频（1.5–4.8s，crop 48/218/984/616）、`dsa_solution_demo` 视频（4.8–7.0s，同 crop）、`discount_code_card` 图片（7.5s，crop 104/265/864/575）。三件裁出后无 Minecraft、烧录字幕、旧人物或边缘漏点。
+- 新路径以 `ad id + source SHA256 + extraction version` 写入 `.derived-broll` 持久包；manifest 逐件记录 image/video 类型、原始时间、裁剪框、绝对路径与 SHA256。源文件不变时只提取一次；替换上传原片会自动切新缓存键，旧包不能伪装命中。
+- hard-ad remix manifest 升 v2：只接受上述三个 source-derived assets、当前 raw ad SHA、输出 SHA、三段显示窗口及 master/source 绑定；删除三张官网截图、brand strip、blurred raw bed 和 Peter。操作员进一步明确 CTA 素材不保留 Peter，人物由整支 Remix 角色层统一负责；hard-ad 本身只保留三段 B-roll + 原音频。
+- 为避免上一版“预合成广告自带字幕”的假设误伤，新 B-roll-only strategy 保留完整 CTA subtitle track 供下游统一字幕渲染；speaker track 仍在 hard-ad boundary 截断，因此 CTA 不会重新叠 Peter/Stewie。
+- 本地真实 FFmpeg 预览：1080×1920 / 30fps / 9.167s / H.264 + AAC，时长与原音频保留；三段素材逐段可见、单画面、无双拼、无 Peter、无旧 Minecraft/字幕。缓存复用与 manifest 全链验证通过。新增 4 项攻击/合同测试，worker 全套 `720/720`，compileall、diff check 干净。尚未部署；下一步仍为同 job 单样本重跑与最终成片逐帧验收，未过不得开量。
