@@ -394,3 +394,11 @@
 - 本地修复保持所有门槛：增加 line-11 extra-CTA 和 named-party neutral 的精确重写反馈；同新闻卡 hook 撞车时保留事实主体但切换为机制/后果入口、把精确数字移到后续；数字解析器把完整英文小数 + 单位作为一条 claim，且为百分比增加涨跌方向绑定，禁止 `-26.7% drop` 被改成同数值上涨或无方向 move。
 - 攻击回归覆盖：`twenty-six point seven percent` 等价通过，`twenty-six point eight percent`、同值 billion dollars、同值 rise/方向缺失均拒绝；hook/CTA/命名对象纠错文本钉住。定向 73/73，TypeScript 干净，完整 web 套件 `1207/1207`。
 - 上游 Whisper 有若干 HTML 非 JSON 响应，系统按既定降级使用均匀字幕时序；这不直接判任务失败，但 1119/1120 成片必须额外抽检字幕节奏，明显错拍不计质量通过。
+
+### 2026-08-01 23:57–2026-08-02 00:01 UTC — CZ 无广重试冲突与 render lease 真实 E2E
+
+- 1123 `job_43b1446d2e2f` 正确轮转到 CZ；第一稿因虚构 `$40` 且把合法 `$70 million` 绑错对象被确定性门拒绝，后两稿的事实已收敛，但 `integrationStyle=none` 仍生成 `fight it out below` 等 comment CTA，被语义 reviewer 正确拒绝。
+- 根因是 retry 全局不变量无条件要求 canonical line-12 CTA，与 topic authority 的 zero-ad override 冲突。修复把重试合同按 Gxx integration style 分流：content-only 行在所有 turns 禁品牌/能力/评论/下载/分享/关注等 audience action，9–12 只完成机制、笑点和不带行动指令的站队问题；ad-bearing 行仍严格保留 line-9 bridge + line-12 canonical CTA；混合 batch 逐 Gxx 解释，不互相污染。
+- 回归钉住单个 content-only 和 mixed assignments，确认重试文本不再复活 canonical CTA；定向 `75/75`、TypeScript 干净、完整 web `1209/1209`。
+- 1123 失败后 goal replacement 自动取得 1124 evergreen 并进入媒体；未重试旧行。1121/1122/1123 已共同证明 topic card 依次轮转 cold-wallet/PONS/CZ，失败均发生在付费媒体前，留下的三个写稿合同问题已全部进入待部署修复。
+- render lease 首次真实并发边界验收：1120 `job_bab6dbac` 在 `Rendering`，真实进程树只有这一条 Remotion/compositor；1119 `job_e4a1400c` 同时为 `Waiting for slot`，没有第二个 compositor；1124 仍可并行 `Generating media`。单 compositor RSS 约 9.7GiB 时主机 available 仍 16GiB，远高于旧版双渲染的 598MiB。由此确认锁只串行整机渲染，不串行写稿/媒体生成。

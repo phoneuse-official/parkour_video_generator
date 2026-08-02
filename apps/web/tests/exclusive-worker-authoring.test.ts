@@ -87,6 +87,39 @@ describe("A7(a) hook-clash retry guidance", () => {
     assert.match(guidance, /Joke about the documented event/i);
   });
 
+  it("does not resurrect the canonical CTA while retrying a content-only topic", () => {
+    const guidance = sourceFreeInventoryRetryGuidanceByAngle(
+      "dapital",
+      [{
+        angle: "G43 — test",
+        reasons: [
+          "semantic dialogue review failed: Turn 12 uses a prohibited comment CTA; the zero-ad override requires an editorial ending",
+        ],
+      }],
+      ["G43"],
+      ["ALPHA"],
+      { echoHookClashes: true, contentOnlyAngleIds: ["G43"] },
+    );
+    assert.match(guidance, /reserved topic slot is content-only/i);
+    assert.match(guidance, /zero-ad content-only script/i);
+    assert.match(guidance, /no comment, download, share, follow/i);
+    assert.doesNotMatch(guidance, /primary canonical CTA token remains/i);
+    assert.doesNotMatch(guidance, /canonical brand and CTA bodies remain mandatory/i);
+  });
+
+  it("keeps mixed topic batches explicit about which Gxx owns a CTA", () => {
+    const guidance = sourceFreeInventoryRetryGuidanceByAngle(
+      "dapital",
+      [{ angle: "G43 — no ad", reasons: ["prohibited comment CTA under the zero-ad override"] }],
+      ["G42", "G43"],
+      ["ALPHA"],
+      { contentOnlyAngleIds: ["G43"] },
+    );
+    assert.match(guidance, /integration style independently/i);
+    assert.match(guidance, /content-only slots use no brand or audience-action CTA/i);
+    assert.match(guidance, /Apply prompt-listed canonical brand and CTA bodies only to the ad-bearing Gxx/i);
+  });
+
   it("keeps legacy guidance free of the new hook echo", () => {
     const guidance = sourceFreeInventoryRetryGuidanceByAngle(
       "dapital",

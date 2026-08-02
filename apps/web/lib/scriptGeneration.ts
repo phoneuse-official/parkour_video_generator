@@ -803,6 +803,9 @@ type SourceFreeInventoryRetryGuidanceOptions = {
    * guidance so the writer sees exactly what it must move away from. Only the
    * per-job exclusive worker sets this; legacy batch prompts are unchanged. */
   echoHookClashes?: boolean;
+  /** Topic-card integration_style=none replaces both the brand bridge and
+   * canonical CTA. Retry instructions must not resurrect either one. */
+  contentOnly?: boolean;
 };
 
 function sourceFreeInventoryIssueRetryGuidance(
@@ -869,10 +872,17 @@ function sourceFreeInventoryIssueRetryGuidance(
     corrections.push("Use exactly one approved canonical brand body listed in the prompt on fixed line 9 and nowhere else; represent the assigned speaker only through the output field and delete every extra word.");
   }
   if (reasons.some((reason) => /complete canonical CTA body/i.test(reason))) {
-    corrections.push("Replace turn 12 with exactly one approved canonical CTA body listed in the prompt for primary allowedCtas[0]; represent Peter only through the output field and delete every extra word.");
+    corrections.push(options?.contentOnly
+      ? "This is a content-only topic slot: remove every canonical CTA and audience action. Use turn 12 for an editorial side-taking question with no comment, download, share, follow, or other action request."
+      : "Replace turn 12 with exactly one approved canonical CTA body listed in the prompt for primary allowedCtas[0]; represent Peter only through the output field and delete every extra word.");
   }
   if (reasons.some((reason) => /audience CTA actions on fixed line 12 only|extra CTA on line/i.test(reason))) {
-    corrections.push("Keep every audience action exclusively on canonical turn 12. Turn 11 must not ask the viewer to comment, share, send, tell, download, follow, or take any other action; make turn 11 a reaction or punchline inside the scene.");
+    corrections.push(options?.contentOnly
+      ? "This content-only topic slot allows no audience action on any turn. Remove comment, share, send, tell, download, follow, and similar instructions; finish with the mechanism, a punchline, and an editorial side-taking question."
+      : "Keep every audience action exclusively on canonical turn 12. Turn 11 must not ask the viewer to comment, share, send, tell, download, follow, or take any other action; make turn 11 a reaction or punchline inside the scene.");
+  }
+  if (reasons.some((reason) => /zero-ad override.*(?:CTA|comment|download)|prohibited comment CTA/i.test(reason))) {
+    corrections.push("This is a zero-ad content-only script. Mention no brand or product capability and include no comment, download, share, follow, or other audience-action CTA on any turn. Turns 9-12 must finish the mechanism, punchline, and an editorial side-taking question without telling the viewer to act.");
   }
   if (reasons.some((reason) => /attacks or insults a named third party|named third party.*(?:attack|insult)/i.test(reason))) {
     corrections.push("Keep every named third party neutral. Joke about the documented event or the fictional characters' reaction, never insult, accuse, or speculate about the named person, company, or platform.");
@@ -918,6 +928,7 @@ function sourceFreeInventoryIssueRetryGuidance(
 function sourceFreeInventoryRetryInvariant(
   companyId: string,
   allowedCtas: readonly string[],
+  integrationMode: "ad" | "content_only" | "mixed" = "ad",
 ): string {
   const target = companyId === "cluely"
     ? "165-200"
@@ -928,7 +939,11 @@ function sourceFreeInventoryRetryInvariant(
     "Keep the schema-fixed immutable speaker sequence; never swap or repeat a speaker.",
     `Keep every line at most ${INVENTORY_WRITER_LINE_TARGET_WORDS} spoken words and finish every line with ordinary terminal punctuation and a complete grammatical thought.`,
     "Keep every reply connected to the preceding line. Natural reactions need no fixed starter word or quota.",
-    "Keep the separate first-person pre-brand tension, the single canonical line-9 brand bridge, and the canonical line-12 CTA.",
+    integrationMode === "content_only"
+      ? "This reserved topic slot is content-only: use no brand, product capability, canonical CTA, or audience action. Use turns 9-12 to finish the mechanism, punchline, and editorial side-taking question."
+      : integrationMode === "mixed"
+        ? "Obey each assigned Gxx integration style independently: content-only slots use no brand or audience-action CTA, while ad-bearing slots keep the single canonical line-9 brand bridge and canonical line-12 CTA."
+        : "Keep the separate first-person pre-brand tension, the single canonical line-9 brand bridge, and the canonical line-12 CTA.",
     "Write for dialogue quality. The server chooses strong approved gallery matches and otherwise uses semantic AI after the copy passes.",
     "After the brand bridge, avoid a line-opening It that could imply a new product capability. Object pronouns are fine when the person is clearly acting on an established claim, post, question, or disagreement.",
   ];
@@ -937,11 +952,15 @@ function sourceFreeInventoryRetryInvariant(
       "Market gossip may name assets, traded companies, tickers, prices, percentages, cities, dates, broad groups, pumps, dumps, rallies, crashes, and personified feeds. Keep it as character rumor or opinion: no viewer buy/sell/enter/exit/hold/long/short instruction, no personal or product performance outcome, no guaranteed profit or returns, no real platform name such as Coinbase or Binance or unrelated third-party brand, and no product acting as the market authority.",
     );
   }
-  const primaryCta = allowedCtas[0]?.trim();
+  const primaryCta = integrationMode === "ad" ? allowedCtas[0]?.trim() : "";
   if (primaryCta) {
     invariants.push(`The primary canonical CTA token remains exactly ${primaryCta}; do not substitute another configured token.`);
   }
-  invariants.push("The prompt-listed canonical brand and CTA bodies remain mandatory and unchanged.");
+  if (integrationMode === "ad") {
+    invariants.push("The prompt-listed canonical brand and CTA bodies remain mandatory and unchanged.");
+  } else if (integrationMode === "mixed") {
+    invariants.push("Apply prompt-listed canonical brand and CTA bodies only to the ad-bearing Gxx assignments, never to content-only assignments.");
+  }
   return invariants.join("\n");
 }
 
@@ -964,8 +983,14 @@ export function sourceFreeInventoryRetryGuidanceByAngle(
   rejected: readonly Pick<RejectedInventoryScript, "angle" | "reasons" | "script">[],
   angleIds: readonly string[],
   allowedCtas: readonly string[] = [],
-  options?: { echoHookClashes?: boolean },
+  options?: { echoHookClashes?: boolean; contentOnlyAngleIds?: readonly string[] },
 ): string {
+  const contentOnlyAngleIds = new Set(options?.contentOnlyAngleIds ?? []);
+  const integrationMode = contentOnlyAngleIds.size === 0
+    ? "ad" as const
+    : angleIds.length > 0 && angleIds.every((angleId) => contentOnlyAngleIds.has(angleId))
+      ? "content_only" as const
+      : "mixed" as const;
   const uniquelyBoundAngleId = (angle: string): string | undefined => {
     const normalized = angle.trim();
     const mentionedIds = angleIds.filter((angleId) => {
@@ -990,7 +1015,10 @@ export function sourceFreeInventoryRetryGuidanceByAngle(
       .slice(-2);
     if (recent.length === 0) return [];
     const reasons = recent.flatMap((entry) => entry.item.reasons);
-    const guidance = sourceFreeInventoryIssueRetryGuidance(companyId, reasons, options);
+    const guidance = sourceFreeInventoryIssueRetryGuidance(companyId, reasons, {
+      echoHookClashes: options?.echoHookClashes,
+      contentOnly: contentOnlyAngleIds.has(angleId),
+    });
     return [
       `${angleId}: ${guidance || "Regenerate this reserved script under every global retry invariant."}`,
     ];
@@ -999,7 +1027,10 @@ export function sourceFreeInventoryRetryGuidanceByAngle(
     .filter((entry) => !entry.angleId)
     .slice(-2)
     .flatMap((entry) => entry.item.reasons);
-  const genericGuidance = sourceFreeInventoryIssueRetryGuidance(companyId, genericReasons, options);
+  const genericGuidance = sourceFreeInventoryIssueRetryGuidance(companyId, genericReasons, {
+    echoHookClashes: options?.echoHookClashes,
+    contentOnly: integrationMode === "content_only",
+  });
   if (genericReasons.length > 0) {
     corrections.push(
       `ALL ASSIGNED GXX: ${genericGuidance || "Regenerate every reserved script under all global retry invariants."}`,
@@ -1008,7 +1039,7 @@ export function sourceFreeInventoryRetryGuidanceByAngle(
   return corrections.length > 0
     ? [
         "ANGLE-SPECIFIC RETRY CORRECTIONS — apply only each Gxx correction to that same reserved Gxx script:",
-        sourceFreeInventoryRetryInvariant(companyId, allowedCtas),
+        sourceFreeInventoryRetryInvariant(companyId, allowedCtas, integrationMode),
         "Prior provider drafts are deliberately omitted from the retry prompt. Rebuild each Gxx script from its assigned story brief and deterministic copy correction instead of copying rejected provider text.",
         ...corrections,
       ].join("\n")
@@ -3124,7 +3155,17 @@ export async function generateCompanyScripts(params: {
           )),
           angleWindow.map((angle) => angle.id),
           allowedCtas,
-          params.perJobAuthoring ? { echoHookClashes: true } : undefined,
+          params.perJobAuthoring || topicAuthoring.bindings.size > 0
+            ? {
+                ...(params.perJobAuthoring ? { echoHookClashes: true } : {}),
+                contentOnlyAngleIds: angleWindow.flatMap((angle) =>
+                  angle.number !== undefined &&
+                    topicAuthoring.bindings.get(angle.number)?.integrationStyle === "none"
+                    ? [angle.id]
+                    : []
+                ),
+              }
+            : undefined,
         )
       : "";
     const acceptedHookGuidance = strictSourceFreeCompany && accepted.length > 0
