@@ -858,3 +858,11 @@
 - compose debug：正文 strategy=`standalone_image_video_assets_no_chroma_key`、461 帧；hard ad=`minecraft_plus_extracted_product_broll`、274/274 产品帧、262 我方角色帧；source-region/safe-fallback=0、keep/reject failures=0、Interview Peter 不镜像、speaker track explicit。
 - body ledger 恰好 4 件独立素材（2 image + 2 video），覆盖 15.35s；hard-ad manifest 恰好 `live_interview_demo`、`dsa_solution_demo`、`discount_code_card` 三件，按 0–4.8 / 4.8–7.0 / 7.0–9.167s 重组。正文/CTA contact sheet 写入 `/data/parkourforge/runtime/ops/job_10beb0a9-review/` 并人工通过：最终始终为新 Minecraft + Interview Peter/Stewie + 我方字幕，原视频仅贡献音频和独立卡片；无源整帧、绿幕、raw CTA 或 master-in-master。
 - fanout 同事务恰好创建 65 children；自动 claim 的前 3 个继续，未开工的 62 个立即由正式 `batch-action pause` 暂停（requested/changed=62/62）。在前三支 variant 实物通过前不恢复这 62 个；首个 master 的 49 个也暂缓，避免再次饿死 master/验收链。
+
+### 2026-08-02 20:03–20:24 UTC — 第二个 master 的前三 variants 通过；恢复 111 并启动第三个 master
+
+- `job_10beb0a9_v1/v2/v3` 依次于 20:09:35、20:11:28、20:13:16 UTC COMPLETED，0 failed。三份 debug 一致：正文 standalone=461、hard ad=274/274、hard-ad characters=262、source-region/safe-fallback=0、Interview Peter 不镜像、explicit speaker track。
+- v1 正文/CTA mixed contact sheet 写入 `/data/parkourforge/runtime/ops/job_10beb0a9-review/v1-mixed-contact.jpg` 并人工通过；四个持久 artifact（master + v1/v2/v3）全部 `availability=available` 且文件存在。外部 janitor 很快回收 v1 scratch，但不影响持久成片与已保存的调试/抽帧证据。
+- 恢复两个已验收 master 的 paused variants 时，首个 112-ID batch-action 客户端等待超时但服务端继续原子逐行推进；DB 复核 111 variants 最终全部从 PAUSED 恢复，未重复启动已完成/processing 行。随后单独正式启动第三个 master `job_4afb44d5`，合同为 source=`DPZlvTNCapj`、target=65、hard ad=`ad_c0594f3c`、`stewie_clean+peter_interviewcoder`。
+- 第二个 master 的专属 monitor 收尾后停止；新 monitor `pf-codex-monitor-4afb44d5.service` 每 30 秒写 `/data/parkourforge/runtime/ops/monitor-2026-08-02-1d0197a-job_4afb44d5.jsonl`，release monitor 继续 active。第三个 master 初期行状态仍显示 QUEUED，但 `_active_processes.json` 中唯一 process group 以约 97–114% CPU 真实执行 ASR，phase/progress 持续更新，不是未启动或双跑。
+- 20:24 UTC 第三个 master 已过 ASR/creator cleanup，进入 `Precise Extract · Planning`；两个已验收批次为 19 completed / 4 processing / 107 queued / 0 failed。策略保持：精细提取期间允许 variants 并行；master 进入最终 Background Composite 前暂停 queued variants，避免已证实的合成槽饥饿。
