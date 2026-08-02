@@ -120,6 +120,8 @@ describe("A7(a) hook-clash retry guidance", () => {
       { echoHookClashes: true, topicBoundAngleIds: ["G51"] },
     );
     assert.match(guidance, /no you will profit, double, win, get hired, or walk away richer/i);
+    assert.match(guidance, /exact original digits and punctuation/i);
+    assert.match(guidance, /288% and \$2\.03 billion/i);
     assert.match(guidance, /preserves the exact counted noun, complete unit, qualifier, and direction/i);
     assert.match(guidance, /Never reuse a FACTS number as a joke, metaphor, calendar prop, ranking, or count of a different object/i);
     assert.match(guidance, /mechanism-paradox hook may lead before the exact FACTS appear later/i);

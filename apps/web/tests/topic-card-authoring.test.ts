@@ -233,6 +233,8 @@ describe("topic-card assignment swap (L2/L3)", () => {
           assert.ok(result.assignments[0].brief.includes("[receipt:topic-a-f1]"));
           assert.ok(result.assignments[0].brief.includes("SOURCE EXCERPT: Filing count reached record levels this week"));
           assert.ok(result.assignments[0].brief.includes("never invent, round, or extend a stat"));
+          assert.ok(result.assignments[0].brief.includes("Copy numeric tokens with their original digits and punctuation"));
+          assert.ok(result.assignments[0].brief.includes("288% and $2.03 billion"));
           assert.ok(result.assignments[0].brief.includes("Preserve the complete unit"));
           assert.ok(result.assignments[0].brief.includes("never turn a narrow failure"));
           // L2: text_only topic has no receipt ids, but its FACTS are still
@@ -244,6 +246,7 @@ describe("topic-card assignment swap (L2/L3)", () => {
           assert.ok(!result.assignments[1].brief.includes("narrative-grade"));
           assert.ok(!result.assignments[1].brief.includes("do NOT state literal numbers"));
           assert.ok(result.assignments[1].brief.includes("never invent, round, or extend a stat"));
+          assert.ok(result.assignments[1].brief.includes("Copy numeric tokens with their original digits and punctuation"));
           assert.ok(result.assignments[1].brief.includes("may be stated literally"));
           assert.ok(!result.assignments[1].brief.includes("[receipt:"));
           // Deterministic re-run.

@@ -603,6 +603,8 @@ describe("topic-card news gates", () => {
     assert.doesNotMatch(brief, /do NOT state literal numbers/);
     assert.match(brief, /may be stated literally/);
     assert.match(brief, /never invent, round, or extend a stat/);
+    assert.match(brief, /Copy numeric tokens with their original digits and punctuation/);
+    assert.match(brief, /288% and \$2\.03 billion/);
     assert.match(brief, /Preserve the complete unit/);
     assert.match(brief, /never turn a narrow failure/);
     assert.doesNotMatch(brief, /\[receipt:/);

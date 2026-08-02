@@ -851,7 +851,7 @@ function sourceFreeInventoryIssueRetryGuidance(
     corrections.push("Remove every second-person or universal promised outcome: no you will profit, double, win, get hired, or walk away richer; no everyone, always, every time, or automatic success. Report the bounded event or mechanism only, without promising what happens to the viewer.");
   }
   if (reasons.some((reason) => /topic-bound script (?:names numbers absent|restates a FACTS number|drops or changes a FACTS numeric qualifier|drops or reverses a FACTS numeric direction|attaches a FACTS number)/i.test(reason))) {
-    corrections.push("For this topic-bound Gxx, copy each needed number only inside a short literal factual clause that preserves the exact counted noun, complete unit, qualifier, and direction from its own FACTS block. Never reuse a FACTS number as a joke, metaphor, calendar prop, ranking, or count of a different object. If a number is not essential, omit it; the mechanism-paradox hook may lead before the exact FACTS appear later.");
+    corrections.push("For this topic-bound Gxx, copy each needed numeric token with the exact original digits and punctuation from its own FACTS block—for example 288% and $2.03 billion, never 'two eighty-eight percent' or 'two point three billion.' Keep it only inside a short literal factual clause that preserves the exact counted noun, complete unit, qualifier, and direction. Never reuse a FACTS number as a joke, metaphor, calendar prop, ranking, or count of a different object. If a number is not essential, omit it; the mechanism-paradox hook may lead before the exact FACTS appear later.");
   }
   if (reasons.some((reason) => /external fact|measured claim|named source|literal.source/i.test(reason))) {
     corrections.push(companyId === "dapital"
