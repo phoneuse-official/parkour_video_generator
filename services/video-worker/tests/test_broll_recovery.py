@@ -287,6 +287,114 @@ class BrollRecoveryTests(unittest.TestCase):
             0.277,
         )
 
+    def test_temporal_background_crop_never_invents_panel_in_empty_segment(self) -> None:
+        region = {"shape": "rect", "x": 0.15, "y": 0.1, "w": 0.7, "h": 0.15}
+        plan = {
+            "segments": [
+                {"start": 0.0, "end": 1.0, "action": "full_green", "regions_keyframes": []},
+                {"start": 1.0, "end": 2.0, "action": "keep_regions", "regions_keyframes": [
+                    {"t": 1.0, "regions_norm": [region]},
+                    {"t": 2.0, "regions_norm": [region]},
+                ]},
+                {"start": 2.0, "end": 3.0, "action": "full_green", "regions_keyframes": []},
+            ]
+        }
+        issue = {
+            "type": "background_leak",
+            "severity": "high",
+            "start": 0.5,
+            "end": 2.5,
+            "suggested_action": "adjust_regions",
+            "suggested_regions_keyframes": [
+                {"t": 0.5, "regions_norm": []},
+                {"t": 0.6, "regions_norm": [region]},
+                {"t": 1.5, "regions_norm": []},
+            ],
+        }
+
+        recovered, events = build_safe_fallback_plan(plan, [issue])
+
+        self.assertEqual(len(events), 1)
+        self.assertEqual(events[0]["strategy"], "restore_regions")
+        visible = [
+            segment
+            for segment in recovered["segments"]
+            if segment.get("safe_fallback") == "restore_regions"
+            and segment["action"] == "keep_regions"
+        ]
+        self.assertEqual((visible[0]["start"], visible[-1]["end"]), (1.0, 1.5))
+        self.assertTrue(all(segment["regions_keyframes"][0]["regions_norm"] for segment in visible))
+        hidden = [
+            segment
+            for segment in recovered["segments"]
+            if segment.get("safe_fallback") == "restore_regions"
+            and segment["action"] == "full_green"
+        ]
+        self.assertTrue(any(segment["start"] == 0.5 and segment["end"] == 0.6 for segment in hidden))
+        post_panel_hidden = [
+            segment for segment in hidden if segment["start"] >= 1.5
+        ]
+        self.assertEqual(post_panel_hidden[0]["start"], 1.5)
+        self.assertEqual(post_panel_hidden[-1]["end"], 2.5)
+
+    def test_temporal_crop_authors_panel_on_off_rows_in_frame_plan(self) -> None:
+        region = {"shape": "rect", "x": 0.1, "y": 0.1, "w": 0.68, "h": 0.25}
+        plan = {
+            "frames": [
+                {"time_sec": 0.0, "action": "full_green", "regions_norm": []},
+                {"time_sec": 1.0, "action": "keep_regions", "regions_norm": [region]},
+                {"time_sec": 2.0, "action": "full_green", "regions_norm": []},
+                {"time_sec": 3.0, "action": "full_green", "regions_norm": []},
+            ]
+        }
+        issue = {
+            "type": "missing_material",
+            "severity": "high",
+            "start": 0.5,
+            "end": 2.5,
+            "suggested_action": "adjust_regions",
+            "suggested_regions_keyframes": [
+                {"t": 0.5, "regions_norm": []},
+                {"t": 0.6, "regions_norm": [region]},
+                {"t": 1.5, "regions_norm": []},
+            ],
+        }
+
+        recovered, events = build_safe_fallback_plan(plan, [issue])
+        rows = {row["time_sec"]: row for row in recovered["frames"]}
+
+        self.assertEqual(len(events), 1)
+        self.assertEqual(rows[0.5]["action"], "full_green")
+        self.assertEqual(rows[0.6]["action"], "keep_regions")
+        self.assertEqual(rows[0.6]["regions_norm"][0]["w"], 0.68)
+        self.assertEqual(rows[1.5]["action"], "full_green")
+        self.assertEqual(rows[2.5]["action"], "full_green")
+
+    def test_all_empty_temporal_crop_remains_fail_closed(self) -> None:
+        plan = {
+            "segments": [
+                {"start": 0.0, "end": 2.0, "action": "keep_regions", "regions_keyframes": [
+                    {"t": 0.0, "regions_norm": [{"shape": "rect", "x": 0.1, "y": 0.1, "w": 0.7, "h": 0.2}]},
+                    {"t": 2.0, "regions_norm": [{"shape": "rect", "x": 0.1, "y": 0.1, "w": 0.7, "h": 0.2}]},
+                ]},
+            ]
+        }
+        issue = {
+            "type": "background_leak",
+            "start": 0.5,
+            "end": 1.5,
+            "suggested_action": "adjust_regions",
+            "suggested_regions_keyframes": [
+                {"t": 0.5, "regions_norm": []},
+                {"t": 1.5, "regions_norm": []},
+            ],
+        }
+
+        recovered, events = build_safe_fallback_plan(plan, [issue])
+
+        self.assertEqual(events, [])
+        self.assertEqual(recovered["segments"], plan["segments"])
+
     def test_background_leak_with_malformed_review_geometry_keeps_card_fallback(self) -> None:
         plan = {
             "frames": [

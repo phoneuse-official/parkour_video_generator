@@ -926,6 +926,78 @@ def _issue_regions_at(issue: dict[str, Any], target: float) -> list[dict[str, ob
     ]
 
 
+def _temporal_restore_keyframes(
+    issue: dict[str, Any],
+) -> list[tuple[float, list[dict[str, object]]]]:
+    """Return a safe step timeline when a reviewer marks panel on/off edges.
+
+    A crop correction normally contains a rectangle at both ends.  Real B-roll
+    transitions are different: reviewers describe them with an empty region at
+    the exact disappearance/appearance edge, for example ``[] -> rect`` or
+    ``rect -> []``.  Treating an empty endpoint as malformed made every such
+    correction a no-op and caused otherwise usable remixes to fail after v7.
+
+    This helper accepts only a small, bounded, monotonic timeline with at least
+    one independently supplied safe rectangle.  Empty rows mean "show only our
+    Minecraft/character canvas"; non-empty rows mean "paste this extracted
+    B-roll crop".  An all-empty suggestion still fails closed.
+    """
+
+    try:
+        issue_start = max(0.0, _finite_float(issue.get("start")))
+        issue_end = _finite_float(issue.get("end"), issue_start)
+    except (TypeError, ValueError):
+        return []
+    if issue_end <= issue_start or issue_end - issue_start > 12.0:
+        return []
+    raw_rows = [
+        row
+        for row in list(issue.get("suggested_regions_keyframes") or [])
+        if isinstance(row, dict) and isinstance(row.get("regions_norm"), list)
+    ]
+    if not (2 <= len(raw_rows) <= 8):
+        return []
+    timeline: list[tuple[float, list[dict[str, object]]]] = []
+    saw_empty = False
+    saw_safe_regions = False
+    previous = float("-inf")
+    for row in raw_rows:
+        t = _finite_float(row.get("t"), float("nan"))
+        if not math.isfinite(t) or t < issue_start - 0.25 or t > issue_end + 0.25:
+            return []
+        if t <= previous + 1e-6:
+            return []
+        previous = t
+        regions = [
+            copy.deepcopy(region)
+            for region in list(row.get("regions_norm") or [])
+            if isinstance(region, dict)
+        ]
+        if regions:
+            if not _regions_are_restore_safe(regions):
+                return []
+            saw_safe_regions = True
+        else:
+            saw_empty = True
+        timeline.append((t, regions))
+    if not saw_empty or not saw_safe_regions:
+        return []
+    return timeline
+
+
+def _temporal_regions_at(
+    timeline: list[tuple[float, list[dict[str, object]]]],
+    target: float,
+) -> list[dict[str, object]]:
+    selected = timeline[0][1]
+    for time_sec, regions in timeline:
+        if time_sec <= target + 1e-6:
+            selected = regions
+        else:
+            break
+    return copy.deepcopy(selected)
+
+
 def _bbox_for_regions(regions: list[dict[str, object]]) -> dict[str, float] | None:
     bounds: list[tuple[float, float, float, float]] = []
     for region in regions:
@@ -1047,6 +1119,16 @@ def _apply_issue_to_frames(
     start = max(0.0, _finite_float(issue.get("start")) - SAFE_FALLBACK_PAD_SEC)
     raw_end = _finite_float(issue.get("end"), start)
     end = max(start + 0.12, raw_end + SAFE_FALLBACK_PAD_SEC)
+    temporal_restore = (
+        _temporal_restore_keyframes(issue)
+        if strategy == RESTORE_REGIONS_PRESENTATION
+        else []
+    )
+    if temporal_restore:
+        # The empty/non-empty change points are exact authored edges; padding
+        # would hide the prior/next panel beyond the reviewed interval.
+        start = max(0.0, _finite_float(issue.get("start")))
+        end = max(start + 0.12, _finite_float(issue.get("end"), start))
     plan_start = min(rows_by_time)
     plan_end = max(rows_by_time) + (1.0 if len(rows_by_time) == 1 else 0.0)
     if end <= plan_start or start >= plan_end:
@@ -1064,7 +1146,7 @@ def _apply_issue_to_frames(
 
     effective_strategy = strategy
     if strategy == RESTORE_REGIONS_PRESENTATION:
-        if any(
+        if not temporal_restore and any(
             not _regions_are_restore_safe(_issue_regions_at(issue, time_sec))
             for time_sec in patch_times
         ):
@@ -1082,6 +1164,15 @@ def _apply_issue_to_frames(
 
     changed = 0
     issue_type = normalize_extraction_issue_type(issue.get("type"))
+    if temporal_restore:
+        # Explicit reviewer transition points must become authored frame rows;
+        # otherwise a short panel appearance/disappearance can sit entirely
+        # between the director's old sampling timestamps and never take effect.
+        patch_times.update(
+            round(time_sec, 3)
+            for time_sec, _ in temporal_restore
+            if start - 1e-6 <= time_sec < end - 1e-6
+        )
     for time_sec in sorted(patch_times):
         row = rows_by_time.get(time_sec) or _nearest_frame(current, time_sec)
         updated = copy.deepcopy(row)
@@ -1092,20 +1183,48 @@ def _apply_issue_to_frames(
             # director explicitly marked full_green.  Missing-material is the
             # one exception: its contract is specifically to restore absent
             # material from reviewed geometry.
-            if issue_type != "missing_material" and "keep" not in str(
-                row.get("action") or ""
+            if (
+                not temporal_restore
+                and issue_type != "missing_material"
+                and "keep" not in str(row.get("action") or "")
             ):
                 continue
+            reviewed_regions = (
+                _temporal_regions_at(temporal_restore, time_sec)
+                if temporal_restore
+                else _issue_regions_at(issue, time_sec)
+            )
+            if (
+                temporal_restore
+                and reviewed_regions
+                and issue_type != "missing_material"
+                and "keep" not in str(row.get("action") or "")
+            ):
+                # A background-leak correction may time/crop an already kept
+                # panel, but it cannot invent content in a row the director
+                # classified as empty. Only an explicit missing-material
+                # finding carries that authority.
+                continue
             restored_regions = _card_regions(
-                _issue_regions_at(issue, time_sec),
+                reviewed_regions,
                 fallback_id,
                 issue_type,
             )
-            updated["action"] = "keep_regions"
-            updated["regions_norm"] = restored_regions
-            updated["bbox_norm"] = _bbox_for_regions(restored_regions)
+            if restored_regions:
+                updated["action"] = "keep_regions"
+                updated["regions_norm"] = restored_regions
+                updated["bbox_norm"] = _bbox_for_regions(restored_regions)
+            else:
+                updated["action"] = "full_green"
+                updated["regions_norm"] = []
+                updated["bbox_norm"] = None
             updated["safe_fallback"] = RESTORE_REGIONS_PRESENTATION
-            _append_note(updated, f"safe fallback restore: {issue_type}")
+            _append_note(
+                updated,
+                f"safe fallback temporal restore: {issue_type}"
+                if temporal_restore
+                else f"safe fallback restore: {issue_type}",
+            )
         elif effective_strategy == SOURCE_CARD_PRESENTATION:
             updated["regions_norm"] = _card_regions(
                 updated.get("regions_norm"),
@@ -1191,9 +1310,21 @@ def _apply_issue_to_segments(
     end = max(start + 0.12, raw_end + SAFE_FALLBACK_PAD_SEC)
     issue_type = normalize_extraction_issue_type(issue.get("type"))
     effective_strategy = strategy
+    temporal_restore = (
+        _temporal_restore_keyframes(issue)
+        if strategy == RESTORE_REGIONS_PRESENTATION
+        else []
+    )
+    if temporal_restore:
+        # Do not pad authored on/off edges: those timestamps are the reviewer's
+        # exact statement of when the source panel appears and disappears.
+        start = max(0.0, _finite_float(issue.get("start")))
+        end = max(start + 0.12, _finite_float(issue.get("end"), start))
     if strategy == RESTORE_REGIONS_PRESENTATION:
-        if not _regions_are_restore_safe(_issue_regions_at(issue, start)) or not _regions_are_restore_safe(
+        if not temporal_restore and (
+            not _regions_are_restore_safe(_issue_regions_at(issue, start)) or not _regions_are_restore_safe(
             _issue_regions_at(issue, end)
+            )
         ):
             return [copy.deepcopy(segment) for segment in segments], 0, strategy
     if strategy == SOURCE_CARD_PRESENTATION:
@@ -1222,6 +1353,62 @@ def _apply_issue_to_segments(
         overlap_end = min(seg_end, end)
         if overlap_end - overlap_start <= 1e-6:
             rebuilt.append(copy.deepcopy(segment))
+            continue
+        if temporal_restore:
+            before = _slice_segment(segment, seg_start, overlap_start)
+            after = _slice_segment(segment, overlap_end, seg_end)
+            cuts = sorted(
+                {
+                    overlap_start,
+                    overlap_end,
+                    *(
+                        time_sec
+                        for time_sec, _ in temporal_restore
+                        if overlap_start + 1e-6 < time_sec < overlap_end - 1e-6
+                    ),
+                }
+            )
+            middle_parts: list[dict[str, object]] = []
+            for part_start, part_end in zip(cuts, cuts[1:]):
+                reviewed_regions = _temporal_regions_at(
+                    temporal_restore,
+                    (part_start + part_end) / 2.0,
+                )
+                part = _slice_segment(segment, part_start, part_end)
+                if part is None:
+                    continue
+                if reviewed_regions:
+                    if (
+                        issue_type != "missing_material"
+                        and "keep" not in str(part.get("action") or "")
+                    ):
+                        # Preserve the original empty decision. A reviewer that
+                        # labels this background_leak may tighten timing, but
+                        # restoring previously absent pixels requires the
+                        # stronger missing_material classification.
+                        middle_parts.append(part)
+                        continue
+                    restored_regions = _card_regions(
+                        reviewed_regions,
+                        fallback_id,
+                        issue_type,
+                    )
+                    part["action"] = "keep_regions"
+                    part["regions_keyframes"] = [
+                        {"t": round(part_start, 3), "regions_norm": restored_regions},
+                        {"t": round(part_end, 3), "regions_norm": copy.deepcopy(restored_regions)},
+                    ]
+                else:
+                    part["action"] = "full_green"
+                    part["regions_keyframes"] = []
+                    part.pop("bbox_norm", None)
+                part["safe_fallback"] = RESTORE_REGIONS_PRESENTATION
+                _append_note(part, f"safe fallback temporal restore: {issue_type}")
+                middle_parts.append(part)
+            rebuilt.extend(
+                part for part in (before, *middle_parts, after) if part is not None
+            )
+            changed += len(middle_parts)
             continue
         if (
             effective_strategy == RESTORE_REGIONS_PRESENTATION

@@ -866,3 +866,12 @@
 - 恢复两个已验收 master 的 paused variants 时，首个 112-ID batch-action 客户端等待超时但服务端继续原子逐行推进；DB 复核 111 variants 最终全部从 PAUSED 恢复，未重复启动已完成/processing 行。随后单独正式启动第三个 master `job_4afb44d5`，合同为 source=`DPZlvTNCapj`、target=65、hard ad=`ad_c0594f3c`、`stewie_clean+peter_interviewcoder`。
 - 第二个 master 的专属 monitor 收尾后停止；新 monitor `pf-codex-monitor-4afb44d5.service` 每 30 秒写 `/data/parkourforge/runtime/ops/monitor-2026-08-02-1d0197a-job_4afb44d5.jsonl`，release monitor 继续 active。第三个 master 初期行状态仍显示 QUEUED，但 `_active_processes.json` 中唯一 process group 以约 97–114% CPU 真实执行 ASR，phase/progress 持续更新，不是未启动或双跑。
 - 20:24 UTC 第三个 master 已过 ASR/creator cleanup，进入 `Precise Extract · Planning`；两个已验收批次为 19 completed / 4 processing / 107 queued / 0 failed。策略保持：精细提取期间允许 variants 并行；master 进入最终 Background Composite 前暂停 queued variants，避免已证实的合成槽饥饿。
+
+### 2026-08-02 20:24–21:30 UTC — 第三个 master 暴露时间关键帧 no-op；真实样本本地修复通过
+
+- `job_4afb44d5` 的 V4/V5/V6/V7 均真实完成审阅；正文 retained B-roll 分别约 27.35 / 25.598 / 25.168 / 25.168s，hard-ad boundary=`46.52s`。V7 最后只剩三组 `background_leak + adjust_regions`：证书转场、Discord 卡片、Telegram 卡片，没有 identity/subtitle/character/wrong-region finding。
+- V7 reviewer 已给出精确的“`[] -> rect`”或“`rect -> []`”时间关键帧，表示 B-roll 出现/消失，但恢复器要求 issue 起止两端都必须是非空矩形，导致三条建议全部 `changed_units=0`，v7b 不运行，任务于 21:14:23 UTC FAILED；children=0，没有把坏 master 铺出去。此时两个已验收 master 的 variants 为 31 completed / 4 processing / 95 queued / 0 failed。
+- 操作员再次锁定语义：Remix 只从原视频取原音频和逐件身体/hard-ad B-roll，再按原时间线贴入固定的 Minecraft + 我方 Peter/Stewie + 我方字幕模板；禁止原视频整帧、原人物层、原字幕、绿幕版式和 raw CTA。少量边缘漏点可接受，不应因为轻微裁边把整条任务判死。
+- 修复增加安全的 temporal restore：只接受 2–8 个单调、有界、≤12s、至少含一个合法 card rectangle 且同时含 empty state 的 reviewer 时间线；empty 状态确定性改为 `full_green`，rect 状态只调整原本已存在的 B-roll。`background_leak` 不得在原 `full_green` 段凭空发明素材；只有显式 `missing_material` 有权恢复缺失面板。全空、越界、乱序或坏 geometry 继续 fail closed。
+- 从生产复制该任务的真实 sanitized source、V7 plan/QA 到本机回放：3/3 finding 均产生恢复事件（changed units 6/3/6），正文 retained B-roll 从 25.168s 调整为 24.7s，而不是降级为无 B-roll。使用同一 `run_apply_full_video_plan.py` 在本机真实重渲染 55.633s、1080×1920、AAC 成品层，并对 28.16–30.42 / 43.16–46.25s 逐帧抽查：证书、Discord、Telegram 只在各自时间窗出现；证书转场仍有约 0.3s 小背景边缘/过渡，属于操作员明确允许的轻微漏点，没有原人物、原字幕或整帧残留。
+- 本地 hard-ad 抽帧确认 protected tail 未被 generic recovery 修改：仍为两段产品视频 + `interviewpeter20` 优惠图和对应源广告音频，供最终 compositor 在统一 Minecraft/Peter/Stewie/字幕布局中重组；不是直接拼原 CTA。worker 完整 `760/760`、真实 replay/render、compile 与 `git diff --check` 全过。待提交、正常部署并重试同一 master，部署后继续由双 monitor 记录。
