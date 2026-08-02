@@ -392,6 +392,170 @@ class V1PreciseGateTests(unittest.TestCase):
             mislabeled_character,
         )
 
+    def test_three_clean_dense_samples_accept_unchanged_rect_card_warning(self) -> None:
+        qa = {
+            "overall_score": 75,
+            "pass": False,
+            "summary": "Other extraction classes are clean.",
+            "issues": [
+                {
+                    "type": "background_leak",
+                    "severity": "high",
+                    "start": 45.0,
+                    "end": 46.92,
+                    "description": "The solid card background was mistaken for gameplay.",
+                    "suggested_action": "adjust_regions",
+                    "suggested_regions_keyframes": [
+                        {
+                            "t": 45.0,
+                            "regions_norm": [
+                                {"shape": "rect", "x": 0.18, "y": 0.15, "w": 0.64, "h": 0.18}
+                            ],
+                        }
+                    ],
+                }
+            ],
+        }
+        clean_repair = {
+            "needed": False,
+            "material_present": True,
+            "background_present": False,
+            "safe_to_apply": True,
+            "material_integrity_score": 100.0,
+            "background_leak_score": 100.0,
+        }
+        dense = {
+            "issues": [],
+            "frames": [
+                {
+                    "time_sec": time_sec,
+                    "pass": True,
+                    "score": 100.0,
+                    "issues": [],
+                    "repair": clean_repair,
+                }
+                for time_sec in (45.5, 45.875, 46.88)
+            ],
+        }
+        reference = {
+            "segments": [
+                {
+                    "start": 45.0,
+                    "end": 47.0,
+                    "action": "keep_regions",
+                    "regions_keyframes": [
+                        {
+                            "t": 45.0,
+                            "regions_norm": [
+                                {"shape": "rect", "x": 0.05, "y": 0.115, "w": 0.9, "h": 0.27}
+                            ],
+                        }
+                    ],
+                }
+            ]
+        }
+        selected = {
+            "segments": [
+                {
+                    **reference["segments"][0],
+                    "end": 46.92,
+                }
+            ]
+        }
+
+        resolved = precise_v1.accept_dense_verified_clean_rect_warning(
+            qa,
+            dense,
+            selected_plan_payload=selected,
+            dense_plan_payload=reference,
+        )
+
+        self.assertTrue(resolved["pass"])
+        self.assertEqual(resolved["issues"], [])
+        warning = resolved["meta"]["dense_verified_clean_rect_warning"]
+        self.assertEqual(warning["dense_clean_sample_count"], 3)
+        self.assertEqual(warning["dense_clean_sample_times"], [45.5, 45.875, 46.88])
+
+    def test_dense_clean_warning_rejects_changed_geometry_or_risky_issue(self) -> None:
+        issue = {
+            "type": "background_leak",
+            "start": 45.0,
+            "end": 46.92,
+            "description": "A source character remains around the card.",
+            "suggested_action": "adjust_regions",
+            "suggested_regions_keyframes": [
+                {
+                    "t": 45.0,
+                    "regions_norm": [
+                        {"shape": "rect", "x": 0.18, "y": 0.15, "w": 0.64, "h": 0.18}
+                    ],
+                }
+            ],
+        }
+        qa = {"overall_score": 90, "pass": False, "issues": [issue]}
+        dense = {
+            "issues": [],
+            "frames": [
+                {
+                    "time_sec": time_sec,
+                    "pass": True,
+                    "score": 100,
+                    "issues": [],
+                    "repair": {
+                        "needed": False,
+                        "material_present": True,
+                        "background_present": False,
+                        "safe_to_apply": True,
+                        "material_integrity_score": 100,
+                        "background_leak_score": 100,
+                    },
+                }
+                for time_sec in (45.5, 45.875, 46.88)
+            ],
+        }
+        reference = {
+            "frames": [
+                {
+                    "time_sec": 45.0,
+                    "action": "keep_regions",
+                    "regions_norm": [
+                        {"shape": "rect", "x": 0.05, "y": 0.115, "w": 0.9, "h": 0.27}
+                    ],
+                }
+            ]
+        }
+        changed = {
+            "frames": [
+                {
+                    "time_sec": 45.0,
+                    "action": "keep_regions",
+                    "regions_norm": [
+                        {"shape": "rect", "x": 0.18, "y": 0.15, "w": 0.64, "h": 0.18}
+                    ],
+                }
+            ]
+        }
+
+        self.assertEqual(
+            precise_v1.accept_dense_verified_clean_rect_warning(
+                qa,
+                dense,
+                selected_plan_payload=reference,
+                dense_plan_payload=reference,
+            ),
+            qa,
+        )
+        safe_qa = {**qa, "issues": [{**issue, "description": "Solid card background."}]}
+        self.assertEqual(
+            precise_v1.accept_dense_verified_clean_rect_warning(
+                safe_qa,
+                dense,
+                selected_plan_payload=changed,
+                dense_plan_payload=reference,
+            ),
+            safe_qa,
+        )
+
     def test_dense_keep_step_defaults_to_balanced(self) -> None:
         self.assertEqual(precise_v1.effective_dense_keep_step(None, "balanced"), 0.75)
         self.assertEqual(precise_v1.effective_dense_keep_step(None, "fast"), 1.25)

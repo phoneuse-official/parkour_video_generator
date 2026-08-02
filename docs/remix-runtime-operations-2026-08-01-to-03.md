@@ -808,3 +808,13 @@
 - 新回归使用这次生产原句 47.454–48.01s：event 被截为 47.454–47.534s，47.534–56.666s 重新成为连续 full-frame hard ad，`plan_retains_hard_ad=True`。第二轮 residual helper 也改为同一不变量，不存在 V6 修好/V7 再打穿的分叉。
 - 用 `/tmp/remix-ae579877.9Ux6g8` 的同一个真实 creator-sanitized source + V4 plan/QA + 96 点 dense payload 本地走修改后的 production fallback 与真实 render：56.667s、1080×1920、AAC 音频；boundary 前的问题段可省略，boundary 后从第一帧广告到产品录屏和优惠图连续存在。最终发布仍使用已验收的 `minecraft_plus_extracted_product_broll` 三素材重组，不会把该 full-frame extraction layer 直接接回成片。
 - 定向 106/106；worker 完整 `755/755`；compileall、diff check 全过。生产保持 FAILED/PAUSED、其他 6 masters、40 canary variants 与双 exclusive goal 均未恢复。
+
+### 2026-08-02 17:47–18:08 UTC — `302150f` 部署并保住 hard ad；三份独立 dense 证据推翻最终矩形误报
+
+- `302150f3c22dc39b32f5fe301fca01f54726133d` 首两次正常部署均被 Vercel Production identity 仍为 `ba5862e` 拒绝，VPS 未切换；GitHub CI `30759669252` 的 release-governance/verify 全成功且 Production 对齐后，同一正常流程部署成功。pre-build/pre-activation 备份为 `/Users/abdullaababakre/.parkourforge/backups/20260802T175328Z-d498119d` 与 `/Users/abdullaababakre/.parkourforge/backups/20260802T175530Z-43a297b3`；build/TS/20 页/nginx/identity/smoke 全过。
+- monitor 切换为 `pf-codex-monitor-302150f.service`，日志 `/data/parkourforge/runtime/ops/monitor-2026-08-02-302150f.jsonl`。V6/V7 旧派生物再次可恢复隔离到 `/data/parkourforge/runtime/ops/quarantine/job_ae579877-pre-302150f-v6-v7-20260802T175806Z`，仅正式 start 同一 canary。
+- 新 V6：正文 retained=`30.739s`、`plan_retains_hard_ad=true`、`hard_ad_full_frame_preserved.start_sec=47.534`；跨界误删不再发生。V7 继续保留相同正文秒数与完整广告，V7b 只省略 47.0–47.534s 的真实源字幕泄漏后 retained=`30.125s`、广告仍完整。
+- V7b Final QA 最后只报一个 45.0–46.92s `background_leak`，称 “Claude Usage Limit” 卡片四周仍有雪地，并建议从当前 `.05/.115/.9/.27` 裁成 `.18/.15/.64/.18`。完整分辨率 frame 与 44–48s contact sheet 人工核实：橙色卡片四周直接接 chroma green，没有雪地；建议 crop 会切掉卡片左右文字，属于会把干净素材裁坏的误报。
+- 更强的独立证据来自**早于所有 recovery 的 V5 dense audit**：45.5、45.875、46.88 三个样本均 `pass=true / score=100 / material_present=true / background_present=false / safe_to_apply=true / material_integrity=100 / background_leak=100`，原文均称卡片隔离完整。当前 V7b 在三个时间点的 action + regions geometry 与该 dense 所审 V5 plan 完全一致；不是拿旧审稿证明一段后来被改过的画面。
+- 新 adjudication 只接受：顶层恰好一个 ≤3s 的 `background_leak + adjust_regions + rect`；至少三个区间内 95+ dense clean samples，覆盖前后半；每个 sample 的 material/background/safety 双分均 ≥95；dense issues 无重叠；当前 plan 在每个 sample 的 action/geometry 与 dense reference plan 完全一致。人物/字幕/身份/水印、多 issue、fallback、变过 crop、样本不足或分数不足任一出现均保持 fail closed。
+- 使用本次生产 QA/dense/current-plan/reference-plan 本地原样调用，新判定只把该单一误报变为 `accepted_dense_verified_clean_rect`，记录 3 个样本时间；负例证明 character 描述与 geometry 改变均不能放行。定向 108/108、worker 完整 `757/757`、compileall/diff check 全过；代码待提交/部署，生产保持 FAILED、无 children/live。

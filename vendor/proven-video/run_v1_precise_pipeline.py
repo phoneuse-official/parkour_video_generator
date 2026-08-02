@@ -1058,7 +1058,10 @@ def accept_contextually_verified_rect_warning(
     action = str(issue.get("suggested_action") or "").strip().casefold()
     if issue_type != "background_leak" or action != "adjust_regions" or score < 80.0:
         return payload
-    risk_text = f"{payload.get('summary') or ''} {issue.get('description') or ''}".casefold()
+    # The overall summary commonly says that subtitles/characters were
+    # successfully removed.  Only the remaining issue's own description can
+    # establish that those classes are still at risk.
+    risk_text = str(issue.get("description") or "").casefold()
     if any(
         marker in risk_text
         for marker in (
@@ -1172,6 +1175,207 @@ def accept_contextually_verified_rect_warning(
         f"{str(payload.get('summary') or '').strip()} "
         "Accepted as a non-blocking rectangular-card warning after repeated "
         "dense material samples agreed on the same stable panel."
+    ).strip()
+    return payload
+
+
+def _plan_presentation_signature(
+    plan_payload: dict[str, object] | None,
+    time_sec: float,
+) -> tuple[str, str] | None:
+    """Return the authored action/geometry visible at one dense sample."""
+
+    plan = plan_payload if isinstance(plan_payload, dict) else {}
+    rows = [item for item in list(plan.get("frames") or []) if isinstance(item, dict)]
+    unit: dict[str, object] | None = None
+    if rows:
+        for row in sorted(rows, key=lambda item: float(item.get("time_sec") or 0.0)):
+            if float(row.get("time_sec") or 0.0) <= time_sec + 1e-6:
+                unit = row
+            else:
+                break
+    else:
+        segments = [
+            item for item in list(plan.get("segments") or []) if isinstance(item, dict)
+        ]
+        for segment in segments:
+            try:
+                start = float(segment.get("start") or 0.0)
+                end = float(segment.get("end") or start)
+            except (TypeError, ValueError):
+                continue
+            if start - 1e-6 <= time_sec <= end + 1e-6:
+                unit = segment
+                break
+    if unit is None:
+        return None
+
+    regions = unit.get("regions_norm")
+    if not isinstance(regions, list) or not regions:
+        keyframes = [
+            item
+            for item in list(unit.get("regions_keyframes") or [])
+            if isinstance(item, dict)
+        ]
+        selected: dict[str, object] | None = None
+        for keyframe in sorted(
+            keyframes,
+            key=lambda item: float(item.get("t") or item.get("time_sec") or 0.0),
+        ):
+            key_time = float(keyframe.get("t") or keyframe.get("time_sec") or 0.0)
+            if key_time <= time_sec + 1e-6:
+                selected = keyframe
+            else:
+                break
+        if selected is None and keyframes:
+            selected = keyframes[0]
+        regions = list((selected or {}).get("regions_norm") or [])
+    return (
+        str(unit.get("action") or "").strip().casefold(),
+        json.dumps(regions, sort_keys=True, separators=(",", ":")),
+    )
+
+
+def accept_dense_verified_clean_rect_warning(
+    qa_payload: dict[str, object],
+    dense_payload: dict[str, object] | None,
+    *,
+    selected_plan_payload: dict[str, object] | None,
+    dense_plan_payload: dict[str, object] | None,
+) -> dict[str, object]:
+    """Accept one false rectangular-card leak only with independent clean proof.
+
+    Full-video QA can mistake a card's own solid background for template
+    gameplay and propose a crop that cuts the card text.  This is not a broad
+    waiver: three dense samples must independently score the exact interval as
+    clean, the material/background safety fields must all agree, and the
+    selected plan presentation at those timestamps must be unchanged from the
+    plan those dense samples actually reviewed.
+    """
+
+    payload = dict(qa_payload or {})
+    issues = [item for item in list(payload.get("issues") or []) if isinstance(item, dict)]
+    if len(issues) != 1 or payload_is_fallback(payload):
+        return payload
+    issue = issues[0]
+    issue_type = str(issue.get("type") or "").strip().casefold().replace("-", "_")
+    action = str(issue.get("suggested_action") or "").strip().casefold()
+    try:
+        score = float(payload.get("overall_score") or 0.0)
+        issue_start = float(issue.get("start") or 0.0)
+        issue_end = float(issue.get("end") or issue_start)
+    except (TypeError, ValueError):
+        return payload
+    if (
+        issue_type != "background_leak"
+        or action != "adjust_regions"
+        or score < 70.0
+        or issue_end <= issue_start
+        or issue_end - issue_start > 3.0
+    ):
+        return payload
+    risk_text = str(issue.get("description") or "").casefold()
+    if any(
+        marker in risk_text
+        for marker in (
+            "character",
+            "creator",
+            "person",
+            "face",
+            "subtitle",
+            "caption",
+            "watermark",
+            "username",
+            "handle",
+            "identity",
+        )
+    ):
+        return payload
+    suggested_regions = [
+        region
+        for keyframe in list(issue.get("suggested_regions_keyframes") or [])
+        if isinstance(keyframe, dict)
+        for region in list(keyframe.get("regions_norm") or [])
+        if isinstance(region, dict)
+    ]
+    if not suggested_regions or not all(
+        str(region.get("shape") or "rect").strip().casefold() == "rect"
+        for region in suggested_regions
+    ):
+        return payload
+
+    dense = dense_payload if isinstance(dense_payload, dict) else {}
+    for dense_issue in list(dense.get("issues") or []):
+        if not isinstance(dense_issue, dict):
+            continue
+        try:
+            dense_start = float(dense_issue.get("start") or 0.0)
+            dense_end = float(dense_issue.get("end") or dense_start)
+        except (TypeError, ValueError):
+            return payload
+        if min(issue_end, dense_end) > max(issue_start, dense_start):
+            return payload
+
+    clean_frames: list[dict[str, object]] = []
+    for frame in list(dense.get("frames") or []):
+        if not isinstance(frame, dict):
+            continue
+        try:
+            time_sec = float(frame.get("time_sec") or 0.0)
+            frame_score = float(frame.get("score") or 0.0)
+        except (TypeError, ValueError):
+            continue
+        if time_sec < issue_start - 1e-6 or time_sec > issue_end + 1e-6:
+            continue
+        repair = frame.get("repair") if isinstance(frame.get("repair"), dict) else {}
+        if (
+            frame.get("pass") is not True
+            or frame_score < 95.0
+            or list(frame.get("issues") or [])
+            or repair.get("needed") is not False
+            or repair.get("material_present") is not True
+            or repair.get("background_present") is not False
+            or repair.get("safe_to_apply") is not True
+            or float(repair.get("material_integrity_score") or 0.0) < 95.0
+            or float(repair.get("background_leak_score") or 0.0) < 95.0
+        ):
+            continue
+        selected_signature = _plan_presentation_signature(
+            selected_plan_payload,
+            time_sec,
+        )
+        dense_signature = _plan_presentation_signature(
+            dense_plan_payload,
+            time_sec,
+        )
+        if selected_signature is None or selected_signature != dense_signature:
+            continue
+        clean_frames.append(frame)
+
+    if len(clean_frames) < 3:
+        return payload
+    clean_times = sorted(float(frame.get("time_sec") or 0.0) for frame in clean_frames)
+    duration = issue_end - issue_start
+    if (
+        clean_times[-1] - clean_times[0] < min(1.0, duration * 0.5)
+        or clean_times[0] > issue_start + duration * 0.35
+        or clean_times[-1] < issue_end - duration * 0.35
+    ):
+        return payload
+
+    warning = dict(issue)
+    warning["disposition"] = "accepted_dense_verified_clean_rect"
+    warning["dense_clean_sample_count"] = len(clean_frames)
+    warning["dense_clean_sample_times"] = clean_times
+    meta = dict(payload.get("meta") or {})
+    meta["dense_verified_clean_rect_warning"] = warning
+    payload["meta"] = meta
+    payload["issues"] = []
+    payload["pass"] = True
+    payload["summary"] = (
+        f"{str(payload.get('summary') or '').strip()} "
+        "Accepted as a non-blocking rectangular-card warning after three "
+        "independent dense samples scored the unchanged interval as clean."
     ).strip()
     return payload
 
@@ -2605,6 +2809,50 @@ def main() -> int:
                 "recovery_budget_exhausted": True,
                 "terminal_no_broll_delivery": False,
             }
+
+    # A final full-video reviewer can hallucinate template background inside a
+    # coherent rectangular card.  Accept that single claim only when the
+    # original dense audit contains three independent 95+ clean samples and
+    # the selected plan geometry at those samples is unchanged from the plan
+    # the dense pass reviewed.  This prevents another destructive crop while
+    # keeping every identity/subtitle/character/multi-issue case fail-closed.
+    dense_reference_plan: dict[str, object] | None = None
+    try:
+        dense_reference_path = Path(str(selected_dense_payload.get("full_plan") or ""))
+        if dense_reference_path.is_file():
+            dense_reference_plan = read_json(dense_reference_path)
+    except (OSError, TypeError, ValueError):
+        dense_reference_plan = None
+    adjudicated_final_qa = accept_dense_verified_clean_rect_warning(
+        selected_final_qa_payload,
+        selected_dense_payload,
+        selected_plan_payload=read_json(selected_plan),
+        dense_plan_payload=dense_reference_plan,
+    )
+    if bool(adjudicated_final_qa.get("pass")) and not bool(
+        selected_final_qa_payload.get("pass")
+    ):
+        selected_final_qa_payload = adjudicated_final_qa
+        write_json(selected_final_qa_path, selected_final_qa_payload)
+        selected_dense_keep = {
+            **selected_dense_keep,
+            "payload": {
+                "pass": True,
+                "flagged_count": 0,
+                "issues": [],
+                "dense_verified_clean_rect_warning": True,
+            },
+        }
+        gate_result = {
+            **forced_delivery_gate(
+                selected_final_qa_payload,
+                video=selected_video,
+                plan=selected_plan,
+            ),
+            "dense_verified_clean_rect_warning": True,
+            "recovery_budget_exhausted": True,
+            "terminal_no_broll_delivery": False,
+        }
 
     # ------------------------------------------------------------------
     # v8 — one precision crop-expansion repair.
