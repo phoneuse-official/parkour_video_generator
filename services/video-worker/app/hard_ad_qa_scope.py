@@ -179,3 +179,59 @@ def scope_dense_audit_row(
     scoped["repair"] = repair
     scoped["hard_ad_creator_issue_ignored"] = True
     return scoped
+
+
+def scope_dense_payload_to_source_timeline(
+    payload: dict[str, Any],
+    hard_ad_start_sec: object,
+) -> dict[str, Any]:
+    """Keep dense extraction findings on the source timeline only.
+
+    The dense pass judges whether source B-roll was cut cleanly.  Once the
+    system-authored hard ad begins, the full-video QA and the deterministic
+    hard-ad manifest are the authorities. Feeding dense findings from that
+    interval into the generic safe-fallback ladder can otherwise crop or omit
+    the ad itself while trying to repair source footage.
+
+    Crossing findings remain blocking on their source-side interval; findings
+    wholly inside the hard ad are excluded from *dense* recovery only.
+    """
+
+    start = normalize_hard_ad_start(hard_ad_start_sec)
+    scoped = copy.deepcopy(payload)
+    if start is None:
+        return scoped
+    kept: list[dict[str, Any]] = []
+    ignored = 0
+    clamped = 0
+    for raw_issue in list(scoped.get("issues") or []):
+        if not isinstance(raw_issue, dict):
+            continue
+        issue = copy.deepcopy(raw_issue)
+        try:
+            issue_start = float(issue.get("start", 0.0))
+            issue_end = float(issue.get("end", issue_start))
+        except (TypeError, ValueError):
+            kept.append(issue)
+            continue
+        if issue_start >= start - 1e-6:
+            ignored += 1
+            continue
+        if issue_end > start:
+            issue["end"] = start
+            clamped += 1
+        kept.append(issue)
+    scoped["issues"] = kept
+    if "flagged_count" in scoped:
+        scoped["flagged_count"] = len(kept)
+    meta = dict(scoped.get("meta") or {})
+    meta.update(
+        {
+            "hard_ad_qa_scope_version": HARD_AD_QA_SCOPE_VERSION,
+            "hard_ad_start_sec": start,
+            "ignored_dense_hard_ad_issue_count": ignored,
+            "clamped_dense_source_issue_count": clamped,
+        }
+    )
+    scoped["meta"] = meta
+    return scoped

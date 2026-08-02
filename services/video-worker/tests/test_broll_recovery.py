@@ -14,10 +14,34 @@ from app.broll_recovery import (  # noqa: E402
     choose_best_extraction_candidate,
     delivery_qa_after_safe_fallback,
     finalize_safe_fallback_post_qa,
+    plan_retains_hard_ad,
+    preserve_hard_ad_full_frame,
 )
 
 
 class BrollRecoveryTests(unittest.TestCase):
+    def test_reauthored_hard_ad_is_preserved_as_full_frame_after_boundary(self) -> None:
+        plan = {
+            "frames": [
+                {"time_sec": 69.0, "action": "keep_regions", "regions_norm": [{"shape": "rect", "x": 0.1, "y": 0.1, "w": 0.4, "h": 0.3}]},
+                {"time_sec": 70.2, "action": "full_green", "regions_norm": []},
+                {"time_sec": 70.45, "action": "keep_regions", "regions_norm": [{"shape": "rect", "x": 0.05, "y": 0.15, "w": 0.9, "h": 0.6}]},
+                {"time_sec": 79.5, "action": "keep_regions", "regions_norm": [{"shape": "rect", "x": 0.2, "y": 0.1, "w": 0.6, "h": 0.7}]},
+            ]
+        }
+
+        self.assertFalse(plan_retains_hard_ad(plan, protected_start_sec=70.386))
+        recovered, changed = preserve_hard_ad_full_frame(
+            plan,
+            protected_start_sec=70.386,
+        )
+
+        self.assertGreater(changed, 0)
+        self.assertTrue(plan_retains_hard_ad(recovered, protected_start_sec=70.386))
+        marker = next(row for row in recovered["frames"] if row["time_sec"] == 70.386)
+        self.assertEqual(marker["regions_norm"], [{"shape": "rect", "x": 0.0, "y": 0.0, "w": 1.0, "h": 1.0}])
+        self.assertEqual(recovered["frames"][0], plan["frames"][0])
+
     def test_candidate_selection_keeps_v4_when_repair_is_worse(self) -> None:
         selected = choose_best_extraction_candidate(
             [
@@ -235,7 +259,7 @@ class BrollRecoveryTests(unittest.TestCase):
         self.assertFalse(delivery["pass"])
         self.assertEqual(delivery["issues"], [fatal])
 
-    def test_safe_fallback_span_budget_is_bounded(self) -> None:
+    def test_safe_fallback_span_budget_is_bounded_without_broad_overflow_omit(self) -> None:
         plan = {
             "frames": [
                 {
@@ -264,10 +288,10 @@ class BrollRecoveryTests(unittest.TestCase):
         )
 
         self.assertEqual(len(events), MAX_SAFE_FALLBACK_SPANS)
-        self.assertTrue(delivery["pass"])
-        self.assertEqual(delivery["issues"], [])
-        self.assertEqual(events[-1]["id"], "broll-fallback-overflow")
-        self.assertEqual(events[-1]["issue_type"], "safe_fallback_overflow")
+        self.assertFalse(delivery["pass"])
+        self.assertEqual(len(delivery["issues"]), 1)
+        self.assertNotEqual(events[-1]["id"], "broll-fallback-overflow")
+        self.assertNotEqual(events[-1]["issue_type"], "safe_fallback_overflow")
 
     def test_post_render_missing_material_inside_omit_is_intentional(self) -> None:
         omitted_plan = {

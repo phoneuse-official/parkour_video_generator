@@ -11,7 +11,10 @@ sys.path.insert(0, str(WORKER_ROOT))
 from app.extraction_policy import must_cut_policy_block  # noqa: E402
 from run_full_video_final_qa import build_full_video_qa_prompt  # noqa: E402
 from app.pipeline import final_qa_has_creator_identity_leak  # noqa: E402
-from app.hard_ad_qa_scope import scope_creator_identity_payload  # noqa: E402
+from app.hard_ad_qa_scope import (  # noqa: E402
+    scope_creator_identity_payload,
+    scope_dense_payload_to_source_timeline,
+)
 
 
 class CreatorVisualPolicyTests(unittest.TestCase):
@@ -131,6 +134,25 @@ class CreatorVisualPolicyTests(unittest.TestCase):
 
         self.assertEqual(scoped["issues"][0]["end"], 48.0)
         self.assertTrue(final_qa_has_creator_identity_leak(scoped))
+
+    def test_dense_recovery_never_edits_authored_hard_ad_timeline(self) -> None:
+        scoped = scope_dense_payload_to_source_timeline(
+            {
+                "flagged_count": 3,
+                "issues": [
+                    {"start": 61.0, "end": 62.0, "type": "background_leak"},
+                    {"start": 70.2, "end": 70.5, "type": "subtitle_leak"},
+                    {"start": 73.4, "end": 73.6, "type": "background_leak"},
+                ],
+            },
+            70.386,
+        )
+
+        self.assertEqual(scoped["flagged_count"], 2)
+        self.assertEqual(scoped["issues"][0]["end"], 62.0)
+        self.assertEqual(scoped["issues"][1]["end"], 70.386)
+        self.assertEqual(scoped["meta"]["ignored_dense_hard_ad_issue_count"], 1)
+        self.assertEqual(scoped["meta"]["clamped_dense_source_issue_count"], 1)
 
     def test_only_hard_ad_creator_issue_becomes_a_clean_pass(self) -> None:
         scoped = scope_creator_identity_payload(

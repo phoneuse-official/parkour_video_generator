@@ -18,10 +18,13 @@ from .extraction_release_policy import (
 )
 
 
-SAFE_FALLBACK_VERSION = 1
+SAFE_FALLBACK_VERSION = 2
 SAFE_FALLBACK_PAD_SEC = 0.08
 OMIT_REVIEW_TOLERANCE_SEC = 0.12
-MAX_SAFE_FALLBACK_SPANS = 12
+# A strict dense audit emits at most 96 sample findings. Applying each exact
+# interval is cheap and, critically, avoids the old overflow behavior that
+# collapsed sparse findings into one huge min..max omission window.
+MAX_SAFE_FALLBACK_SPANS = 96
 SOURCE_CARD_PRESENTATION = "source_card"
 TERMINAL_STRIP_FALLBACK = "terminal_omit"
 FULL_FRAME_REGION = {
@@ -520,6 +523,42 @@ def plan_retains_hard_ad(
         if cursor >= timeline_end - 1e-3:
             return True
     return False
+
+
+def preserve_hard_ad_full_frame(
+    plan_payload: dict[str, object],
+    *,
+    protected_start_sec: float | None,
+) -> tuple[dict[str, object], int]:
+    """Make the already re-authored hard-ad tail a complete frame.
+
+    InterviewCoder's raw ad is transformed upstream into an official-UI
+    sequence with the correct Peter asset. Source extraction must therefore
+    stop at the boundary and preserve that *remixed* video as one complete
+    frame, rather than independently re-cropping its logo/UI/character and
+    risking an audio-only or partially missing ad.
+    """
+
+    protected = _normalized_protected_start(protected_start_sec)
+    if protected is None:
+        return copy.deepcopy(plan_payload), 0
+    recovered = copy.deepcopy(plan_payload)
+    kind, units = _plan_units(recovered)
+    if not units:
+        return recovered, 0
+    canonical, changed = _canonical_hard_ad_units(
+        kind,
+        units,
+        protected_start_sec=protected,
+        duration_sec=_plan_duration_sec(recovered),
+    )
+    recovered[kind] = canonical
+    recovered["hard_ad_full_frame_preserved"] = {
+        "version": 1,
+        "start_sec": round(protected, 3),
+        "rewritten_units": changed,
+    }
+    return recovered, changed
 
 
 def _canonical_hard_ad_units(
@@ -1092,27 +1131,11 @@ def build_safe_fallback_plan(
             _finite_float(pair[1].get("start")),
         ),
     )
-    if len(eligible_issues) > MAX_SAFE_FALLBACK_SPANS:
-        direct_budget = MAX_SAFE_FALLBACK_SPANS - 1
-        budgeted_issues = eligible_issues[:direct_budget]
-        overflow = eligible_issues[direct_budget:]
-        overflow_issue: dict[str, Any] = {
-            "type": "safe_fallback_overflow",
-            "severity": "high",
-            "start": min(_finite_float(issue.get("start")) for _index, issue in overflow),
-            "end": max(
-                _finite_float(issue.get("end"), _finite_float(issue.get("start")))
-                for _index, issue in overflow
-            ),
-            "description": (
-                f"Safe-fallback overflow: omit {len(overflow)} additional "
-                "repairable spans within one bounded interval."
-            ),
-            "_covered_issue_keys": [issue_key(issue) for _index, issue in overflow],
-        }
-        budgeted_issues.append((-1, overflow_issue))
-    else:
-        budgeted_issues = eligible_issues
+    # Fail closed if an unexpected caller supplies more than the bounded dense
+    # audit can produce. Never turn disjoint overflow findings into a broad
+    # omission interval: that previously deleted valid B-roll and hard ads
+    # between the first and last sparse finding.
+    budgeted_issues = eligible_issues[:MAX_SAFE_FALLBACK_SPANS]
     ordered_issues = sorted(
         budgeted_issues,
         key=lambda pair: (
@@ -1317,6 +1340,7 @@ __all__ = [
     "issue_key",
     "payload_has_creator_identity_leak",
     "plan_retains_hard_ad",
+    "preserve_hard_ad_full_frame",
     "retained_broll_duration_sec",
     "safe_fallback_plan_has_broll",
     "terminal_delivery_permitted",

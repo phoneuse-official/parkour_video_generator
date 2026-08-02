@@ -503,3 +503,23 @@
 - v6 最终只剩 79.16–79.53s `character_leak`：QA 把**重编 hard ad 内正确的黄色 Interview Peter**误当源模板人物。hard-ad boundary 精确为 70.386s；该角色属于第一方广告本身，不能通过裁掉 Peter 来满足 source-extraction QA。旧 scope 文案明确只放行 hard-ad creator identity、仍禁止 cartoon character，和新重编广告合同冲突。
 - 系统随后进入 v7 terminal-no-B-roll 诊断；新发布合同按设计拒绝完成，`job_b6216796` 于 03:40:47 UTC FAILED，错误为 `Terminal no-B-roll output is diagnostic only and cannot complete or fan out.`；ledger/硬广 manifest 已存在，master proof 不存在、子任务 0。没有坏 master 或 65 个 variant 泄出。
 - 本地修复将 hard-ad QA scope 升为 v2：`character_leak` 仅在完全落入 hard-ad 边界后视为广告内预期角色；同一问题在主体段继续零容忍，跨边界仍只裁掉 ad 侧、保留 source 侧阻断；background/subtitle/missing-material 等不放宽。精确回放钉住 11–12.6s 仍挡、79.16–79.53s 放行，以及只有官方 ad 角色时转 clean pass。下一步全套回归、部署、原 job retry 重验缓存失效和 v6 收敛。
+
+### 2026-08-02 03:42–03:50 UTC — `13c505e` 正常部署；同 job 真正冷重验开始
+
+- hard-ad scope v2 修复提交推送为 `13c505e5ea23d49a68f93e19d11e6ebe5b4f780c`（`remix: scope official ad characters to hard-ad tail`）；worker 完整回归 714/714，compileall、diff check 通过。Vercel、origin、本地对齐且全局队列/ffmpeg 均空，`pf-auto-variants` 继续 inactive。
+- 正常 `scripts/deploy-vps.sh` 完成，未使用 force/skip。pre-build 离机验证备份 `/Users/abdullaababakre/.parkourforge/backups/20260802T034521Z-f694a377`，pre-activation 备份 `/Users/abdullaababakre/.parkourforge/backups/20260802T034721Z-e3d3f1ac`；pinned runtime、Next/TS、nginx、激活、smoke 与 release prune 全过，生产 release=`13c505e`。
+- 通过正式 retry 复活同一 `job_b6216796`，没有新 source claim、没有变体 target；新版 monitor 写入 `/data/parkourforge/runtime/ops/monitor-2026-08-02-13c505e.jsonl`。首样本 03:50:03 UTC 已到 `Precise Extract · Planning`，scope marker 明确为 `version=2 / extraction_qa_scope_version=2 / hard_ad_start_sec=70.386`，证明旧 v4–v7 QA 缓存已作废并从头复验，不是复用旧失败结论。
+
+### 2026-08-02 04:10 UTC — 实时交付快照：Remix 未放量，Exclusive 双 120 goal 保持暂停
+
+- Remix canary `job_b6216796` 已从 v4 Final Render 进入 `Precise Extract · Final QA` 67%；`broll_asset_ledger.json` 与 `hard_ad_master_remix.json` 已生成，但 master quality proof/final file 尚未生成，子变体为 0。`pf-auto-variants` 仍 inactive，在人工抽帧通过前不会自动铺 65 个。
+- Exclusive 目标批快照：Dapital `codex-20260801-dapital-target120-v1` = `28 COMPLETED / 18 FAILED / 92 PAUSED / 0 live`（含替补共 138 行）；Cluely `codex-20260801-cluely-target120-v1` = `6 COMPLETED / 2 FAILED / 114 PAUSED / 0 live`（含替补共 122 行）。两条均故意不在 Remix 单样本重验时抢占生成/渲染资源。
+- 生产五个 ParkourForge 应用/worker 服务、`pf-janitor` 与 `pf-scheduler` 均 active；`/data` 约 56–57GiB free。当前不宣称 Remix 已有可交付成片：通过标准仍是 master proof + 完整成片抽帧 + hard-ad 三段 UI/黄色 Interview Peter + 1 个真 variant 验收全中。
+
+### 2026-08-02 04:10–04:34 UTC — 同 canary 第二次 fail closed；实弹定位 v6 稀疏问题合并与 hard-ad 合同冲突
+
+- `job_b6216796` v4 整片 QA 只报 hard ad 黄色 Interview Peter 被过裁；v5 修复后整片 QA `100/100 / pass=true / issues=[]`。同轮 96 点密集审计仍报 17 个局部边缘问题（15 个在主体、2 个在 hard ad），因此正确进入 v6，没有只信整片单票。
+- v6 实测揭示两个结构错误：旧 `MAX_SAFE_FALLBACK_SPANS=12` 把超出预算的稀疏问题从 `min(start)..max(end)` 合成一个巨型 omit，实际删掉 48–62s Windows/spyware 真素材及 70.386–73.66s hard ad 开头；v6 QA 因此 `20/100 / pass=false`。随后 v7 进入终极无 B-roll 诊断，发布合同按设计拒绝；04:28:04 UTC 任务 FAILED，final/proof/子变体均为 0，坏片未泄出。
+- 修复将 safe-fallback 上界对齐密集审计最大 96 点，每个问题只处理自己的精确区间；超出上界时留为未解决阻断，不再用巨型 overflow omit 假修复。密集审计只参与 hard-ad 边界前的源 B-roll 恢复；跨边界问题保留源侧，hard-ad 区间由整片 QA + 官方素材 manifest 裁决。
+- 另一合同冲突被同份真计划证实：发布门要求 hard ad 全帧保留，但提取规划器把已重编广告再次分裁为 logo/UI/Peter 三块，使 `plan_retains_hard_ad=false`。现在在提取边界强制保留**已重编过**的完整广告帧（三段官方 UI + brand strip + 黄色 Peter + 原 CTA 音频），不是恢复 raw 坏叠层；variant 仍必须对该尾段作像素变换并提交 SHA 差异证明。
+- 真实 v5 fixture 本地回放：17 raw issues → 15 source issues / 15 个精确 events，最远修复终点 61.99s，hard ad 完整保留，主体 B-roll 仍 52.748s（需求约 10.6s）。定向 42/42、worker 完整 `716/716`、compileall 与 diff check 全过；待正常部署后对同 job 第三次冷重验。

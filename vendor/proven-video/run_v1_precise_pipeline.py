@@ -21,7 +21,7 @@ PROJECT_ROOT = Path(__file__).resolve().parent
 APP_ROOT = PROJECT_ROOT.parents[1]
 CODEX_ROOT = Path(os.getenv("CODEX_VIDEO_ROOT_DIR", APP_ROOT / "services" / "video-worker"))
 FINAL_QA = CODEX_ROOT / "run_full_video_final_qa.py"
-EXTRACTION_QA_SCOPE_VERSION = 2
+EXTRACTION_QA_SCOPE_VERSION = 3
 if str(CODEX_ROOT) not in sys.path:
     sys.path.insert(0, str(CODEX_ROOT))
 
@@ -36,6 +36,7 @@ from app.broll_recovery import (  # noqa: E402
     delivery_qa_after_safe_fallback,
     finalize_safe_fallback_post_qa,
     plan_retains_hard_ad,
+    preserve_hard_ad_full_frame,
     safe_fallback_plan_has_broll,
     terminal_delivery_permitted,
     terminal_no_broll_delivery_enabled,
@@ -50,6 +51,7 @@ from app.extraction_release_policy import (  # noqa: E402
 from app.hard_ad_qa_scope import (  # noqa: E402
     HARD_AD_QA_SCOPE_VERSION,
     scope_creator_identity_payload,
+    scope_dense_payload_to_source_timeline,
 )
 from app.subtitle_passthrough_scope import (  # noqa: E402
     SUBTITLE_PASSTHROUGH_SCOPE_VERSION,
@@ -984,6 +986,18 @@ def forced_delivery_gate(qa_payload: dict[str, object], *, video: Path, plan: Pa
     return gate
 
 
+def preserve_authored_hard_ad(plan_path: Path, hard_ad_start_sec: float | None) -> int:
+    if hard_ad_start_sec is None or not plan_path.is_file():
+        return 0
+    payload, changed = preserve_hard_ad_full_frame(
+        read_json(plan_path),
+        protected_start_sec=hard_ad_start_sec,
+    )
+    if changed:
+        write_json(plan_path, payload)
+    return changed
+
+
 def attempt_v5_repair_fallback(
     *,
     original: Path,
@@ -1064,6 +1078,7 @@ def attempt_v5_repair_fallback(
             [plan_v5],
         )
     )
+    preserve_authored_hard_ad(plan_v5, hard_ad_start_sec)
     steps.append(
         run_step_cached(
             "render_v5",
@@ -1305,6 +1320,7 @@ def main() -> int:
     smoothing_reused = plan_v4.exists()
     if not smoothing_reused:
         shutil.copy2(plan_v1, plan_v4)
+    preserve_authored_hard_ad(plan_v4, args.hard_ad_start_sec)
     steps.append(
         {
             "name": "deterministic_smoothing_v2",
@@ -1515,6 +1531,24 @@ def main() -> int:
                     or qa_has_creator_identity_leak(dict(dense_keep_v5.get("payload") or {}))
                 ),
             }
+        )
+    # Dense QA is an extraction judge for the source-video timeline. The
+    # appended first-party ad has its own full-video QA and deterministic
+    # manifest. Scope dense findings before candidate scoring/recovery so a
+    # source-B-roll fallback can never crop or omit the authored hard ad.
+    for candidate in candidates:
+        dense_payload = scope_dense_payload_to_source_timeline(
+            dict(candidate.get("dense_payload") or {}),
+            args.hard_ad_start_sec,
+        )
+        candidate["dense_payload"] = dense_payload
+        dense_keep = dict(candidate.get("dense_keep") or {})
+        if dense_keep:
+            dense_keep["payload"] = dense_payload
+            candidate["dense_keep"] = dense_keep
+        candidate["fatal_signal"] = bool(
+            qa_has_creator_identity_leak(dict(candidate.get("qa_payload") or {}))
+            or qa_has_creator_identity_leak(dense_payload)
         )
     best_candidate = choose_best_extraction_candidate(candidates)
     selected_plan = Path(str(best_candidate["plan"]))
