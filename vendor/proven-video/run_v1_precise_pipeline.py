@@ -229,6 +229,9 @@ def ensure_hard_ad_scope_cache_version(
         "final_qa_v5",
         "final_qa_v6",
         "final_qa_v7",
+        "final_qa_v7_residual_cleanup",
+        "final_qa_v7b_residual_cleanup",
+        "final_qa_v8_overtrim_repaired",
     ):
         shutil.rmtree(run_dir / directory_name, ignore_errors=True)
     for pattern in (
@@ -243,6 +246,10 @@ def ensure_hard_ad_scope_cache_version(
         f"{stem}_full_video_delivery_qa_v6*.json",
         f"{stem}_full_video_case_v7_terminal_no_broll.mp4",
         f"{stem}_full_video_case_v7_terminal_no_broll.plan.json",
+        f"{stem}_full_video_case_v7_residual_cleanup.mp4",
+        f"{stem}_full_video_case_v7_residual_cleanup.plan.json",
+        f"{stem}_full_video_case_v7b_residual_cleanup.mp4",
+        f"{stem}_full_video_case_v7b_residual_cleanup.plan.json",
         f"{stem}_full_video_delivery_qa_v7*.json",
         f"{stem}_dense_keep_repair_source_v4.json",
     ):
@@ -1395,6 +1402,161 @@ def preserve_authored_hard_ad(plan_path: Path, hard_ad_start_sec: float | None) 
     return changed
 
 
+def run_bounded_residual_cleanup_round(
+    *,
+    original: Path,
+    run_dir: Path,
+    stem: str,
+    selected_plan: Path,
+    selected_final_qa_payload: dict[str, object],
+    hard_ad_start_sec: float,
+    model: str,
+    fallback_models: str,
+    final_qa_timeout_sec: int | None,
+    version_tag: str,
+    steps: list[dict[str, object]],
+) -> dict[str, object]:
+    """Run one extra, named residual cleanup round and its real post-render QA.
+
+    This is deliberately a single-call primitive. The orchestrator decides
+    whether a second round is warranted; this helper cannot loop or touch the
+    authored hard-ad tail.
+    """
+
+    issues = residual_issues_before_hard_ad(
+        selected_final_qa_payload,
+        hard_ad_start_sec,
+    )
+    plan_payload, events = build_safe_fallback_plan(
+        read_json(selected_plan),
+        issues,
+    )
+    if not events:
+        return {}
+
+    plan_path = run_dir / f"{stem}_full_video_plan_{version_tag}.json"
+    video_path = run_dir / f"{stem}_full_video_case_{version_tag}.mp4"
+    bookkeeping_path = (
+        run_dir / f"{stem}_full_video_delivery_qa_{version_tag}_bookkeeping.json"
+    )
+    qa_dir = run_dir / f"final_qa_{version_tag}"
+    qa_path = qa_dir / f"{video_path.stem}_full_video_final_qa.json"
+    write_json(plan_path, plan_payload)
+    steps.append(
+        run_step(
+            f"render_{version_tag}",
+            [
+                PYTHON,
+                str(CODEX_ROOT / "run_apply_full_video_plan.py"),
+                "--original",
+                str(original),
+                "--full-plan",
+                str(plan_path),
+                "--output",
+                str(video_path),
+            ],
+        )
+    )
+    input_payload = {
+        **selected_final_qa_payload,
+        "pass": False,
+        "summary": f"Bounded {version_tag}: {len(issues)} issue(s).",
+        "issues": issues,
+    }
+    bookkeeping_payload = delivery_qa_after_safe_fallback(
+        input_payload,
+        events,
+    )
+    write_json(bookkeeping_path, bookkeeping_payload)
+    qa_cmd = [
+        PYTHON,
+        str(FINAL_QA),
+        "--original",
+        str(original),
+        "--plan",
+        str(video_path.with_suffix(".plan.json")),
+        "--processed",
+        str(video_path),
+        "--work-dir",
+        str(qa_dir),
+        "--model",
+        str(model),
+        "--fallback-models",
+        str(fallback_models),
+        "--hard-ad-start-sec",
+        f"{hard_ad_start_sec:.3f}",
+    ]
+    try:
+        steps.append(
+            run_step_cached_with_timeout(
+                f"full_video_final_qa_{version_tag}",
+                qa_cmd,
+                [qa_path],
+                timeout_sec=final_qa_timeout_sec,
+            )
+        )
+        post_qa = scope_creator_identity_payload(
+            read_json(qa_path),
+            hard_ad_start_sec,
+        )
+    except TimeoutError as exc:
+        timeout_payload = json.loads(str(exc))
+        timeout_payload["name"] = f"full_video_final_qa_{version_tag}"
+        timeout_payload["timeout_fallback"] = False
+        timeout_payload["release_blocked"] = True
+        steps.append(timeout_payload)
+        post_qa = write_timeout_blocking_final_qa(
+            qa_path,
+            int(final_qa_timeout_sec or 0),
+            f"{version_tag} review timed out",
+        )
+    except Exception as exc:
+        steps.append(
+            {
+                "name": f"full_video_final_qa_{version_tag}",
+                "cmd": qa_cmd,
+                "seconds": 0.0,
+                "returncode": 1,
+                "stdout": "",
+                "stderr": str(exc),
+                "release_blocked": True,
+            }
+        )
+        post_qa = {
+            "overall_score": None,
+            "pass": False,
+            "summary": f"Final QA {version_tag} failed; release remains blocked.",
+            "issues": [
+                {
+                    "start": 0.0,
+                    "end": 0.0,
+                    "severity": "high",
+                    "type": "qa_timeout_risky_fallback",
+                    "description": f"{version_tag} review failed: {exc}",
+                    "safe_to_apply": False,
+                    "suggested_action": "manual_review",
+                }
+            ],
+            "meta": {"execution_error": str(exc)},
+        }
+    final_qa_payload = finalize_safe_fallback_post_qa(
+        bookkeeping_payload,
+        post_qa,
+        plan_payload=plan_payload,
+        protected_start_sec=hard_ad_start_sec,
+    )
+    write_json(qa_path, final_qa_payload)
+    return {
+        "issues": issues,
+        "events": events,
+        "plan": plan_path,
+        "video": video_path,
+        "bookkeeping": bookkeeping_path,
+        "delivery_qa": qa_path,
+        "final_qa_payload": final_qa_payload,
+    }
+
+
 def attempt_v5_repair_fallback(
     *,
     original: Path,
@@ -2334,6 +2496,69 @@ def main() -> int:
                 "terminal_no_broll_delivery": False,
             }
 
+    # A first cleanup can reveal a neighboring sub-second crop/leak that was
+    # invisible before the larger missing region was restored. Permit exactly
+    # one more bounded cleanup and real QA pass. This is not an open-ended
+    # convergence loop and it remains scoped strictly before the hard-ad tail.
+    second_residual_cleanup: dict[str, object] = {}
+    remaining_residual_blockers = residual_issues_before_hard_ad(
+        selected_final_qa_payload,
+        args.hard_ad_start_sec,
+    )
+    if (
+        args.hard_ad_start_sec is not None
+        and bool(residual_events)
+        and not bool(gate_result.get("release_ready"))
+        and not fatal_recovery_blocked
+        and remaining_residual_blockers
+        and not any(issue_is_fatal_broll_failure(issue) for issue in remaining_residual_blockers)
+    ):
+        second_residual_cleanup = run_bounded_residual_cleanup_round(
+            original=original,
+            run_dir=run_dir,
+            stem=stem,
+            selected_plan=selected_plan,
+            selected_final_qa_payload=selected_final_qa_payload,
+            hard_ad_start_sec=args.hard_ad_start_sec,
+            model=args.model,
+            fallback_models=args.fallback_models,
+            final_qa_timeout_sec=final_qa_timeout_sec,
+            version_tag="v7b_residual_cleanup",
+            steps=steps,
+        )
+        if second_residual_cleanup:
+            second_events = list(second_residual_cleanup.get("events") or [])
+            selected_plan = Path(str(second_residual_cleanup["plan"]))
+            selected_video = Path(str(second_residual_cleanup["video"]))
+            selected_final_qa_path = Path(str(second_residual_cleanup["delivery_qa"]))
+            selected_final_qa_payload = dict(
+                second_residual_cleanup.get("final_qa_payload") or {}
+            )
+            selected_version = "v7b_residual_cleanup"
+            selected_dense_keep = {
+                **selected_dense_keep,
+                "payload": {
+                    "pass": bool(selected_final_qa_payload.get("pass")),
+                    "flagged_count": len(blocking_broll_issues(selected_final_qa_payload)),
+                    "issues": blocking_broll_issues(selected_final_qa_payload),
+                    "safe_fallback": selected_final_qa_payload.get("safe_fallback"),
+                    "second_residual_cleanup": True,
+                },
+            }
+            gate_result = {
+                **forced_delivery_gate(
+                    selected_final_qa_payload,
+                    video=selected_video,
+                    plan=selected_plan,
+                ),
+                "safe_fallback_applied": True,
+                "safe_fallback_count": int(gate_result.get("safe_fallback_count") or 0)
+                + len(second_events),
+                "second_residual_cleanup_applied": True,
+                "recovery_budget_exhausted": True,
+                "terminal_no_broll_delivery": False,
+            }
+
     # ------------------------------------------------------------------
     # v8 — one precision crop-expansion repair.
     #
@@ -2474,6 +2699,9 @@ def main() -> int:
             (
                 path
                 for path in (
+                    Path(str(second_residual_cleanup["bookkeeping"]))
+                    if second_residual_cleanup
+                    else None,
                     residual_bookkeeping_path,
                     safe_fallback_bookkeeping_path,
                 )
@@ -2905,6 +3133,11 @@ def main() -> int:
             "plan_v7_residual_cleanup": str(residual_plan_path or ""),
             "video_v7_residual_cleanup": str(residual_video_path or ""),
             "final_qa_v7_residual_cleanup": str(residual_qa_path or ""),
+            "plan_v7b_residual_cleanup": str(second_residual_cleanup.get("plan") or ""),
+            "video_v7b_residual_cleanup": str(second_residual_cleanup.get("video") or ""),
+            "final_qa_v7b_residual_cleanup": str(
+                second_residual_cleanup.get("delivery_qa") or ""
+            ),
             "plan_v8_overtrim_repaired": str(overtrim_plan_path or ""),
             "video_v8_overtrim_repaired": str(overtrim_video_path or ""),
             "final_qa_v8_overtrim_repaired": str(overtrim_qa_path or ""),
@@ -2946,6 +3179,14 @@ def main() -> int:
             "video": str(residual_video_path or ""),
             "delivery_qa": str(residual_qa_path or ""),
             "bookkeeping_qa": str(residual_bookkeeping_path or ""),
+            "second_round": {
+                "applied": bool(second_residual_cleanup),
+                "events": list(second_residual_cleanup.get("events") or []),
+                "plan": str(second_residual_cleanup.get("plan") or ""),
+                "video": str(second_residual_cleanup.get("video") or ""),
+                "delivery_qa": str(second_residual_cleanup.get("delivery_qa") or ""),
+                "bookkeeping_qa": str(second_residual_cleanup.get("bookkeeping") or ""),
+            },
         },
         "precision_overtrim_repair": {
             "applied": bool(overtrim_plan_path),

@@ -695,3 +695,16 @@
 - 在 `restore_regions` 上增加归一化坐标边界校验：负坐标、越界矩形/圆形、空区域与接近全屏区域均不能作为恢复凭证，保持 fail closed；定向 26/26、worker 746/746。
 - 部署前使用生产 canary 的真实 source、修复后的 v7 plan、17 件重新抽取的独立正文 B-roll、原音频、Interview Peter/Stewie、Minecraft 以及 hard-ad 三件套完整本地合成 `/tmp/remix-local-correct-format/restored-composed.mp4`。结果 1080x1920/30fps/79.5s，H.264 + AAC；debug 明确 `standalone_image_video_assets_no_chroma_key`，正文独立素材 1488 帧，hard ad 独立产品素材 273/273 帧、人物 260 帧、Interview Peter 禁止镜像、keep/reject failure 均为 0。
 - 人工检查正文与 CTA contact sheet：Mozilla/Copilot 缺失段已连续恢复为独立卡片，画布仍是跑酷 + 我方人物；CTA 依次出现两个产品演示和优惠图，均在同一原生画布内，不存在整段原 hard ad 接回或绿幕式画中画。线上 exclusive/variant/master 仍全部暂停，下一步只部署并恢复同一 canary。
+
+### 2026-08-02 13:43–13:52 UTC — `9df4ff4` 正常部署；单 canary 重新开始
+
+- 两次正常部署尝试先被 Vercel Production 身份仍为 `5c89d00` 阻断，VPS 均未切换；GitHub/Vercel 构建成功并将 Production 对齐后，第三次运行同一 `scripts/deploy-vps.sh`，没有 skip/force/promote。
+- pre-build 离机备份 `/Users/abdullaababakre/.parkourforge/backups/20260802T134558Z-30f40dc5`、pre-activation 离机备份 `/Users/abdullaababakre/.parkourforge/backups/20260802T134802Z-2a947129` 均验证；locked dependencies、Next/TypeScript、20 个静态页面、nginx、原子激活、release identity、三服务 smoke 全过，生产 release=`9df4ff4388d154d3cd246da0181ca7489fabd3a5`。
+- 部署专属监测切换为 `pf-codex-monitor-9df4ff4.service`，每 30 秒写 `/data/parkourforge/runtime/ops/monitor-2026-08-02-9df4ff4.jsonl`；首条确认 canary FAILED、children/live/ffmpeg=0，Cluely/Dapital 120 goal 分别保持 paused 114/92。
+- 为防止 retry 复用错误删除 B-roll 的旧 v7 cache，将 9 件 v7 派生物和最终 precise report 可恢复地移动到 `/data/parkourforge/runtime/ops/quarantine/job_b6216796-pre-9df4ff4-v7-20260802T135118Z`；v6 的真实 QA 凭证保留。13:51 UTC 经正式 batch-action 只恢复 `job_b6216796`，响应 changed 仅该 job；2 秒后状态 PROCESSING / Precise Extract 8%，其他队列继续暂停。
+
+### 2026-08-02 13:52–14:00 UTC — 首轮恢复有效但暴露相邻残留；第二轮有界收尾本地通过
+
+- canary 确认没有复用旧 v7：新 v7 真审稿运行约 3 分钟后 FAILED，children/final 均空、全局 live/ffmpeg 回零。先前 16.02–16.18s 与 35.72–45.8s 两段 missing_material 已由 `restore_regions` 成功覆盖；新审稿剩余阻断为 31.168–32.085s Windows UI missing_material，以及 33.67–33.83s / 34.8–34.96s 两个模板字幕边缘。另有 30.92–31.168s 0.248 秒边缘背景漏点，按已有 minor-edge 合同不阻断。
+- 根因是恢复梯只有一次 residual cleanup：第一次恢复大缺口后才可见的相邻小问题没有第二个收尾机会。没有放宽身份/错区/QA 门，而是新增**最多一次** `v7b_residual_cleanup`：仍只处理 hard-ad 开始前的非致命 blocker，仍用 `build_safe_fallback_plan`，仍重新渲染并执行真实 Final QA；无事件、致命类或第二次以后均不会继续循环。
+- 用刚失败的生产 v7 plan/QA 本地走相同代码：Windows UI 恢复 12 单元，两段 subtitle_leak 分别省略 3/4 单元；bookkeeping 0 blocker。真实 79.53 秒 case 回放 30–36s，UI 与 Mozilla 卡片保留，两个 160ms 边缘被干净省略，hard-ad 时间线未触碰。新增单轮性、三策略与 hard-ad 保留测试；定向 87/87、worker 全套 747/747、compileall/diff check 通过，当前未提交/未部署。

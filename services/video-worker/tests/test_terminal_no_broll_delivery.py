@@ -120,6 +120,123 @@ class ResidualCleanupHardAdScopeTests(unittest.TestCase):
         self.assertEqual(issues[0]["start"], 69.8)
         self.assertEqual(issues[0]["end"], 70.386)
 
+    def test_second_residual_round_repairs_once_and_preserves_hard_ad(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp = Path(tmpdir)
+            original = tmp / "original.mp4"
+            original.write_bytes(b"source")
+            selected_plan = tmp / "v7-plan.json"
+            selected_plan.write_text(
+                json.dumps(
+                    {
+                        "frames": [
+                            {"time_sec": 31.0, "action": "full_green", "regions_norm": []},
+                            {"time_sec": 32.0, "action": "full_green", "regions_norm": []},
+                            keep_frame(33.7),
+                            keep_frame(34.8),
+                            {
+                                "time_sec": 70.5,
+                                "action": "full_frame",
+                                "regions_norm": [],
+                                "hard_ad": True,
+                            },
+                        ]
+                    }
+                ),
+                encoding="utf-8",
+            )
+            qa = {
+                "pass": False,
+                "issues": [
+                    {
+                        "type": "missing_material",
+                        "severity": "high",
+                        "start": 31.168,
+                        "end": 32.085,
+                        "suggested_action": "keep_regions",
+                        "suggested_regions_keyframes": [
+                            {
+                                "t": 31.168,
+                                "regions_norm": [
+                                    {
+                                        "shape": "rect",
+                                        "x": 0.0,
+                                        "y": 0.0,
+                                        "w": 1.0,
+                                        "h": 0.372,
+                                    }
+                                ],
+                            }
+                        ],
+                    },
+                    {
+                        "type": "subtitle_leak",
+                        "severity": "high",
+                        "start": 33.67,
+                        "end": 33.83,
+                    },
+                    {
+                        "type": "subtitle_leak",
+                        "severity": "high",
+                        "start": 34.8,
+                        "end": 34.96,
+                    },
+                ],
+            }
+
+            def fake_render(_name: str, cmd: list[str]) -> dict[str, object]:
+                output = Path(cmd[cmd.index("--output") + 1])
+                output.write_bytes(b"video")
+                output.with_suffix(".plan.json").write_text("{}", encoding="utf-8")
+                return {"name": _name, "returncode": 0}
+
+            def fake_qa(
+                name: str,
+                _cmd: list[str],
+                outputs: list[Path],
+                timeout_sec: int | None,
+            ) -> dict[str, object]:
+                del timeout_sec
+                outputs[0].parent.mkdir(parents=True, exist_ok=True)
+                outputs[0].write_text(
+                    json.dumps({"pass": True, "issues": [], "summary": "clean"}),
+                    encoding="utf-8",
+                )
+                return {"name": name, "returncode": 0}
+
+            steps: list[dict[str, object]] = []
+            with mock.patch.object(precise_v1, "run_step", side_effect=fake_render), mock.patch.object(
+                precise_v1,
+                "run_step_cached_with_timeout",
+                side_effect=fake_qa,
+            ):
+                result = precise_v1.run_bounded_residual_cleanup_round(
+                    original=original,
+                    run_dir=tmp,
+                    stem="source",
+                    selected_plan=selected_plan,
+                    selected_final_qa_payload=qa,
+                    hard_ad_start_sec=70.386,
+                    model="test",
+                    fallback_models="",
+                    final_qa_timeout_sec=10,
+                    version_tag="v7b_residual_cleanup",
+                    steps=steps,
+                )
+
+            self.assertEqual(
+                [event["strategy"] for event in result["events"]],
+                ["restore_regions", "omit", "omit"],
+            )
+            self.assertTrue(result["final_qa_payload"]["pass"])
+            recovered = json.loads(Path(result["plan"]).read_text(encoding="utf-8"))
+            hard_ad_frame = next(
+                frame for frame in recovered["frames"] if frame["time_sec"] == 70.5
+            )
+            self.assertEqual(hard_ad_frame["action"], "full_frame")
+            self.assertTrue(hard_ad_frame["hard_ad"])
+            self.assertEqual(len(steps), 2)
+
 
 
 def run_terminal_gate_chain(
