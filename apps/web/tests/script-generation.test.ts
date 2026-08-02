@@ -1201,6 +1201,11 @@ describe("script generation screening", () => {
     assert.match(prompt, /machine-written fails/i);
     assert.match(prompt, /three or more turns merely restate process steps/i);
     assert.match(prompt, /sharp pain-first rhythm of the approved golden series/i);
+    assert.match(prompt, /Allow invented coins, moves, prices, percentages, rumors, and consequences/i);
+    assert.match(prompt, /clearly character-owned details inside the closed fictional scene/i);
+    assert.match(prompt, /never fail those details merely for lacking external support/i);
+    assert.match(prompt, /claims framed as research or verified real-world reporting/i);
+    assert.doesNotMatch(prompt, /unsupported market facts/i);
     assert.doesNotMatch(prompt, /implausible verb-object pairings|actual spoken wording, not a charitable paraphrase|nonidiomatic verb-object/i);
     assert.match(prompt, /Track ownership and continuity of people, posts, tabs, summaries, and versions/i);
     assert.match(prompt, /normal speaker change with a clear I\/my reference is allowed/i);
