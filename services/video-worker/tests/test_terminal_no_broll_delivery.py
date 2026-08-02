@@ -94,6 +94,162 @@ def residual_non_fatal_qa() -> dict[str, object]:
 
 
 class ResidualCleanupHardAdScopeTests(unittest.TestCase):
+    def test_v7c_accepts_only_repaired_single_card_edge_sliver(self) -> None:
+        payload = {
+            "overall_score": 40,
+            "pass": False,
+            "summary": "right edge leaks",
+            "issues": [
+                {
+                    "start": 28.08,
+                    "end": 30.42,
+                    "severity": "high",
+                    "type": "background_leak",
+                    "description": "A vertical strip of gameplay remains on the right edge.",
+                    "suggested_action": "adjust_regions",
+                    "suggested_regions_keyframes": [
+                        {
+                            "t": 28.08,
+                            "regions_norm": [
+                                {"shape": "rect", "x": 0.1, "y": 0.1, "w": 0.44, "h": 0.25}
+                            ],
+                        }
+                    ],
+                }
+            ],
+            "safe_fallback": {
+                "applied": True,
+                "post_render_reviewed": True,
+                "bookkeeping_pass": True,
+                "uncovered_issue_count": 0,
+                "terminal_no_broll_delivery": False,
+                "events": [
+                    {
+                        "id": "broll-fallback-1",
+                        "strategy": "restore_regions",
+                        "start": 28.18,
+                        "end": 30.42,
+                    }
+                ],
+            },
+        }
+        plan = {
+            "segments": [
+                {
+                    "start": 28.0,
+                    "end": 30.5,
+                    "action": "keep_regions",
+                    "regions_norm": [
+                        {
+                            "shape": "rect",
+                            "x": 0.08,
+                            "y": 0.1,
+                            "w": 0.578,
+                            "h": 0.25,
+                            "safe_fallback_id": "broll-fallback-1",
+                            "safe_fallback_reason": "background_leak",
+                        }
+                    ],
+                }
+            ]
+        }
+
+        accepted = precise_v1.accept_v7c_repaired_edge_warning(
+            payload,
+            selected_plan_payload=plan,
+            selected_version="v7c_residual_cleanup",
+            hard_ad_start_sec=46.52,
+        )
+
+        self.assertTrue(accepted["pass"])
+        self.assertEqual(accepted["issues"], [])
+        self.assertEqual(
+            accepted["meta"]["v7c_repaired_edge_warning"]["disposition"],
+            "accepted_v7c_repaired_edge_sliver",
+        )
+
+    def test_v7c_edge_rule_stays_fail_closed_for_wrong_contract_or_small_crop(self) -> None:
+        base = {
+            "pass": False,
+            "issues": [
+                {
+                    "start": 2.0,
+                    "end": 4.0,
+                    "type": "background_leak",
+                    "description": "A strip remains at the edge.",
+                    "suggested_action": "adjust_regions",
+                    "suggested_regions_keyframes": [
+                        {
+                            "t": 2.0,
+                            "regions_norm": [
+                                {
+                                    "shape": "rect",
+                                    "x": 0.1,
+                                    "y": 0.1,
+                                    "w": 0.54,
+                                    "h": 0.25,
+                                }
+                            ],
+                        }
+                    ],
+                }
+            ],
+            "safe_fallback": {
+                "applied": True,
+                "post_render_reviewed": True,
+                "bookkeeping_pass": True,
+                "uncovered_issue_count": 0,
+                "terminal_no_broll_delivery": False,
+                "events": [
+                    {
+                        "id": "broll-fallback-1",
+                        "strategy": "restore_regions",
+                        "start": 2.0,
+                        "end": 4.0,
+                    }
+                ],
+            },
+        }
+        plan = {
+            "segments": [
+                {
+                    "start": 2.0,
+                    "end": 4.0,
+                    "action": "keep_regions",
+                    "regions_norm": [
+                        {
+                            "shape": "rect",
+                            "x": 0.08,
+                            "y": 0.1,
+                            "w": 0.578,
+                            "h": 0.25,
+                            "safe_fallback_id": "broll-fallback-1",
+                            "safe_fallback_reason": "background_leak",
+                        }
+                    ],
+                }
+            ]
+        }
+        self.assertFalse(
+            precise_v1.accept_v7c_repaired_edge_warning(
+                base,
+                selected_plan_payload=plan,
+                selected_version="v7c_residual_cleanup",
+                hard_ad_start_sec=46.52,
+            )["pass"]
+        )
+        fatal = json.loads(json.dumps(base))
+        fatal["issues"][0]["type"] = "character_leak"
+        fatal["issues"][0]["description"] = "A creator face remains at the edge."
+        self.assertFalse(
+            precise_v1.accept_v7c_repaired_edge_warning(
+                fatal,
+                selected_plan_payload=plan,
+                selected_version="v7c_residual_cleanup",
+                hard_ad_start_sec=46.52,
+            )["pass"]
+        )
+
     def test_residual_cleanup_clamps_crossing_issue_and_excludes_hard_ad_issue(self) -> None:
         issues = precise_v1.residual_issues_before_hard_ad(
             {

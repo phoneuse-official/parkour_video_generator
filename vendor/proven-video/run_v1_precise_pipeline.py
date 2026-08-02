@@ -1049,7 +1049,11 @@ def accept_contextually_verified_rect_warning(
     """
 
     payload = dict(qa_payload or {})
-    issues = [item for item in list(payload.get("issues") or []) if isinstance(item, dict)]
+    issues = [
+        item
+        for item in list(payload.get("issues") or [])
+        if isinstance(item, dict)
+    ]
     if len(issues) != 1 or payload_is_fallback(payload):
         return payload
     try:
@@ -1409,6 +1413,213 @@ def accept_matching_dense_clean_rect_warning(
             resolved["meta"] = meta
             return resolved
     return dict(qa_payload or {})
+
+
+def accept_v7c_repaired_edge_warning(
+    qa_payload: dict[str, object],
+    *,
+    selected_plan_payload: dict[str, object] | None,
+    selected_version: str,
+    hard_ad_start_sec: float | None,
+) -> dict[str, object]:
+    """Downgrade one proven v7c edge sliver instead of destroying the panel.
+
+    The operator explicitly permits a small crop-edge leak, but not lost or
+    over-cropped material.  This adjudication is intentionally reachable only
+    after the finite v7/v7b/v7c repair chain has rendered and reviewed the
+    result.  It cannot waive identity/subtitle/character/wrong-region findings,
+    hard-ad findings, multiple findings, or a reviewer request that is not a
+    further contraction of one already-repaired rectangular card.
+    """
+
+    payload = dict(qa_payload or {})
+    issues = [item for item in list(payload.get("issues") or []) if isinstance(item, dict)]
+    if (
+        selected_version != "v7c_residual_cleanup"
+        or len(issues) != 1
+        or payload_is_fallback(payload)
+        or hard_ad_start_sec is None
+    ):
+        return payload
+
+    issue = issues[0]
+    issue_type = str(issue.get("type") or "").strip().casefold().replace("-", "_")
+    action = str(issue.get("suggested_action") or "").strip().casefold()
+    try:
+        issue_start = float(issue.get("start") or 0.0)
+        issue_end = float(issue.get("end") or issue_start)
+    except (TypeError, ValueError):
+        return payload
+    if (
+        issue_type != "background_leak"
+        or action != "adjust_regions"
+        or issue_end <= issue_start
+        or issue_end - issue_start > 3.0
+        or issue_end > float(hard_ad_start_sec) + 1e-6
+    ):
+        return payload
+
+    risk_text = str(issue.get("description") or "").casefold()
+    forbidden_markers = (
+        "character",
+        "creator",
+        "person",
+        "face",
+        "subtitle",
+        "caption",
+        "watermark",
+        "username",
+        "handle",
+        "identity",
+    )
+    edge_markers = ("edge", "strip", "border", "fringe", "margin", "sliver")
+    if any(marker in risk_text for marker in forbidden_markers) or not any(
+        marker in risk_text for marker in edge_markers
+    ):
+        return payload
+
+    safe_fallback = (
+        dict(payload.get("safe_fallback") or {})
+        if isinstance(payload.get("safe_fallback"), dict)
+        else {}
+    )
+    events = [
+        event
+        for event in list(safe_fallback.get("events") or [])
+        if isinstance(event, dict)
+    ]
+    try:
+        uncovered_issue_count = int(
+            safe_fallback.get("uncovered_issue_count") or 0
+        )
+    except (TypeError, ValueError):
+        return payload
+    if (
+        safe_fallback.get("applied") is not True
+        or safe_fallback.get("post_render_reviewed") is not True
+        or safe_fallback.get("bookkeeping_pass") is not True
+        or uncovered_issue_count != 0
+        or safe_fallback.get("terminal_no_broll_delivery") is True
+        or not events
+        or any(str(event.get("strategy") or "") != "restore_regions" for event in events)
+    ):
+        return payload
+    matching_events: list[dict[str, object]] = []
+    for event in events:
+        try:
+            event_start = float(event.get("start") or 0.0)
+            event_end = float(event.get("end") or event_start)
+        except (TypeError, ValueError):
+            return payload
+        if min(issue_end, event_end) > max(issue_start, event_start):
+            matching_events.append(event)
+    if not matching_events:
+        return payload
+
+    matching_event = matching_events[0]
+    overlap_start = max(issue_start, float(matching_event.get("start") or issue_start))
+    overlap_end = min(issue_end, float(matching_event.get("end") or issue_end))
+    # Reviewer intervals commonly include one transition frame immediately
+    # before the restored card starts.  Sample the middle of the repaired
+    # overlap so that the proof concerns the card, not that leading green unit.
+    signature = _plan_presentation_signature(
+        selected_plan_payload,
+        overlap_start + (overlap_end - overlap_start) * 0.5,
+    )
+    if signature is None or signature[0] not in {"keep_regions", "keep_region"}:
+        return payload
+    try:
+        current_regions = json.loads(signature[1])
+    except (TypeError, ValueError, json.JSONDecodeError):
+        return payload
+    suggested_keyframes = [
+        keyframe
+        for keyframe in list(issue.get("suggested_regions_keyframes") or [])
+        if isinstance(keyframe, dict)
+    ]
+    if len(current_regions) != 1 or not suggested_keyframes:
+        return payload
+    suggested_regions = list(suggested_keyframes[0].get("regions_norm") or [])
+    if len(suggested_regions) != 1:
+        return payload
+    current = current_regions[0]
+    suggested = suggested_regions[0]
+    if not isinstance(current, dict) or not isinstance(suggested, dict):
+        return payload
+    if (
+        str(current.get("safe_fallback_id") or "")
+        != str(matching_event.get("id") or current.get("safe_fallback_id") or "")
+        or str(current.get("safe_fallback_reason") or "") != "background_leak"
+    ):
+        return payload
+    if any(
+        str(region.get("shape") or "rect").strip().casefold() != "rect"
+        for region in (current, suggested)
+    ):
+        return payload
+    try:
+        current_x = float(current.get("x"))
+        current_y = float(current.get("y"))
+        current_w = float(current.get("w"))
+        current_h = float(current.get("h"))
+        suggested_x = float(suggested.get("x"))
+        suggested_y = float(suggested.get("y"))
+        suggested_w = float(suggested.get("w"))
+        suggested_h = float(suggested.get("h"))
+    except (TypeError, ValueError):
+        return payload
+    if not all(
+        0.0 <= value <= 1.0
+        for value in (
+            current_x,
+            current_y,
+            current_w,
+            current_h,
+            suggested_x,
+            suggested_y,
+            suggested_w,
+            suggested_h,
+        )
+    ):
+        return payload
+    if (
+        current_w <= 0.0
+        or current_h <= 0.0
+        or suggested_w <= 0.0
+        or suggested_h <= 0.0
+        or current_w > 0.65
+        or current_h > 0.40
+        or current_x + current_w > 1.0 + 1e-6
+        or current_y + current_h > 1.0 + 1e-6
+        or suggested_x + suggested_w > 1.0 + 1e-6
+        or suggested_y + suggested_h > 1.0 + 1e-6
+        or suggested_x < current_x - 1e-6
+        or suggested_y < current_y - 1e-6
+        or suggested_x + suggested_w > current_x + current_w + 1e-6
+        or suggested_y + suggested_h > current_y + current_h + 1e-6
+        or suggested_w > current_w + 1e-6
+        or suggested_h > current_h + 1e-6
+    ):
+        return payload
+    width_contraction = 1.0 - suggested_w / current_w
+    height_contraction = 1.0 - suggested_h / current_h
+    if max(width_contraction, height_contraction) <= 0.15:
+        return payload
+
+    warning = dict(issue)
+    warning["disposition"] = "accepted_v7c_repaired_edge_sliver"
+    warning["reason"] = "Further reviewer crop would exceed the 15% material-preservation bound."
+    meta = dict(payload.get("meta") or {})
+    meta["v7c_repaired_edge_warning"] = warning
+    payload["meta"] = meta
+    payload["issues"] = []
+    payload["pass"] = True
+    payload["summary"] = (
+        f"{str(payload.get('summary') or '').strip()} "
+        "Accepted as a non-blocking repaired card-edge sliver; a further crop "
+        "would exceed the material-preservation bound."
+    ).strip()
+    return payload
 
 
 def resolve_terminal_strip_source(
@@ -2966,6 +3177,37 @@ def main() -> int:
                 plan=selected_plan,
             ),
             "dense_verified_clean_rect_warning": True,
+            "recovery_budget_exhausted": True,
+            "terminal_no_broll_delivery": False,
+        }
+
+    repaired_edge_final_qa = accept_v7c_repaired_edge_warning(
+        selected_final_qa_payload,
+        selected_plan_payload=read_json(selected_plan),
+        selected_version=selected_version,
+        hard_ad_start_sec=args.hard_ad_start_sec,
+    )
+    if bool(repaired_edge_final_qa.get("pass")) and not bool(
+        selected_final_qa_payload.get("pass")
+    ):
+        selected_final_qa_payload = repaired_edge_final_qa
+        write_json(selected_final_qa_path, selected_final_qa_payload)
+        selected_dense_keep = {
+            **selected_dense_keep,
+            "payload": {
+                "pass": True,
+                "flagged_count": 0,
+                "issues": [],
+                "v7c_repaired_edge_warning": True,
+            },
+        }
+        gate_result = {
+            **forced_delivery_gate(
+                selected_final_qa_payload,
+                video=selected_video,
+                plan=selected_plan,
+            ),
+            "v7c_repaired_edge_warning": True,
             "recovery_budget_exhausted": True,
             "terminal_no_broll_delivery": False,
         }

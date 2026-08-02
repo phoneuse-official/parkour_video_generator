@@ -885,3 +885,12 @@
 - 不将其强行判过，新增最后一个有限 V7c crop-only rung：只有 V7b 已运行、全部剩余 blocker 都是 `background_leak + adjust_regions + valid keyframes` 且无 fatal class 时才允许；仍会重新渲染并真实 QA，且 protected hard-ad tail 不可触碰。
 - 防止 reviewer 为消除窄边缘把有效截图砍掉：只有**已经经过上一轮 safe fallback 的单矩形 background crop**才启用每轮最大 15% 宽/高收缩；首次修复不受影响，真正脏 crop 可在后续独立审阅继续收敛。真实 V7b replay 中 certificate 的 `.68 -> .48` 建议被有界为 `.578`，Telegram `.7 -> .6` 正常应用；正文 retained 仍为 24.7s。
 - 使用同一真实 sanitized source + 生产 V7b plan/QA 在本机生成 V7c 55.633s 视频并抽检 28.19–30.0、44.0–46.0s：证书正文大部分保留、仅小边缘；Discord/Telegram 干净，时间窗外为纯 chroma 模板层。Hard ad 未改变。定向 88/88、worker 全套 `761/761`、compile/diff check 全过；待第二次正常部署复验。
+
+### 2026-08-02 21:52–22:07 UTC — `4c0e71b` 部署；V7c 只余操作员允许的单一边缘细条
+
+- GitHub CI `30768667879` 的 release-governance/verify 全成功后，正常 `scripts/deploy-vps.sh` 部署 `4c0e71b3dbf25a5f55d6701df5b4ccb5ba9c1099`；pre-build/pre-activation 离机备份分别为 `/Users/abdullaababakre/.parkourforge/backups/20260802T215231Z-e2e18961` 与 `/Users/abdullaababakre/.parkourforge/backups/20260802T215438Z-75cb75c1`。locked deps、Next/TypeScript、20 pages、nginx、release identity、smoke 全过。
+- monitor 切换为 `pf-codex-monitor-4c0e71b.service` 与 `pf-codex-monitor-4c0e71b-4afb44d5.service`；日志分别为 `/data/parkourforge/runtime/ops/monitor-2026-08-02-4c0e71b.jsonl` 与 `/data/parkourforge/runtime/ops/monitor-2026-08-02-4c0e71b-job_4afb44d5.jsonl`。只正式 start `job_4afb44d5`，91 个已验收批 variants 和两个 exclusive 120 goal 继续 paused。
+- 生产真实生成 V7c plan/video/QA，证明第三轮接线生效。Telegram crop 已清，Discord 只剩 0.16s 且被既有 minor-edge 规则排除；最终唯一 finding 是 28.08–30.42s 证书卡片右侧一条 Minecraft 雪块细边。没有 identity/subtitle/character/wrong-region 或 hard-ad finding。
+- reviewer 建议继续把证书宽度从 `.578` 裁到 `.44`（收缩约 23.9%）；此前本地完整分辨率 render/contact sheet 已证明该建议会切坏证书正文。任务因此仍 fail closed、children=0；没有发布或 fanout 坏 master。
+- 新 adjudication 仅在 `selected_version=v7c_residual_cleanup`、真实 post-render review、bookkeeping clean、恰好一个 ≤3s 且位于 hard-ad 前的 `background_leak + adjust_regions`、描述明确为 edge/strip/border 类、当前区域带对应 safe-fallback provenance、单矩形 ≤.65×.40、建议是其内部进一步收缩且幅度超过 15% 时，将该问题记录为 `accepted_v7c_repaired_edge_sliver` warning。人物/字幕/身份/水印、多个 finding、hard-ad 区间、fallback/malformed 状态、非已修复区域或仍可安全小裁任一条件均保持 fail closed。
+- 从生产原样复制 V7c plan + QA 到临时目录，本地真实回放由 `pass=false / 1 issue` 精确变为 `pass=true / 0 blocking`，warning 保留在 meta；该改动不改像素，只阻止第四次破坏性重裁。定向 `64 passed + 24 subtests`，worker 完整 `763/763`、py_compile、diff check 全过；待提交、正常部署并继续同一 master 复验。
