@@ -2323,6 +2323,24 @@ def main() -> int:
                 ],
                 "meta": {"execution_error": str(exc)},
             }
+        overtrim_bookkeeping_source = next(
+            (
+                path
+                for path in (
+                    residual_bookkeeping_path,
+                    safe_fallback_bookkeeping_path,
+                )
+                if path is not None and path.is_file()
+            ),
+            None,
+        )
+        if overtrim_bookkeeping_source is not None:
+            overtrim_post_qa = finalize_safe_fallback_post_qa(
+                read_json(overtrim_bookkeeping_source),
+                overtrim_post_qa,
+                plan_payload=read_json(overtrim_plan_path),
+                protected_start_sec=args.hard_ad_start_sec,
+            )
         write_json(overtrim_qa_path, overtrim_post_qa)
         selected_plan = overtrim_plan_path
         selected_video = overtrim_video_path
