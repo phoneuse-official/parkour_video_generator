@@ -748,6 +748,26 @@ def terminal_rung_entry_decision(
     return True, ""
 
 
+def residual_issues_before_hard_ad(
+    qa_payload: dict[str, object],
+    hard_ad_start_sec: float | None,
+) -> list[dict[str, object]]:
+    """Return only source-timeline findings eligible for residual cleanup.
+
+    The hard-ad tail is governed by its deterministic asset manifest and must
+    never be passed to the generic omit/source-card repairer. A reviewer can
+    still report missing_material there (for example when an earlier plan was
+    malformed); treating that repair hint as an omission deletes the CTA
+    instead of restoring it.
+    """
+
+    scoped = scope_dense_payload_to_source_timeline(
+        qa_payload,
+        hard_ad_start_sec,
+    )
+    return blocking_broll_issues(scoped)
+
+
 def resolve_terminal_strip_source(
     *,
     selected_plan: Path,
@@ -1791,7 +1811,10 @@ def main() -> int:
         and not bool(gate_result.get("release_ready"))
         and not fatal_recovery_blocked
     ):
-        residual_issues = blocking_broll_issues(selected_final_qa_payload)
+        residual_issues = residual_issues_before_hard_ad(
+            selected_final_qa_payload,
+            args.hard_ad_start_sec,
+        )
         residual_plan, residual_events = build_safe_fallback_plan(
             read_json(selected_plan),
             residual_issues,

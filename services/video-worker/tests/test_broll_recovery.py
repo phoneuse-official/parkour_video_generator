@@ -20,6 +20,40 @@ from app.broll_recovery import (  # noqa: E402
 
 
 class BrollRecoveryTests(unittest.TestCase):
+    def test_reauthored_hard_ad_splits_a_segment_that_straddles_boundary(self) -> None:
+        plan = {
+            "duration_sec": 79.533,
+            "segments": [
+                {
+                    "start": 70.15,
+                    "end": 70.4,
+                    "action": "full_green",
+                    "regions_norm": [],
+                },
+                {
+                    "start": 70.4,
+                    "end": 79.533,
+                    "action": "keep_regions",
+                    "regions_norm": [{"shape": "rect", "x": 0.1, "y": 0.1, "w": 0.8, "h": 0.8}],
+                },
+            ],
+        }
+
+        recovered, changed = preserve_hard_ad_full_frame(
+            plan,
+            protected_start_sec=70.386,
+        )
+
+        self.assertGreater(changed, 0)
+        self.assertTrue(plan_retains_hard_ad(recovered, protected_start_sec=70.386))
+        source_piece = recovered["segments"][0]
+        self.assertEqual(source_piece["start"], 70.15)
+        self.assertEqual(source_piece["end"], 70.386)
+        hard_ad = recovered["segments"][1]
+        self.assertEqual(hard_ad["start"], 70.386)
+        self.assertEqual(hard_ad["end"], 79.533)
+        self.assertEqual(hard_ad["regions_norm"], [{"shape": "rect", "x": 0.0, "y": 0.0, "w": 1.0, "h": 1.0}])
+
     def test_reauthored_hard_ad_is_preserved_as_full_frame_after_boundary(self) -> None:
         plan = {
             "frames": [

@@ -93,6 +93,35 @@ def residual_non_fatal_qa() -> dict[str, object]:
     }
 
 
+class ResidualCleanupHardAdScopeTests(unittest.TestCase):
+    def test_residual_cleanup_clamps_crossing_issue_and_excludes_hard_ad_issue(self) -> None:
+        issues = precise_v1.residual_issues_before_hard_ad(
+            {
+                "pass": False,
+                "issues": [
+                    {
+                        "type": "background_leak",
+                        "severity": "high",
+                        "start": 69.8,
+                        "end": 70.6,
+                    },
+                    {
+                        "type": "missing_material",
+                        "severity": "high",
+                        "start": 70.4,
+                        "end": 79.533,
+                    },
+                ],
+            },
+            70.386,
+        )
+
+        self.assertEqual(len(issues), 1)
+        self.assertEqual(issues[0]["start"], 69.8)
+        self.assertEqual(issues[0]["end"], 70.386)
+
+
+
 def run_terminal_gate_chain(
     tmp: Path,
     *,

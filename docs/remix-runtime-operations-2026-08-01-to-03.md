@@ -568,3 +568,12 @@
 - compositor 新增 standalone provider：正文只从上述 asset 文件解码并以干净矩形媒体卡贴回原时间线，不再逐帧读取原片区域，也不调用 legacy green alpha/despill。hard-ad boundary 后保留已验证的三素材 B-roll-only CTA；speaker track 仍在边界前截断，CTA 不叠 Peter/Stewie。
 - master 与 variant 都强制传 `--broll-ledger`；renderer debug 必须证明 `broll_render_strategy=standalone_image_video_assets_no_chroma_key` 且正文实际渲染帧数大于 0，否则不得完成。旧 ledger v1、green fallback、只渲染 CTA 而正文无素材均不能伪装通过。
 - 新增真实图片/视频资产、素材删除攻击、green fallback proof、hard-ad boundary 回归；定向 87/87 后完整 worker `725/725` 通过，Python compile 与 diff check 干净。下一步提交推送、正常部署、对 `job_b6216796` 再做单 master 冷重验；必须人工检查完整 contact sheet 和 CTA，再只铺 1 个 variant。
+
+### 2026-08-02 07:14–08:06 UTC — `3e5936e` 部署；第四次真跑抓出 hard-ad 边界覆盖 bug
+
+- 正文独立素材包与短漏点容忍提交推送为 `3e5936ea9fcf1cf070e5b377a5c85ddec1a438f9`（`remix: compose body from standalone broll assets`）。首次部署被 Vercel 仍为 `9bb3ebb` 的正式身份门拒绝；等待自动 production 对齐后重新运行正常部署，pre-build 备份 `/Users/abdullaababakre/.parkourforge/backups/20260802T071527Z-eb106a68`、pre-activation 备份 `/Users/abdullaababakre/.parkourforge/backups/20260802T071734Z-225f0527`，Next/TS/nginx/smoke 和五服务全过。
+- 启动独立 30 秒监测 `/data/parkourforge/runtime/ops/monitor-2026-08-02-3e5936e.jsonl`，记录 release、canary/live jobs、children、exclusive goals、ffmpeg。旧 workdir 可恢复移动到 `/data/parkourforge/runtime/ops/quarantine/job_b6216796-pre-3e5936e` 后正式 start；Dapital/Cluely 120 goal 全程保持 paused。
+- v4 96 点密集审计约 11 分钟；QA 报 46.2–47.0、57.76–58.0 两处 high background leak。V5 修后又暴露 31.6–35.0、48.2–50.0、59.0–61.858 三段 high leak；V6 safe fallback 后剩 59.0–61.778 圆形 spyware 被矩形裁切的 background leak，并报 70.4–79.533 hard ad missing_material。
+- 实际计划证据：V6 full plan 有 `70.386–79.533 keep_regions/full-frame`，但此前的 `70.15–70.40 full_green` segment 横跨边界。`run_apply_full_video_plan` 把 segment end 也转为 70.40 full_green frame；最近行解析于是从 70.40 一直控制到 79.533，几乎整段 CTA 被绿掉。旧 `plan_retains_hard_ad` 只看 canonical segment，没验证转换后的 sidecar，因此合同出现假阳性。
+- V7 residual cleanup 又把 reviewer 的 hard-ad `missing_material` 当普通 residual 送进 generic omit，直接把 canonical hard-ad segment 改为 full_green。08:05 UTC 在 V7 render 中主动 stop；监测确认无 final/proof/children，坏 CTA 没有泄出。
+- 本地修复两层：`preserve_hard_ad_full_frame` 先在 boundary 切开任何 straddling frame/segment，再 canonicalize，保证 protected side 没有旧 end marker；residual issues 先裁到 source timeline，完全位于 hard ad 的任何类型都排除，跨界只保留 source 侧。新增生产形状 `70.15–70.40` 精确回归与 `missing_material 70.4–79.533` 攻击回归；定向 83/83 通过，待完整回归/提交/部署后第五次冷重验。

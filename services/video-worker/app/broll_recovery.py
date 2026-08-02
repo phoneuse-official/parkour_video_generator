@@ -546,6 +546,13 @@ def preserve_hard_ad_full_frame(
     kind, units = _plan_units(recovered)
     if not units:
         return recovered, 0
+    # A pre-boundary segment can end inside the ad. Leaving that straddler in
+    # the plan creates a full_green boundary row *after* the canonical keep
+    # marker when run_apply_full_video_plan expands segments to frames. In the
+    # 2026-08-02 canary, 70.15-70.40 full_green overrode the 70.386 marker and
+    # hid almost the complete 9.1s CTA. Split first so every protected-side
+    # piece is removed by the canonical rewrite.
+    units = _split_units_at_boundary(kind, units, protected)
     canonical, changed = _canonical_hard_ad_units(
         kind,
         units,
