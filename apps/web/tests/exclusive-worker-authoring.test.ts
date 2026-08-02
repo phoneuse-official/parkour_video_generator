@@ -105,6 +105,26 @@ describe("A7(a) hook-clash retry guidance", () => {
     assert.doesNotMatch(guidance, /do not invent or name any third-party/i);
   });
 
+  it("turns topic numeric binding and return-promise failures into literal rewrite actions", () => {
+    const guidance = sourceFreeInventoryRetryGuidanceByAngle(
+      "dapital",
+      [{
+        angle: "G51 — Moscow mining ban",
+        reasons: [
+          "source-free inventory promises the viewer a return, a guaranteed gain, or a universal success rate",
+          "topic-bound script attaches a FACTS number to something the FACTS never counted: 2032, 1",
+        ],
+      }],
+      ["G51"],
+      ["ALPHA"],
+      { echoHookClashes: true, topicBoundAngleIds: ["G51"] },
+    );
+    assert.match(guidance, /no you will profit, double, win, get hired, or walk away richer/i);
+    assert.match(guidance, /preserves the exact counted noun, complete unit, qualifier, and direction/i);
+    assert.match(guidance, /Never reuse a FACTS number as a joke, metaphor, calendar prop, ranking, or count of a different object/i);
+    assert.match(guidance, /mechanism-paradox hook may lead before the exact FACTS appear later/i);
+  });
+
   it("does not resurrect the canonical CTA while retrying a content-only topic", () => {
     const guidance = sourceFreeInventoryRetryGuidanceByAngle(
       "dapital",

@@ -847,6 +847,12 @@ function sourceFreeInventoryIssueRetryGuidance(
     reasons.some((reason) => /deterministic guarantee|incentive|product market-authority|performance outcome/i.test(reason))) {
     corrections.push("Keep the market drama in character gossip. Remove always knows, never misses, sees the future, knows what is next, personal or product performance outcomes, guaranteed profit or returns, sponsorship or paid-incentive claims, and any Dapital/app/product/tool/service claim that predicts a move, recommends a trade, or produces a return.");
   }
+  if (reasons.some((reason) => /promises the viewer a return|guaranteed gain|universal success rate/i.test(reason))) {
+    corrections.push("Remove every second-person or universal promised outcome: no you will profit, double, win, get hired, or walk away richer; no everyone, always, every time, or automatic success. Report the bounded event or mechanism only, without promising what happens to the viewer.");
+  }
+  if (reasons.some((reason) => /topic-bound script (?:names numbers absent|restates a FACTS number|drops or changes a FACTS numeric qualifier|drops or reverses a FACTS numeric direction|attaches a FACTS number)/i.test(reason))) {
+    corrections.push("For this topic-bound Gxx, copy each needed number only inside a short literal factual clause that preserves the exact counted noun, complete unit, qualifier, and direction from its own FACTS block. Never reuse a FACTS number as a joke, metaphor, calendar prop, ranking, or count of a different object. If a number is not essential, omit it; the mechanism-paradox hook may lead before the exact FACTS appear later.");
+  }
   if (reasons.some((reason) => /external fact|measured claim|named source|literal.source/i.test(reason))) {
     corrections.push(companyId === "dapital"
       ? "Remove research, reports, studies, surveys, articles, according to, claim-bearing data citations, verified, timestamp, leaderboard, PnL, receipts, trade history, real platform names such as Coinbase or Binance, unrelated third-party brands, and product or personal performance outcomes. Named assets, traded companies, tickers, market prices, percentages, dated moves, broad group chatter, and rumors may stay when framed as the characters' unverified gossip. Do not introduce a new note, page, or prop solely to pass the tension gate."
