@@ -21,6 +21,7 @@ from .extraction_release_policy import (
 SAFE_FALLBACK_VERSION = 2
 SAFE_FALLBACK_PAD_SEC = 0.08
 OMIT_REVIEW_TOLERANCE_SEC = 0.12
+MAX_BACKGROUND_CROP_CONTRACTION_FRACTION = 0.15
 # A strict dense audit emits at most 96 sample findings. Applying each exact
 # interval is cheap and, critically, avoids the old overflow behavior that
 # collapsed sparse findings into one huge min..max omission window.
@@ -1083,6 +1084,80 @@ def _regions_are_restore_safe(regions: object) -> bool:
     return True
 
 
+def _bounded_background_crop_regions(
+    reviewed_regions: list[dict[str, object]],
+    current_regions: object,
+    issue_type: str,
+) -> list[dict[str, object]]:
+    """Prevent one noisy review round from deleting useful card content.
+
+    Repeated full-video review is intentionally allowed to tighten a crop, but
+    a single model response can overreact to a narrow background strip and cut
+    away a third of a screenshot.  For a one-rectangle background correction,
+    cap width/height contraction at 15% per independently rendered round. A
+    genuinely dirty crop can still converge over another bounded review; one
+    hallucinated box cannot destroy the content in a single step.
+    """
+
+    current = [
+        region
+        for region in current_regions if isinstance(region, dict)
+    ] if isinstance(current_regions, list) else []
+    if (
+        issue_type != "background_leak"
+        or len(reviewed_regions) != 1
+        or len(current) != 1
+        or str(reviewed_regions[0].get("shape") or "rect").strip().casefold() != "rect"
+        or str(current[0].get("shape") or "rect").strip().casefold() != "rect"
+        or not _regions_are_restore_safe(reviewed_regions)
+        or not _regions_are_restore_safe(current)
+        or not (
+            current[0].get("safe_fallback_id")
+            or current[0].get("safe_fallback_reason")
+            or current[0].get("presentation") == SOURCE_CARD_PRESENTATION
+        )
+    ):
+        return copy.deepcopy(reviewed_regions)
+
+    reviewed = copy.deepcopy(reviewed_regions[0])
+    existing = current[0]
+    current_x = _finite_float(existing.get("x"))
+    current_y = _finite_float(existing.get("y"))
+    current_w = _finite_float(existing.get("w"))
+    current_h = _finite_float(existing.get("h"))
+    reviewed_x = _finite_float(reviewed.get("x"))
+    reviewed_y = _finite_float(reviewed.get("y"))
+    reviewed_w = _finite_float(reviewed.get("w"))
+    reviewed_h = _finite_float(reviewed.get("h"))
+    floor_scale = 1.0 - MAX_BACKGROUND_CROP_CONTRACTION_FRACTION
+    bounded_w = max(reviewed_w, current_w * floor_scale)
+    bounded_h = max(reviewed_h, current_h * floor_scale)
+    if bounded_w > current_w + 1e-9 or bounded_h > current_h + 1e-9:
+        # Expansion is an overtrim repair, not a background-leak tightening;
+        # leave the reviewer's safe geometry untouched in that case.
+        return [reviewed]
+
+    center_x = reviewed_x + reviewed_w / 2.0
+    center_y = reviewed_y + reviewed_h / 2.0
+    bounded_x = min(
+        max(center_x - bounded_w / 2.0, current_x),
+        current_x + current_w - bounded_w,
+    )
+    bounded_y = min(
+        max(center_y - bounded_h / 2.0, current_y),
+        current_y + current_h - bounded_h,
+    )
+    reviewed.update(
+        {
+            "x": round(bounded_x, 6),
+            "y": round(bounded_y, 6),
+            "w": round(bounded_w, 6),
+            "h": round(bounded_h, 6),
+        }
+    )
+    return [reviewed]
+
+
 def _nearest_frame(rows: list[dict[str, object]], target: float) -> dict[str, object]:
     if not rows:
         return {
@@ -1205,6 +1280,11 @@ def _apply_issue_to_frames(
                 # classified as empty. Only an explicit missing-material
                 # finding carries that authority.
                 continue
+            reviewed_regions = _bounded_background_crop_regions(
+                reviewed_regions,
+                row.get("regions_norm"),
+                issue_type,
+            )
             restored_regions = _card_regions(
                 reviewed_regions,
                 fallback_id,
@@ -1388,6 +1468,11 @@ def _apply_issue_to_segments(
                         # stronger missing_material classification.
                         middle_parts.append(part)
                         continue
+                    reviewed_regions = _bounded_background_crop_regions(
+                        reviewed_regions,
+                        _regions_at(segment, (part_start + part_end) / 2.0),
+                        issue_type,
+                    )
                     restored_regions = _card_regions(
                         reviewed_regions,
                         fallback_id,
@@ -1435,10 +1520,22 @@ def _apply_issue_to_segments(
             middle = _slice_segment(segment, overlap_start, overlap_end)
             if middle is not None:
                 start_regions = _card_regions(
-                    _issue_regions_at(issue, overlap_start), fallback_id, issue_type
+                    _bounded_background_crop_regions(
+                        _issue_regions_at(issue, overlap_start),
+                        _regions_at(segment, overlap_start),
+                        issue_type,
+                    ),
+                    fallback_id,
+                    issue_type,
                 )
                 end_regions = _card_regions(
-                    _issue_regions_at(issue, overlap_end), fallback_id, issue_type
+                    _bounded_background_crop_regions(
+                        _issue_regions_at(issue, overlap_end),
+                        _regions_at(segment, overlap_end),
+                        issue_type,
+                    ),
+                    fallback_id,
+                    issue_type,
                 )
                 middle["action"] = "keep_regions"
                 middle["regions_keyframes"] = [

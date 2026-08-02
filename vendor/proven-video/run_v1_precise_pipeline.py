@@ -231,6 +231,7 @@ def ensure_hard_ad_scope_cache_version(
         "final_qa_v7",
         "final_qa_v7_residual_cleanup",
         "final_qa_v7b_residual_cleanup",
+        "final_qa_v7c_residual_cleanup",
         "final_qa_v8_overtrim_repaired",
     ):
         shutil.rmtree(run_dir / directory_name, ignore_errors=True)
@@ -250,6 +251,8 @@ def ensure_hard_ad_scope_cache_version(
         f"{stem}_full_video_case_v7_residual_cleanup.plan.json",
         f"{stem}_full_video_case_v7b_residual_cleanup.mp4",
         f"{stem}_full_video_case_v7b_residual_cleanup.plan.json",
+        f"{stem}_full_video_case_v7c_residual_cleanup.mp4",
+        f"{stem}_full_video_case_v7c_residual_cleanup.plan.json",
         f"{stem}_full_video_delivery_qa_v7*.json",
         f"{stem}_dense_keep_repair_source_v4.json",
     ):
@@ -2838,6 +2841,77 @@ def main() -> int:
                 "terminal_no_broll_delivery": False,
             }
 
+    # v7b can turn timing corrections into clean, stable panels and thereby
+    # expose the final crop edge at full-video scale. Allow one last bounded
+    # crop-only cleanup. This remains finite (v7/v7b/v7c), re-renders before
+    # review, never touches the protected hard-ad tail, and cannot waive fatal
+    # identity/subtitle/character/wrong-region classes.
+    third_residual_cleanup: dict[str, object] = {}
+    final_crop_blockers = residual_issues_before_hard_ad(
+        selected_final_qa_payload,
+        args.hard_ad_start_sec,
+    )
+    if (
+        args.hard_ad_start_sec is not None
+        and bool(second_residual_cleanup)
+        and not bool(gate_result.get("release_ready"))
+        and not fatal_recovery_blocked
+        and final_crop_blockers
+        and all(
+            str(issue.get("type") or "").strip().casefold().replace("-", "_")
+            == "background_leak"
+            and str(issue.get("suggested_action") or "").strip().casefold()
+            == "adjust_regions"
+            and bool(issue.get("suggested_regions_keyframes"))
+            for issue in final_crop_blockers
+        )
+    ):
+        third_residual_cleanup = run_bounded_residual_cleanup_round(
+            original=original,
+            run_dir=run_dir,
+            stem=stem,
+            selected_plan=selected_plan,
+            selected_final_qa_payload=selected_final_qa_payload,
+            hard_ad_start_sec=args.hard_ad_start_sec,
+            model=args.model,
+            fallback_models=args.fallback_models,
+            final_qa_timeout_sec=final_qa_timeout_sec,
+            version_tag="v7c_residual_cleanup",
+            steps=steps,
+        )
+        if third_residual_cleanup:
+            third_events = list(third_residual_cleanup.get("events") or [])
+            selected_plan = Path(str(third_residual_cleanup["plan"]))
+            selected_video = Path(str(third_residual_cleanup["video"]))
+            selected_final_qa_path = Path(str(third_residual_cleanup["delivery_qa"]))
+            selected_final_qa_payload = dict(
+                third_residual_cleanup.get("final_qa_payload") or {}
+            )
+            selected_version = "v7c_residual_cleanup"
+            selected_dense_keep = {
+                **selected_dense_keep,
+                "payload": {
+                    "pass": bool(selected_final_qa_payload.get("pass")),
+                    "flagged_count": len(blocking_broll_issues(selected_final_qa_payload)),
+                    "issues": blocking_broll_issues(selected_final_qa_payload),
+                    "safe_fallback": selected_final_qa_payload.get("safe_fallback"),
+                    "third_residual_cleanup": True,
+                },
+            }
+            gate_result = {
+                **forced_delivery_gate(
+                    selected_final_qa_payload,
+                    video=selected_video,
+                    plan=selected_plan,
+                ),
+                "safe_fallback_applied": True,
+                "safe_fallback_count": int(gate_result.get("safe_fallback_count") or 0)
+                + len(third_events),
+                "third_residual_cleanup_applied": True,
+                "recovery_budget_exhausted": True,
+                "terminal_no_broll_delivery": False,
+            }
+
     # A final full-video reviewer can hallucinate template background inside a
     # coherent rectangular card.  Accept that single claim only when the
     # original dense audit contains three independent 95+ clean samples and
@@ -3036,6 +3110,9 @@ def main() -> int:
             (
                 path
                 for path in (
+                    Path(str(third_residual_cleanup["bookkeeping"]))
+                    if third_residual_cleanup
+                    else None,
                     Path(str(second_residual_cleanup["bookkeeping"]))
                     if second_residual_cleanup
                     else None,
@@ -3475,6 +3552,11 @@ def main() -> int:
             "final_qa_v7b_residual_cleanup": str(
                 second_residual_cleanup.get("delivery_qa") or ""
             ),
+            "plan_v7c_residual_cleanup": str(third_residual_cleanup.get("plan") or ""),
+            "video_v7c_residual_cleanup": str(third_residual_cleanup.get("video") or ""),
+            "final_qa_v7c_residual_cleanup": str(
+                third_residual_cleanup.get("delivery_qa") or ""
+            ),
             "plan_v8_overtrim_repaired": str(overtrim_plan_path or ""),
             "video_v8_overtrim_repaired": str(overtrim_video_path or ""),
             "final_qa_v8_overtrim_repaired": str(overtrim_qa_path or ""),
@@ -3523,6 +3605,14 @@ def main() -> int:
                 "video": str(second_residual_cleanup.get("video") or ""),
                 "delivery_qa": str(second_residual_cleanup.get("delivery_qa") or ""),
                 "bookkeeping_qa": str(second_residual_cleanup.get("bookkeeping") or ""),
+            },
+            "third_round": {
+                "applied": bool(third_residual_cleanup),
+                "events": list(third_residual_cleanup.get("events") or []),
+                "plan": str(third_residual_cleanup.get("plan") or ""),
+                "video": str(third_residual_cleanup.get("video") or ""),
+                "delivery_qa": str(third_residual_cleanup.get("delivery_qa") or ""),
+                "bookkeeping_qa": str(third_residual_cleanup.get("bookkeeping") or ""),
             },
         },
         "precision_overtrim_repair": {

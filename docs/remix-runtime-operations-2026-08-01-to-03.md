@@ -875,3 +875,13 @@
 - 修复增加安全的 temporal restore：只接受 2–8 个单调、有界、≤12s、至少含一个合法 card rectangle 且同时含 empty state 的 reviewer 时间线；empty 状态确定性改为 `full_green`，rect 状态只调整原本已存在的 B-roll。`background_leak` 不得在原 `full_green` 段凭空发明素材；只有显式 `missing_material` 有权恢复缺失面板。全空、越界、乱序或坏 geometry 继续 fail closed。
 - 从生产复制该任务的真实 sanitized source、V7 plan/QA 到本机回放：3/3 finding 均产生恢复事件（changed units 6/3/6），正文 retained B-roll 从 25.168s 调整为 24.7s，而不是降级为无 B-roll。使用同一 `run_apply_full_video_plan.py` 在本机真实重渲染 55.633s、1080×1920、AAC 成品层，并对 28.16–30.42 / 43.16–46.25s 逐帧抽查：证书、Discord、Telegram 只在各自时间窗出现；证书转场仍有约 0.3s 小背景边缘/过渡，属于操作员明确允许的轻微漏点，没有原人物、原字幕或整帧残留。
 - 本地 hard-ad 抽帧确认 protected tail 未被 generic recovery 修改：仍为两段产品视频 + `interviewpeter20` 优惠图和对应源广告音频，供最终 compositor 在统一 Minecraft/Peter/Stewie/字幕布局中重组；不是直接拼原 CTA。worker 完整 `760/760`、真实 replay/render、compile 与 `git diff --check` 全过。待提交、正常部署并重试同一 master，部署后继续由双 monitor 记录。
+
+### 2026-08-02 21:27–21:47 UTC — `befd7bd` 部署命中 v7b；继续收窄而不放宽发布门
+
+- 为取得正常部署窗口，只暂停两个已验收 master 尚未开工的 91 个 variants；当时 35 completed / 4 processing / 0 failed。4 个在跑任务保持运行并全部自然落盘，最终 39 completed / 91 paused / 0 failed / 0 live，没有强杀或跳过部署守卫。
+- 正常 `scripts/deploy-vps.sh` 部署 `befd7bd21d1bc9c46067ac313130d4f8c2ded2ff`；pre-build/pre-activation 离机备份分别为 `/Users/abdullaababakre/.parkourforge/backups/20260802T213247Z-22ddbbce` 与 `/Users/abdullaababakre/.parkourforge/backups/20260802T213452Z-4d9633c6`。locked deps、Next/TypeScript、20 pages、nginx、release identity、smoke 全过。
+- 监测切换到 `pf-codex-monitor-befd7bd.service` 与 `pf-codex-monitor-befd7bd-4afb44d5.service`，日志分别为 `/data/parkourforge/runtime/ops/monitor-2026-08-02-befd7bd.jsonl` 与 `/data/parkourforge/runtime/ops/monitor-2026-08-02-befd7bd-job_4afb44d5.jsonl`；首样本 release 正确、双 exclusive goal 仍 live=0。
+- 只正式 start `job_4afb44d5`。生产实弹成功生成此前不存在的 V7b plan/video/QA：三个 temporal finding 全部成为恢复事件，真实 V7b case=55.633s；证明修复在生产路径生效。V7b 审阅仍 fail closed，但问题已收敛为两个 blocking crop（证书、Telegram）和一个 0.16s Discord 小边缘 warning；没有 identity/subtitle/character/wrong-region/hard-ad finding，children 仍为 0。
+- 不将其强行判过，新增最后一个有限 V7c crop-only rung：只有 V7b 已运行、全部剩余 blocker 都是 `background_leak + adjust_regions + valid keyframes` 且无 fatal class 时才允许；仍会重新渲染并真实 QA，且 protected hard-ad tail 不可触碰。
+- 防止 reviewer 为消除窄边缘把有效截图砍掉：只有**已经经过上一轮 safe fallback 的单矩形 background crop**才启用每轮最大 15% 宽/高收缩；首次修复不受影响，真正脏 crop 可在后续独立审阅继续收敛。真实 V7b replay 中 certificate 的 `.68 -> .48` 建议被有界为 `.578`，Telegram `.7 -> .6` 正常应用；正文 retained 仍为 24.7s。
+- 使用同一真实 sanitized source + 生产 V7b plan/QA 在本机生成 V7c 55.633s 视频并抽检 28.19–30.0、44.0–46.0s：证书正文大部分保留、仅小边缘；Discord/Telegram 干净，时间窗外为纯 chroma 模板层。Hard ad 未改变。定向 88/88、worker 全套 `761/761`、compile/diff check 全过；待第二次正常部署复验。

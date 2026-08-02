@@ -337,6 +337,54 @@ class BrollRecoveryTests(unittest.TestCase):
         self.assertEqual(post_panel_hidden[0]["start"], 1.5)
         self.assertEqual(post_panel_hidden[-1]["end"], 2.5)
 
+    def test_repeated_background_crop_cannot_delete_more_than_fifteen_percent(self) -> None:
+        current = {
+            "shape": "rect",
+            "x": 0.08,
+            "y": 0.10,
+            "w": 0.68,
+            "h": 0.25,
+            "presentation": "source_card",
+            "safe_fallback_id": "prior-round",
+            "safe_fallback_reason": "background_leak",
+        }
+        plan = {
+            "segments": [
+                {
+                    "start": 28.18,
+                    "end": 30.42,
+                    "action": "keep_regions",
+                    "regions_keyframes": [
+                        {"t": 28.18, "regions_norm": [current]},
+                        {"t": 30.42, "regions_norm": [current]},
+                    ],
+                }
+            ]
+        }
+        issue = {
+            "type": "background_leak",
+            "severity": "high",
+            "start": 28.18,
+            "end": 30.42,
+            "suggested_action": "adjust_regions",
+            "suggested_regions_keyframes": [
+                {
+                    "t": 28.18,
+                    "regions_norm": [
+                        {"shape": "rect", "x": 0.08, "y": 0.10, "w": 0.48, "h": 0.25}
+                    ],
+                }
+            ],
+        }
+
+        recovered, events = build_safe_fallback_plan(plan, [issue])
+
+        self.assertEqual(len(events), 1)
+        region = recovered["segments"][0]["regions_keyframes"][0]["regions_norm"][0]
+        self.assertAlmostEqual(region["w"], 0.578, places=6)
+        self.assertAlmostEqual(region["x"], 0.08, places=6)
+        self.assertEqual(region["h"], 0.25)
+
     def test_temporal_crop_authors_panel_on_off_rows_in_frame_plan(self) -> None:
         region = {"shape": "rect", "x": 0.1, "y": 0.1, "w": 0.68, "h": 0.25}
         plan = {
