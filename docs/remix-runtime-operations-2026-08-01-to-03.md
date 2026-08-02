@@ -842,3 +842,9 @@
 - v1/v2/v3 于 18:58:21、19:00:29、19:02:39 UTC 依次 COMPLETED，0 FAILED。三份 debug 均为正文 standalone=233、hard ad=272/272、hard-ad characters=263、source-region/safe-fallback=0、Interview Peter 不镜像、explicit speaker track；v1/v2/v3 的正文与 CTA 抽帧人工通过同一合同。
 - artifact DB 已为 master 与 v1/v2/v3 记录四个 content-addressed 持久副本，全部 `availability=available` 且文件真实存在；scratch 被外部 janitor 清理不再等同于成片丢失。
 - 19:04 UTC 经正式 authenticated `batch-action start` 恢复剩余 62 个 children：requested/changed=`62/62`、skipped/missing=0。19:05 监测为 `COMPLETED=3 / PROCESSING=3 / QUEUED=59 / FAILED=0`，ffmpeg=1，root free≈56.2GB；exclusive 双 120 goal 继续 paused。后续失败率、artifact 落盘、画面合同或磁盘出现异常即暂停，不以吞吐覆盖质量闸门。
+
+### 2026-08-02 19:06–19:08 UTC — 当前 variants 持续放量；只启动下一个 master
+
+- 复核 `job_10beb0a9` 下单合同：source=`DOIgqI4gXaa`、`batch_variant_target=65`、hard ad=`ad_c0594f3c`、角色=`stewie_clean + peter_interviewcoder`、状态 PAUSED、children=0。只经正式 authenticated `batch-action start` 启动该一条，响应 changed=1、skipped/missing=0；其余 5 个新 master 继续 paused。
+- 为该 master 启动独立 transient monitor `pf-codex-monitor-10beb0a9.service`，每 30 秒写 `/data/parkourforge/runtime/ops/monitor-2026-08-02-1d0197a-job_10beb0a9.jsonl`；原 release 监测 `pf-codex-monitor-1d0197a.service` 继续覆盖 `job_ae579877` 的 65 个 children。
+- 首样本：新 master `PROCESSING / Preparing Remix input 7%`；当前 variant 队列 `3 completed / 3 processing / 59 queued / 0 failed`。3 个 ffmpeg 合计约 2.2GB RSS，主机 available≈25GB，未出现旧双 exclusive render 的 OOM 风险；两个 120 exclusive goal 仍 live=0。
