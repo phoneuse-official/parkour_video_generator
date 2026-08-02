@@ -848,3 +848,13 @@
 - 复核 `job_10beb0a9` 下单合同：source=`DOIgqI4gXaa`、`batch_variant_target=65`、hard ad=`ad_c0594f3c`、角色=`stewie_clean + peter_interviewcoder`、状态 PAUSED、children=0。只经正式 authenticated `batch-action start` 启动该一条，响应 changed=1、skipped/missing=0；其余 5 个新 master 继续 paused。
 - 为该 master 启动独立 transient monitor `pf-codex-monitor-10beb0a9.service`，每 30 秒写 `/data/parkourforge/runtime/ops/monitor-2026-08-02-1d0197a-job_10beb0a9.jsonl`；原 release 监测 `pf-codex-monitor-1d0197a.service` 继续覆盖 `job_ae579877` 的 65 个 children。
 - 首样本：新 master `PROCESSING / Preparing Remix input 7%`；当前 variant 队列 `3 completed / 3 processing / 59 queued / 0 failed`。3 个 ffmpeg 合计约 2.2GB RSS，主机 available≈25GB，未出现旧双 exclusive render 的 OOM 风险；两个 120 exclusive goal 仍 live=0。
+
+### 2026-08-02 19:08–20:03 UTC — 第二个 master 实弹通过；发现并规避 variant 对 master 的合成槽饥饿
+
+- `job_ae579877` variants 从 3/65 连续推进到 13 completed / 3 processing / 49 queued / 0 failed；任务、artifact 与两个 monitor 持续更新。期间一次 SSH connect timeout 为瞬时网络抖动，服务与生产任务未中断。
+- `job_10beb0a9` 的 V4 QA 只报 23.8–28.4s 源字幕边缘；V5 按 reviewer geometry 上提 crop 后又发现 17.08–18.0s character/background leak 及原 subtitle leak。V6 保留并收窄 17s 代码卡片、对 23.8–28.3s 高风险字幕段做 deliberate omission，真实 Final QA=`pass=true / issues=0`；正文 retained B-roll=`15.35s`，required=`6.54s`，hard-ad boundary=`43.599s` 未被触碰。
+- master 在 Background Composite 96% 时，首批仍 queued 的 variants 持续取得合成槽，造成 master 等待。为避免无界饥饿，19:55 UTC 经正式 authenticated `batch-action pause` 暂停 `job_ae579877` 尚未开工的 49 个 children（requested/changed=49/49）；3 个已开工 variants 自然收敛。master 随即推进 Packaging → Subtitle Render，并于 20:00:38 UTC COMPLETED。
+- master 输出 52.686009s、1080×1920、H.264 + AAC 双声道、46,172,922 bytes；content-addressed artifact=`availability=available` 且文件存在。quality proof=`ok=true`，Peter=`peter_interviewcoder`。
+- compose debug：正文 strategy=`standalone_image_video_assets_no_chroma_key`、461 帧；hard ad=`minecraft_plus_extracted_product_broll`、274/274 产品帧、262 我方角色帧；source-region/safe-fallback=0、keep/reject failures=0、Interview Peter 不镜像、speaker track explicit。
+- body ledger 恰好 4 件独立素材（2 image + 2 video），覆盖 15.35s；hard-ad manifest 恰好 `live_interview_demo`、`dsa_solution_demo`、`discount_code_card` 三件，按 0–4.8 / 4.8–7.0 / 7.0–9.167s 重组。正文/CTA contact sheet 写入 `/data/parkourforge/runtime/ops/job_10beb0a9-review/` 并人工通过：最终始终为新 Minecraft + Interview Peter/Stewie + 我方字幕，原视频仅贡献音频和独立卡片；无源整帧、绿幕、raw CTA 或 master-in-master。
+- fanout 同事务恰好创建 65 children；自动 claim 的前 3 个继续，未开工的 62 个立即由正式 `batch-action pause` 暂停（requested/changed=62/62）。在前三支 variant 实物通过前不恢复这 62 个；首个 master 的 49 个也暂缓，避免再次饿死 master/验收链。
