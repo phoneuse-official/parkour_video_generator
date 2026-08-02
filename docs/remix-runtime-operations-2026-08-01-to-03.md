@@ -818,3 +818,10 @@
 - 更强的独立证据来自**早于所有 recovery 的 V5 dense audit**：45.5、45.875、46.88 三个样本均 `pass=true / score=100 / material_present=true / background_present=false / safe_to_apply=true / material_integrity=100 / background_leak=100`，原文均称卡片隔离完整。当前 V7b 在三个时间点的 action + regions geometry 与该 dense 所审 V5 plan 完全一致；不是拿旧审稿证明一段后来被改过的画面。
 - 新 adjudication 只接受：顶层恰好一个 ≤3s 的 `background_leak + adjust_regions + rect`；至少三个区间内 95+ dense clean samples，覆盖前后半；每个 sample 的 material/background/safety 双分均 ≥95；dense issues 无重叠；当前 plan 在每个 sample 的 action/geometry 与 dense reference plan 完全一致。人物/字幕/身份/水印、多 issue、fallback、变过 crop、样本不足或分数不足任一出现均保持 fail closed。
 - 使用本次生产 QA/dense/current-plan/reference-plan 本地原样调用，新判定只把该单一误报变为 `accepted_dense_verified_clean_rect`，记录 3 个样本时间；负例证明 character 描述与 geometry 改变均不能放行。定向 108/108、worker 完整 `757/757`、compileall/diff check 全过；代码待提交/部署，生产保持 FAILED、无 children/live。
+
+### 2026-08-02 18:16–18:29 UTC — `a1c9a82` 部署；函数正确但候选接线只看 V4 dense，生产继续 fail closed
+
+- GitHub CI `30760749251` 的 governance/verify 全成功后正常部署 `a1c9a82d8f3414c5d61f80abe7c83fe80d2e7336`；pre-build/pre-activation 备份为 `/Users/abdullaababakre/.parkourforge/backups/20260802T182201Z-034c036f` 与 `/Users/abdullaababakre/.parkourforge/backups/20260802T182408Z-6e490599`，identity/smoke 通过。monitor 切到 `/data/parkourforge/runtime/ops/monitor-2026-08-02-a1c9a82.jsonl`。
+- 保留真实 V7b case/QA/dense cache，仅正式 start canary。任务仍以同一个 background_leak FAILED；V7b QA 文件没有写入 accepted 元数据，说明生产 orchestrator 没进入接受分支，未误放成片。
+- 在 VPS 上对同一 QA + V5 dense + V7b selected plan + V5 reference plan 直接调用已部署函数：`pass=true / issues=0 / accepted=true`，证明判定函数正确。接线根因为 best candidate 选择 V4，`selected_dense_payload` 因而只指 V4 dense；V4 证据在 plan geometry 比较上正确失败，而拥有 45.5/45.875/46.88 三个 100 分 clean samples 的 V5 dense 根本没送入 adjudicator。
+- 修复为遍历 selected/V4/V5 三套**独立渲染过的 dense evidence**，按 reference full-plan 去重；每套仍必须逐 sample 与当前 selected plan 的 action/geometry 相等，第一套不匹配不会污染第二套。生产形状本地回放精确得到 `evidence_index=2`；负例与全部门槛不变。定向 108/108、worker `757/757`、compileall/diff clean；待提交/部署。

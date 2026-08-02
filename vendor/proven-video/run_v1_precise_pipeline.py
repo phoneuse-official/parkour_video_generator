@@ -1380,6 +1380,34 @@ def accept_dense_verified_clean_rect_warning(
     return payload
 
 
+def accept_matching_dense_clean_rect_warning(
+    qa_payload: dict[str, object],
+    *,
+    selected_plan_payload: dict[str, object] | None,
+    dense_evidence: Sequence[
+        tuple[dict[str, object], dict[str, object] | None]
+    ],
+) -> dict[str, object]:
+    """Try every independently rendered dense plan that matches this interval."""
+
+    for evidence_index, (dense_payload, dense_plan_payload) in enumerate(
+        dense_evidence,
+        start=1,
+    ):
+        resolved = accept_dense_verified_clean_rect_warning(
+            qa_payload,
+            dense_payload,
+            selected_plan_payload=selected_plan_payload,
+            dense_plan_payload=dense_plan_payload,
+        )
+        if bool(resolved.get("pass")) and not bool(qa_payload.get("pass")):
+            meta = dict(resolved.get("meta") or {})
+            meta["dense_verified_clean_evidence_index"] = evidence_index
+            resolved["meta"] = meta
+            return resolved
+    return dict(qa_payload or {})
+
+
 def resolve_terminal_strip_source(
     *,
     selected_plan: Path,
@@ -2816,18 +2844,32 @@ def main() -> int:
     # the selected plan geometry at those samples is unchanged from the plan
     # the dense pass reviewed.  This prevents another destructive crop while
     # keeping every identity/subtitle/character/multi-issue case fail-closed.
-    dense_reference_plan: dict[str, object] | None = None
-    try:
-        dense_reference_path = Path(str(selected_dense_payload.get("full_plan") or ""))
-        if dense_reference_path.is_file():
-            dense_reference_plan = read_json(dense_reference_path)
-    except (OSError, TypeError, ValueError):
-        dense_reference_plan = None
-    adjudicated_final_qa = accept_dense_verified_clean_rect_warning(
-        selected_final_qa_payload,
+    dense_payload_candidates = [
         selected_dense_payload,
+        dense_keep_v4_payload,
+        dict((repair_fallback.get("dense_keep_v5") or {}).get("payload") or {}),
+    ]
+    dense_evidence: list[
+        tuple[dict[str, object], dict[str, object] | None]
+    ] = []
+    seen_dense_plans: set[str] = set()
+    for dense_payload_candidate in dense_payload_candidates:
+        dense_reference_plan: dict[str, object] | None = None
+        dense_reference_key = str(dense_payload_candidate.get("full_plan") or "")
+        if not dense_reference_key or dense_reference_key in seen_dense_plans:
+            continue
+        seen_dense_plans.add(dense_reference_key)
+        try:
+            dense_reference_path = Path(dense_reference_key)
+            if dense_reference_path.is_file():
+                dense_reference_plan = read_json(dense_reference_path)
+        except (OSError, TypeError, ValueError):
+            dense_reference_plan = None
+        dense_evidence.append((dense_payload_candidate, dense_reference_plan))
+    adjudicated_final_qa = accept_matching_dense_clean_rect_warning(
+        selected_final_qa_payload,
         selected_plan_payload=read_json(selected_plan),
-        dense_plan_payload=dense_reference_plan,
+        dense_evidence=dense_evidence,
     )
     if bool(adjudicated_final_qa.get("pass")) and not bool(
         selected_final_qa_payload.get("pass")

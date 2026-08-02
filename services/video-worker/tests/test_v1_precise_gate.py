@@ -475,6 +475,32 @@ class V1PreciseGateTests(unittest.TestCase):
         warning = resolved["meta"]["dense_verified_clean_rect_warning"]
         self.assertEqual(warning["dense_clean_sample_count"], 3)
         self.assertEqual(warning["dense_clean_sample_times"], [45.5, 45.875, 46.88])
+        mismatched_reference = {
+            "frames": [
+                {
+                    "time_sec": 45.0,
+                    "action": "full_green",
+                    "regions_norm": [],
+                }
+            ]
+        }
+        resolved_from_second_candidate = (
+            precise_v1.accept_matching_dense_clean_rect_warning(
+                qa,
+                selected_plan_payload=selected,
+                dense_evidence=[
+                    (dense, mismatched_reference),
+                    (dense, reference),
+                ],
+            )
+        )
+        self.assertTrue(resolved_from_second_candidate["pass"])
+        self.assertEqual(
+            resolved_from_second_candidate["meta"][
+                "dense_verified_clean_evidence_index"
+            ],
+            2,
+        )
 
     def test_dense_clean_warning_rejects_changed_geometry_or_risky_issue(self) -> None:
         issue = {
