@@ -431,10 +431,35 @@ def prefer_dense_repairs(
             # Keep the broad diagnosis, but replace a destructive circle guess
             # with the dense audit's clean rectangular panel. This preserves
             # the screenshot's title/backdrop while removing its gameplay strip.
+            left = max(float(region.get("x", 0.0)) for region in dense_rect_regions)
+            top = max(float(region.get("y", 0.0)) for region in dense_rect_regions)
+            right = min(
+                float(region.get("x", 0.0)) + float(region.get("w", 0.0))
+                for region in dense_rect_regions
+            )
+            bottom = min(
+                float(region.get("y", 0.0)) + float(region.get("h", 0.0))
+                for region in dense_rect_regions
+            )
+            if right - left > 0.02 and bottom - top > 0.02:
+                dense_geometry = {
+                    "shape": "rect",
+                    "x": round(left, 6),
+                    "y": round(top, 6),
+                    "w": round(right - left, 6),
+                    "h": round(bottom - top, 6),
+                }
+            else:
+                dense_geometry = dict(
+                    min(
+                        dense_rect_regions,
+                        key=lambda region: float(region.get("w", 0.0)) * float(region.get("h", 0.0)),
+                    )
+                )
             rewritten = dict(issue)
             rewritten["suggested_regions_keyframes"] = [
-                {"t": issue_start, "regions_norm": [dict(dense_rect_regions[0])]},
-                {"t": issue_end, "regions_norm": [dict(dense_rect_regions[-1])]},
+                {"t": issue_start, "regions_norm": [dense_geometry]},
+                {"t": issue_end, "regions_norm": [dense_geometry]},
             ]
             rewritten["dense_geometry_override"] = True
             kept.append(rewritten)

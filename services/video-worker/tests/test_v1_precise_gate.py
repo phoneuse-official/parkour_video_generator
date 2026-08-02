@@ -35,23 +35,51 @@ class V1PreciseGateTests(unittest.TestCase):
         dense_issues = [
             {
                 "type": "background_leak",
-                "start": 60.42,
-                "end": 60.58,
+                "start": 59.42,
+                "end": 59.58,
                 "suggested_action": "adjust_regions",
                 "suggested_regions_keyframes": [
                     {
-                        "t": 60.5,
+                        "t": 59.5,
                         "regions_norm": [
-                            {"shape": "rect", "x": 0.0, "y": 0.072, "w": 1.0, "h": 0.323}
+                            {"shape": "rect", "x": 0.0, "y": 0.0, "w": 1.0, "h": 0.39}
                         ],
                     }
                 ],
-            }
+            },
+            {
+                "type": "background_leak",
+                "start": 60.67,
+                "end": 60.83,
+                "suggested_action": "adjust_regions",
+                "suggested_regions_keyframes": [
+                    {
+                        "t": 60.75,
+                        "regions_norm": [
+                            {"shape": "rect", "x": 0.0, "y": 0.065, "w": 1.0, "h": 0.325}
+                        ],
+                    }
+                ],
+            },
+            {
+                "type": "background_leak",
+                "start": 61.67,
+                "end": 61.83,
+                "suggested_action": "adjust_regions",
+                "suggested_regions_keyframes": [
+                    {
+                        "t": 61.75,
+                        "regions_norm": [
+                            {"shape": "rect", "x": 0.0, "y": 0.07, "w": 1.0, "h": 0.32}
+                        ],
+                    }
+                ],
+            },
         ]
 
         preferred = precise_v1.prefer_dense_repairs(final_issues, dense_issues)
 
-        self.assertEqual(len(preferred), 2)
+        self.assertEqual(len(preferred), 4)
         self.assertTrue(preferred[0]["dense_geometry_override"])
         self.assertEqual(preferred[0]["start"], 59.0)
         self.assertEqual(preferred[0]["end"], 62.0)
@@ -59,6 +87,8 @@ class V1PreciseGateTests(unittest.TestCase):
             preferred[0]["suggested_regions_keyframes"][0]["regions_norm"][0]["shape"],
             "rect",
         )
+        geometry = preferred[0]["suggested_regions_keyframes"][0]["regions_norm"][0]
+        self.assertEqual(geometry, {"shape": "rect", "x": 0.0, "y": 0.07, "w": 1.0, "h": 0.32})
 
     def test_dense_geometry_does_not_supersede_high_risk_leak_types(self) -> None:
         final_issue = {

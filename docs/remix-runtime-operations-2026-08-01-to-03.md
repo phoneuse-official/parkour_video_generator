@@ -594,3 +594,12 @@
 - 同时定位素材化二次污染：ledger v2 把 circle/multi-region 都降成外接矩形，再直接从 raw source 保存，导致提取 QA 已抠掉的圆角/区域间 Minecraft 在 PNG/MP4 阶段重新进入。修复将 ledger 升 v3，按源像素半径计算 circle 的正方形 bbox，并把 circle 外、多区域间像素变为中性深色 media-card matte；manifest 持久记录 `sourceRegions + mattePolicy`，旧 v2 包不能复用。
 - 修复 QA 冲突合并：广角 QA 的长区间 geometry 只负责定位，和 dense 同类型区间冲突时由逐帧 dense 几何裁决；若广角给 circle、dense 给 rect，则保留广角时间跨度但使用 dense 矩形，避免丢掉完整标题/背景。creator/subtitle/character 等高风险类型不进入该覆盖。
 - 真实 v4 报告离线回放：合并后 59–62s 全段采用 `x=0/y=.072/w=1/h=.323`；产出 ledger v3 为 14 件、覆盖 54.775s，尾件是完整清晰的 `spyware + binary` 矩形图，无蓝色 Minecraft、无裁成缺字小圆。另用真实源验证 circle fallback 为 346×346、四角与中性 matte 像素距离为 0。新增 circle、multi-region、真实冲突语义测试，worker 全套 `732/732`、compileall、diff check 全过；待提交、正常部署后第六次同源冷验。
+
+### 2026-08-02 08:59–09:07 UTC — `244c329` 正常部署；第六次同源冷验启动
+
+- v3 素材几何、dense-over-broad 冲突裁决与可复用 runtime monitor 提交推送为 `244c3294b1f34fd184f1ff79ee64707dd8ee03ec`（`remix: preserve clean standalone broll geometry`）。首次部署按设计拒绝仍停在 `b03dbfa` 的 Vercel；等待 Production 对齐后再次运行正常 `scripts/deploy-vps.sh`，未使用 force/skip。
+- pre-build 备份 `/Users/abdullaababakre/.parkourforge/backups/20260802T090031Z-bf7e4d33`、pre-activation 备份 `/Users/abdullaababakre/.parkourforge/backups/20260802T090233Z-07aeb4fc` 离机验证；Next/TS、20 static pages、nginx、原子激活、identity 与 smoke 全过。生产 release=`244c329`。
+- 部署专属 transient service `pf-codex-monitor-244c329` active，每 30 秒写 `/data/parkourforge/runtime/ops/monitor-2026-08-02-244c329.jsonl`；首样本 release 正确、canary paused、全局/goal live=0、ffmpeg=0。旧 `pf-codex-monitor-b03dbfa` 已停止。
+- 旧工作目录可恢复移动到 `/data/parkourforge/runtime/ops/quarantine/job_b6216796-pre-244c329`；正式 batch-action 冷启动同一 canary，variant target 仍为空。09:06 UTC 已过输入/字幕准备进入 `Precise Extract · Negative Profile`，children=0；exclusive 双 120 goal 继续暂停。
+- 第六次 v4 冷链完成 175 director samples + 96/96 dense samples，hard-ad boundary 仍正确。真实 dense 对 59–62s 给出三组矩形：`y=0/h=.39`、`y=.065/h=.325`、`y=.07/h=.32`；原实现用第一/最后一框跨段插值，前半仍可能留蓝条。09:30 UTC 在 final QA 阶段正式 stop，队列/ffmpeg 清空，v4/dense 权威证据完整保留、final/proof/children 均无。
+- 本地修复将 circle→rect 冲突的 dense 几何改为所有重叠矩形的共同交集，并将同一交集固定应用于广角 QA 整段；该真实形状收敛为 `x=0/y=.07/w=1/h=.32`，不插值、不丢完整 spyware 信息。高风险类型规则不变；worker 全套仍为 `732/732`。下一部署只需复用与本改动无关且已完整的 v4/dense 证据，从受影响的 final-QA merge/v5 起重验。
