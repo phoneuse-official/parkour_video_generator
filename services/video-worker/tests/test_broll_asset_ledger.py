@@ -384,6 +384,62 @@ class InterviewCoderMasterQualityTests(unittest.TestCase):
             self.assertFalse(verdict["ok"])
             self.assertIn("diagnostic", verdict["reason"])
 
+    def test_publish_contract_binds_ledger_to_effective_sidecar_plan(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            work = Path(tmp_dir)
+            row, _ledger, manifest = self._fixture(work)
+            selected_video = work / "selected.mp4"
+            selected_video.write_bytes(b"video")
+            effective_plan = selected_video.with_suffix(".plan.json")
+            effective_plan.write_text(
+                json.dumps(
+                    {
+                        "duration_sec": 12.0,
+                        "frames": [
+                            {
+                                "time_sec": 0.0,
+                                "action": "keep_regions",
+                                "regions_norm": [{"x": 0.1, "y": 0.1, "w": 0.8, "h": 0.8}],
+                            },
+                            {"time_sec": 8.0, "action": "full_green"},
+                            {"time_sec": 10.0, "action": "full_green"},
+                        ],
+                    }
+                ),
+                encoding="utf-8",
+            )
+            report_path = work / "job_v1_precise_report.json"
+            report = json.loads(report_path.read_text(encoding="utf-8"))
+            report["artifacts"]["selected_video"] = str(selected_video)
+            report_path.write_text(json.dumps(report), encoding="utf-8")
+            validated_paths: list[Path] = []
+
+            def validate(**kwargs):
+                validated_paths.append(kwargs["plan_path"])
+                return {
+                    "ok": True,
+                    "ledger": {
+                        "coverageSec": 8.0,
+                        "itemCount": 1,
+                        "imageCount": 1,
+                        "videoCount": 0,
+                    },
+                }
+
+            with (
+                mock.patch("app.remix_master_quality.get_hard_ad", return_value={"id": "ad_1", "brand": "InterviewCoder"}),
+                mock.patch("app.remix_master_quality.is_interviewcoder_hard_ad", return_value=True),
+                mock.patch("app.remix_master_quality.validate_interviewcoder_hard_ad_remix_manifest", return_value={"ok": True, "manifest": manifest}),
+                mock.patch("app.remix_master_quality.validate_broll_asset_ledger", side_effect=validate),
+                mock.patch("app.remix_master_quality.probe_video", return_value={"durationSec": 12.0}),
+            ):
+                verdict = interviewcoder_master_quality_verdict(row)
+
+            self.assertTrue(verdict["ok"], verdict)
+            self.assertEqual(validated_paths, [effective_plan])
+            self.assertEqual(verdict["effectivePlanPath"], str(effective_plan))
+            self.assertEqual(verdict["retainedBrollSec"], 8.0)
+
     def test_wrong_peter_asset_fails_before_fanout(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             row, _ledger, _manifest = self._fixture(Path(tmp_dir), peter=False)

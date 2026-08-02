@@ -638,3 +638,11 @@
 - 将 v8 case 在 58–64s 以 2fps 抽帧并拉到本机肉眼检查：保留内容是原素材完整的横向 `binary code + spyware` 信息图，审稿所称“四角背景”属于 B-roll 自身设计，不是源 Minecraft；裁成 circle 会删掉有效二进制背景，反而违背“独立截图/录屏按原时线回贴”的产品方向。完整 contact sheet 同时确认正文为干净矩形媒体卡，hard-ad tail 为两段产品录屏 + 折扣卡。
 - 新规则只处理该类可证伪的形状分歧：final QA 必须只有一个 `background_leak + adjust_regions + circle`、分数至少 80、区间不超过 3s；同时至少三次 `safe_to_apply + material_present` dense 采样必须在至少 1.5s 跨度内一致给出高度重叠的同一矩形，其中至少两次落在告警区间内。满足时保留完整告警与采样计数进 meta，但降为 non-blocking warning。任何 mixed issue、人物/字幕/身份、fallback、低分、单点或几何不一致仍 fail closed。
 - 用生产 v8 QA JSON + v4 96 点 dense JSON 在本机真实回放：精确命中为 `pass=true / issues=[] / score=85 / dense=3 / overlapping=2`；弱证据与 mixed subtitle 攻击不放行。定向 `22/22`、正确 `.venv` worker 全套 `738/738` 通过。下一步提交后正常部署，只重跑同一 canary；仍需完整最终成片（而非绿色 case layer）和单 variant 肉眼验收后才允许 fanout。
+
+### 2026-08-02 11:05–11:14 UTC — `c41606b` 通过误判点；ledger 双计划合同不一致被真实集成拦截
+
+- 形状分歧 warning 与上轮日志提交推送为 `c41606bce9cefda90556474fcd8617ff7f03ab1f`（`remix: keep verified rectangular broll cards`）。首次正常部署被仍停在 `5c45a5f` 的 Vercel identity 守卫拒绝；对齐后重跑正常流程成功。pre-build 备份 `/Users/abdullaababakre/.parkourforge/backups/20260802T110632Z-9b8f6fcd`、pre-activation 备份 `/Users/abdullaababakre/.parkourforge/backups/20260802T110838Z-2e68a261`，build/TS/nginx/identity/smoke 全过。
+- 部署监测切换为 `pf-codex-monitor-c41606b` → `/data/parkourforge/runtime/ops/monitor-2026-08-02-c41606b.jsonl`，首样本 release 正确、全局 idle、children=0、exclusive 双 120 goal 仍 paused。正式 start 前确认 canary=`stewie_clean + peter_interviewcoder`、hard ad=`ad_c0594f3c`、`batchVariantTarget=null`。
+- 重跑真实完成 v6/v7/v8；11:13:28 日志确认 extraction gate 越过此前 85 分误拦，并进入最终 dense/profile clamp 与独立素材打包。新 ledger 真实生成 8 件（1 PNG + 7 MP4），但 pre-compose 合同拒绝 `B-roll asset ledger targets another plan.`；job FAILED，无 final/proof/children。
+- 哈希证据证明不是素材陈旧：ledger 绑定实际合成使用、经 dense/subtitle/profile clamp 后的 effective sidecar plan，SHA=`d296...`、覆盖 38.729s；质量合同却传入上游 authored full plan，SHA=`4a33...`、覆盖 52.19s。前者是 compositor 权威，后者只负责证明 70.386s 后 hard ad 完整；两份职责不同，旧合同错误要求路径相同。
+- 修复保留双重 fail-closed：ledger 路径/SHA/覆盖用 selected video 的 effective `.plan.json` 验证；hard-ad 窗口继续用 report 的 authored selected plan 验证。生产 artifacts 离线合同回放：`ledger_ok=true`、effective retained=`38.729`、ledger coverage=`38.729`、authored hard-ad=`true`、items=`8`。定向 `32/32`、worker 全套 `739/739` 通过；待提交与正常部署后只重跑 canary，完整 final/contact sheet 未验前仍不 fanout。

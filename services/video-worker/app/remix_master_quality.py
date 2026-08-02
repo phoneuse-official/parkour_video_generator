@@ -80,6 +80,29 @@ def _selected_plan(report: dict[str, Any]) -> Path | None:
     return None
 
 
+def _selected_effective_plan(
+    report: dict[str, Any],
+    authored_plan: Path,
+) -> Path:
+    """Return the post-render plan that the standalone asset ledger consumes.
+
+    The precise report's ``selected_plan`` is the authored full plan used to
+    prove that the hard-ad window survives.  ``run_proven_extract`` then
+    applies deterministic dense/subtitle/profile clamps to the selected
+    video's ``.plan.json`` sidecar; that effective plan is what the ledger and
+    compositor actually consume.  Older reports may not expose a selected
+    video, so retain the authored-plan fallback for compatibility.
+    """
+
+    artifacts = report.get("artifacts") if isinstance(report.get("artifacts"), dict) else {}
+    selected_video = str(artifacts.get("selected_video") or "").strip()
+    if selected_video:
+        effective = Path(selected_video).with_suffix(".plan.json")
+        if effective.is_file():
+            return effective
+    return authored_plan
+
+
 def _not_applicable(reason: str) -> dict[str, Any]:
     return {"ok": True, "applicable": False, "reason": reason}
 
@@ -162,16 +185,18 @@ def interviewcoder_master_quality_verdict(row: Any) -> dict[str, Any]:
             "applicable": True,
             "reason": str(gate.get("reason") or "Precise extraction release gate did not pass."),
         }
-    plan_path = _selected_plan(report)
-    if plan_path is None:
+    authored_plan_path = _selected_plan(report)
+    if authored_plan_path is None:
         return {"ok": False, "applicable": True, "reason": "Selected extraction plan is missing."}
+    effective_plan_path = _selected_effective_plan(report, authored_plan_path)
     try:
-        plan = json.loads(plan_path.read_text(encoding="utf-8"))
+        authored_plan = json.loads(authored_plan_path.read_text(encoding="utf-8"))
+        effective_plan = json.loads(effective_plan_path.read_text(encoding="utf-8"))
     except (OSError, TypeError, ValueError):
         return {"ok": False, "applicable": True, "reason": "Selected extraction plan is unreadable."}
-    if not isinstance(plan, dict):
+    if not isinstance(authored_plan, dict) or not isinstance(effective_plan, dict):
         return {"ok": False, "applicable": True, "reason": "Selected extraction plan is malformed."}
-    retained_sec = retained_broll_duration_sec(plan, protected_start_sec=boundary)
+    retained_sec = retained_broll_duration_sec(effective_plan, protected_start_sec=boundary)
     required_sec = round(min(12.0, max(4.0, boundary * 0.15)), 3)
     if retained_sec + 1e-6 < required_sec:
         return {
@@ -187,7 +212,7 @@ def interviewcoder_master_quality_verdict(row: Any) -> dict[str, Any]:
     ledger_verdict = validate_broll_asset_ledger(
         ledger_path=work_dir / BROLL_ASSET_LEDGER_NAME,
         source=original_path,
-        plan_path=plan_path,
+        plan_path=effective_plan_path,
         protected_start_sec=boundary,
     )
     if not ledger_verdict.get("ok"):
@@ -202,7 +227,7 @@ def interviewcoder_master_quality_verdict(row: Any) -> dict[str, Any]:
         }
     if int(ledger.get("itemCount") or 0) <= 0:
         return {"ok": False, "applicable": True, "reason": "B-roll asset ledger contains no usable items."}
-    if not plan_retains_hard_ad(plan, protected_start_sec=boundary):
+    if not plan_retains_hard_ad(authored_plan, protected_start_sec=boundary):
         return {
             "ok": False,
             "applicable": True,
@@ -215,7 +240,8 @@ def interviewcoder_master_quality_verdict(row: Any) -> dict[str, Any]:
         "version": REMIX_MASTER_QUALITY_VERSION,
         "jobId": job_id,
         "reportPath": str(report_path),
-        "planPath": str(plan_path),
+        "planPath": str(authored_plan_path),
+        "effectivePlanPath": str(effective_plan_path),
         "hardAdStartSec": round(boundary, 3),
         "hardAdDurationSec": round(ad_duration, 3),
         "retainedBrollSec": retained_sec,
