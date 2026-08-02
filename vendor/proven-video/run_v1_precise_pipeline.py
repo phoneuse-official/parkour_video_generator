@@ -969,6 +969,36 @@ def residual_issues_before_hard_ad(
     return blocking_broll_issues(scoped)
 
 
+def build_production_safe_fallback_plan(
+    plan_payload: dict[str, object],
+    issues: list[dict[str, object]],
+    hard_ad_start_sec: float | None,
+) -> tuple[dict[str, object], list[dict[str, object]]]:
+    """Apply generic recovery without ever editing the authored hard-ad tail.
+
+    Review findings can straddle the exact source/ad boundary by a few hundred
+    milliseconds.  Generic omit/crop recovery used to apply the complete
+    finding and green out the opening frames of the three-asset hard ad.  Scope
+    every finding to the source side first, then canonicalize the protected
+    tail after recovery as a final deterministic invariant.
+    """
+
+    scoped_payload = scope_dense_payload_to_source_timeline(
+        {"issues": issues},
+        hard_ad_start_sec,
+    )
+    recovered, events = build_safe_fallback_plan(
+        plan_payload,
+        list(scoped_payload.get("issues") or []),
+    )
+    if hard_ad_start_sec is not None:
+        recovered, _ = preserve_hard_ad_full_frame(
+            recovered,
+            protected_start_sec=hard_ad_start_sec,
+        )
+    return recovered, events
+
+
 def precision_overtrim_repair_issues(
     qa_payload: dict[str, object],
     hard_ad_start_sec: float | None,
@@ -1427,9 +1457,10 @@ def run_bounded_residual_cleanup_round(
         selected_final_qa_payload,
         hard_ad_start_sec,
     )
-    plan_payload, events = build_safe_fallback_plan(
+    plan_payload, events = build_production_safe_fallback_plan(
         read_json(selected_plan),
         issues,
+        hard_ad_start_sec,
     )
     if not events:
         return {}
@@ -2144,6 +2175,13 @@ def main() -> int:
             list(selected_dense_payload.get("issues") or []),
         )
     )
+    combined_recovery_issues = list(
+        scope_dense_payload_to_source_timeline(
+            {"issues": combined_recovery_issues},
+            args.hard_ad_start_sec,
+        ).get("issues")
+        or []
+    )
     if (
         qa_has_creator_identity_leak(selected_final_qa_payload)
         or qa_has_creator_identity_leak(selected_dense_payload)
@@ -2180,9 +2218,10 @@ def main() -> int:
         safe_fallback_plan = read_json(selected_plan)
         safe_fallback_events = []
     else:
-        safe_fallback_plan, safe_fallback_events = build_safe_fallback_plan(
+        safe_fallback_plan, safe_fallback_events = build_production_safe_fallback_plan(
             read_json(selected_plan),
             list(combined_recovery_payload.get("issues") or []),
+            args.hard_ad_start_sec,
         )
     safe_fallback_plan_path: Path | None = None
     safe_fallback_video_path: Path | None = None
@@ -2355,9 +2394,10 @@ def main() -> int:
             selected_final_qa_payload,
             args.hard_ad_start_sec,
         )
-        residual_plan, residual_events = build_safe_fallback_plan(
+        residual_plan, residual_events = build_production_safe_fallback_plan(
             read_json(selected_plan),
             residual_issues,
+            args.hard_ad_start_sec,
         )
         if residual_events:
             residual_plan_path = run_dir / f"{stem}_full_video_plan_v7_residual_cleanup.json"

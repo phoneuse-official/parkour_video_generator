@@ -120,6 +120,64 @@ class ResidualCleanupHardAdScopeTests(unittest.TestCase):
         self.assertEqual(issues[0]["start"], 69.8)
         self.assertEqual(issues[0]["end"], 70.386)
 
+    def test_production_fallback_clamps_crossing_issue_and_restores_complete_ad(self) -> None:
+        plan = {
+            "duration_sec": 56.666,
+            "segments": [
+                {
+                    "start": 47.35,
+                    "end": 47.534,
+                    "action": "keep_regions",
+                    "regions_keyframes": [
+                        {
+                            "t": 47.35,
+                            "regions_norm": [
+                                {"shape": "rect", "x": 0.05, "y": 0.11, "w": 0.9, "h": 0.28}
+                            ],
+                        }
+                    ],
+                },
+                {
+                    "start": 47.534,
+                    "end": 56.666,
+                    "action": "keep_regions",
+                    "regions_norm": [
+                        {"shape": "rect", "x": 0.0, "y": 0.0, "w": 1.0, "h": 1.0}
+                    ],
+                },
+            ],
+        }
+        crossing_issue = {
+            "type": "subtitle_leak",
+            "severity": "high",
+            "start": 47.454,
+            "end": 48.01,
+        }
+
+        recovered, events = precise_v1.build_production_safe_fallback_plan(
+            plan,
+            [crossing_issue],
+            47.534,
+        )
+
+        self.assertEqual(len(events), 1)
+        self.assertEqual(events[0]["end"], 47.534)
+        self.assertTrue(
+            precise_v1.plan_retains_hard_ad(
+                recovered,
+                protected_start_sec=47.534,
+            )
+        )
+        hard_ad = next(
+            segment for segment in recovered["segments"] if segment["start"] == 47.534
+        )
+        self.assertEqual(hard_ad["end"], 56.666)
+        self.assertEqual(hard_ad["action"], "keep_regions")
+        self.assertEqual(
+            hard_ad["regions_norm"],
+            [{"shape": "rect", "x": 0.0, "y": 0.0, "w": 1.0, "h": 1.0}],
+        )
+
     def test_second_residual_round_repairs_once_and_preserves_hard_ad(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             tmp = Path(tmpdir)
@@ -231,10 +289,16 @@ class ResidualCleanupHardAdScopeTests(unittest.TestCase):
             self.assertTrue(result["final_qa_payload"]["pass"])
             recovered = json.loads(Path(result["plan"]).read_text(encoding="utf-8"))
             hard_ad_frame = next(
-                frame for frame in recovered["frames"] if frame["time_sec"] == 70.5
+                frame for frame in recovered["frames"] if frame["time_sec"] == 70.386
             )
-            self.assertEqual(hard_ad_frame["action"], "full_frame")
-            self.assertTrue(hard_ad_frame["hard_ad"])
+            self.assertEqual(hard_ad_frame["action"], "keep_regions")
+            self.assertEqual(
+                hard_ad_frame["regions_norm"],
+                [{"shape": "rect", "x": 0.0, "y": 0.0, "w": 1.0, "h": 1.0}],
+            )
+            self.assertTrue(
+                plan_retains_hard_ad(recovered, protected_start_sec=70.386)
+            )
             self.assertEqual(len(steps), 2)
 
 

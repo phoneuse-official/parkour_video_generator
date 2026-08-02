@@ -793,3 +793,18 @@
 - compose debug：`broll_render_strategy=standalone_image_video_assets_no_chroma_key`、body standalone=923 frames、hard-ad standalone=272/272 frames、hard-ad characters=269、`masked_source_region_frames=0`、`safe_fallback_source_card_frames=0`、keep/reject failures=0、Interview Peter 禁止镜像。正文与 CTA 两份 contact sheet 已逐帧人工通过。
 - 回归：定向 44/44；worker 完整 `754/754`；compileall、`git diff --check` 全过。改动尚未部署，生产仍为 `3ba6feb`。
 - 为取得正常部署窗口，17:22 UTC 通过正式 batch-action 精确暂停 canary 尚未 claim 的 40 个 QUEUED variants（changed=40 / skipped=0 / missing=0）；当时 22 个已完成、3 个旧 release 正在渲染且不被强杀。等待这 3 个自然收敛后再走正常部署。
+
+### 2026-08-02 17:22–17:43 UTC — `ba5862e` 部署；真实复验保住正文但 hard-ad 完整性门正确拒绝
+
+- 旧 release 的 3 个已开工 variants 自然完成；canary 变体精确变为 25 COMPLETED / 40 PAUSED / 0 FAILED / 0 live。随后正常 `scripts/deploy-vps.sh` 部署 `ba5862ef1272da6a2ea49e4c7fe0b0a911c26a20`，无 skip/force。pre-build/pre-activation 离机备份分别为 `/Users/abdullaababakre/.parkourforge/backups/20260802T173216Z-9feb5311` 与 `/Users/abdullaababakre/.parkourforge/backups/20260802T173421Z-ff66c7bf`；locked deps、Next/TS、20 页、nginx、原子激活、identity/smoke 全过。
+- 监测切换到 `pf-codex-monitor-ba5862e.service`，每 30 秒写 `/data/parkourforge/runtime/ops/monitor-2026-08-02-ba5862e.jsonl`；首样本 release 正确、target PAUSED、全局 live/ffmpeg=0、双 exclusive goal 仍 paused。旧 monitor 已停止。
+- 为强制执行新 recovery，将旧 V6/V7 派生物共 10 项可恢复隔离到 `/data/parkourforge/runtime/ops/quarantine/job_ae579877-pre-ba5862e-v6-v7-20260802T173730Z`，保留 V4/V5 及 96 点 dense 证据。正式 batch-action 仅 start `job_ae579877`。
+- 新 V6 确认使用 6 次 `restore_regions` + 6 次 omit，正文 retained B-roll=`30.659s`；V6 QA 剩 3 个 background crop finding，V7 全部用 `adjust_regions` 再裁，正文仍为 `30.659s`。说明“有效 B-roll 被清空”问题已经修复。
+- 任务最终被 deterministic master gate 正确拒绝：`Selected plan does not preserve the complete remixed hard-ad window.`，children/final 均空。根因不是三素材架构：一个 dense `subtitle_leak` 从 47.454s 跨到 48.01s，而 hard-ad boundary=47.534s；combined V6 recovery 未先 scope，导致 omit 绿掉广告开头 0.476s，V7 继承该缺口。
+
+### 2026-08-02 17:43 UTC — hard-ad 边界双保险本地通过，待第二次正常部署
+
+- 新的 production-safe fallback 先把所有 generic recovery issue 截到 hard-ad boundary 之前；跨界 issue 只修正文侧。每次 V6/V7/V7b recovery 后再调用 `preserve_hard_ad_full_frame`，把保护区确定性重建为连续完整 full-frame tail。这样 reviewer 的模糊跨界窗口不能修改 2 视频 + 1 优惠图来源时间线，即使上游 plan 已损坏也会在渲染前恢复。
+- 新回归使用这次生产原句 47.454–48.01s：event 被截为 47.454–47.534s，47.534–56.666s 重新成为连续 full-frame hard ad，`plan_retains_hard_ad=True`。第二轮 residual helper 也改为同一不变量，不存在 V6 修好/V7 再打穿的分叉。
+- 用 `/tmp/remix-ae579877.9Ux6g8` 的同一个真实 creator-sanitized source + V4 plan/QA + 96 点 dense payload 本地走修改后的 production fallback 与真实 render：56.667s、1080×1920、AAC 音频；boundary 前的问题段可省略，boundary 后从第一帧广告到产品录屏和优惠图连续存在。最终发布仍使用已验收的 `minecraft_plus_extracted_product_broll` 三素材重组，不会把该 full-frame extraction layer 直接接回成片。
+- 定向 106/106；worker 完整 `755/755`；compileall、diff check 全过。生产保持 FAILED/PAUSED、其他 6 masters、40 canary variants 与双 exclusive goal 均未恢复。
