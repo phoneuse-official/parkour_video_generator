@@ -68,7 +68,7 @@ describe("A7(a) hook-clash retry guidance", () => {
     assert.match(guidance, /Never fabricate a replacement subject/i);
   });
 
-  it("turns repeated CTA and named-party rejections into explicit rewrite actions", () => {
+  it("removes invented named roast targets from evergreen retry drafts", () => {
     const guidance = sourceFreeInventoryRetryGuidanceByAngle(
       "dapital",
       [{
@@ -83,8 +83,26 @@ describe("A7(a) hook-clash retry guidance", () => {
       { echoHookClashes: true },
     );
     assert.match(guidance, /Turn 11 must not ask the viewer to comment, share, send, tell, download, follow/i);
+    assert.match(guidance, /do not invent or name any third-party person, handle, company, or platform/i);
+    assert.match(guidance, /aim every insult or roast at Stewie/i);
+  });
+
+  it("keeps a receipted topic subject while neutralizing named-party attacks", () => {
+    const guidance = sourceFreeInventoryRetryGuidanceByAngle(
+      "dapital",
+      [{
+        angle: "G41 — test",
+        reasons: [
+          "inventory attacks or insults a named third party instead of discussing the receipted event neutrally",
+        ],
+      }],
+      ["G41"],
+      ["ALPHA"],
+      { echoHookClashes: true, topicBoundAngleIds: ["G41"] },
+    );
     assert.match(guidance, /Keep every named third party neutral/i);
     assert.match(guidance, /Joke about the documented event/i);
+    assert.doesNotMatch(guidance, /do not invent or name any third-party/i);
   });
 
   it("does not resurrect the canonical CTA while retrying a content-only topic", () => {

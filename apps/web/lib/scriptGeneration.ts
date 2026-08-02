@@ -806,6 +806,10 @@ type SourceFreeInventoryRetryGuidanceOptions = {
   /** Topic-card integration_style=none replaces both the brand bridge and
    * canonical CTA. Retry instructions must not resurrect either one. */
   contentOnly?: boolean;
+  /** The reserved Gxx is backed by a signed topic card, so its receipted
+   * subject must remain named while evergreen scripts should avoid inventing
+   * named targets merely to create a roast. */
+  topicBound?: boolean;
 };
 
 function sourceFreeInventoryIssueRetryGuidance(
@@ -885,7 +889,9 @@ function sourceFreeInventoryIssueRetryGuidance(
     corrections.push("This is a zero-ad content-only script. Mention no brand or product capability and include no comment, download, share, follow, or other audience-action CTA on any turn. Turns 9-12 must finish the mechanism, punchline, and an editorial side-taking question without telling the viewer to act.");
   }
   if (reasons.some((reason) => /attacks or insults a named third party|named third party.*(?:attack|insult)/i.test(reason))) {
-    corrections.push("Keep every named third party neutral. Joke about the documented event or the fictional characters' reaction, never insult, accuse, or speculate about the named person, company, or platform.");
+    corrections.push(options?.topicBound
+      ? "Keep every named third party neutral. Joke about the documented event or the fictional characters' reaction, never insult, accuse, or speculate about the named person, company, or platform."
+      : "This is an evergreen source-free scene: do not invent or name any third-party person, handle, company, or platform. Refer only to the post, sender, or group chat, and aim every insult or roast at Stewie's fictional behavior.");
   }
   if (reasons.some((reason) => /company_scripts scripts\[\d+\]\.lines\[\d+\].*1-32 spoken words|per-line spoken word budget/i.test(reason))) {
     corrections.push(`Rewrite every overlong dialogue line to at most ${INVENTORY_WRITER_LINE_TARGET_WORDS} spoken words, excluding the speaker label, so it stays safely below the unchanged 32-word schema cap.`);
@@ -983,9 +989,14 @@ export function sourceFreeInventoryRetryGuidanceByAngle(
   rejected: readonly Pick<RejectedInventoryScript, "angle" | "reasons" | "script">[],
   angleIds: readonly string[],
   allowedCtas: readonly string[] = [],
-  options?: { echoHookClashes?: boolean; contentOnlyAngleIds?: readonly string[] },
+  options?: {
+    echoHookClashes?: boolean;
+    contentOnlyAngleIds?: readonly string[];
+    topicBoundAngleIds?: readonly string[];
+  },
 ): string {
   const contentOnlyAngleIds = new Set(options?.contentOnlyAngleIds ?? []);
+  const topicBoundAngleIds = new Set(options?.topicBoundAngleIds ?? []);
   const integrationMode = contentOnlyAngleIds.size === 0
     ? "ad" as const
     : angleIds.length > 0 && angleIds.every((angleId) => contentOnlyAngleIds.has(angleId))
@@ -1018,6 +1029,7 @@ export function sourceFreeInventoryRetryGuidanceByAngle(
     const guidance = sourceFreeInventoryIssueRetryGuidance(companyId, reasons, {
       echoHookClashes: options?.echoHookClashes,
       contentOnly: contentOnlyAngleIds.has(angleId),
+      topicBound: topicBoundAngleIds.has(angleId),
     });
     return [
       `${angleId}: ${guidance || "Regenerate this reserved script under every global retry invariant."}`,
@@ -1030,6 +1042,7 @@ export function sourceFreeInventoryRetryGuidanceByAngle(
   const genericGuidance = sourceFreeInventoryIssueRetryGuidance(companyId, genericReasons, {
     echoHookClashes: options?.echoHookClashes,
     contentOnly: integrationMode === "content_only",
+    topicBound: angleIds.length > 0 && angleIds.every((angleId) => topicBoundAngleIds.has(angleId)),
   });
   if (genericReasons.length > 0) {
     corrections.push(
@@ -3161,6 +3174,11 @@ export async function generateCompanyScripts(params: {
                 contentOnlyAngleIds: angleWindow.flatMap((angle) =>
                   angle.number !== undefined &&
                     topicAuthoring.bindings.get(angle.number)?.integrationStyle === "none"
+                    ? [angle.id]
+                    : []
+                ),
+                topicBoundAngleIds: angleWindow.flatMap((angle) =>
+                  angle.number !== undefined && topicAuthoring.bindings.has(angle.number)
                     ? [angle.id]
                     : []
                 ),
