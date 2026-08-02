@@ -66,6 +66,53 @@ class CreatorVisualPolicyTests(unittest.TestCase):
         self.assertEqual([issue["type"] for issue in scoped["issues"]], ["background_leak"])
         self.assertFalse(final_qa_has_creator_identity_leak(scoped))
 
+    def test_hard_ad_character_is_expected_but_source_character_still_blocks(self) -> None:
+        scoped = scope_creator_identity_payload(
+            {
+                "pass": False,
+                "issues": [
+                    {
+                        "start": 11.0,
+                        "end": 12.6,
+                        "type": "character_leak",
+                        "severity": "high",
+                    },
+                    {
+                        "start": 79.16,
+                        "end": 79.53,
+                        "type": "character_leak",
+                        "severity": "high",
+                    },
+                ],
+            },
+            70.386,
+        )
+
+        self.assertFalse(scoped["pass"])
+        self.assertEqual(len(scoped["issues"]), 1)
+        self.assertEqual(scoped["issues"][0]["start"], 11.0)
+        self.assertEqual(scoped["meta"]["ignored_hard_ad_creator_issue_count"], 1)
+
+    def test_only_authored_hard_ad_character_becomes_a_clean_pass(self) -> None:
+        scoped = scope_creator_identity_payload(
+            {
+                "pass": False,
+                "summary": "Official Peter was mistaken for a template leak.",
+                "issues": [
+                    {
+                        "start": 79.16,
+                        "end": 79.53,
+                        "type": "character_leak",
+                        "severity": "high",
+                    }
+                ],
+            },
+            70.386,
+        )
+
+        self.assertTrue(scoped["pass"])
+        self.assertEqual(scoped["issues"], [])
+
     def test_creator_issue_crossing_hard_ad_boundary_remains_blocking_on_source_side(self) -> None:
         scoped = scope_creator_identity_payload(
             {

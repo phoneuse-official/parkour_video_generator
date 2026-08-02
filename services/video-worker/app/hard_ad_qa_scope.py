@@ -9,7 +9,23 @@ from .creator_contamination import (
 )
 
 
-HARD_AD_QA_SCOPE_VERSION = 1
+HARD_AD_QA_SCOPE_VERSION = 2
+
+
+def is_expected_hard_ad_character_issue(issue: object) -> bool:
+    """Whether QA is objecting to a character inside the appended ad.
+
+    A first-party hard ad is an intentionally authored segment. Its Peter or
+    Stewie artwork belongs to that segment like its brand strip and CTA;
+    asking source extraction to crop it out corrupts the ad. The same finding
+    before the hard-ad boundary remains a zero-tolerance template leak.
+    """
+
+    if not isinstance(issue, dict):
+        return False
+    issue_type = str(issue.get("type") or issue.get("issue_type") or "")
+    normalized = issue_type.strip().casefold().replace("-", "_").replace(" ", "_")
+    return normalized == "character_leak"
 
 
 def normalize_hard_ad_start(value: object) -> float | None:
@@ -31,7 +47,8 @@ def hard_ad_creator_exception_block(hard_ad_start_sec: object) -> str:
         f"The interval from {start:.3f}s through the end is a hard ad intentionally appended by this system, not part of the source video. "
         "Inside that hard-ad interval, preserve the ad's own brand, handle, profile, Follow/Subscribe CTA, discount code, and promotional end card; do not classify those elements as source-creator identity leakage. "
         f"Before {start:.3f}s, the source-video creator identity rule remains strict: source Instagram/profile/handle/Follow/Subscribe/link-in-bio material must still be removed. "
-        "This exception applies only to creator-identity/self-promotion findings. It does not exempt gameplay/background leakage, template subtitles, cartoon characters, missing material, or any other visual defect."
+        "The ad's own intentionally authored cartoon characters are also valid inside that hard-ad interval. "
+        "Do not ask source extraction to crop or delete them. This exception does not exempt gameplay/background leakage, template subtitles, missing material, or any other visual defect."
     )
 
 
@@ -55,7 +72,8 @@ def scope_creator_identity_issue(
     """Return (scoped issue, disposition) for the first-party hard-ad interval."""
     start = normalize_hard_ad_start(hard_ad_start_sec)
     scoped = copy.deepcopy(issue)
-    if start is None or not is_creator_identity_issue(scoped):
+    eligible = is_creator_identity_issue(scoped) or is_expected_hard_ad_character_issue(scoped)
+    if start is None or not eligible:
         return scoped, "unchanged"
     try:
         issue_start = float(scoped.get("start", 0.0))
@@ -140,7 +158,9 @@ def scope_dense_audit_row(
             ]
         ),
     }
-    if target_time < start - 1e-6 or not is_creator_identity_issue(probe):
+    if target_time < start - 1e-6 or not (
+        is_creator_identity_issue(probe) or is_expected_hard_ad_character_issue(probe)
+    ):
         return scoped
     scoped["pass"] = True
     scoped["issues"] = ["Configured hard-ad content allowed by QA scope."]

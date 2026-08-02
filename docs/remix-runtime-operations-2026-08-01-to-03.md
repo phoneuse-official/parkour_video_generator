@@ -488,3 +488,18 @@
 - InterviewCoder hard ad 不再直接接 raw 画面。保留 9.167s 原音频/CTA，但画面重编为 blurred/dimmed motion bed + 三张 checked-in 官方 UI（live coding 01/02 + homepage）+ 官方 brand strip + `peter_interviewcoder_yellow_transparent.png`。master 的人物/字幕时间线在 hard-ad 边界前截断，避免给已重编广告再叠第二套人物/字幕。
 - 本地真实 FFmpeg 原型使用生产 hard-ad 原文件。v1 抽 9 帧发现误用了白衬衫 Peter，判废；v2 改为黄色 InterviewCoder Peter 后抽帧通过：无旧三层乱叠，产品 UI 占主体、三段切换，Peter 资产正确。输出 1080×1920/30fps/H.264+AAC/9.167s；原/新音频 mean `-17.5/-17.6dB`、peak `0.0/-0.5dB`，音频与时长未丢失。
 - 验证：新增素材账本/发布合同攻击回归；定向 160/160、worker 全套 712/712、Python compileall、TypeScript 干净、web 全套 1215/1215。Remix/Cluely 仍保持停线；下一步只在全局空队列、Vercel 对齐和正常部署门通过后部署，并只开 1 个新 master 做完整人工抽帧，禁止直接铺 65。
+
+### 2026-08-02 02:35–02:41 UTC — `bded5fe` 正常部署，进入单 master 实弹验收
+
+- Remix 修复、测试与前述运行证据提交推送为 `bded5fe80761fcd2d8e3a9c976b426eeeb890404`（`remix: require usable broll and rebuild hard ads`）。最后追加的 variant hard-ad 证明升级为 v2：记录输入/输出 SHA256，若变体输出与父片字节相同则 fail closed；追加后 worker 全套仍为 712/712，compileall 与 diff check 干净。
+- 部署前硬门：Vercel Production、本地 HEAD、origin/main 均对齐 `bded5fe`；`/root/status.py` 显示全局队列空、ffmpeg=0；五个 ParkourForge 服务、`pf-auto-variants`、`pf-janitor`、`pf-scheduler` 均 active；磁盘 58GiB free / 74% used。
+- 正常运行 `scripts/deploy-vps.sh`，未使用 force/skip。pre-build 离机验证备份 `/Users/abdullaababakre/.parkourforge/backups/20260802T023725Z-e1046eea`，pre-activation 备份 `/Users/abdullaababakre/.parkourforge/backups/20260802T023928Z-4fed47fb`；pinned runtime、Next build、TypeScript、20 个静态页面、nginx、原子激活、smoke 与旧 release prune 全过。
+- 生产 release 已切换为 `bded5fe`。下一步仍是严格单样本：创建一个新的 InterviewCoder master，先以 target=0 禁止自动 fanout；人工检查主体 B-roll ledger/previews、完整成片 contact sheet、hard-ad 三段产品 UI、黄色 Interview Peter、无重复人物/字幕、真实音频与质量 proof。master 通过后只铺 1 个 variant 抽检，两个层级都通过才允许补到 65。
+
+### 2026-08-02 02:44–03:41 UTC — 首个长源 canary fail closed；定位 hard-ad 官方角色作用域冲突
+
+- 为防止自动抢跑，先停止 `pf-auto-variants`；确认模板为 `stewie_clean + peter_interviewcoder`、hard ad=`ad_c0594f3c`、batch target 空。≤60s 未用源为 0，于 catalog 中选择未 claim 的 70.357s `instagram:DYmhhD3MTlc`，正式创建单 master `job_b6216796`，`batchVariantTarget=null`。持久监测写入 `/data/parkourforge/runtime/ops/monitor-2026-08-02-bded5fe.jsonl`，45s 采样 release/live job/phase/proofs/进程/内存。
+- v4 规划/密集审计发现两处真实背景漏点：32.1–35.0s Start 菜单裁框过宽、46–47s 内容面板消失后仍保留；进入 v5 修复。v5 全片 QA 又发现 11–12.6s 源模板角色压入内容、22–22.6s Recall UI 过裁、32–35s 箭头与菜单间 Minecraft 漏入、59–62s 圆图矩形裁切漏四角；均为应修问题，证明细裁/回贴链实际工作。
+- v6 最终只剩 79.16–79.53s `character_leak`：QA 把**重编 hard ad 内正确的黄色 Interview Peter**误当源模板人物。hard-ad boundary 精确为 70.386s；该角色属于第一方广告本身，不能通过裁掉 Peter 来满足 source-extraction QA。旧 scope 文案明确只放行 hard-ad creator identity、仍禁止 cartoon character，和新重编广告合同冲突。
+- 系统随后进入 v7 terminal-no-B-roll 诊断；新发布合同按设计拒绝完成，`job_b6216796` 于 03:40:47 UTC FAILED，错误为 `Terminal no-B-roll output is diagnostic only and cannot complete or fan out.`；ledger/硬广 manifest 已存在，master proof 不存在、子任务 0。没有坏 master 或 65 个 variant 泄出。
+- 本地修复将 hard-ad QA scope 升为 v2：`character_leak` 仅在完全落入 hard-ad 边界后视为广告内预期角色；同一问题在主体段继续零容忍，跨边界仍只裁掉 ad 侧、保留 source 侧阻断；background/subtitle/missing-material 等不放宽。精确回放钉住 11–12.6s 仍挡、79.16–79.53s 放行，以及只有官方 ad 角色时转 clean pass。下一步全套回归、部署、原 job retry 重验缓存失效和 v6 收敛。
