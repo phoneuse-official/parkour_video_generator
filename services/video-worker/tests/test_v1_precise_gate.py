@@ -108,6 +108,101 @@ class V1PreciseGateTests(unittest.TestCase):
 
         self.assertEqual(preferred, [final_issue, dense_issue])
 
+    def test_repeated_safe_context_rects_replace_character_leak_circle_without_waiving_issue(self) -> None:
+        final_issue = {
+            "type": "character_leak",
+            "start": 59.0,
+            "end": 60.0,
+            "suggested_action": "adjust_regions",
+            "suggested_regions_keyframes": [
+                {
+                    "t": 59.0,
+                    "regions_norm": [
+                        {"shape": "circle", "cx": 0.5, "cy": 0.315, "r": 0.165}
+                    ],
+                }
+            ],
+        }
+        dense_issues = [
+            {
+                "type": "background_leak",
+                "start": start,
+                "end": end,
+                "suggested_action": "adjust_regions",
+                "safe_to_apply": True,
+                "material_present": True,
+                "suggested_regions_keyframes": [
+                    {"t": start, "regions_norm": [{"shape": "rect", **geometry}]}
+                ],
+            }
+            for start, end, geometry in [
+                (59.42, 59.58, {"x": 0.0, "y": 0.0, "w": 1.0, "h": 0.39}),
+                (60.67, 60.83, {"x": 0.0, "y": 0.065, "w": 1.0, "h": 0.325}),
+                (61.67, 61.83, {"x": 0.0, "y": 0.07, "w": 1.0, "h": 0.32}),
+            ]
+        ]
+
+        preferred = precise_v1.prefer_dense_repairs([final_issue], dense_issues)
+
+        self.assertEqual(len(preferred), 1)
+        rewritten = preferred[0]
+        self.assertEqual(rewritten["type"], "character_leak")
+        self.assertTrue(rewritten["dense_geometry_override"])
+        self.assertEqual(rewritten["end"], 61.83)
+        self.assertEqual(
+            rewritten["suggested_regions_keyframes"],
+            [
+                {
+                    "t": 59.0,
+                    "regions_norm": [
+                        {"shape": "rect", "x": 0.0, "y": 0.07, "w": 1.0, "h": 0.32}
+                    ],
+                },
+                {
+                    "t": 61.83,
+                    "regions_norm": [
+                        {"shape": "rect", "x": 0.0, "y": 0.07, "w": 1.0, "h": 0.32}
+                    ],
+                },
+            ],
+        )
+
+    def test_one_dense_rect_cannot_override_character_leak_circle(self) -> None:
+        final_issue = {
+            "type": "character_leak",
+            "start": 59.0,
+            "end": 62.0,
+            "suggested_action": "adjust_regions",
+            "suggested_regions_keyframes": [
+                {
+                    "t": 59.0,
+                    "regions_norm": [
+                        {"shape": "circle", "cx": 0.5, "cy": 0.315, "r": 0.165}
+                    ],
+                }
+            ],
+        }
+        dense_issue = {
+            "type": "background_leak",
+            "start": 60.67,
+            "end": 60.83,
+            "suggested_action": "adjust_regions",
+            "safe_to_apply": True,
+            "material_present": True,
+            "suggested_regions_keyframes": [
+                {
+                    "t": 60.67,
+                    "regions_norm": [
+                        {"shape": "rect", "x": 0.0, "y": 0.07, "w": 1.0, "h": 0.32}
+                    ],
+                }
+            ],
+        }
+
+        preferred = precise_v1.prefer_dense_repairs([final_issue], [dense_issue])
+
+        self.assertEqual(preferred, [final_issue, dense_issue])
+
     def test_dense_keep_step_defaults_to_balanced(self) -> None:
         self.assertEqual(precise_v1.effective_dense_keep_step(None, "balanced"), 0.75)
         self.assertEqual(precise_v1.effective_dense_keep_step(None, "fast"), 1.25)

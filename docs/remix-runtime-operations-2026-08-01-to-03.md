@@ -603,3 +603,16 @@
 - 旧工作目录可恢复移动到 `/data/parkourforge/runtime/ops/quarantine/job_b6216796-pre-244c329`；正式 batch-action 冷启动同一 canary，variant target 仍为空。09:06 UTC 已过输入/字幕准备进入 `Precise Extract · Negative Profile`，children=0；exclusive 双 120 goal 继续暂停。
 - 第六次 v4 冷链完成 175 director samples + 96/96 dense samples，hard-ad boundary 仍正确。真实 dense 对 59–62s 给出三组矩形：`y=0/h=.39`、`y=.065/h=.325`、`y=.07/h=.32`；原实现用第一/最后一框跨段插值，前半仍可能留蓝条。09:30 UTC 在 final QA 阶段正式 stop，队列/ffmpeg 清空，v4/dense 权威证据完整保留、final/proof/children 均无。
 - 本地修复将 circle→rect 冲突的 dense 几何改为所有重叠矩形的共同交集，并将同一交集固定应用于广角 QA 整段；该真实形状收敛为 `x=0/y=.07/w=1/h=.32`，不插值、不丢完整 spyware 信息。高风险类型规则不变；worker 全套仍为 `732/732`。下一部署只需复用与本改动无关且已完整的 v4/dense 证据，从受影响的 final-QA merge/v5 起重验。
+
+### 2026-08-02 09:34–09:40 UTC — `e5aa4c3` 正常部署；复用权威审计证据继续第六次实片验证
+
+- dense 矩形共同交集修复提交推送为 `e5aa4c348fd6ed193019fcfe2e2490c3afc7db71`（`remix: intersect dense broll crop evidence`）。正常 `scripts/deploy-vps.sh` 全过；pre-build 离机验证备份 `/Users/abdullaababakre/.parkourforge/backups/20260802T093516Z-6a170567`、pre-activation 备份 `/Users/abdullaababakre/.parkourforge/backups/20260802T093719Z-a8feb123`。Next/TypeScript、nginx、原子激活、release identity 与 smoke 均通过。
+- 部署专属监测切换为 transient service `pf-codex-monitor-e5aa4c3`，每 30 秒写 `/data/parkourforge/runtime/ops/monitor-2026-08-02-e5aa4c3.jsonl`；首条确认 release=`e5aa4c3`、canary paused、全局 live=0、ffmpeg=0、Dapital/Cluely 120 goal 仍 paused。旧 `pf-codex-monitor-244c329` 已停止。
+- 没有移动当前 workdir：v4 director 175 点与 dense 96 点证据不受本次 merge-only 改动影响，按缓存合同安全复用。09:40 UTC 通过正式 `batch-action start` 恢复 `job_b6216796`；children/final/proof 仍为 0。验收继续以独立 PNG/MP4 实物、最终时间线 contact sheet 与单个 variant 为准，不以状态或 QA 文本代替视觉结果。
+
+### 2026-08-02 09:41–09:48 UTC — 第六次计划实证否决；人物泄漏标签阻断了正确矩形裁决
+
+- 恢复后按预期直接复用 v4/dense 证据并进入 final-QA merge/v5；但在 v5 渲染期间检查权威 repair source 和输出 plan，发现 59–60s 仍被广角 QA 的 `circle(cx=.5/cy=.315/r=.165)` 控制。根因是该问题被标为 `character_leak`，而上一修复只允许同类型普通几何问题由 dense 覆盖；因此 59–62s 三次安全矩形证据没有参与裁决。
+- 09:42 UTC 立即通过正式 stop，确认 master=`PAUSED`、final/proof/children 均为空、ffmpeg 清空，没有坏成片泄出。
+- 新裁决不放宽人物泄漏：仅当广角问题为 `character_leak + adjust_regions + circle`，且上下文 2 秒内至少三次 dense 结果都为 `safe_to_apply + material_present + rect`、至少一次与原问题重叠、时间跨度至少 1.5s、所有矩形共同交集保留最小候选面积至少 80% 时，才用共同交集替换圆形并保留原 `character_leak` 类型。`full_green` 人物泄漏、单点证据、几何不一致和 identity/subtitle 风险仍不覆盖。
+- 对生产原始 v4 QA + 96 点 dense JSON 实际回放：59.0–61.83s 收敛为单一 `rect(x=0,y=.07,w=1,h=.32)`，三个局部候选被共同交集消费，不再反向覆盖统一矩形。定向 18/18、worker 全套 `734/734`、compileall 与 diff check 通过。待提交/正常部署后复用同一 v4/dense 证据继续重验。

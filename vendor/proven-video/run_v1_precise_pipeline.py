@@ -387,11 +387,15 @@ def prefer_dense_repairs(
     already sampled that same timeline at frame windows and supplies narrower
     repairs.  Keeping both makes the broad repair run first and can turn a clean
     rectangular screenshot into a tiny circle before the precise rows run.
-    High-risk identity/subtitle/character findings are deliberately excluded.
+    High-risk identity/subtitle findings and destructive character-leak repairs
+    are deliberately excluded.  A character-leak ``adjust_regions`` circle can
+    still be replaced when repeated dense samples prove one shared rectangular
+    source panel: that narrows the vertical crop without waiving the finding.
     """
 
     dense_authoritative_types = {"background_leak", "overtrimmed", "missing_material"}
     kept: list[dict[str, object]] = []
+    consumed_context_dense_ids: set[int] = set()
     for issue in final_qa_issues:
         issue_type = str(issue.get("type") or "").strip().lower()
         issue_start = float(issue.get("start", 0.0))
@@ -407,6 +411,20 @@ def prefer_dense_repairs(
             )
             > 0.0
         ]
+        overlapping_dense_geometry = [
+            dense
+            for dense in dense_issues
+            if str(dense.get("type") or "").strip().lower() in dense_authoritative_types
+            and str(dense.get("suggested_action") or "").strip().lower() == "adjust_regions"
+            and bool(dense.get("safe_to_apply", False))
+            and bool(dense.get("material_present", False))
+            and max(
+                0.0,
+                min(issue_end, float(dense.get("end", dense.get("start", 0.0))))
+                - max(issue_start, float(dense.get("start", 0.0))),
+            )
+            > 0.0
+        ]
         superseded = issue_type in dense_authoritative_types and bool(overlapping_dense)
         final_regions = [
             region
@@ -415,17 +433,89 @@ def prefer_dense_repairs(
             for region in list(keyframe.get("regions_norm") or [])
             if isinstance(region, dict)
         ]
+        final_has_circle = any(
+            str(region.get("shape") or "rect").lower() == "circle" for region in final_regions
+        )
+        contextual_dense_geometry = [
+            dense
+            for dense in dense_issues
+            if str(dense.get("type") or "").strip().lower() in dense_authoritative_types
+            and str(dense.get("suggested_action") or "").strip().lower() == "adjust_regions"
+            and bool(dense.get("safe_to_apply", False))
+            and bool(dense.get("material_present", False))
+            and max(
+                0.0,
+                min(issue_end + 2.0, float(dense.get("end", dense.get("start", 0.0))))
+                - max(issue_start - 0.25, float(dense.get("start", 0.0))),
+            )
+            > 0.0
+        ]
+        contextual_rect_regions = [
+            region
+            for dense in contextual_dense_geometry
+            for keyframe in list(dense.get("suggested_regions_keyframes") or [])
+            if isinstance(keyframe, dict)
+            for region in list(keyframe.get("regions_norm") or [])
+            if isinstance(region, dict) and str(region.get("shape") or "rect").lower() == "rect"
+        ]
+        if contextual_rect_regions:
+            contextual_left = max(float(region.get("x", 0.0)) for region in contextual_rect_regions)
+            contextual_top = max(float(region.get("y", 0.0)) for region in contextual_rect_regions)
+            contextual_right = min(
+                float(region.get("x", 0.0)) + float(region.get("w", 0.0))
+                for region in contextual_rect_regions
+            )
+            contextual_bottom = min(
+                float(region.get("y", 0.0)) + float(region.get("h", 0.0))
+                for region in contextual_rect_regions
+            )
+            contextual_intersection_area = max(0.0, contextual_right - contextual_left) * max(
+                0.0, contextual_bottom - contextual_top
+            )
+            smallest_contextual_area = min(
+                float(region.get("w", 0.0)) * float(region.get("h", 0.0))
+                for region in contextual_rect_regions
+            )
+        else:
+            contextual_intersection_area = 0.0
+            smallest_contextual_area = 0.0
+        character_circle_geometry_override = (
+            issue_type == "character_leak"
+            and str(issue.get("suggested_action") or "").strip().lower() == "adjust_regions"
+            and final_has_circle
+            and len(contextual_dense_geometry) >= 3
+            and any(
+                max(
+                    0.0,
+                    min(issue_end, float(dense.get("end", dense.get("start", 0.0))))
+                    - max(issue_start, float(dense.get("start", 0.0))),
+                )
+                > 0.0
+                for dense in contextual_dense_geometry
+            )
+            and max(
+                float(dense.get("end", dense.get("start", 0.0)))
+                for dense in contextual_dense_geometry
+            )
+            - min(float(dense.get("start", 0.0)) for dense in contextual_dense_geometry)
+            >= 1.5
+            and smallest_contextual_area > 0.0
+            and contextual_intersection_area / smallest_contextual_area >= 0.8
+        )
+        geometry_dense_issues = (
+            contextual_dense_geometry if character_circle_geometry_override else overlapping_dense
+        )
         dense_rect_regions = [
             region
-            for dense in overlapping_dense
+            for dense in geometry_dense_issues
             for keyframe in list(dense.get("suggested_regions_keyframes") or [])
             if isinstance(keyframe, dict)
             for region in list(keyframe.get("regions_norm") or [])
             if isinstance(region, dict) and str(region.get("shape") or "rect").lower() == "rect"
         ]
         if (
-            superseded
-            and any(str(region.get("shape") or "rect").lower() == "circle" for region in final_regions)
+            (superseded or character_circle_geometry_override)
+            and final_has_circle
             and dense_rect_regions
         ):
             # Keep the broad diagnosis, but replace a destructive circle guess
@@ -457,16 +547,27 @@ def prefer_dense_repairs(
                     )
                 )
             rewritten = dict(issue)
+            geometry_end = issue_end
+            if character_circle_geometry_override:
+                geometry_end = max(
+                    issue_end,
+                    max(
+                        float(dense.get("end", dense.get("start", 0.0)))
+                        for dense in contextual_dense_geometry
+                    ),
+                )
+                rewritten["end"] = round(geometry_end, 3)
+                consumed_context_dense_ids.update(id(dense) for dense in contextual_dense_geometry)
             rewritten["suggested_regions_keyframes"] = [
                 {"t": issue_start, "regions_norm": [dense_geometry]},
-                {"t": issue_end, "regions_norm": [dense_geometry]},
+                {"t": geometry_end, "regions_norm": [dense_geometry]},
             ]
             rewritten["dense_geometry_override"] = True
             kept.append(rewritten)
             continue
         if not superseded:
             kept.append(issue)
-    return [*kept, *dense_issues]
+    return [*kept, *(dense for dense in dense_issues if id(dense) not in consumed_context_dense_ids)]
 
 
 def build_dense_times(start: float, end: float, duration: float, step_sec: float, pad_sec: float) -> list[float]:
