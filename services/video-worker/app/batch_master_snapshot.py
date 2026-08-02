@@ -159,6 +159,48 @@ def batch_master_snapshot_available(job_id: str) -> bool:
     return all(_file_matches_entry(files_root, entry) for entry in entries)
 
 
+def batch_master_snapshot_work_dir(job_id: str) -> Path | None:
+    """Return the stable work-dir mirror held outside the jobs tree.
+
+    A variant must not keep reading the live parent directory after it starts:
+    an operator-side janitor can prune individual media files while leaving the
+    directory itself in place. The snapshot ``files`` tree mirrors the parent
+    layout and is retained while children run, so it is the variant's durable
+    input lease.
+    """
+
+    manifest = read_snapshot_manifest(job_id)
+    if not manifest:
+        return None
+    try:
+        version = int(manifest.get("version") or 0)
+    except (TypeError, ValueError):
+        return None
+    entries = [item for item in list(manifest.get("files") or []) if isinstance(item, dict)]
+    if version != SNAPSHOT_VERSION or not entries:
+        return None
+    files_root = snapshot_dir_for(job_id) / SNAPSHOT_FILES_DIRNAME
+    # The snapshot was hash-verified before its atomic publish and is outside
+    # every jobs-tree reclaimer. Per-variant full SHA verification of several
+    # case renders would multiply I/O by the fan-out size; existence + recorded
+    # size is enough to acquire the immutable lease here.
+    for entry in entries:
+        relative = _safe_relative_path(entry.get("path"))
+        try:
+            expected_size = int(entry.get("size"))
+        except (TypeError, ValueError):
+            return None
+        if relative is None or expected_size < 0:
+            return None
+        candidate = files_root / relative
+        try:
+            if not candidate.is_file() or candidate.stat().st_size != expected_size:
+                return None
+        except OSError:
+            return None
+    return files_root
+
+
 def _safe_relative_path(value: object) -> Path | None:
     relative = Path(str(value or "").strip())
     if not str(relative) or relative.is_absolute() or ".." in relative.parts:
@@ -562,6 +604,7 @@ def prune_batch_master_snapshot(job_id: str, *, dry_run: bool = False) -> dict[s
 __all__ = [
     "BATCH_MASTER_SNAPSHOT_DIR",
     "batch_master_snapshot_available",
+    "batch_master_snapshot_work_dir",
     "prune_batch_master_snapshot",
     "read_snapshot_manifest",
     "restore_batch_master_work_dir",

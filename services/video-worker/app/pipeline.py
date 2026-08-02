@@ -111,7 +111,10 @@ from .green_screen_qa import (
 from .negative_profile import clamp_case_plan_with_negative_profile, load_negative_profile, row_bbox
 from .soft_ad_bridge import build_reference_soft_ad_editor_state, render_soft_ad_editor_state
 from .script_variants import rewrite_subtitle_track_for_variant
-from .batch_master_snapshot import restore_batch_master_work_dir
+from .batch_master_snapshot import (
+    batch_master_snapshot_work_dir,
+    restore_batch_master_work_dir,
+)
 from .broll_asset_ledger import (
     BROLL_ASSET_LEDGER_NAME,
     build_broll_asset_ledger,
@@ -5774,6 +5777,77 @@ def resolve_batch_case_artifacts(parent_work_dir: Path) -> tuple[Path | None, Pa
     return case_video, case_plan, negative_profile
 
 
+def _rebase_master_artifact_path(
+    path: Path | None,
+    *,
+    live_work_dir: Path,
+    stable_work_dir: Path,
+) -> Path | None:
+    """Map a live parent artifact to the same file in its snapshot lease."""
+
+    if path is None:
+        return None
+    try:
+        relative = path.resolve().relative_to(live_work_dir.resolve())
+    except (OSError, ValueError):
+        return path
+    candidate = stable_work_dir / relative
+    return candidate if candidate.is_file() else None
+
+
+def _write_variant_snapshot_broll_ledger(
+    *,
+    ledger_path: Path,
+    live_work_dir: Path,
+    stable_work_dir: Path,
+    output_path: Path,
+) -> Path:
+    """Bind a parent's B-roll ledger to its immutable snapshot assets.
+
+    Ledger paths are absolute by design. Copying the JSON into the snapshot
+    therefore does not by itself protect a render from an operator janitor
+    pruning the live parent mid-compose. Variants get a tiny private ledger
+    whose paths point at the snapshot lease; the source audio and each body
+    B-roll item then remain available for the complete render.
+    """
+
+    payload = json.loads(ledger_path.read_text(encoding="utf-8"))
+    if not isinstance(payload, dict):
+        raise RuntimeError("Parent standalone B-roll asset package is malformed.")
+
+    def stable_path(value: object, label: str) -> str:
+        source = Path(str(value or ""))
+        mapped = _rebase_master_artifact_path(
+            source,
+            live_work_dir=live_work_dir,
+            stable_work_dir=stable_work_dir,
+        )
+        if mapped is None or not mapped.is_file():
+            raise RuntimeError(f"Snapshot is missing the parent {label}: {source}")
+        return str(mapped.resolve())
+
+    for key, label in (("sourcePath", "source audio"), ("planPath", "B-roll plan")):
+        payload[key] = stable_path(payload.get(key), label)
+    items = [item for item in list(payload.get("items") or []) if isinstance(item, dict)]
+    if not items:
+        raise RuntimeError("Parent standalone B-roll asset package contains no media.")
+    rebound: list[dict[str, Any]] = []
+    for index, item in enumerate(items, start=1):
+        row = dict(item)
+        row["assetPath"] = stable_path(row.get("assetPath"), f"B-roll asset {index}")
+        if row.get("previewPath"):
+            row["previewPath"] = stable_path(
+                row.get("previewPath"), f"B-roll preview {index}"
+            )
+        rebound.append(row)
+    payload["items"] = rebound
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    staged = output_path.with_name(f".{output_path.name}.{uuid.uuid4().hex}.tmp")
+    staged.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+    staged.replace(output_path)
+    return output_path
+
+
 BRAND_CHARACTER_ASSET_PATTERN = re.compile(r"interviewcoder|levels|kled|cluely|dapital", re.IGNORECASE)
 
 
@@ -6033,7 +6107,45 @@ def render_batch_variant_job(variant_job_id: str) -> None:
         update_job(variant_job_id, {"status": "FAILED", "phase": "Failed", "error_message": "Parent job not found"})
         return
 
-    parent_quality = interviewcoder_master_quality_verdict(parent_row)
+    live_parent_work_dir = Path(str(parent_row["work_dir"] or ""))
+    stable_parent_work_dir = batch_master_snapshot_work_dir(str(parent_job_id))
+
+    # A completed InterviewCoder master writes this deterministic proof before
+    # its atomically published snapshot. Trust that immutable proof instead of
+    # re-reading a live parent directory that an operator janitor may prune
+    # between individual validation reads.
+    parent_quality: dict[str, Any] | None = None
+    if stable_parent_work_dir is not None:
+        try:
+            proof = json.loads(
+                (stable_parent_work_dir / "remix_master_quality_proof.json").read_text(
+                    encoding="utf-8"
+                )
+            )
+            if (
+                isinstance(proof, dict)
+                and bool(proof.get("ok"))
+                and int(proof.get("version") or 0) == 1
+                and str(proof.get("jobId") or "") == str(parent_job_id)
+                and str(proof.get("peterAsset") or "") == "peter_interviewcoder"
+                and "peter_interviewcoder"
+                in {
+                    str(value)
+                    for value in json.loads(str(parent_row["selected_character_ids"] or "[]"))
+                }
+            ):
+                parent_quality = proof
+        except (OSError, TypeError, ValueError):
+            parent_quality = None
+
+    if parent_quality is None:
+        # Legacy/no-snapshot masters still use the live deterministic contract.
+        # Repair a partially pruned directory first when a complete snapshot is
+        # available but its older manifest lacks the quality proof.
+        restored = restore_batch_master_work_dir(parent_row)
+        if restored is not None:
+            live_parent_work_dir = restored
+        parent_quality = interviewcoder_master_quality_verdict(parent_row)
     if not parent_quality.get("ok"):
         update_job(
             variant_job_id,
@@ -6048,8 +6160,7 @@ def render_batch_variant_job(variant_job_id: str) -> None:
         )
         return
 
-    parent_work_dir = Path(str(parent_row["work_dir"] or ""))
-    if not parent_work_dir.exists():
+    if stable_parent_work_dir is None and not live_parent_work_dir.exists():
         # A reclaimer may have taken the master's work dir after the variant
         # rows were created. Rebuild it from the snapshot before giving up.
         restored = restore_batch_master_work_dir(parent_row)
@@ -6066,9 +6177,26 @@ def render_batch_variant_job(variant_job_id: str) -> None:
                 },
             )
             return
-        parent_work_dir = restored
+        live_parent_work_dir = restored
 
+    parent_work_dir = stable_parent_work_dir or live_parent_work_dir
     case_video, case_plan, negative_profile = resolve_batch_case_artifacts(parent_work_dir)
+    if stable_parent_work_dir is not None:
+        case_video = _rebase_master_artifact_path(
+            case_video,
+            live_work_dir=live_parent_work_dir,
+            stable_work_dir=stable_parent_work_dir,
+        )
+        case_plan = _rebase_master_artifact_path(
+            case_plan,
+            live_work_dir=live_parent_work_dir,
+            stable_work_dir=stable_parent_work_dir,
+        )
+        negative_profile = _rebase_master_artifact_path(
+            negative_profile,
+            live_work_dir=live_parent_work_dir,
+            stable_work_dir=stable_parent_work_dir,
+        )
 
     if case_video is None:
         update_job(variant_job_id, {"status": "FAILED", "phase": "Failed", "error_message": "Could not find case video in parent job"})
@@ -6088,6 +6216,48 @@ def render_batch_variant_job(variant_job_id: str) -> None:
     # Work dir for this variant
     work_dir = JOBS_DIR / variant_job_id
     work_dir.mkdir(parents=True, exist_ok=True)
+    if stable_parent_work_dir is not None:
+        try:
+            broll_asset_ledger = _write_variant_snapshot_broll_ledger(
+                ledger_path=broll_asset_ledger,
+                live_work_dir=live_parent_work_dir,
+                stable_work_dir=stable_parent_work_dir,
+                output_path=work_dir / "broll_asset_ledger.snapshot.json",
+            )
+        except Exception as exc:
+            update_job(
+                variant_job_id,
+                {
+                    "status": "FAILED",
+                    "phase": "Failed",
+                    "error_message": str(exc).strip()
+                    or "Master snapshot B-roll package is unusable.",
+                },
+            )
+            return
+
+    parent_original_path = Path(str(parent_row["original_path"] or ""))
+    if stable_parent_work_dir is not None:
+        stable_original = _rebase_master_artifact_path(
+            parent_original_path,
+            live_work_dir=live_parent_work_dir,
+            stable_work_dir=stable_parent_work_dir,
+        )
+        if stable_original is None or not stable_original.is_file():
+            update_job(
+                variant_job_id,
+                {
+                    "status": "FAILED",
+                    "phase": "Failed",
+                    "error_message": "Master snapshot is missing the original audio timeline.",
+                },
+            )
+            return
+        parent_original_path = stable_original
+
+    parent_context = dict(parent_row)
+    parent_context["work_dir"] = str(parent_work_dir)
+    parent_context["original_path"] = str(parent_original_path)
     update_current_job_work_dir(variant_job_id, work_dir)
     variant_profile = variant_visual_profile_for_row(variant_job_id, row)
     write_variant_visual_profile(work_dir, variant_job_id, variant_profile)
@@ -6100,7 +6270,7 @@ def render_batch_variant_job(variant_job_id: str) -> None:
             "phase": "Background Composite",
             "progress": 10,
             "work_dir": str(work_dir),
-            "original_path": str(parent_row["original_path"] or ""),
+            "original_path": str(parent_original_path),
             "error_message": None,
         },
     )
@@ -6135,12 +6305,12 @@ def render_batch_variant_job(variant_job_id: str) -> None:
 
     try:
         if row_hard_ad_id(parent_row) and row_hard_ad_id(parent_row) == row_hard_ad_id(row):
-            parent_original_value = str(parent_row["original_path"] or "").strip()
+            parent_original_value = str(parent_original_path)
             if not parent_original_value:
                 raise RuntimeError("Batch variant parent hard-ad source path is missing.")
             hard_ad_start_sec = _hard_ad_start_for_visual_qa(
                 str(parent_job_id),
-                parent_row,
+                parent_context,
                 Path(parent_original_value),
                 parent_work_dir,
             )
@@ -6171,8 +6341,7 @@ def render_batch_variant_job(variant_job_id: str) -> None:
     try:
         protected_handles = _batch_variant_creator_handles(row, parent_row)
         if protected_handles:
-            parent_original_value = str(parent_row["original_path"] or "")
-            parent_original = Path(parent_original_value) if parent_original_value else None
+            parent_original = parent_original_path
             if committed_creator_sanitized_source(
                 str(parent_job_id),
                 parent_work_dir,
@@ -6200,7 +6369,7 @@ def render_batch_variant_job(variant_job_id: str) -> None:
             sys.executable,
             str(COMPOSE_WITH_MINECRAFT),
             "--original",
-            str(parent_row["original_path"] or ""),
+            str(parent_original_path),
             "--case-only",
             str(case_video),
             "--broll-ledger",

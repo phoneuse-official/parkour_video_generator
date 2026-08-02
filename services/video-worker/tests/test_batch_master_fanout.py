@@ -50,8 +50,11 @@ def build_master(jobs_dir: Path, job_id: str = "job_master") -> dict[str, object
     work_dir = jobs_dir / job_id
     run_dir = work_dir / "proven_runtime" / job_id
     final_path = write_file(work_dir / f"{job_id}_subtitled.mp4", b"final")
+    source_path = write_file(work_dir / f"{job_id}_source_with_hard_ad.mp4", b"audio")
     write_file(run_dir / f"{job_id}_full_video_case_v4_precise.mp4", b"case")
-    write_file(run_dir / f"{job_id}_full_video_case_v4_precise.plan.json", b"{}")
+    effective_plan = write_file(
+        run_dir / f"{job_id}_full_video_case_v4_precise.plan.json", b"{}"
+    )
     write_file(run_dir / f"{job_id}_full_video_plan_v4_precise.json", b"{}")
     write_file(run_dir / f"{job_id}_negative_profile.json", b"{}")
     write_file(run_dir / f"{job_id}_v1_precise_report.json", b"{}")
@@ -60,6 +63,26 @@ def build_master(jobs_dir: Path, job_id: str = "job_master") -> dict[str, object
     write_file(work_dir / "creator_contamination_manifest.json", b"{}")
     write_file(work_dir / "creator_contamination_commit.json", b"{}")
     write_file(work_dir / "subtitle_frames" / "frame_001.png", b"png")
+    broll_asset = write_file(work_dir / "broll_assets" / "broll_001.mp4", b"broll-video")
+    write_file(
+        work_dir / "broll_asset_ledger.json",
+        json.dumps(
+            {
+                "version": 3,
+                "renderStrategy": "standalone_image_video_assets_no_chroma_key",
+                "sourcePath": str(source_path.resolve()),
+                "planPath": str(effective_plan.resolve()),
+                "itemCount": 1,
+                "items": [
+                    {
+                        "mediaType": "video",
+                        "assetPath": str(broll_asset.resolve()),
+                    }
+                ],
+            }
+        ).encode("utf-8"),
+    )
+    write_file(work_dir / "hard_ad_master_remix.json", b'{"version":2}')
     write_file(run_dir / "dense_keep_raw" / "sample_001.txt", b"cache")
     return {
         "id": job_id,
@@ -69,7 +92,7 @@ def build_master(jobs_dir: Path, job_id: str = "job_master") -> dict[str, object
         "updated_at": "2026-08-01T02:42:18Z",
         "work_dir": str(work_dir),
         "final_path": str(final_path),
-        "original_path": str(work_dir / f"{job_id}_source_with_hard_ad.mp4"),
+        "original_path": str(source_path),
     }
 
 
@@ -110,6 +133,50 @@ class BatchMasterSnapshotTests(unittest.TestCase):
             ):
                 self.assertTrue((restored / required).is_file(), required)
             self.assertTrue((restored / "subtitle_frames" / "frame_001.png").is_file())
+
+    def test_variant_ledger_reads_snapshot_after_live_broll_is_pruned(self) -> None:
+        """The external janitor may leave the parent dir but empty broll_assets."""
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            tmp = Path(tmp_dir)
+            jobs_dir = tmp / "jobs"
+            snapshot_dir = tmp / "batch_masters"
+            row = build_master(jobs_dir)
+            live_work_dir = Path(str(row["work_dir"]))
+            variant_dir = jobs_dir / "job_master_v1"
+
+            with (
+                mock.patch.object(storage_cleanup, "JOBS_DIR", jobs_dir),
+                mock.patch.object(batch_master_snapshot, "JOBS_DIR", jobs_dir),
+                mock.patch.object(batch_master_snapshot, "BATCH_MASTER_SNAPSHOT_DIR", snapshot_dir),
+            ):
+                self.assertTrue(batch_master_snapshot.snapshot_batch_master(row)["ok"])
+                stable_work_dir = batch_master_snapshot.batch_master_snapshot_work_dir(
+                    "job_master"
+                )
+                self.assertIsNotNone(stable_work_dir)
+
+                # Match production: only the media files disappear while the
+                # directory and ledger remain, so an existence-only parent
+                # check cannot notice the damage.
+                for item in (live_work_dir / "broll_assets").iterdir():
+                    item.unlink()
+                self.assertTrue(live_work_dir.is_dir())
+                self.assertEqual(list((live_work_dir / "broll_assets").iterdir()), [])
+
+                rebound = pipeline._write_variant_snapshot_broll_ledger(
+                    ledger_path=stable_work_dir / "broll_asset_ledger.json",
+                    live_work_dir=live_work_dir,
+                    stable_work_dir=stable_work_dir,
+                    output_path=variant_dir / "broll_asset_ledger.snapshot.json",
+                )
+
+            payload = json.loads(rebound.read_text(encoding="utf-8"))
+            asset_path = Path(str(payload["items"][0]["assetPath"]))
+            self.assertTrue(asset_path.is_file())
+            asset_path.resolve().relative_to(snapshot_dir.resolve())
+            self.assertTrue(Path(str(payload["sourcePath"])).is_file())
+            self.assertTrue(Path(str(payload["planPath"])).is_file())
 
     def test_snapshot_costs_no_extra_bytes(self) -> None:
         """Hard links, not copies: the reclaimer's pressure is real."""

@@ -708,3 +708,25 @@
 - canary 确认没有复用旧 v7：新 v7 真审稿运行约 3 分钟后 FAILED，children/final 均空、全局 live/ffmpeg 回零。先前 16.02–16.18s 与 35.72–45.8s 两段 missing_material 已由 `restore_regions` 成功覆盖；新审稿剩余阻断为 31.168–32.085s Windows UI missing_material，以及 33.67–33.83s / 34.8–34.96s 两个模板字幕边缘。另有 30.92–31.168s 0.248 秒边缘背景漏点，按已有 minor-edge 合同不阻断。
 - 根因是恢复梯只有一次 residual cleanup：第一次恢复大缺口后才可见的相邻小问题没有第二个收尾机会。没有放宽身份/错区/QA 门，而是新增**最多一次** `v7b_residual_cleanup`：仍只处理 hard-ad 开始前的非致命 blocker，仍用 `build_safe_fallback_plan`，仍重新渲染并执行真实 Final QA；无事件、致命类或第二次以后均不会继续循环。
 - 用刚失败的生产 v7 plan/QA 本地走相同代码：Windows UI 恢复 12 单元，两段 subtitle_leak 分别省略 3/4 单元；bookkeeping 0 blocker。真实 79.53 秒 case 回放 30–36s，UI 与 Mozilla 卡片保留，两个 160ms 边缘被干净省略，hard-ad 时间线未触碰。新增单轮性、三策略与 hard-ad 保留测试；定向 87/87、worker 全套 747/747、compileall/diff check 通过，当前未提交/未部署。
+
+### 2026-08-02 14:04–14:12 UTC — `e7fcbed` 正常部署；v7b canary 开始
+
+- 第二轮有界收尾提交推送为 `e7fcbed5877623c096de7499367a56efce3b91aa`。首次正常部署在 Vercel pending 时被 Production identity 守卫拒绝，VPS 未切换；Vercel success/Production 对齐后重新运行同一流程，没有 bypass。
+- pre-build `/Users/abdullaababakre/.parkourforge/backups/20260802T140639Z-21d481cd`、pre-activation `/Users/abdullaababakre/.parkourforge/backups/20260802T140843Z-0e510578` 离机备份验证；locked deps、Next/TypeScript、20 页、nginx、激活、identity、smoke 全过，生产 release=`e7fcbed`。
+- 新监测 `pf-codex-monitor-e7fcbed.service` 每 30 秒写 `/data/parkourforge/runtime/ops/monitor-2026-08-02-e7fcbed.jsonl`；首条确认 canary FAILED、children/live/ffmpeg=0，两个 120 goal 仍 paused 114/92。保留刚生成的真实 v7 QA 作为第二轮输入，v7b 无缓存。14:11 UTC 正式 batch-action 仅 start `job_b6216796`，2 秒后 PROCESSING / Precise Extract 8%。
+
+### 2026-08-02 14:12–14:31 UTC — master 完整通过；单 variant 被 parent 素材清理竞态拦截
+
+- v7b 走了真实 plan/render/Final QA，结果 `pass=true / issues=0`：恢复 Windows UI 12 单元、省略两段源字幕边缘 3/4 单元，hard-ad 未进入 residual scope。随后完成 speaker、Minecraft composite 与字幕渲染；master `job_b6216796` 于 14:25:36 UTC COMPLETED。
+- 最终文件 79.482s、1080×1920、H.264 + AAC 双声道、77,956,239 bytes。compose debug=`standalone_image_video_assets_no_chroma_key`，正文 808 帧独立 B-roll；hard ad=`minecraft_plus_extracted_product_broll`，产品素材 273/273 帧、我方人物 260 帧、Interview Peter 不镜像，keep/reject failure=0。正文与 CTA contact sheet 人工通过：最终画布始终为 Minecraft + 我方人物/字幕，原视频只贡献音频与独立 B-roll；CTA 为两段产品视频 + 一张优惠图按原时间线重组，不是原片/绿幕/尾接。
+- 只经正式 `batch-variants` endpoint 创建一个 `job_b6216796_v1_8499e3`；其命令确认读取同一独立 ledger、hard-ad manifest、原音频，并保留 `peter_interviewcoder`。没有创建剩余 64 个。
+- 单 variant 在 Background Composite 失败：`Standalone B-roll asset is missing: .../job_b6216796/broll_assets/broll_001.mp4`。时间证据显示外部 `pf-janitor` 于 14:30:24 UTC 在 variant 已开始后把 live parent 的 `broll_assets/` 清空；父目录和 ledger 留在，旧逻辑只在“整个父目录消失”时恢复，因此中途撞空。全局随即回 idle，exclusive 仍 paused。
+- jobs 树外 snapshot 完整：manifest v2 共 66 文件，含 ledger、20 个 body B-roll/preview 文件与 36 个 hard-ad 相关文件；故障不是提取/画面架构丢素材，而是 ledger 仍引用可被清理的 live absolute path。
+
+### 2026-08-02 14:32–14:47 UTC — variant 改用 immutable snapshot lease；部署前真实全片通过
+
+- variant 启动时现在直接获取 jobs 树外 snapshot 的稳定 work-dir mirror；case/plan、原音频、speaker/subtitle、creator commit 与 hard-ad manifest 均从该 lease 读取。为绝对路径 ledger 生成 variant 私有副本，把 `sourcePath`、`planPath` 和每个 `assetPath` 重绑定到 snapshot；live parent 之后被清空不再影响合成。snapshot 在任何 child 非终态时不会释放。
+- master completion 时写入并纳入 snapshot 的 deterministic quality proof 作为 variant 的稳定质量凭证；仍强制 jobId/version/ok、`peter_interviewcoder` proof 与父 row 角色一致。无 proof/旧 master 继续走原 live deterministic contract，不放宽质量门。
+- 新生产形状回归主动留下 parent 目录与 ledger、清空其 `broll_assets/`，然后证明 variant ledger 的原音频、plan 和所有资产均解析到 snapshot；batch-master 定向 41/41、worker 完整 748/748、diff check 通过。
+- 部署前本机真实完整合成复刻同一故障：`/tmp/remix-snapshot-local.5sHyPt/live/broll_assets` 已可恢复移动为 `.pruned-by-janitor`，只从 snapshot 的 8 件独立 body B-roll + 原音频读取，完整渲染 `/tmp/remix-snapshot-local.5sHyPt/output/variant.mp4`。结果 79.5s、1080×1920、H.264 + AAC、53,697,701 bytes；debug=`standalone_image_video_assets_no_chroma_key`、body=1162、hard-ad=273/273、hard-ad character=260。正文与 CTA contact sheet 人工通过，Interview Peter 正向，CTA 仍为两视频一优惠图在 Minecraft 原生画布内重组。
+- 当前改动尚未部署；生产 release 仍 `e7fcbed`，monitor active，全局 live=0，单 variant FAILED，剩余 64 未创建，Cluely/Dapital 120 goal 继续 paused。
