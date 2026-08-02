@@ -771,6 +771,41 @@ class BatchVariantHardAdOverlayTests(unittest.TestCase):
             ])
             self.assertEqual(len(list(root.glob(".*.tmp"))), 0)
 
+    def test_hard_ad_overlay_policy_clips_both_speakers_and_subtitles(self) -> None:
+        from app import pipeline
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir)
+            speaker = root / "speaker.json"
+            subtitle = root / "subtitle.json"
+            payload = {
+                "method": "reviewed",
+                "segments": [
+                    {"start": 6.0, "end": 7.5, "text": "body"},
+                    {"start": 7.5, "end": 9.0, "text": "hard ad"},
+                ],
+            }
+            speaker.write_text(json.dumps(payload), encoding="utf-8")
+            subtitle.write_text(json.dumps(payload), encoding="utf-8")
+
+            compose_speaker, compose_subtitle = pipeline._write_pre_hard_ad_overlay_tracks(
+                speaker_track=speaker,
+                subtitle_track=subtitle,
+                output_dir=root / "render",
+                hard_ad_start_sec=8.0,
+            )
+
+            self.assertEqual(compose_speaker.name, "speaker_track.pre_hard_ad.json")
+            self.assertEqual(compose_subtitle.name, "subtitle_track.pre_hard_ad.json")
+            for path in (compose_speaker, compose_subtitle):
+                self.assertEqual(
+                    json.loads(path.read_text(encoding="utf-8"))["segments"],
+                    [
+                        {"start": 6.0, "end": 7.5, "text": "body"},
+                        {"start": 7.5, "end": 8.0, "text": "hard ad"},
+                    ],
+                )
+
     def test_clips_legacy_snake_case_timeline_without_rewriting_key_shape(self) -> None:
         from app import pipeline
 

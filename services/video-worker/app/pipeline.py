@@ -94,7 +94,6 @@ from .hard_ads import (
     build_preappended_hard_ad_visual_filter,
     get_hard_ad,
     hard_ad_master_remix_manifest_path,
-    hard_ad_remix_uses_extracted_broll_only,
     hard_ad_path,
     hard_ad_source_path,
     prepare_interviewcoder_hard_ad_remix,
@@ -2147,10 +2146,10 @@ def _write_timeline_before(
     """Write a shape-preserving timeline clipped before ``end_sec``.
 
     Batch variants recompose a parent's pre-appended hard-ad source.  The hard
-    ad already contains its approved Peter/Stewie and burnt captions; carrying
-    the parent's overlay timelines through that boundary draws a second,
-    offset character/caption layer on variants.  Preserve all top-level
-    metadata while clipping only ``segments`` (or a legacy top-level list).
+    ad owns its approved product visuals and original audio; carrying the
+    generated overlay timelines through that boundary draws extra characters
+    or captions over those visuals.  Preserve all top-level metadata while
+    clipping only ``segments`` (or a legacy top-level list).
     """
     payload = json.loads(source_path.read_text(encoding="utf-8"))
     if isinstance(payload, dict):
@@ -2176,6 +2175,37 @@ def _write_timeline_before(
     staged.write_text(json.dumps(next_payload, ensure_ascii=False, indent=2), encoding="utf-8")
     staged.replace(output_path)
     return output_path
+
+
+def _write_pre_hard_ad_overlay_tracks(
+    *,
+    speaker_track: Path,
+    subtitle_track: Path,
+    output_dir: Path,
+    hard_ad_start_sec: float,
+) -> tuple[Path, Path]:
+    """Keep generated character and caption overlays out of the hard ad.
+
+    The hard-ad interval is source-owned: its extracted product B-roll and
+    original audio must remain clean even when the source itself has no burnt
+    captions.  Therefore both overlay tracks are clipped unconditionally when
+    present, including the extracted-B-roll-only remix mode.
+    """
+    compose_speaker_track = speaker_track
+    compose_subtitle_track = subtitle_track
+    if speaker_track.exists():
+        compose_speaker_track = _write_timeline_before(
+            speaker_track,
+            output_dir / "speaker_track.pre_hard_ad.json",
+            hard_ad_start_sec,
+        )
+    if subtitle_track.exists():
+        compose_subtitle_track = _write_timeline_before(
+            subtitle_track,
+            output_dir / "subtitle_track.pre_hard_ad.json",
+            hard_ad_start_sec,
+        )
+    return compose_speaker_track, compose_subtitle_track
 
 
 def _cut_video_timeline(
@@ -4462,18 +4492,12 @@ def process_queued_job(job_id: str) -> None:
         compose_speaker_track = speaker_track
         compose_subtitle_track = subtitle_track
         if hard_ad_start_for_ledger is not None:
-            if speaker_track.exists():
-                compose_speaker_track = _write_timeline_before(
-                    speaker_track,
-                    work_dir / "speaker_track.pre_hard_ad.json",
-                    hard_ad_start_for_ledger,
-                )
-            if subtitle_track.exists() and not hard_ad_remix_uses_extracted_broll_only(work_dir):
-                compose_subtitle_track = _write_timeline_before(
-                    subtitle_track,
-                    work_dir / "subtitle_track.pre_hard_ad.json",
-                    hard_ad_start_for_ledger,
-                )
+            compose_speaker_track, compose_subtitle_track = _write_pre_hard_ad_overlay_tracks(
+                speaker_track=speaker_track,
+                subtitle_track=subtitle_track,
+                output_dir=work_dir,
+                hard_ad_start_sec=hard_ad_start_for_ledger,
+            )
 
         update_job(
             job_id,
@@ -6118,17 +6142,12 @@ def render_batch_variant_job(variant_job_id: str) -> None:
                 raise RuntimeError(
                     "Batch variant parent speaker track is missing; refusing to duplicate hard-ad characters."
                 )
-            compose_speaker_track = _write_timeline_before(
-                parent_speaker_track,
-                work_dir / "speaker_track.pre_hard_ad.json",
-                hard_ad_start_sec,
+            compose_speaker_track, compose_subtitle_track = _write_pre_hard_ad_overlay_tracks(
+                speaker_track=parent_speaker_track,
+                subtitle_track=parent_track,
+                output_dir=work_dir,
+                hard_ad_start_sec=hard_ad_start_sec,
             )
-            if parent_track.exists() and not hard_ad_remix_uses_extracted_broll_only(parent_work_dir):
-                compose_subtitle_track = _write_timeline_before(
-                    parent_track,
-                    work_dir / "subtitle_track.pre_hard_ad.json",
-                    hard_ad_start_sec,
-                )
     except Exception as exc:
         update_job(
             variant_job_id,

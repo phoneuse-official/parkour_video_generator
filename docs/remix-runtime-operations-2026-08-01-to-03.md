@@ -646,3 +646,12 @@
 - 重跑真实完成 v6/v7/v8；11:13:28 日志确认 extraction gate 越过此前 85 分误拦，并进入最终 dense/profile clamp 与独立素材打包。新 ledger 真实生成 8 件（1 PNG + 7 MP4），但 pre-compose 合同拒绝 `B-roll asset ledger targets another plan.`；job FAILED，无 final/proof/children。
 - 哈希证据证明不是素材陈旧：ledger 绑定实际合成使用、经 dense/subtitle/profile clamp 后的 effective sidecar plan，SHA=`d296...`、覆盖 38.729s；质量合同却传入上游 authored full plan，SHA=`4a33...`、覆盖 52.19s。前者是 compositor 权威，后者只负责证明 70.386s 后 hard ad 完整；两份职责不同，旧合同错误要求路径相同。
 - 修复保留双重 fail-closed：ledger 路径/SHA/覆盖用 selected video 的 effective `.plan.json` 验证；hard-ad 窗口继续用 report 的 authored selected plan 验证。生产 artifacts 离线合同回放：`ledger_ok=true`、effective retained=`38.729`、ledger coverage=`38.729`、authored hard-ad=`true`、items=`8`。定向 `32/32`、worker 全套 `739/739` 通过；待提交与正常部署后只重跑 canary，完整 final/contact sheet 未验前仍不 fanout。
+
+### 2026-08-02 11:20–11:48 UTC — `32f829f` 技术链路通过；部署前本地视觉验收发现并修正 CTA 叠字幕
+
+- ledger effective/authored 双合同修复以 `32f829f0e4c76f421c71f2b10ce6fc80beeb500a` 正常部署。pre-build 备份 `/Users/abdullaababakre/.parkourforge/backups/20260802T112032Z-51f2c2e2`、pre-activation 备份 `/Users/abdullaababakre/.parkourforge/backups/20260802T112236Z-174f3127`；build、TS、nginx、identity、smoke 均通过。监测切到 `pf-codex-monitor-32f829f` → `/data/parkourforge/runtime/ops/monitor-2026-08-02-32f829f.jsonl`。
+- 同一 canary `job_b6216796` 首次完整 `COMPLETED`：79.482s、1080×1920、H264+AAC、约 61MB；quality proof=`ok`，retained B-roll=38.729s（最低 10.558s），8 件独立素材（1 PNG + 7 MP4），hard ad=9.167s/3 个视觉窗口，Peter asset=`peter_interviewcoder`。compose debug 实证正文 standalone frames=1162、hard-ad frames=273、所有 source-region/green/masked fallback=0；children 仍为 0。
+- 完整 contact sheet 与 58–64s 逐帧检查通过：正文是独立矩形图片/录屏按时间线回贴，60–62s spyware 是完整干净的横向素材卡，不是绿幕拼贴。CTA 的两段产品录屏与优惠码图也裁得干净，70.386s 后没有 Peter/Stewie。
+- 视觉复核同时发现 CTA 仍继承生成字幕：黄色词块压住产品 demo，并在优惠码图上重复叠 `20 / OFF / interviewpeter20`。这不是素材提取失败，而是 extracted-B-roll-only 分支特意没有截断 subtitle track；正式批量前判为不合格。
+- 按操作员要求先本地测试：代码改为 hard-ad 边界无条件截断 speaker + subtitle 两条生成 overlay，正文字幕保留，CTA 只保留原广告音频和三件源 B-roll。新增双轨策略回归，worker 全套 `740/740` 通过。
+- 从 batch-master 快照拉取真实 61MB 成片与 9.167s hard-ad remix，在本机拼出完整 79.572s / 58.7MB 对照 `/tmp/remix-local-cta-clean/job_b6216796_local_clean_cta.mp4`；完整、58–64s、68–80s contact sheet 人工复核通过，边界音频连续且 68–80s 无 ≥0.4s/-45dB 静音。下一步才允许提交、正常部署并让同一 canary 走一次生产代码路径；仍不创建 variant。
