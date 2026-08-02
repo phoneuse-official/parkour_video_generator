@@ -284,6 +284,114 @@ class V1PreciseGateTests(unittest.TestCase):
             [],
         )
 
+    def test_repeated_dense_rect_samples_downgrade_false_circle_leak(self) -> None:
+        qa = {
+            "overall_score": 85,
+            "pass": False,
+            "summary": "The rectangular spyware card should be a circle.",
+            "issues": [
+                {
+                    "type": "background_leak",
+                    "start": 60.08,
+                    "end": 62.0,
+                    "severity": "high",
+                    "suggested_action": "adjust_regions",
+                    "suggested_regions_keyframes": [
+                        {
+                            "t": 60.08,
+                            "regions_norm": [
+                                {"shape": "circle", "cx": 0.5, "cy": 0.23, "r": 0.285}
+                            ],
+                        }
+                    ],
+                }
+            ],
+        }
+        dense = {
+            "issues": [
+                {
+                    "type": "background_leak",
+                    "start": start,
+                    "end": end,
+                    "safe_to_apply": True,
+                    "material_present": True,
+                    "suggested_action": "adjust_regions",
+                    "suggested_regions_keyframes": [
+                        {"t": start, "regions_norm": [{"shape": "rect", **rect}]},
+                        {"t": end, "regions_norm": [{"shape": "rect", **rect}]},
+                    ],
+                }
+                for start, end, rect in [
+                    (59.42, 59.58, {"x": 0.0, "y": 0.0, "w": 1.0, "h": 0.39}),
+                    (60.67, 60.83, {"x": 0.0, "y": 0.065, "w": 1.0, "h": 0.325}),
+                    (61.67, 61.83, {"x": 0.0, "y": 0.07, "w": 1.0, "h": 0.32}),
+                ]
+            ]
+        }
+
+        resolved = precise_v1.accept_contextually_verified_rect_warning(qa, dense)
+
+        self.assertTrue(resolved["pass"])
+        self.assertEqual(resolved["issues"], [])
+        warning = resolved["meta"]["contextually_verified_rect_warning"]
+        self.assertEqual(warning["dense_sample_count"], 3)
+        self.assertEqual(warning["dense_overlapping_count"], 2)
+
+    def test_rect_warning_never_waives_mixed_or_weak_evidence(self) -> None:
+        circle_issue = {
+            "type": "background_leak",
+            "start": 60.08,
+            "end": 62.0,
+            "suggested_action": "adjust_regions",
+            "suggested_regions_keyframes": [
+                {"t": 60.08, "regions_norm": [{"shape": "circle", "cx": 0.5, "cy": 0.23, "r": 0.2}]}
+            ],
+        }
+        mixed = {
+            "overall_score": 95,
+            "pass": False,
+            "issues": [circle_issue, {"type": "subtitle_leak", "start": 5.0, "end": 6.0}],
+        }
+        weak_dense = {
+            "issues": [
+                {
+                    "type": "background_leak",
+                    "start": 60.67,
+                    "end": 60.83,
+                    "safe_to_apply": True,
+                    "material_present": True,
+                    "suggested_action": "adjust_regions",
+                    "suggested_regions_keyframes": [
+                        {"t": 60.67, "regions_norm": [{"shape": "rect", "x": 0, "y": 0.07, "w": 1, "h": 0.32}]},
+                        {"t": 60.83, "regions_norm": [{"shape": "rect", "x": 0, "y": 0.07, "w": 1, "h": 0.32}]},
+                    ],
+                }
+            ]
+        }
+
+        self.assertEqual(
+            precise_v1.accept_contextually_verified_rect_warning(mixed, weak_dense),
+            mixed,
+        )
+        single = {"overall_score": 85, "pass": False, "issues": [circle_issue]}
+        self.assertEqual(
+            precise_v1.accept_contextually_verified_rect_warning(single, weak_dense),
+            single,
+        )
+        mislabeled_character = {
+            "overall_score": 90,
+            "pass": False,
+            "summary": "A source character face remains in the rectangle.",
+            "issues": [{**circle_issue, "description": "Visible creator person."}],
+        }
+        self.assertEqual(
+            precise_v1.accept_contextually_verified_rect_warning(
+                mislabeled_character,
+                {"issues": weak_dense["issues"] * 3},
+            ),
+            mislabeled_character,
+        )
+
     def test_dense_keep_step_defaults_to_balanced(self) -> None:
         self.assertEqual(precise_v1.effective_dense_keep_step(None, "balanced"), 0.75)
         self.assertEqual(precise_v1.effective_dense_keep_step(None, "fast"), 1.25)

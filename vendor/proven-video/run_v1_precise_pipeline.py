@@ -992,6 +992,153 @@ def precision_overtrim_repair_issues(
     return blockers
 
 
+def accept_contextually_verified_rect_warning(
+    qa_payload: dict[str, object],
+    dense_payload: dict[str, object] | None,
+) -> dict[str, object]:
+    """Downgrade one demonstrably false circular-crop leak to a warning.
+
+    A full-video reviewer can mistake visual texture *inside* a legitimate
+    rectangular B-roll card for the source gameplay behind it and recommend a
+    circular mask around the card's central icon.  Applying that suggestion
+    destroys the screenshot.  We only trust the rectangle when three or more
+    independent dense samples agree on one stable rectangular panel across the
+    finding, at least two samples are inside the finding, and the final review
+    contains no other issue class.  Identity, subtitle, character, fallback,
+    multi-issue, and low-score reviews remain fail-closed.
+    """
+
+    payload = dict(qa_payload or {})
+    issues = [item for item in list(payload.get("issues") or []) if isinstance(item, dict)]
+    if len(issues) != 1 or payload_is_fallback(payload):
+        return payload
+    try:
+        score = float(payload.get("overall_score") or 0.0)
+    except (TypeError, ValueError):
+        return payload
+    issue = issues[0]
+    issue_type = str(issue.get("type") or "").strip().casefold().replace("-", "_")
+    action = str(issue.get("suggested_action") or "").strip().casefold()
+    if issue_type != "background_leak" or action != "adjust_regions" or score < 80.0:
+        return payload
+    risk_text = f"{payload.get('summary') or ''} {issue.get('description') or ''}".casefold()
+    if any(
+        marker in risk_text
+        for marker in (
+            "character",
+            "creator",
+            "person",
+            "face",
+            "subtitle",
+            "caption",
+            "watermark",
+            "username",
+            "handle",
+            "identity",
+        )
+    ):
+        return payload
+    try:
+        issue_start = float(issue.get("start", 0.0))
+        issue_end = float(issue.get("end", issue_start))
+    except (TypeError, ValueError):
+        return payload
+    if issue_end <= issue_start or issue_end - issue_start > 3.0:
+        return payload
+    final_regions = [
+        region
+        for keyframe in list(issue.get("suggested_regions_keyframes") or [])
+        if isinstance(keyframe, dict)
+        for region in list(keyframe.get("regions_norm") or [])
+        if isinstance(region, dict)
+    ]
+    if not final_regions or not all(
+        str(region.get("shape") or "rect").strip().casefold() == "circle"
+        for region in final_regions
+    ):
+        return payload
+
+    dense_issues = [
+        item
+        for item in list((dense_payload or {}).get("issues") or [])
+        if isinstance(item, dict)
+    ]
+    contextual: list[dict[str, object]] = []
+    overlapping_count = 0
+    for dense in dense_issues:
+        dense_type = str(dense.get("type") or "").strip().casefold().replace("-", "_")
+        if (
+            dense_type != "background_leak"
+            or str(dense.get("suggested_action") or "").strip().casefold() != "adjust_regions"
+            or dense.get("safe_to_apply") is not True
+            or dense.get("material_present") is not True
+        ):
+            continue
+        try:
+            dense_start = float(dense.get("start", 0.0))
+            dense_end = float(dense.get("end", dense_start))
+        except (TypeError, ValueError):
+            continue
+        if min(issue_end + 0.25, dense_end) <= max(issue_start - 0.75, dense_start):
+            continue
+        regions = [
+            region
+            for keyframe in list(dense.get("suggested_regions_keyframes") or [])
+            if isinstance(keyframe, dict)
+            for region in list(keyframe.get("regions_norm") or [])
+            if isinstance(region, dict)
+        ]
+        if len(regions) != 2 or not all(
+            str(region.get("shape") or "rect").strip().casefold() == "rect"
+            for region in regions
+        ):
+            continue
+        contextual.append(dense)
+        if min(issue_end, dense_end) > max(issue_start, dense_start):
+            overlapping_count += 1
+    if len(contextual) < 3 or overlapping_count < 2:
+        return payload
+    context_start = min(float(item.get("start", 0.0)) for item in contextual)
+    context_end = max(float(item.get("end", item.get("start", 0.0))) for item in contextual)
+    if context_end - context_start < 1.5:
+        return payload
+    rects = [
+        region
+        for dense in contextual
+        for keyframe in list(dense.get("suggested_regions_keyframes") or [])
+        if isinstance(keyframe, dict)
+        for region in list(keyframe.get("regions_norm") or [])
+        if isinstance(region, dict)
+    ]
+    try:
+        left = max(float(rect["x"]) for rect in rects)
+        top = max(float(rect["y"]) for rect in rects)
+        right = min(float(rect["x"]) + float(rect["w"]) for rect in rects)
+        bottom = min(float(rect["y"]) + float(rect["h"]) for rect in rects)
+        smallest_area = min(float(rect["w"]) * float(rect["h"]) for rect in rects)
+    except (KeyError, TypeError, ValueError):
+        return payload
+    intersection_area = max(0.0, right - left) * max(0.0, bottom - top)
+    if smallest_area <= 0.0 or intersection_area / smallest_area < 0.8:
+        return payload
+
+    warning = dict(issue)
+    warning["disposition"] = "accepted_contextual_rect"
+    warning["dense_sample_count"] = len(contextual)
+    warning["dense_overlapping_count"] = overlapping_count
+    meta = dict(payload.get("meta") or {})
+    meta["contextually_verified_rect_warning"] = warning
+    payload["meta"] = meta
+    payload["issues"] = []
+    payload["pass"] = True
+    payload["summary"] = (
+        f"{str(payload.get('summary') or '').strip()} "
+        "Accepted as a non-blocking rectangular-card warning after repeated "
+        "dense material samples agreed on the same stable panel."
+    ).strip()
+    return payload
+
+
 def resolve_terminal_strip_source(
     *,
     selected_plan: Path,
@@ -2341,6 +2488,10 @@ def main() -> int:
                 plan_payload=read_json(overtrim_plan_path),
                 protected_start_sec=args.hard_ad_start_sec,
             )
+        overtrim_post_qa = accept_contextually_verified_rect_warning(
+            overtrim_post_qa,
+            dense_keep_v4_payload,
+        )
         write_json(overtrim_qa_path, overtrim_post_qa)
         selected_plan = overtrim_plan_path
         selected_video = overtrim_video_path
