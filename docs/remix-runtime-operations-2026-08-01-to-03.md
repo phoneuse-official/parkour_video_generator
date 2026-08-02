@@ -538,3 +538,18 @@
 - hard-ad remix manifest 升 v2：只接受上述三个 source-derived assets、当前 raw ad SHA、输出 SHA、三段显示窗口及 master/source 绑定；删除三张官网截图、brand strip、blurred raw bed 和 Peter。操作员进一步明确 CTA 素材不保留 Peter，人物由整支 Remix 角色层统一负责；hard-ad 本身只保留三段 B-roll + 原音频。
 - 为避免上一版“预合成广告自带字幕”的假设误伤，新 B-roll-only strategy 保留完整 CTA subtitle track 供下游统一字幕渲染；speaker track 仍在 hard-ad boundary 截断，因此 CTA 不会重新叠 Peter/Stewie。
 - 本地真实 FFmpeg 预览：1080×1920 / 30fps / 9.167s / H.264 + AAC，时长与原音频保留；三段素材逐段可见、单画面、无双拼、无 Peter、无旧 Minecraft/字幕。缓存复用与 manifest 全链验证通过。新增 4 项攻击/合同测试，worker 全套 `720/720`，compileall、diff check 干净。尚未部署；下一步仍为同 job 单样本重跑与最终成片逐帧验收，未过不得开量。
+
+### 2026-08-02 05:15–06:05 UTC — `2597b16` 部署；B-roll-only CTA 生效但正片空壳被质量门拒绝
+
+- 三素材持久包与 B-roll-only CTA 提交推送为 `2597b16f5310aea76046a07d4ecdb243743031c0`（`remix: reuse extracted hard-ad broll`）。Vercel 对齐、队列/ffmpeg 清空后正常 `scripts/deploy-vps.sh`；pre-build 备份 `/Users/abdullaababakre/.parkourforge/backups/20260802T051515Z-72166a9a`、pre-activation 备份 `/Users/abdullaababakre/.parkourforge/backups/20260802T051721Z-eea9fb28`，Next/TS/20 static pages/nginx/smoke 与五服务全过。`pf-auto-variants` 继续 inactive。
+- 生产首次生成持久素材包 `/data/parkourforge/runtime/video-worker/hard_ads/.derived-broll/ad_c0594f3c/v1-178b27866faf5f09/`：两个视频 clip + 一个 coupon 图片 + manifest；生产 CTA 为 1080×1920 / 9.167s / H.264+AAC，manifest strategy=`extracted_source_broll_timeline_recomposition_v1`、`peterAsset=null`。contact sheet 实看三件产品素材单画面切换，无 Peter、旧 Minecraft、烧录字幕或双拼。
+- 为排除旧缓存，先把 canary 旧 workdir 可恢复移动到 `/data/parkourforge/runtime/ops/quarantine/job_b6216796-pre-2597b16`，再用正式 batch-action start 冷重启。监测继续写 `/data/parkourforge/runtime/ops/monitor-2026-08-02-3b7605d.jsonl`（每条含实际 release）。
+- v4 整片 QA 只报 68.5–68.75s 主体末端背景漏点；v5 密集 96 点完成，CTA 受 70.386s 边界保护。v5 QA 后进入 v6，最终只剩 31.628–34.34s Windows Start menu/箭头周围的局部 `background_leak`。
+- 旧逃生梯仍从这一个局部问题直接进入 v7 terminal no-B-roll，把 0–70.386s 全部源 B-roll 置绿，仅保留 authored CTA。v7 自己按诊断合同 `100/pass`，但 master 发布合同正确拒绝；`job_b6216796` 于 06:05:08 UTC FAILED，错误 `Terminal no-B-roll output is diagnostic only and cannot complete or fan out.`，final/proof/children 均为 0。没有坏 master 或 variant 泄出。
+
+### 2026-08-02 06:06 UTC — 生产 Remix 禁止无 B-roll 成功；新增局部残留收敛轮
+
+- 操作员再次确认 Remix 的有效素材就是原视频 B-roll + 音频；hard ad 同样只保留三件 B-roll，不需要 Peter。因此“主体零 B-roll”即使技术 QA 通过也永远不是成品。
+- 新规则：带 authored hard ad 的生产 Remix 明确传入 `production_broll_required=true`，terminal no-B-roll 只保留为非生产诊断能力，不能再成为该工作流候选。
+- 在 v6 后增加一次有界 residual cleanup：只读取 v6 新出现的残留问题，只改各自精确时间段，复用 source-card/omit 安全策略，hard-ad 边界后的三素材不进入修复；再真实渲染并做独立 final QA。若仍不干净则 fail closed，不删光 70 秒素材换假通过。
+- 回归新增“production remix never enters diagnostic no-B-roll rung”；定向 `81 passed + 26 subtests`，worker 全套 `721/721 + 151 subtests`，Python compile 与 diff check 干净。待提交、正常部署后仍用 `job_b6216796` 同源冷重验；只接受有可用主体 B-roll、三件 CTA B-roll、全片抽帧通过的结果。

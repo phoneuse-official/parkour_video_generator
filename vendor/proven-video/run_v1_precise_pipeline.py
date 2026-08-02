@@ -706,6 +706,7 @@ def terminal_rung_entry_decision(
     fatal_recovery_blocked: bool,
     qa_payload: dict[str, object],
     dense_payload: dict[str, object] | None,
+    production_broll_required: bool = False,
 ) -> tuple[bool, str]:
     """Whether the last rung of the escape ladder may run, and why not.
 
@@ -715,6 +716,11 @@ def terminal_rung_entry_decision(
     fatal class can never be resolved by removing B-roll.
     """
 
+    if production_broll_required:
+        return False, (
+            "Terminal no-B-roll delivery is diagnostic-only for this workflow; "
+            "a production remix must retain usable source B-roll."
+        )
     if not terminal_no_broll_delivery_enabled():
         return False, (
             "Terminal no-B-roll delivery disabled by "
@@ -1765,6 +1771,176 @@ def main() -> int:
         }
 
     # ------------------------------------------------------------------
+    # v7 — one bounded residual cleanup for authored-hard-ad remixes.
+    #
+    # A real production run can expose one new edge after v6 tightens several
+    # neighboring regions.  Going straight from that single local finding to
+    # the diagnostic "strip every B-roll region" rung destroys the product:
+    # a remix whose source timeline has no B-roll is not a usable master.  Run
+    # the same exact-interval fallback once more against *only* the v6
+    # residuals.  This keeps the clean regions already won by v6 and cannot
+    # touch the authored hard-ad tail because its findings are scoped out.
+    # ------------------------------------------------------------------
+    residual_plan_path: Path | None = None
+    residual_video_path: Path | None = None
+    residual_qa_path: Path | None = None
+    residual_bookkeeping_path: Path | None = None
+    residual_events: list[dict[str, object]] = []
+    if (
+        args.hard_ad_start_sec is not None
+        and not bool(gate_result.get("release_ready"))
+        and not fatal_recovery_blocked
+    ):
+        residual_issues = blocking_broll_issues(selected_final_qa_payload)
+        residual_plan, residual_events = build_safe_fallback_plan(
+            read_json(selected_plan),
+            residual_issues,
+        )
+        if residual_events:
+            residual_plan_path = run_dir / f"{stem}_full_video_plan_v7_residual_cleanup.json"
+            residual_video_path = run_dir / f"{stem}_full_video_case_v7_residual_cleanup.mp4"
+            residual_bookkeeping_path = (
+                run_dir / f"{stem}_full_video_delivery_qa_v7_residual_cleanup_bookkeeping.json"
+            )
+            residual_qa_dir = run_dir / "final_qa_v7_residual_cleanup"
+            residual_qa_path = (
+                residual_qa_dir
+                / f"{residual_video_path.stem}_full_video_final_qa.json"
+            )
+            write_json(residual_plan_path, residual_plan)
+            steps.append(
+                run_step(
+                    "render_v7_residual_cleanup",
+                    [
+                        PYTHON,
+                        str(CODEX_ROOT / "run_apply_full_video_plan.py"),
+                        "--original",
+                        str(original),
+                        "--full-plan",
+                        str(residual_plan_path),
+                        "--output",
+                        str(residual_video_path),
+                    ],
+                )
+            )
+            residual_input_payload = {
+                **selected_final_qa_payload,
+                "pass": False,
+                "summary": (
+                    "Bounded residual cleanup after v6: "
+                    f"{len(residual_issues)} issue(s)."
+                ),
+                "issues": residual_issues,
+            }
+            residual_bookkeeping_payload = delivery_qa_after_safe_fallback(
+                residual_input_payload,
+                residual_events,
+            )
+            write_json(residual_bookkeeping_path, residual_bookkeeping_payload)
+            residual_qa_cmd = [
+                PYTHON,
+                str(FINAL_QA),
+                "--original",
+                str(original),
+                "--plan",
+                str(residual_video_path.with_suffix(".plan.json")),
+                "--processed",
+                str(residual_video_path),
+                "--work-dir",
+                str(residual_qa_dir),
+                "--model",
+                str(args.model),
+                "--fallback-models",
+                str(args.fallback_models),
+                "--hard-ad-start-sec",
+                f"{args.hard_ad_start_sec:.3f}",
+            ]
+            try:
+                steps.append(
+                    run_step_cached_with_timeout(
+                        "full_video_final_qa_v7_residual_cleanup",
+                        residual_qa_cmd,
+                        [residual_qa_path],
+                        timeout_sec=final_qa_timeout_sec,
+                    )
+                )
+                residual_post_qa = scope_creator_identity_payload(
+                    read_json(residual_qa_path),
+                    args.hard_ad_start_sec,
+                )
+            except TimeoutError as exc:
+                timeout_payload = json.loads(str(exc))
+                timeout_payload["name"] = "full_video_final_qa_v7_residual_cleanup"
+                timeout_payload["timeout_fallback"] = False
+                timeout_payload["release_blocked"] = True
+                steps.append(timeout_payload)
+                residual_post_qa = write_timeout_blocking_final_qa(
+                    residual_qa_path,
+                    int(final_qa_timeout_sec or 0),
+                    "v7 residual cleanup review timed out",
+                )
+            except Exception as exc:
+                steps.append(
+                    {
+                        "name": "full_video_final_qa_v7_residual_cleanup",
+                        "cmd": residual_qa_cmd,
+                        "seconds": 0.0,
+                        "returncode": 1,
+                        "stdout": "",
+                        "stderr": str(exc),
+                        "release_blocked": True,
+                    }
+                )
+                residual_post_qa = {
+                    "overall_score": None,
+                    "pass": False,
+                    "summary": "Final QA v7 residual cleanup failed; release remains blocked.",
+                    "issues": [
+                        {
+                            "start": 0.0,
+                            "end": 0.0,
+                            "severity": "high",
+                            "type": "qa_timeout_risky_fallback",
+                            "description": f"v7 residual cleanup review failed: {exc}",
+                            "safe_to_apply": False,
+                            "suggested_action": "manual_review",
+                        }
+                    ],
+                    "meta": {"execution_error": str(exc)},
+                }
+            selected_final_qa_payload = finalize_safe_fallback_post_qa(
+                residual_bookkeeping_payload,
+                residual_post_qa,
+                plan_payload=residual_plan,
+                protected_start_sec=args.hard_ad_start_sec,
+            )
+            write_json(residual_qa_path, selected_final_qa_payload)
+            selected_plan = residual_plan_path
+            selected_video = residual_video_path
+            selected_final_qa_path = residual_qa_path
+            selected_version = "v7_residual_cleanup"
+            selected_dense_keep = {
+                **selected_dense_keep,
+                "payload": {
+                    "pass": bool(selected_final_qa_payload.get("pass")),
+                    "flagged_count": len(blocking_broll_issues(selected_final_qa_payload)),
+                    "issues": blocking_broll_issues(selected_final_qa_payload),
+                    "safe_fallback": selected_final_qa_payload.get("safe_fallback"),
+                },
+            }
+            gate_result = {
+                **forced_delivery_gate(
+                    selected_final_qa_payload,
+                    video=selected_video,
+                    plan=selected_plan,
+                ),
+                "safe_fallback_applied": True,
+                "safe_fallback_count": len(safe_fallback_events) + len(residual_events),
+                "recovery_budget_exhausted": True,
+                "terminal_no_broll_delivery": False,
+            }
+
+    # ------------------------------------------------------------------
     # v7 — terminal no-B-roll delivery (the last rung of the escape ladder)
     #
     # Repair-first has run out of moves: the bounded safe-fallback budget is
@@ -1789,6 +1965,7 @@ def main() -> int:
         fatal_recovery_blocked=fatal_recovery_blocked,
         qa_payload=selected_final_qa_payload,
         dense_payload=dict(selected_dense_keep.get("payload") or {}),
+        production_broll_required=args.hard_ad_start_sec is not None,
     )
 
     if terminal_candidate:
@@ -2146,6 +2323,9 @@ def main() -> int:
             "plan_v7": str(terminal_no_broll_plan_path or ""),
             "video_v7": str(terminal_no_broll_video_path or ""),
             "final_qa_v7": str(terminal_no_broll_qa_path or ""),
+            "plan_v7_residual_cleanup": str(residual_plan_path or ""),
+            "video_v7_residual_cleanup": str(residual_video_path or ""),
+            "final_qa_v7_residual_cleanup": str(residual_qa_path or ""),
             "selected_plan": str(selected_plan),
             "selected_video": str(selected_video),
             "selected_final_qa": str(selected_final_qa_path),
@@ -2176,6 +2356,14 @@ def main() -> int:
             "video": str(safe_fallback_video_path or ""),
             "delivery_qa": str(safe_fallback_qa_path or ""),
             "bookkeeping_qa": str(safe_fallback_bookkeeping_path or ""),
+        },
+        "residual_cleanup": {
+            "applied": bool(residual_events),
+            "events": residual_events,
+            "plan": str(residual_plan_path or ""),
+            "video": str(residual_video_path or ""),
+            "delivery_qa": str(residual_qa_path or ""),
+            "bookkeeping_qa": str(residual_bookkeeping_path or ""),
         },
         "terminal_no_broll": {
             "applied": terminal_no_broll_applied,

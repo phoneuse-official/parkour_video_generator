@@ -672,6 +672,22 @@ class TerminalRungEntryTests(unittest.TestCase):
         self.assertTrue(entered)
         self.assertEqual(reason, "")
 
+    def test_production_remix_never_enters_diagnostic_no_broll_rung(self) -> None:
+        entered, reason = precise_v1.terminal_rung_entry_decision(
+            gate_result={
+                "release_ready": False,
+                "recovery_budget_exhausted": True,
+                "safe_fallback_count": MAX_SAFE_FALLBACK_SPANS,
+            },
+            fatal_recovery_blocked=False,
+            qa_payload=residual_non_fatal_qa(),
+            dense_payload={},
+            production_broll_required=True,
+        )
+
+        self.assertFalse(entered)
+        self.assertIn("must retain usable source B-roll", reason)
+
     def test_surviving_blockers_reach_the_rung_without_an_exhaustion_flag(self) -> None:
         entered, _reason = precise_v1.terminal_rung_entry_decision(
             gate_result={"release_ready": False},
