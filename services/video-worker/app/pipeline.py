@@ -112,7 +112,11 @@ from .negative_profile import clamp_case_plan_with_negative_profile, load_negati
 from .soft_ad_bridge import build_reference_soft_ad_editor_state, render_soft_ad_editor_state
 from .script_variants import rewrite_subtitle_track_for_variant
 from .batch_master_snapshot import restore_batch_master_work_dir
-from .broll_asset_ledger import build_broll_asset_ledger
+from .broll_asset_ledger import (
+    BROLL_ASSET_LEDGER_NAME,
+    build_broll_asset_ledger,
+    validate_standalone_broll_compose_debug,
+)
 from .job_completion import handle_job_completed
 from .remix_master_quality import (
     interviewcoder_master_quality_verdict,
@@ -4408,6 +4412,7 @@ def process_queued_job(job_id: str) -> None:
             work_dir=work_dir,
             protected_start_sec=hard_ad_start_for_ledger,
         )
+        broll_asset_ledger = work_dir / BROLL_ASSET_LEDGER_NAME
         precompose_quality = interviewcoder_master_quality_verdict(get_job_row(job_id) or row)
         if not precompose_quality.get("ok"):
             raise RuntimeError(
@@ -4488,6 +4493,8 @@ def process_queued_job(job_id: str) -> None:
             str(case_video),
             "--plan",
             str(case_plan),
+            "--broll-ledger",
+            str(broll_asset_ledger),
             "--minecraft",
             str(background_video),
             "--output",
@@ -4530,6 +4537,9 @@ def process_queued_job(job_id: str) -> None:
                 compose_args,
                 on_heartbeat=lambda: _advance_job_progress(job_id, 96, 4, "Background Composite"),
             )
+            compose_proof = validate_standalone_broll_compose_debug(debug_json)
+            if not compose_proof.get("ok"):
+                raise RuntimeError(str(compose_proof.get("reason") or "Standalone B-roll compose proof failed."))
             compose_ok, compose_note, validation_payload = validate_composite_preserves_material(case_plan, case_video, compose_output)
             _, residue_note, residue_payload = detect_background_residue_in_composite(case_plan, Path(str(summary["original"])))
             validation_payload = {**validation_payload, "background_residue": residue_payload}
@@ -6031,6 +6041,17 @@ def render_batch_variant_job(variant_job_id: str) -> None:
     if case_video is None:
         update_job(variant_job_id, {"status": "FAILED", "phase": "Failed", "error_message": "Could not find case video in parent job"})
         return
+    broll_asset_ledger = parent_work_dir / BROLL_ASSET_LEDGER_NAME
+    if not broll_asset_ledger.is_file():
+        update_job(
+            variant_job_id,
+            {
+                "status": "FAILED",
+                "phase": "Failed",
+                "error_message": "Parent standalone B-roll asset package is missing.",
+            },
+        )
+        return
 
     # Work dir for this variant
     work_dir = JOBS_DIR / variant_job_id
@@ -6154,6 +6175,8 @@ def render_batch_variant_job(variant_job_id: str) -> None:
             str(parent_row["original_path"] or ""),
             "--case-only",
             str(case_video),
+            "--broll-ledger",
+            str(broll_asset_ledger),
             "--minecraft",
             str(background_video),
             "--output",
@@ -6189,6 +6212,9 @@ def render_batch_variant_job(variant_job_id: str) -> None:
             compose_args,
             on_heartbeat=lambda: _advance_job_progress(variant_job_id, 68, 2, "Background Composite"),
         )
+        compose_proof = validate_standalone_broll_compose_debug(debug_json)
+        if not compose_proof.get("ok"):
+            raise RuntimeError(str(compose_proof.get("reason") or "Standalone B-roll compose proof failed."))
         validate_render_duration(case_video, compose_output, "Batch composite")
 
         packaging_source = compose_output

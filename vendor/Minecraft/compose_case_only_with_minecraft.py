@@ -124,6 +124,10 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--original", required=True)
     parser.add_argument("--case-only", required=True)
     parser.add_argument("--plan", help="Optional case-only plan JSON; when provided, composite directly from original without green intermediate")
+    parser.add_argument(
+        "--broll-ledger",
+        help="Versioned standalone image/video B-roll manifest. When set, final composition reads only these assets for the authored body.",
+    )
     parser.add_argument("--mask-manifest", help="Optional v1 source-mask manifest for per-frame alpha compositing")
     parser.add_argument("--negative-profile", help="Optional negative profile JSON used to exclude template character regions during compose")
     parser.add_argument("--overrides", help="Optional manual override JSON for case-only compositing")
@@ -2799,6 +2803,110 @@ def composite_case_only(background: np.ndarray, case_frame: np.ndarray) -> np.nd
     return np.clip(blended, 0.0, 255.0).astype(np.uint8)
 
 
+class StandaloneBrollAssets:
+    """Sequential reader for the materialized no-chroma B-roll package."""
+
+    def __init__(self, ledger_path: str) -> None:
+        payload = json.loads(Path(ledger_path).read_text(encoding="utf-8"))
+        if int(payload.get("version") or 0) != 2:
+            raise RuntimeError("Standalone B-roll ledger is missing or stale.")
+        if payload.get("renderStrategy") != "standalone_image_video_assets_no_chroma_key":
+            raise RuntimeError("Standalone B-roll ledger uses an unsupported render strategy.")
+        self.protected_start_sec = payload.get("protectedHardAdStartSec")
+        self.items: list[dict[str, object]] = []
+        self.body_asset_frames = 0
+        self.hard_ad_frames = 0
+        for raw in list(payload.get("items") or []):
+            if not isinstance(raw, dict):
+                continue
+            item = dict(raw)
+            asset_path = Path(str(item.get("assetPath") or ""))
+            if not asset_path.is_file():
+                raise RuntimeError(f"Standalone B-roll asset is missing: {asset_path}")
+            if item.get("mediaType") == "image":
+                image = cv2.imread(str(asset_path), cv2.IMREAD_COLOR)
+                if image is None:
+                    raise RuntimeError(f"Standalone B-roll image is unreadable: {asset_path}")
+                item["image"] = image
+            elif item.get("mediaType") == "video":
+                cap = cv2.VideoCapture(str(asset_path))
+                if not cap.isOpened():
+                    raise RuntimeError(f"Standalone B-roll video is unreadable: {asset_path}")
+                item["capture"] = cap
+                item["lastLocalSec"] = -1.0
+            else:
+                raise RuntimeError("Standalone B-roll asset has no media type.")
+            self.items.append(item)
+        if not self.items:
+            raise RuntimeError("Standalone B-roll package contains no body assets.")
+
+    def close(self) -> None:
+        for item in self.items:
+            cap = item.get("capture")
+            if isinstance(cap, cv2.VideoCapture):
+                cap.release()
+
+    def _frame(self, item: dict[str, object], local_sec: float) -> np.ndarray | None:
+        image = item.get("image")
+        if isinstance(image, np.ndarray):
+            return image
+        cap = item.get("capture")
+        if not isinstance(cap, cv2.VideoCapture):
+            return None
+        last_local = float(item.get("lastLocalSec") or -1.0)
+        if last_local < 0.0 or local_sec < last_local or local_sec - last_local > 0.25:
+            cap.set(cv2.CAP_PROP_POS_MSEC, max(0.0, local_sec) * 1000.0)
+        ok, frame = cap.read()
+        item["lastLocalSec"] = local_sec
+        return frame if ok and frame is not None else None
+
+    def composite(
+        self,
+        background: np.ndarray,
+        original_frame: np.ndarray,
+        t: float,
+        variation: VisualVariation | None,
+    ) -> tuple[np.ndarray, bool]:
+        # The appended hard-ad has its own independently extracted three-asset
+        # composition. Preserve that complete frame here; body assets stop at
+        # the exact boundary in the ledger.
+        if self.protected_start_sec is not None and t >= float(self.protected_start_sec):
+            self.hard_ad_frames += 1
+            return original_frame.copy(), True
+        out = background.copy()
+        accepted = False
+        frame_height, frame_width = out.shape[:2]
+        for item in self.items:
+            start = float(item.get("targetStartSec") or 0.0)
+            end = float(item.get("targetEndSec") or start)
+            if not (start <= t < end):
+                continue
+            frame = self._frame(item, t - start)
+            bbox = normalize_bbox(item.get("targetBbox"))
+            if frame is None or bbox is None:
+                continue
+            x = max(0, min(frame_width - 1, int(round(bbox["x"] * frame_width))))
+            y = max(0, min(frame_height - 1, int(round(bbox["y"] * frame_height))))
+            width = max(2, min(frame_width - x, int(round(bbox["w"] * frame_width))))
+            height = max(2, min(frame_height - y, int(round(bbox["h"] * frame_height))))
+            asset = grade_bgr(
+                frame,
+                brightness=(variation.source_brightness if variation else 0.0),
+                contrast=(variation.source_contrast if variation else 1.0),
+                saturation=(variation.source_saturation if variation else 1.0),
+            )
+            asset = cv2.resize(asset, (width, height), interpolation=cv2.INTER_AREA)
+            # A clean rectangular media card is intentional; it avoids the
+            # floating-fragment/green-screen look of per-region source pastes.
+            out = draw_source_border(out, x, y, width, height, "soft_shadow")
+            out[y : y + height, x : x + width] = asset
+            out = draw_source_border(out, x, y, width, height, "thin_outline")
+            accepted = True
+        if accepted:
+            self.body_asset_frames += 1
+        return out, accepted
+
+
 def _plan_row_for_time(rows: list[dict[str, object]], t: float) -> dict[str, object] | None:
     best_row: dict[str, object] | None = None
     best_delta = float("inf")
@@ -3290,9 +3398,9 @@ def main() -> int:
     case_stream = case_meta["streams"][0]
     width = int(case_stream["width"])
     height = int(case_stream["height"])
-    # Plan mode reads frames from the ORIGINAL video, so the timeline (fps and
-    # duration) must follow the original stream instead of the case-only file.
-    timeline_meta = original_meta if args.plan else case_meta
+    # Plan/asset mode follows the original source timeline. The case-only file
+    # is retained only as a compatibility and diagnostic artifact.
+    timeline_meta = original_meta if args.plan or args.broll_ledger else case_meta
     timeline_stream = next(
         (stream for stream in timeline_meta["streams"] if stream.get("width") and stream.get("height")),
         timeline_meta["streams"][0],
@@ -3326,6 +3434,7 @@ def main() -> int:
         plan_payload = json.loads(Path(args.plan).read_text(encoding="utf-8"))
         plan_rows = plan_rows_from_payload(plan_payload, compose_debug_stats)
         subtitle_blur_windows = parse_subtitle_blur_windows(plan_payload)
+    standalone_assets = StandaloneBrollAssets(args.broll_ledger) if args.broll_ledger else None
     mask_provider: SourceMaskProvider | None = None
     if args.mask_manifest:
         mask_provider = SourceMaskProvider(args.mask_manifest)
@@ -3397,7 +3506,9 @@ def main() -> int:
         override_payload = json.loads(Path(args.overrides).read_text(encoding="utf-8"))
         override_rows = sorted(override_payload.get("overrides", []), key=lambda item: float(item["start_sec"]))
 
-    source_cap = cv2.VideoCapture(args.original if plan_rows is not None else args.case_only)
+    source_cap = cv2.VideoCapture(
+        args.original if plan_rows is not None or standalone_assets is not None else args.case_only
+    )
     bg_cap = cv2.VideoCapture(bg_clip)
     if not source_cap.isOpened() or not bg_cap.isOpened():
         raise RuntimeError("Failed to open source/background video")
@@ -3452,7 +3563,16 @@ def main() -> int:
         else:
             break
 
-        if plan_rows is not None:
+        if standalone_assets is not None:
+            frame, accepted = standalone_assets.composite(
+                bg_frame,
+                source_frame,
+                t,
+                visual_variation,
+            )
+            if accepted:
+                accepted_plan_frames += 1
+        elif plan_rows is not None:
             frame, accepted = composite_from_plan(
                 bg_frame,
                 source_frame,
@@ -3497,9 +3617,11 @@ def main() -> int:
 
     source_cap.release()
     bg_cap.release()
+    if standalone_assets is not None:
+        standalone_assets.close()
     writer.release()
 
-    if plan_rows is not None and plan_has_keep_rows(plan_rows) and accepted_plan_frames <= 0:
+    if (standalone_assets is not None or (plan_rows is not None and plan_has_keep_rows(plan_rows))) and accepted_plan_frames <= 0:
         raise RuntimeError("Scene plan did not composite any b-roll/source regions; refusing to render a background-only video.")
 
     os.makedirs(os.path.dirname(args.output), exist_ok=True)
@@ -3523,6 +3645,17 @@ def main() -> int:
             "subtitle_track": args.subtitle_track,
             "plan_row_count": len(plan_rows or []),
             "accepted_plan_frames": accepted_plan_frames,
+            "broll_render_strategy": (
+                "standalone_image_video_assets_no_chroma_key"
+                if standalone_assets is not None
+                else ("direct_source_plan" if plan_rows is not None else "legacy_green_key")
+            ),
+            "standalone_body_asset_frames": (
+                standalone_assets.body_asset_frames if standalone_assets is not None else 0
+            ),
+            "standalone_hard_ad_frames": (
+                standalone_assets.hard_ad_frames if standalone_assets is not None else 0
+            ),
             "source_mask_manifest": args.mask_manifest,
             "masked_source_region_frames": int(
                 compose_debug_stats.get("masked_source_region_frames", 0) or 0

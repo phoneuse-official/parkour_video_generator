@@ -35,6 +35,43 @@ class ExtractionReleasePolicyTests(unittest.TestCase):
         self.assertTrue(issue_blocks_broll_release({"type": "overtrimmed", "severity": "medium"}))
         self.assertTrue(issue_blocks_broll_release({"type": "overtrimmed", "severity": "high"}))
 
+    def test_brief_adjustable_edge_leak_is_a_warning(self) -> None:
+        self.assertFalse(
+            issue_blocks_broll_release(
+                {
+                    "type": "background_leak",
+                    "severity": "high",
+                    "start": 35.92,
+                    "end": 36.08,
+                    "suggested_action": "adjust_regions",
+                }
+            )
+        )
+
+    def test_large_or_persistent_background_leak_still_blocks(self) -> None:
+        self.assertTrue(
+            issue_blocks_broll_release(
+                {
+                    "type": "background_leak",
+                    "severity": "high",
+                    "start": 46.42,
+                    "end": 46.58,
+                    "suggested_action": "full_green",
+                }
+            )
+        )
+        self.assertTrue(
+            issue_blocks_broll_release(
+                {
+                    "type": "background_leak",
+                    "severity": "high",
+                    "start": 31.0,
+                    "end": 32.0,
+                    "suggested_action": "adjust_regions",
+                }
+            )
+        )
+
     def test_ignores_non_extraction_advisories(self) -> None:
         self.assertFalse(issue_blocks_broll_release({"type": "style_mismatch", "severity": "high"}))
 

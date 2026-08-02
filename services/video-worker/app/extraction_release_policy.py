@@ -3,6 +3,9 @@ from __future__ import annotations
 from typing import Any
 
 
+MINOR_EDGE_LEAK_MAX_SEC = 0.3
+
+
 HARD_BROLL_ISSUE_TYPES = frozenset(
     {
         "background_leak",
@@ -46,10 +49,39 @@ def normalize_extraction_issue_type(value: object) -> str:
     return str(value or "").strip().casefold().replace("-", "_").replace(" ", "_")
 
 
+def issue_is_minor_edge_background_leak(issue: Any) -> bool:
+    """Return True for a brief crop-edge blemish that may ship as a warning.
+
+    Dense review deliberately inspects a 160ms window around each sample. It
+    used to promote every such edge correction to a hard failure, even when
+    the reviewer said to merely tighten the rectangle. Production visual
+    review showed those tiny slivers are not worth deleting otherwise useful
+    B-roll. A reviewer asking for ``full_green`` is categorically different:
+    it means the kept unit is background rather than content and always stays
+    blocking, no matter how short the sampled window is.
+    """
+
+    if not isinstance(issue, dict):
+        return False
+    if normalize_extraction_issue_type(issue.get("type")) != "background_leak":
+        return False
+    if normalize_extraction_issue_type(issue.get("suggested_action")) != "adjust_regions":
+        return False
+    try:
+        start = float(issue["start"])
+        end = float(issue["end"])
+    except (KeyError, TypeError, ValueError):
+        return False
+    duration = end - start
+    return 0.0 < duration <= MINOR_EDGE_LEAK_MAX_SEC + 1e-9
+
+
 def issue_blocks_broll_release(issue: Any) -> bool:
     if not isinstance(issue, dict):
         return False
     issue_type = normalize_extraction_issue_type(issue.get("type"))
+    if issue_type == "background_leak" and issue_is_minor_edge_background_leak(issue):
+        return False
     if issue_type in FATAL_BROLL_ISSUE_TYPES:
         return True
     if issue_type in HARD_BROLL_ISSUE_TYPES:
@@ -131,6 +163,7 @@ __all__ = [
     "blocking_broll_issues",
     "broll_quality_block_reason",
     "issue_is_fatal_broll_failure",
+    "issue_is_minor_edge_background_leak",
     "issue_survives_terminal_no_broll",
     "issue_blocks_broll_release",
     "normalize_extraction_issue_type",

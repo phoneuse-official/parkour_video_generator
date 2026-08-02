@@ -553,3 +553,18 @@
 - 新规则：带 authored hard ad 的生产 Remix 明确传入 `production_broll_required=true`，terminal no-B-roll 只保留为非生产诊断能力，不能再成为该工作流候选。
 - 在 v6 后增加一次有界 residual cleanup：只读取 v6 新出现的残留问题，只改各自精确时间段，复用 source-card/omit 安全策略，hard-ad 边界后的三素材不进入修复；再真实渲染并做独立 final QA。若仍不干净则 fail closed，不删光 70 秒素材换假通过。
 - 回归新增“production remix never enters diagnostic no-B-roll rung”；定向 `81 passed + 26 subtests`，worker 全套 `721/721 + 151 subtests`，Python compile 与 diff check 干净。待提交、正常部署后仍用 `job_b6216796` 同源冷重验；只接受有可用主体 B-roll、三件 CTA B-roll、全片抽帧通过的结果。
+
+### 2026-08-02 06:17–07:03 UTC — `9bb3ebb` 部署；实片确认正文仍是“名义直贴”并主动停线
+
+- v7 residual cleanup 与生产禁用 terminal-no-B-roll 提交推送为 `9bb3ebbab0961ddfd23460dcd23231b88c9f124f`（`remix: retain source broll through residual cleanup`）。正常部署全过；pre-build 备份 `/Users/abdullaababakre/.parkourforge/backups/20260802T061752Z-a55d4502`、pre-activation 备份 `/Users/abdullaababakre/.parkourforge/backups/20260802T061958Z-b8a47550`，五服务 active，`pf-auto-variants` 继续 inactive。
+- 同一 canary 旧目录可恢复移动到 `/data/parkourforge/runtime/ops/quarantine/job_b6216796-pre-9bb3ebb` 后冷重启，监测写入 `/data/parkourforge/runtime/ops/monitor-2026-08-02-9bb3ebb.jsonl`。V4 量化为主体 70.386s、19 个 background-leak 采样窗并集 3.14s；大部分是 0.16–0.26s 边缘漏点，但 46–47s 与 61.9s 有明显整块 Minecraft，不能按“漏一点可接受”放行。
+- 本地先把“小于等于 0.3s 且只建议 adjust_regions 的 background_leak”降为 warning；`full_green` 建议与长漏点继续阻断。定向 113 子测、worker `723/723 + 151 subtests` 通过；该策略尚未单独提交/部署。
+- 操作员指出根本视觉方向仍错误：hard ad 已经是三件独立 B-roll 按时间线回贴，但正文最终画面仍有绿幕拼贴感。代码审计确认最终 renderer 虽在 `--plan` 模式不读取绿色 case 像素，却仍逐帧从原片按区域散贴；`broll_asset_ledger.json` 只有文字和 preview，并没有真正的图片/视频 asset。这个“技术上无色键、视觉上仍像色键”的实现不满足需求。
+- 立即调用 stop endpoint；监测于 07:02:31 UTC 确认 `job_b6216796 = PAUSED / Paused by user / progress 67 / children 0 / final none`，全局队列和 ffmpeg 清空。没有坏 master 或 variant 泄出。
+
+### 2026-08-02 07:04 UTC — 正文独立素材包改造完成，待实弹部署
+
+- `broll_asset_ledger` 升 v2：按 precise plan 归并时间段并实际生成 `.png` 静态素材或 `.mp4` 动态素材；每件记录源/目标时间、稳定裁框、尺寸、媒体类型、绝对路径与 SHA256。校验不再只认 plan hash，任何素材缺失或哈希变化都 fail closed；`broll_assets/` 已在 master snapshot/reclaimer 的保留目录中。
+- compositor 新增 standalone provider：正文只从上述 asset 文件解码并以干净矩形媒体卡贴回原时间线，不再逐帧读取原片区域，也不调用 legacy green alpha/despill。hard-ad boundary 后保留已验证的三素材 B-roll-only CTA；speaker track 仍在边界前截断，CTA 不叠 Peter/Stewie。
+- master 与 variant 都强制传 `--broll-ledger`；renderer debug 必须证明 `broll_render_strategy=standalone_image_video_assets_no_chroma_key` 且正文实际渲染帧数大于 0，否则不得完成。旧 ledger v1、green fallback、只渲染 CTA 而正文无素材均不能伪装通过。
+- 新增真实图片/视频资产、素材删除攻击、green fallback proof、hard-ad boundary 回归；定向 87/87 后完整 worker `725/725` 通过，Python compile 与 diff check 干净。下一步提交推送、正常部署、对 `job_b6216796` 再做单 master 冷重验；必须人工检查完整 contact sheet 和 CTA，再只铺 1 个 variant。

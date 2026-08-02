@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import importlib.util
+import json
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -21,6 +23,45 @@ spec.loader.exec_module(compose)
 
 
 class ComposeCharacterLayoutTests(unittest.TestCase):
+    def test_standalone_assets_render_clean_card_and_preserve_hard_ad_tail(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir)
+            asset = root / "asset.png"
+            compose.cv2.imwrite(str(asset), np.full((30, 40, 3), (20, 90, 220), dtype=np.uint8))
+            ledger = root / "ledger.json"
+            ledger.write_text(
+                json.dumps(
+                    {
+                        "version": 2,
+                        "renderStrategy": "standalone_image_video_assets_no_chroma_key",
+                        "protectedHardAdStartSec": 2.0,
+                        "items": [
+                            {
+                                "mediaType": "image",
+                                "assetPath": str(asset),
+                                "targetStartSec": 0.0,
+                                "targetEndSec": 1.5,
+                                "targetBbox": {"x": 0.2, "y": 0.1, "w": 0.4, "h": 0.3},
+                            }
+                        ],
+                    }
+                ),
+                encoding="utf-8",
+            )
+            provider = compose.StandaloneBrollAssets(str(ledger))
+            background = np.zeros((100, 100, 3), dtype=np.uint8)
+            original = np.full((100, 100, 3), 170, dtype=np.uint8)
+            try:
+                body, accepted = provider.composite(background, original, 0.5, None)
+                hard_ad, hard_ad_accepted = provider.composite(background, original, 2.1, None)
+            finally:
+                provider.close()
+
+            self.assertTrue(accepted)
+            self.assertTrue(np.array_equal(body[15:35, 25:55], np.full((20, 30, 3), (20, 90, 220))))
+            self.assertTrue(hard_ad_accepted)
+            self.assertTrue(np.array_equal(hard_ad, original))
+
     def test_shadow_tracker_records_candidate_without_changing_compose_mode(self) -> None:
         background = np.full((100, 140, 3), (10, 20, 30), dtype=np.uint8)
         original = np.full((100, 140, 3), 28, dtype=np.uint8)

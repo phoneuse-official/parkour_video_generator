@@ -1,10 +1,12 @@
-"""Turn a precise extraction plan into auditable image/video B-roll items.
+"""Materialize a precise extraction plan as standalone image/video B-roll.
 
-The compositor intentionally reads the original source and crops every frame
-at render time. That preserves more detail than first encoding standalone
-clips, while this ledger supplies the missing asset semantics: contiguous
-items, image-vs-video classification, exact source/target intervals, crop
-evidence, and preview frames.
+The first implementation called this file an asset ledger but only wrote
+preview PNGs; the final compositor still sampled rectangles from the source
+video on every frame.  That produced the same visual language as the old
+green-screen pipeline: fragments of the source appeared to float over the
+Minecraft plate.  Version 2 creates real, hashed media assets and a bound
+timeline manifest.  The compositor consumes those files directly and never
+needs a green/keyed intermediate for the authored B-roll body.
 """
 
 from __future__ import annotations
@@ -19,7 +21,7 @@ import cv2
 import numpy as np
 
 
-BROLL_ASSET_LEDGER_VERSION = 1
+BROLL_ASSET_LEDGER_VERSION = 2
 BROLL_ASSET_LEDGER_NAME = "broll_asset_ledger.json"
 
 
@@ -161,6 +163,13 @@ def _bbox_at(item: dict[str, Any], timestamp: float) -> dict[str, float] | None:
     return chosen.get("bbox") if isinstance(chosen.get("bbox"), dict) else None
 
 
+def _representative_bbox(item: dict[str, Any]) -> dict[str, float] | None:
+    keyframes = [row for row in list(item.get("keyframes") or []) if isinstance(row.get("bbox"), dict)]
+    if not keyframes:
+        return None
+    return keyframes[len(keyframes) // 2]["bbox"]
+
+
 def _sample_crop(cap: cv2.VideoCapture, timestamp: float, bbox: dict[str, float] | None) -> np.ndarray | None:
     if bbox is None:
         return None
@@ -177,15 +186,26 @@ def _sample_crop(cap: cv2.VideoCapture, timestamp: float, bbox: dict[str, float]
     return crop.copy() if crop.size else None
 
 
-def _classify_and_preview(
+def _crop_to_size(crop: np.ndarray, width: int, height: int) -> np.ndarray:
+    if crop.shape[:2] == (height, width):
+        return crop
+    return cv2.resize(crop, (width, height), interpolation=cv2.INTER_AREA)
+
+
+def _classify_and_materialize(
     source: Path,
     items: list[dict[str, Any]],
-    preview_dir: Path,
+    asset_dir: Path,
 ) -> None:
     cap = cv2.VideoCapture(str(source))
     if not cap.isOpened():
         raise RuntimeError(f"Could not open B-roll source: {source}")
-    preview_dir.mkdir(parents=True, exist_ok=True)
+    asset_dir.mkdir(parents=True, exist_ok=True)
+    fps = float(cap.get(cv2.CAP_PROP_FPS) or 0.0)
+    if not math.isfinite(fps) or fps <= 0.0:
+        fps = 30.0
+    frame_width = max(2, int(cap.get(cv2.CAP_PROP_FRAME_WIDTH) or 0))
+    frame_height = max(2, int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT) or 0))
     try:
         for index, item in enumerate(items, start=1):
             start, end = float(item["start"]), float(item["end"])
@@ -207,15 +227,60 @@ def _classify_and_preview(
             motion_score = float(np.median(scores)) if scores else 0.0
             media_type = "video" if motion_score >= 3.5 and end - start >= 0.45 else "image"
             preview = crops[len(crops) // 2] if crops else None
-            preview_path = preview_dir / f"broll_{index:03d}_{media_type}.png"
+            representative = _representative_bbox(item)
+            if representative is None or preview is None:
+                raise RuntimeError(f"Could not materialize B-roll item {index}.")
+            asset_width = max(2, int(round(representative["w"] * frame_width)))
+            asset_height = max(2, int(round(representative["h"] * frame_height)))
+            preview_path = asset_dir / f"broll_{index:03d}_preview.png"
             if preview is not None:
-                cv2.imwrite(str(preview_path), preview)
+                cv2.imwrite(str(preview_path), _crop_to_size(preview, asset_width, asset_height))
+            if media_type == "image":
+                asset_path = asset_dir / f"broll_{index:03d}.png"
+                cv2.imwrite(str(asset_path), _crop_to_size(preview, asset_width, asset_height))
+            else:
+                asset_path = asset_dir / f"broll_{index:03d}.mp4"
+                writer = cv2.VideoWriter(
+                    str(asset_path),
+                    cv2.VideoWriter_fourcc(*"mp4v"),
+                    fps,
+                    (asset_width, asset_height),
+                )
+                if not writer.isOpened():
+                    raise RuntimeError(f"Could not create B-roll video asset {asset_path}.")
+                cap.set(cv2.CAP_PROP_POS_MSEC, start * 1000.0)
+                frame_count = max(1, int(math.ceil((end - start) * fps)))
+                try:
+                    for frame_offset in range(frame_count):
+                        timestamp = start + frame_offset / fps
+                        ok, frame = cap.read()
+                        if not ok or frame is None:
+                            break
+                        bbox = _bbox_at(item, timestamp) or representative
+                        height, width = frame.shape[:2]
+                        x0 = max(0, min(width - 1, int(round(bbox["x"] * width))))
+                        y0 = max(0, min(height - 1, int(round(bbox["y"] * height))))
+                        x1 = max(x0 + 1, min(width, int(round((bbox["x"] + bbox["w"]) * width))))
+                        y1 = max(y0 + 1, min(height, int(round((bbox["y"] + bbox["h"]) * height))))
+                        crop = frame[y0:y1, x0:x1]
+                        if crop.size:
+                            writer.write(_crop_to_size(crop, asset_width, asset_height))
+                finally:
+                    writer.release()
+            if not asset_path.is_file() or asset_path.stat().st_size <= 0:
+                raise RuntimeError(f"B-roll asset was not written: {asset_path}")
             item.update(
                 {
                     "id": f"broll_{index:03d}",
                     "mediaType": media_type,
                     "motionScore": round(motion_score, 3),
                     "previewPath": str(preview_path.resolve()) if preview_path.is_file() else None,
+                    "assetPath": str(asset_path.resolve()),
+                    "assetSha256": _sha256(asset_path),
+                    "assetWidth": asset_width,
+                    "assetHeight": asset_height,
+                    "targetBbox": representative,
+                    "assetFps": round(fps, 6) if media_type == "video" else None,
                 }
             )
     finally:
@@ -233,7 +298,7 @@ def build_broll_asset_ledger(
     if not isinstance(plan, dict):
         raise RuntimeError("B-roll plan is malformed.")
     items = _group_items(_timeline_units(plan, protected_start_sec))
-    _classify_and_preview(source, items, work_dir / "broll_assets")
+    _classify_and_materialize(source, items, work_dir / "broll_assets")
     public_items: list[dict[str, Any]] = []
     for item in items:
         public_items.append(
@@ -250,7 +315,13 @@ def build_broll_asset_ledger(
                 "lastBbox": item.get("lastBbox"),
                 "motionScore": item["motionScore"],
                 "previewPath": item["previewPath"],
-                "renderStrategy": "direct_source_per_frame_crop",
+                "assetPath": item["assetPath"],
+                "assetSha256": item["assetSha256"],
+                "assetWidth": item["assetWidth"],
+                "assetHeight": item["assetHeight"],
+                "assetFps": item["assetFps"],
+                "targetBbox": item["targetBbox"],
+                "renderStrategy": "standalone_timeline_asset",
             }
         )
     coverage = round(sum(float(item["durationSec"]) for item in public_items), 3)
@@ -262,7 +333,7 @@ def build_broll_asset_ledger(
         "protectedHardAdStartSec": (
             round(float(protected_start_sec), 3) if protected_start_sec is not None else None
         ),
-        "renderStrategy": "direct_source_per_frame_crop_no_chroma_key",
+        "renderStrategy": "standalone_image_video_assets_no_chroma_key",
         "itemCount": len(public_items),
         "imageCount": sum(item["mediaType"] == "image" for item in public_items),
         "videoCount": sum(item["mediaType"] == "video" for item in public_items),
@@ -309,11 +380,45 @@ def validate_broll_asset_ledger(
         return {"ok": False, "reason": "B-roll asset ledger item count is inconsistent."}
     if any(item.get("mediaType") not in {"image", "video"} for item in items):
         return {"ok": False, "reason": "B-roll asset ledger contains an unclassified item."}
+    for item in items:
+        asset_path = Path(str(item.get("assetPath") or ""))
+        expected_hash = str(item.get("assetSha256") or "")
+        try:
+            if not asset_path.is_file() or len(expected_hash) != 64 or _sha256(asset_path) != expected_hash:
+                return {"ok": False, "reason": "B-roll asset ledger contains a missing or stale media asset."}
+        except OSError:
+            return {"ok": False, "reason": "B-roll asset ledger media binding is invalid."}
+        if not isinstance(item.get("targetBbox"), dict):
+            return {"ok": False, "reason": "B-roll asset ledger has no target geometry."}
     return {"ok": True, "reason": "", "ledger": payload}
+
+
+def validate_standalone_broll_compose_debug(debug_path: Path) -> dict[str, Any]:
+    """Prove the final renderer consumed the package, not a green/case fallback."""
+
+    try:
+        payload = json.loads(debug_path.read_text(encoding="utf-8"))
+    except (OSError, TypeError, ValueError):
+        return {"ok": False, "reason": "B-roll compose proof is missing or unreadable."}
+    if not isinstance(payload, dict) or payload.get("broll_render_strategy") != (
+        "standalone_image_video_assets_no_chroma_key"
+    ):
+        return {
+            "ok": False,
+            "reason": "Final render did not use the standalone no-chroma B-roll package.",
+        }
+    try:
+        accepted = int(payload.get("standalone_body_asset_frames") or 0)
+    except (TypeError, ValueError):
+        accepted = 0
+    if accepted <= 0:
+        return {"ok": False, "reason": "Standalone B-roll package rendered no body timeline frames."}
+    return {"ok": True, "reason": "", "debug": payload}
 
 
 __all__ = [
     "BROLL_ASSET_LEDGER_NAME",
     "build_broll_asset_ledger",
     "validate_broll_asset_ledger",
+    "validate_standalone_broll_compose_debug",
 ]

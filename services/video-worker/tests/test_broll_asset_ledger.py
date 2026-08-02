@@ -18,6 +18,7 @@ from app.broll_asset_ledger import (  # noqa: E402
     BROLL_ASSET_LEDGER_NAME,
     build_broll_asset_ledger,
     validate_broll_asset_ledger,
+    validate_standalone_broll_compose_debug,
 )
 from app.remix_master_quality import interviewcoder_master_quality_verdict  # noqa: E402
 
@@ -41,6 +42,25 @@ def _write_source(path: Path, duration_sec: float = 8.0, fps: int = 10) -> Path:
 
 
 class BrollAssetLedgerTests(unittest.TestCase):
+    def test_compose_proof_rejects_green_fallback_and_accepts_asset_renderer(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            debug = Path(tmp_dir) / "compose.json"
+            debug.write_text(
+                json.dumps({"broll_render_strategy": "legacy_green_key", "standalone_body_asset_frames": 50}),
+                encoding="utf-8",
+            )
+            self.assertFalse(validate_standalone_broll_compose_debug(debug)["ok"])
+            debug.write_text(
+                json.dumps(
+                    {
+                        "broll_render_strategy": "standalone_image_video_assets_no_chroma_key",
+                        "standalone_body_asset_frames": 50,
+                    }
+                ),
+                encoding="utf-8",
+            )
+            self.assertTrue(validate_standalone_broll_compose_debug(debug)["ok"])
+
     def test_classifies_static_and_moving_items_and_binds_the_plan(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             work = Path(tmp_dir)
@@ -93,7 +113,57 @@ class BrollAssetLedgerTests(unittest.TestCase):
             self.assertEqual(ledger["imageCount"], 1)
             self.assertEqual(ledger["videoCount"], 1)
             self.assertEqual(ledger["coverageSec"], 6.0)
-            self.assertTrue(all(item["renderStrategy"] == "direct_source_per_frame_crop" for item in ledger["items"]))
+            self.assertEqual(
+                ledger["renderStrategy"],
+                "standalone_image_video_assets_no_chroma_key",
+            )
+            self.assertTrue(
+                all(item["renderStrategy"] == "standalone_timeline_asset" for item in ledger["items"])
+            )
+            self.assertEqual(
+                {Path(item["assetPath"]).suffix for item in ledger["items"]},
+                {".png", ".mp4"},
+            )
+            self.assertTrue(all(Path(item["assetPath"]).is_file() for item in ledger["items"]))
+            self.assertTrue(all(len(item["assetSha256"]) == 64 for item in ledger["items"]))
+
+    def test_missing_materialized_asset_invalidates_the_package(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            work = Path(tmp_dir)
+            source = _write_source(work / "source.mp4")
+            plan = work / "plan.json"
+            plan.write_text(
+                json.dumps(
+                    {
+                        "segments": [
+                            {
+                                "start": 0.0,
+                                "end": 2.0,
+                                "action": "keep_regions",
+                                "regions_norm": [{"x": 0.1, "y": 0.1, "w": 0.8, "h": 0.8}],
+                            }
+                        ]
+                    }
+                ),
+                encoding="utf-8",
+            )
+            ledger = build_broll_asset_ledger(
+                source=source,
+                plan_path=plan,
+                work_dir=work,
+                protected_start_sec=7.0,
+            )
+            Path(ledger["items"][0]["assetPath"]).unlink()
+
+            verdict = validate_broll_asset_ledger(
+                ledger_path=work / BROLL_ASSET_LEDGER_NAME,
+                source=source,
+                plan_path=plan,
+                protected_start_sec=7.0,
+            )
+
+            self.assertFalse(verdict["ok"])
+            self.assertIn("media asset", verdict["reason"])
 
     def test_changed_plan_hash_invalidates_the_ledger(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
