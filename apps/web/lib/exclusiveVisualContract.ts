@@ -617,6 +617,7 @@ function hookCandidateRank(
 function diverseHookCandidate(
   candidates: readonly DapitalLibraryCandidateSummary[],
   scriptSeed: string,
+  referenceId?: string,
 ): DapitalLibraryCandidateSummary | undefined {
   const ranked = [...candidates].sort(hookCandidateRank);
   const best = ranked[0];
@@ -633,10 +634,17 @@ function diverseHookCandidate(
     memePool(candidate) === memePool(best) &&
     candidate.score >= best.score - 4
   );
-  const bucket = Number.parseInt(
-    createHash("sha256").update(scriptSeed).digest("hex").slice(0, 8),
-    16,
-  );
+  // Golden inventory references are a real ordered sequence (G58, G59, ...).
+  // Use that ordinal when available so adjacent releases cannot collide in an
+  // otherwise identical quality cohort. Non-sequential/ad-hoc references keep
+  // the exact-script hash fallback, preserving deterministic retries.
+  const referenceOrdinal = referenceId?.trim().match(/(?:^|\D)(\d+)\D*$/u)?.[1];
+  const bucket = referenceOrdinal
+    ? Number.parseInt(referenceOrdinal, 10)
+    : Number.parseInt(
+      createHash("sha256").update(scriptSeed).digest("hex").slice(0, 8),
+      16,
+    );
   return cohort[bucket % cohort.length] ?? best;
 }
 
@@ -1115,8 +1123,8 @@ export async function buildExclusiveVisualContract(params: {
           // match when one exists; a random reaction meme throws away the
           // card's information advantage. The retention pool remains the
           // bounded fallback when the library has no real match.
-          ? gallery[0] ?? diverseHookCandidate(fallback, `${scriptSha256}:${line.lineNumber}`)
-          : diverseHookCandidate(fallback, `${scriptSha256}:${line.lineNumber}`) ?? gallery[0]
+          ? gallery[0] ?? diverseHookCandidate(fallback, `${scriptSha256}:${line.lineNumber}`, params.referenceId)
+          : diverseHookCandidate(fallback, `${scriptSha256}:${line.lineNumber}`, params.referenceId) ?? gallery[0]
         : gallery[0] ?? fallback[0];
       if (primary) {
         line.assetIds = [primary.clipId];

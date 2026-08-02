@@ -395,7 +395,9 @@ describe("exclusive visual contract", () => {
 
   it("rotates only quality-equivalent retention hooks across distinct scripts", async () => {
     const selected = new Set<string>();
-    for (const label of ["amber", "blue", "coral", "denim", "ember", "frost", "green", "hazel"]) {
+    const orderedSelections: string[] = [];
+    const labels = ["amber", "blue", "coral", "denim", "ember", "frost", "green", "hazel"];
+    for (const [offset, label] of labels.entries()) {
       const script = [
         `Stewie: My ${label} market tab yelled first and I treated the loudest post like gospel.`,
         "Peter: You trusted a loud post before reading the quieter replies beside it.",
@@ -406,7 +408,7 @@ describe("exclusive visual contract", () => {
       ].join("\n");
       const contract = await buildExclusiveVisualContract({
         companyId: "dapital",
-        referenceId: `hook-${label}`,
+        referenceId: `G${58 + offset}`,
         script,
         approvedCtaTokens: ["ALPHA"],
         candidateLoader: async ({ slot, segment }) => {
@@ -421,9 +423,17 @@ describe("exclusive visual contract", () => {
       });
       assert.equal(contract.approved, true, contract.errors.join("; "));
       selected.add(contract.lines[0].assetIds[0]);
+      orderedSelections.push(contract.lines[0].assetIds[0]);
       assert.notEqual(contract.lines[0].assetIds[0], "hook-weak");
     }
     assert.ok(selected.size >= 2, `expected hook diversity, got ${[...selected].join(", ")}`);
+    for (let index = 1; index < orderedSelections.length; index += 1) {
+      assert.notEqual(
+        orderedSelections[index],
+        orderedSelections[index - 1],
+        `adjacent golden references reused ${orderedSelections[index]}`,
+      );
+    }
   });
 
   it("binds every contract row to the real script expectation and slot before AI is allowed", async () => {
