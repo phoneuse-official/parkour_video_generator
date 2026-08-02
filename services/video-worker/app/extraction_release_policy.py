@@ -37,7 +37,6 @@ SOURCE_CARD_FALLBACK_ISSUE_TYPES = frozenset(
 OMIT_FALLBACK_ISSUE_TYPES = frozenset(
     {
         "character_leak",
-        "missing_material",
         "overtrimmed",
         "safe_fallback_overflow",
         "subtitle_leak",
@@ -127,6 +126,12 @@ def broll_safe_fallback_strategy(issue: Any) -> str:
     if not issue_blocks_broll_release(issue) or issue_is_fatal_broll_failure(issue):
         return ""
     issue_type = normalize_extraction_issue_type(issue.get("type"))
+    if issue_type == "missing_material":
+        action = normalize_extraction_issue_type(issue.get("suggested_action"))
+        keyframes = issue.get("suggested_regions_keyframes")
+        if action in {"keep_regions", "adjust_regions"} and isinstance(keyframes, list) and keyframes:
+            return "restore_regions"
+        return "omit"
     if issue_type in SOURCE_CARD_FALLBACK_ISSUE_TYPES:
         return "source_card"
     if issue_type in OMIT_FALLBACK_ISSUE_TYPES:

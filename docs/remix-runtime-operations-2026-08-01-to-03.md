@@ -673,3 +673,25 @@
 - 首次本地 swapped variant 视觉检查发现 `peter_interviewcoder` 被向右站位规则水平翻转，衣服品牌成为反字；新增资产级禁止翻转规则，其他普通 Peter 保留原行为。用同一真实素材完整重渲染后，换位/色调/产品卡位移仍生效，Interview Peter 正向，CTA 三素材 273 帧与人物 260 帧不变，证明 variant 是从原音频/B-roll 重新合成而非套娃。
 - CTA proof 再收紧为“三窗口首尾连续覆盖完整广告 + 产品素材覆盖每一个实际可解码 CTA 帧”。第一次真实回放暴露容器声明时长 79.553s 比实际帧时间线多 2 帧，旧分母把真实 273/273 误算为 273/275；改为在解码循环中独立计数 CTA 实际帧，不放宽缺帧容差。最终真实 debug=`standalone_hard_ad_frames=273 / hard_ad_expected_frames=273`，质量合同通过。
 - 最终定向回归 88/88、worker 全套 743/743、compileall 与 diff check 全过；新增真实短 MP4 结束后保持最后一帧及 Interview Peter 品牌不镜像回归。当前改动未提交、未部署；下一门是提交/正常部署，再对同一 canary 做生产成片 + 单 variant 双重视觉验收。
+
+### 2026-08-02 13:07–13:16 UTC — `5c89d00` 正常部署；正确结构 canary 恢复
+
+- 正确的 Minecraft + 我方人物 + 原音频/独立 B-roll 重组提交推送为 `5c89d00e718b55bd2527f95b414112e61f19ca94`（`remix: recompose hard ads in native layout`）。首次部署被仍在 `734fe82` 的 Vercel Production 身份守卫拒绝，VPS 未切换；等待自动对齐后重新运行同一正常 `scripts/deploy-vps.sh`，没有 force/skip。
+- pre-build 备份 `/Users/abdullaababakre/.parkourforge/backups/20260802T131052Z-f300e318`、pre-activation 备份 `/Users/abdullaababakre/.parkourforge/backups/20260802T131259Z-151bc334` 均离机验证；locked dependencies、Next/TypeScript、20 个静态页面、nginx、原子激活、release identity 与 smoke 全过。生产 release=`5c89d00`。
+- 部署专属监测已切换为 transient service `pf-codex-monitor-5c89d00`，每 30 秒写 `/data/parkourforge/runtime/ops/monitor-2026-08-02-5c89d00.jsonl`；首条确认 canary paused、children=0、全局 live=0、ffmpeg=0、两个 120 exclusive goal live=0。旧 `pf-codex-monitor-734fe82` 已停止。
+- 13:15 UTC 仅对 `job_b6216796` 执行正式 batch-action start；13:16 UTC 已恢复到 `Precise Extract · Final QA (v5 repair)`，children/final/error 仍为空。Dapital/Cluely 120 批及 auto-variants 保持暂停；master 完整成片人工通过前不创建 variant。
+
+### 2026-08-02 13:16–13:31 UTC — 生产 v7 抓到 missing-material 反向恢复；真实计划离线修复通过
+
+- canary 依次完成 v5/v6/v7 真实重审，13:25 UTC 被 `missing_material` fail closed：35.64–46.4s 的 Mozilla/Copilot 新闻卡缺失；job FAILED、final/children 均空，全局重新 idle。监测全程记录单 job、无 exclusive/variant 抢跑。
+- 原片与 v7 case 34–47s contact sheet 实证：原片新闻卡连续存在，v7 从 35.72s 起几乎全绿。根因是 `broll_safe_fallback_strategy` 把 final QA 的 `missing_material + keep_regions` 建议归入 `omit`；v6 QA 明确要求恢复 35.72–45.8s 的 `rect(x=.082,y=0,w=.836,h=.372)`，v7 却把 49 个单元反向删除并将 QA issue 标成已覆盖。
+- 新策略只在 `missing_material` 同时提供 `keep_regions/adjust_regions + 非全屏安全 keyframes` 时使用 `restore_regions`；恢复区域立即转成独立 source card，随后仍经过 negative-profile final clamp。无建议几何继续走既有 omit 终极降级；全屏/不安全建议不创建事件、保持阻断。
+- 用生产 v6 plan、v6 QA、negative profile 与真实 source 本地走完整恢复链：两个 missing span 均变为 `restore_regions`（8 + 50 单元），delivery QA 无 blocker；35.72–45.8s 新闻卡连续恢复，Peter/字幕未进入 case。真实 ledger 得到 17 件、正文覆盖 49.548s，34–45.88s 归并为一件清晰 Mozilla 新闻素材；仅左缘有极窄背景条，按操作员“漏一点没关系”可接受。
+- 新增 production-shaped frame-plan、无可信全屏/越界建议 fail-closed 与策略分流测试；worker 全套 746/746、compileall、diff check 全过。待提交/正常部署后保留现有 v5/v6 QA 证据，从 v7 recovery 起重验。
+
+### 2026-08-02 13:32–13:43 UTC — Remix 输入/输出合同重申；部署前真实完整合成通过
+
+- 操作员再次锁定不可偏离的结构：原视频只提供原音频和逐件抽出的正文/hard-ad B-roll；最终画布始终为 Minecraft + 我方 Peter/Stewie + 我方字幕。hard ad 同样从原片提取 2 段产品视频和 1 张优惠图，按原音频时间线在我方画布重组；禁止原片整帧、原人物/字幕、绿幕拼贴和整段 CTA 尾接。master/variant 都从同一批独立素材重新合成。
+- 在 `restore_regions` 上增加归一化坐标边界校验：负坐标、越界矩形/圆形、空区域与接近全屏区域均不能作为恢复凭证，保持 fail closed；定向 26/26、worker 746/746。
+- 部署前使用生产 canary 的真实 source、修复后的 v7 plan、17 件重新抽取的独立正文 B-roll、原音频、Interview Peter/Stewie、Minecraft 以及 hard-ad 三件套完整本地合成 `/tmp/remix-local-correct-format/restored-composed.mp4`。结果 1080x1920/30fps/79.5s，H.264 + AAC；debug 明确 `standalone_image_video_assets_no_chroma_key`，正文独立素材 1488 帧，hard ad 独立产品素材 273/273 帧、人物 260 帧、Interview Peter 禁止镜像、keep/reject failure 均为 0。
+- 人工检查正文与 CTA contact sheet：Mozilla/Copilot 缺失段已连续恢复为独立卡片，画布仍是跑酷 + 我方人物；CTA 依次出现两个产品演示和优惠图，均在同一原生画布内，不存在整段原 hard ad 接回或绿幕式画中画。线上 exclusive/variant/master 仍全部暂停，下一步只部署并恢复同一 canary。

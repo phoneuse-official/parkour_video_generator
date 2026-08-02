@@ -26,6 +26,7 @@ OMIT_REVIEW_TOLERANCE_SEC = 0.12
 # collapsed sparse findings into one huge min..max omission window.
 MAX_SAFE_FALLBACK_SPANS = 96
 SOURCE_CARD_PRESENTATION = "source_card"
+RESTORE_REGIONS_PRESENTATION = "restore_regions"
 TERMINAL_STRIP_FALLBACK = "terminal_omit"
 FULL_FRAME_REGION = {
     "shape": "rect",
@@ -906,6 +907,56 @@ def _card_regions(regions: object, fallback_id: str, issue_type: str) -> list[di
     return carded
 
 
+def _issue_regions_at(issue: dict[str, Any], target: float) -> list[dict[str, object]]:
+    keyframes = [
+        row
+        for row in list(issue.get("suggested_regions_keyframes") or [])
+        if isinstance(row, dict) and isinstance(row.get("regions_norm"), list)
+    ]
+    if not keyframes:
+        return []
+    nearest = min(
+        keyframes,
+        key=lambda row: abs(_finite_float(row.get("t"), target) - target),
+    )
+    return [
+        copy.deepcopy(region)
+        for region in list(nearest.get("regions_norm") or [])
+        if isinstance(region, dict)
+    ]
+
+
+def _bbox_for_regions(regions: list[dict[str, object]]) -> dict[str, float] | None:
+    bounds: list[tuple[float, float, float, float]] = []
+    for region in regions:
+        if str(region.get("shape") or "rect") == "circle":
+            cx = _finite_float(region.get("cx"))
+            cy = _finite_float(region.get("cy"))
+            radius = max(0.0, _finite_float(region.get("r")))
+            bounds.append((cx - radius, cy - radius, cx + radius, cy + radius))
+        else:
+            x = _finite_float(region.get("x"))
+            y = _finite_float(region.get("y"))
+            width = max(0.0, _finite_float(region.get("w")))
+            height = max(0.0, _finite_float(region.get("h")))
+            if width > 0.0 and height > 0.0:
+                bounds.append((x, y, x + width, y + height))
+    if not bounds:
+        return None
+    x0 = max(0.0, min(row[0] for row in bounds))
+    y0 = max(0.0, min(row[1] for row in bounds))
+    x1 = min(1.0, max(row[2] for row in bounds))
+    y1 = min(1.0, max(row[3] for row in bounds))
+    if x1 <= x0 or y1 <= y0:
+        return None
+    return {
+        "x": round(x0, 6),
+        "y": round(y0, 6),
+        "w": round(x1 - x0, 6),
+        "h": round(y1 - y0, 6),
+    }
+
+
 def _regions_are_card_safe(regions: object) -> bool:
     if not isinstance(regions, list) or not regions:
         return False
@@ -923,6 +974,41 @@ def _regions_are_card_safe(regions: object) -> bool:
             return False
         total_area += width * height
     return 0.0 < total_area <= 0.72
+
+
+def _regions_are_restore_safe(regions: object) -> bool:
+    """Reject malformed review geometry without changing legacy card fallback."""
+    if not _regions_are_card_safe(regions):
+        return False
+    for region in regions if isinstance(regions, list) else []:
+        shape = str(region.get("shape") or "rect").strip().lower()
+        if shape == "circle":
+            cx = _finite_float(region.get("cx"))
+            cy = _finite_float(region.get("cy"))
+            radius = _finite_float(region.get("r"))
+            if (
+                radius <= 0.0
+                or cx - radius < 0.0
+                or cy - radius < 0.0
+                or cx + radius > 1.0
+                or cy + radius > 1.0
+            ):
+                return False
+            continue
+        x = _finite_float(region.get("x"))
+        y = _finite_float(region.get("y"))
+        width = _finite_float(region.get("w"))
+        height = _finite_float(region.get("h"))
+        if (
+            width <= 0.0
+            or height <= 0.0
+            or x < 0.0
+            or y < 0.0
+            or x + width > 1.0
+            or y + height > 1.0
+        ):
+            return False
+    return True
 
 
 def _nearest_frame(rows: list[dict[str, object]], target: float) -> dict[str, object]:
@@ -977,6 +1063,12 @@ def _apply_issue_to_frames(
         return current, 0, strategy
 
     effective_strategy = strategy
+    if strategy == RESTORE_REGIONS_PRESENTATION:
+        if any(
+            not _regions_are_restore_safe(_issue_regions_at(issue, time_sec))
+            for time_sec in patch_times
+        ):
+            return current, 0, strategy
     if strategy == SOURCE_CARD_PRESENTATION:
         for time_sec in patch_times:
             row = rows_by_time.get(time_sec) or _nearest_frame(current, time_sec)
@@ -994,7 +1086,18 @@ def _apply_issue_to_frames(
         row = rows_by_time.get(time_sec) or _nearest_frame(current, time_sec)
         updated = copy.deepcopy(row)
         updated["time_sec"] = round(time_sec, 3)
-        if effective_strategy == SOURCE_CARD_PRESENTATION:
+        if effective_strategy == RESTORE_REGIONS_PRESENTATION:
+            restored_regions = _card_regions(
+                _issue_regions_at(issue, time_sec),
+                fallback_id,
+                issue_type,
+            )
+            updated["action"] = "keep_regions"
+            updated["regions_norm"] = restored_regions
+            updated["bbox_norm"] = _bbox_for_regions(restored_regions)
+            updated["safe_fallback"] = RESTORE_REGIONS_PRESENTATION
+            _append_note(updated, f"safe fallback restore: {issue_type}")
+        elif effective_strategy == SOURCE_CARD_PRESENTATION:
             updated["regions_norm"] = _card_regions(
                 updated.get("regions_norm"),
                 fallback_id,
@@ -1079,6 +1182,11 @@ def _apply_issue_to_segments(
     end = max(start + 0.12, raw_end + SAFE_FALLBACK_PAD_SEC)
     issue_type = normalize_extraction_issue_type(issue.get("type"))
     effective_strategy = strategy
+    if strategy == RESTORE_REGIONS_PRESENTATION:
+        if not _regions_are_restore_safe(_issue_regions_at(issue, start)) or not _regions_are_restore_safe(
+            _issue_regions_at(issue, end)
+        ):
+            return [copy.deepcopy(segment) for segment in segments], 0, strategy
     if strategy == SOURCE_CARD_PRESENTATION:
         overlapping = [
             segment
@@ -1107,14 +1215,31 @@ def _apply_issue_to_segments(
             rebuilt.append(copy.deepcopy(segment))
             continue
         before = _slice_segment(segment, seg_start, overlap_start)
-        middle = _slice_segment(
-            segment,
-            overlap_start,
-            overlap_end,
-            strategy=effective_strategy,
-            fallback_id=fallback_id,
-            issue_type=issue_type,
-        )
+        if effective_strategy == RESTORE_REGIONS_PRESENTATION:
+            middle = _slice_segment(segment, overlap_start, overlap_end)
+            if middle is not None:
+                start_regions = _card_regions(
+                    _issue_regions_at(issue, overlap_start), fallback_id, issue_type
+                )
+                end_regions = _card_regions(
+                    _issue_regions_at(issue, overlap_end), fallback_id, issue_type
+                )
+                middle["action"] = "keep_regions"
+                middle["regions_keyframes"] = [
+                    {"t": round(overlap_start, 3), "regions_norm": start_regions},
+                    {"t": round(overlap_end, 3), "regions_norm": end_regions},
+                ]
+                middle["safe_fallback"] = RESTORE_REGIONS_PRESENTATION
+                _append_note(middle, f"safe fallback restore: {issue_type}")
+        else:
+            middle = _slice_segment(
+                segment,
+                overlap_start,
+                overlap_end,
+                strategy=effective_strategy,
+                fallback_id=fallback_id,
+                issue_type=issue_type,
+            )
         after = _slice_segment(segment, overlap_end, seg_end)
         rebuilt.extend(part for part in (before, middle, after) if part is not None)
         changed += 1
@@ -1146,7 +1271,11 @@ def build_safe_fallback_plan(
     ordered_issues = sorted(
         budgeted_issues,
         key=lambda pair: (
-            0 if broll_safe_fallback_strategy(pair[1]) == SOURCE_CARD_PRESENTATION else 1,
+            {
+                RESTORE_REGIONS_PRESENTATION: 0,
+                SOURCE_CARD_PRESENTATION: 1,
+                "omit": 2,
+            }.get(broll_safe_fallback_strategy(pair[1]), 3),
             _finite_float(pair[1].get("start")),
         ),
     )

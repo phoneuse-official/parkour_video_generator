@@ -227,6 +227,112 @@ class BrollRecoveryTests(unittest.TestCase):
         self.assertLess(float(omitted[0]["start"]), 0.5)
         self.assertGreater(float(omitted[0]["end"]), 1.0)
 
+    def test_missing_material_restores_reviewed_regions_instead_of_omitting_them(self) -> None:
+        plan = {
+            "frames": [
+                {
+                    "time_sec": float(second),
+                    "action": "full_green",
+                    "regions_norm": [],
+                    "bbox_norm": None,
+                }
+                for second in range(35, 48)
+            ]
+        }
+        issue = {
+            "type": "missing_material",
+            "severity": "high",
+            "start": 35.64,
+            "end": 46.4,
+            "suggested_action": "keep_regions",
+            "suggested_regions_keyframes": [
+                {
+                    "t": 35.64,
+                    "regions_norm": [
+                        {"shape": "rect", "x": 0.05, "y": 0.0, "w": 0.9, "h": 0.41}
+                    ],
+                }
+            ],
+        }
+
+        recovered, events = build_safe_fallback_plan(plan, [issue])
+
+        self.assertEqual(len(events), 1)
+        self.assertEqual(events[0]["strategy"], "restore_regions")
+        restored = [
+            row
+            for row in recovered["frames"]
+            if row.get("safe_fallback") == "restore_regions"
+        ]
+        self.assertTrue(restored)
+        self.assertTrue(all(row["action"] == "keep_regions" for row in restored))
+        self.assertTrue(
+            all(row["regions_norm"][0]["presentation"] == "source_card" for row in restored)
+        )
+        delivery = delivery_qa_after_safe_fallback(
+            {"pass": False, "issues": [issue]},
+            events,
+        )
+        self.assertTrue(delivery["pass"])
+
+    def test_missing_material_with_unsafe_full_frame_restore_stays_blocking(self) -> None:
+        issue = {
+            "type": "missing_material",
+            "start": 1.0,
+            "end": 2.0,
+            "suggested_action": "keep_regions",
+            "suggested_regions_keyframes": [
+                {
+                    "t": 1.0,
+                    "regions_norm": [
+                        {"shape": "rect", "x": 0.0, "y": 0.0, "w": 1.0, "h": 1.0}
+                    ],
+                }
+            ],
+        }
+        recovered, events = build_safe_fallback_plan(
+            {
+                "frames": [
+                    {"time_sec": 1.0, "action": "full_green", "regions_norm": []},
+                    {"time_sec": 2.0, "action": "full_green", "regions_norm": []},
+                ]
+            },
+            [issue],
+        )
+
+        self.assertEqual(events, [])
+        self.assertEqual(recovered["frames"][0]["action"], "full_green")
+        delivery = delivery_qa_after_safe_fallback(
+            {"pass": False, "issues": [issue]}, events
+        )
+        self.assertFalse(delivery["pass"])
+
+    def test_missing_material_with_out_of_bounds_restore_stays_blocking(self) -> None:
+        issue = {
+            "type": "missing_material",
+            "start": 1.0,
+            "end": 2.0,
+            "suggested_action": "keep_regions",
+            "suggested_regions_keyframes": [
+                {
+                    "t": 1.0,
+                    "regions_norm": [
+                        {"shape": "rect", "x": 0.8, "y": 0.1, "w": 0.4, "h": 0.3}
+                    ],
+                }
+            ],
+        }
+        plan = {
+            "frames": [
+                {"time_sec": 1.0, "action": "full_green", "regions_norm": []}
+            ]
+        }
+
+        recovered, events = build_safe_fallback_plan(plan, [issue])
+
+        self.assertEqual(events, [])
+        self.assertEqual(recovered["frames"][0]["action"], "full_green")
+
     def test_full_frame_background_leak_is_omitted_instead_of_carded(self) -> None:
         plan = {
             "frames": [

@@ -100,6 +100,27 @@ class ExtractionReleasePolicyTests(unittest.TestCase):
             "omit",
         )
         self.assertEqual(
+            broll_safe_fallback_strategy(
+                {
+                    "type": "missing_material",
+                    "suggested_action": "keep_regions",
+                    "suggested_regions_keyframes": [
+                        {
+                            "t": 1.0,
+                            "regions_norm": [
+                                {"shape": "rect", "x": 0.1, "y": 0.0, "w": 0.8, "h": 0.4}
+                            ],
+                        }
+                    ],
+                }
+            ),
+            "restore_regions",
+        )
+        self.assertEqual(
+            broll_safe_fallback_strategy({"type": "missing_material"}),
+            "omit",
+        )
+        self.assertEqual(
             broll_safe_fallback_strategy({"type": "wrong_region"}),
             "",
         )
