@@ -1622,6 +1622,162 @@ def accept_v7c_repaired_edge_warning(
     return payload
 
 
+def accept_bounded_transition_edge_warnings(
+    qa_payload: dict[str, object],
+    *,
+    selected_version: str,
+    hard_ad_start_sec: float | None,
+) -> dict[str, object]:
+    """Accept only short B-roll transition-edge background slivers.
+
+    Standalone B-roll assets can contain a few source-transition frames while
+    a card is sliding, dropping, fading, or scaling into place.  The operator
+    explicitly accepts a small edge leak in those frames.  Keep the exception
+    quantitative and post-review: it is unavailable before the second bounded
+    cleanup, for fallback reviews, beyond the protected hard-ad boundary, or
+    for any identity, subtitle, character, wrong-region, or material-loss
+    finding.
+    """
+
+    payload = dict(qa_payload or {})
+    issues = [item for item in list(payload.get("issues") or []) if isinstance(item, dict)]
+    if (
+        selected_version not in {"v7b_residual_cleanup", "v7c_residual_cleanup"}
+        or not issues
+        or len(issues) > 12
+        or payload_is_fallback(payload)
+        or hard_ad_start_sec is None
+        or float(hard_ad_start_sec) <= 0.0
+    ):
+        return payload
+
+    safe_fallback = (
+        dict(payload.get("safe_fallback") or {})
+        if isinstance(payload.get("safe_fallback"), dict)
+        else {}
+    )
+    try:
+        uncovered_issue_count = int(safe_fallback.get("uncovered_issue_count") or 0)
+    except (TypeError, ValueError):
+        return payload
+    events = [
+        event
+        for event in list(safe_fallback.get("events") or [])
+        if isinstance(event, dict)
+    ]
+    allowed_event_strategies = {"omit", "restore_regions"}
+    if (
+        safe_fallback.get("applied") is not True
+        or safe_fallback.get("post_render_reviewed") is not True
+        or safe_fallback.get("bookkeeping_pass") is not True
+        or uncovered_issue_count != 0
+        or safe_fallback.get("terminal_no_broll_delivery") is True
+        or not events
+        or any(
+            str(event.get("strategy") or "").strip().casefold()
+            not in allowed_event_strategies
+            for event in events
+        )
+    ):
+        return payload
+
+    forbidden_markers = (
+        "character",
+        "creator",
+        "person",
+        "face",
+        "subtitle",
+        "caption",
+        "watermark",
+        "username",
+        "handle",
+        "identity",
+        "wrong region",
+        "wrong-region",
+        "missing material",
+        "overtrim",
+    )
+    transition_markers = (
+        "slide",
+        "drop",
+        "exit",
+        "entry",
+        "enter",
+        "fade",
+        "zoom",
+        "scale",
+        "transition",
+        "appear",
+        "edge",
+        "border",
+        "fringe",
+        "margin",
+        "sliver",
+    )
+    background_markers = (
+        "background",
+        "gameplay",
+        "sky",
+        "mountain",
+    )
+    total_duration = 0.0
+    accepted_issues: list[dict[str, object]] = []
+    for issue in issues:
+        issue_type = str(issue.get("type") or "").strip().casefold().replace("-", "_")
+        action = str(issue.get("suggested_action") or "").strip().casefold()
+        risk_text = str(issue.get("description") or "").strip().casefold()
+        try:
+            issue_start = float(issue.get("start") or 0.0)
+            issue_end = float(issue.get("end") or issue_start)
+        except (TypeError, ValueError):
+            return payload
+        duration = issue_end - issue_start
+        if (
+            issue_type != "background_leak"
+            or action not in {"full_green", "adjust_regions"}
+            or duration <= 0.0
+            or duration > 0.25 + 1e-6
+            or issue_start < 0.0
+            or issue_end > float(hard_ad_start_sec) + 1e-6
+            or issue.get("material_present") is True
+            or any(marker in risk_text for marker in forbidden_markers)
+            or not any(marker in risk_text for marker in transition_markers)
+            or not any(marker in risk_text for marker in background_markers)
+        ):
+            return payload
+        total_duration += duration
+        accepted_issues.append(dict(issue))
+
+    max_total_duration = min(2.0, float(hard_ad_start_sec) * 0.05)
+    if total_duration > max_total_duration + 1e-6:
+        return payload
+
+    warning = {
+        "disposition": "accepted_bounded_transition_edge_slivers",
+        "issue_count": len(accepted_issues),
+        "total_duration_sec": round(total_duration, 3),
+        "max_issue_duration_sec": round(
+            max(float(issue["end"]) - float(issue["start"]) for issue in accepted_issues),
+            3,
+        ),
+        "body_ratio": round(total_duration / float(hard_ad_start_sec), 5),
+        "issues": accepted_issues,
+    }
+    meta = dict(payload.get("meta") or {})
+    meta["bounded_transition_edge_warning"] = warning
+    payload["meta"] = meta
+    payload["issues"] = []
+    payload["pass"] = True
+    payload["summary"] = (
+        f"{str(payload.get('summary') or '').strip()} "
+        f"Accepted {len(accepted_issues)} short B-roll transition-edge sliver(s) "
+        f"covering {total_duration:.3f}s ({total_duration / float(hard_ad_start_sec):.2%} "
+        "of the body); no identity, subtitle, character, wrong-region, or "
+        "hard-ad finding was waived."
+    ).strip()
+    return payload
+
+
 def resolve_terminal_strip_source(
     *,
     selected_plan: Path,
@@ -3177,6 +3333,36 @@ def main() -> int:
                 plan=selected_plan,
             ),
             "dense_verified_clean_rect_warning": True,
+            "recovery_budget_exhausted": True,
+            "terminal_no_broll_delivery": False,
+        }
+
+    transition_edge_final_qa = accept_bounded_transition_edge_warnings(
+        selected_final_qa_payload,
+        selected_version=selected_version,
+        hard_ad_start_sec=args.hard_ad_start_sec,
+    )
+    if bool(transition_edge_final_qa.get("pass")) and not bool(
+        selected_final_qa_payload.get("pass")
+    ):
+        selected_final_qa_payload = transition_edge_final_qa
+        write_json(selected_final_qa_path, selected_final_qa_payload)
+        selected_dense_keep = {
+            **selected_dense_keep,
+            "payload": {
+                "pass": True,
+                "flagged_count": 0,
+                "issues": [],
+                "bounded_transition_edge_warning": True,
+            },
+        }
+        gate_result = {
+            **forced_delivery_gate(
+                selected_final_qa_payload,
+                video=selected_video,
+                plan=selected_plan,
+            ),
+            "bounded_transition_edge_warning": True,
             "recovery_budget_exhausted": True,
             "terminal_no_broll_delivery": False,
         }

@@ -250,6 +250,108 @@ class ResidualCleanupHardAdScopeTests(unittest.TestCase):
             )["pass"]
         )
 
+    def test_v7b_accepts_only_bounded_transition_edge_background_slivers(self) -> None:
+        issues = [
+            {
+                "start": start,
+                "end": end,
+                "severity": "high",
+                "type": "background_leak",
+                "description": description,
+                "suggested_action": "full_green",
+            }
+            for start, end, description in (
+                (0.70, 0.92, "Panel slides out; gameplay background is exposed at the right edge."),
+                (9.80, 10.02, "Panel drops down to exit; sky background appears at the top edge."),
+                (13.45, 13.50, "Panel zoom-in transition briefly shows background at both edges."),
+                (20.80, 21.00, "Panel drops down to exit; gameplay background appears at the top."),
+                (28.80, 29.00, "Article slides out; background appears at the edge."),
+                (32.50, 32.72, "Graphic drops down to exit; mountain background appears."),
+                (36.80, 37.02, "Article slides out; gameplay background is exposed at the edge."),
+                (38.90, 39.115, "Panel drops down to exit; background is exposed at the top edge."),
+                (40.92, 41.15, "Before the panel appears, snowy background shows at the edge."),
+                (43.80, 44.02, "Graphic drops down to exit; gameplay background appears."),
+            )
+        ]
+        payload = {
+            "pass": False,
+            "issues": issues,
+            "safe_fallback": {
+                "applied": True,
+                "post_render_reviewed": True,
+                "bookkeeping_pass": True,
+                "uncovered_issue_count": 0,
+                "terminal_no_broll_delivery": False,
+                "events": [
+                    {"strategy": "restore_regions"},
+                    {"strategy": "omit"},
+                ],
+            },
+        }
+
+        accepted = precise_v1.accept_bounded_transition_edge_warnings(
+            payload,
+            selected_version="v7b_residual_cleanup",
+            hard_ad_start_sec=46.144,
+        )
+
+        self.assertTrue(accepted["pass"])
+        self.assertEqual(accepted["issues"], [])
+        warning = accepted["meta"]["bounded_transition_edge_warning"]
+        self.assertEqual(warning["issue_count"], 10)
+        self.assertAlmostEqual(warning["total_duration_sec"], 1.995, places=3)
+
+    def test_v7b_transition_edge_tolerance_keeps_safety_classes_fail_closed(self) -> None:
+        base = {
+            "pass": False,
+            "issues": [
+                {
+                    "start": 1.0,
+                    "end": 1.2,
+                    "severity": "high",
+                    "type": "background_leak",
+                    "description": "Panel slides out and gameplay background appears at the edge.",
+                    "suggested_action": "full_green",
+                }
+            ],
+            "safe_fallback": {
+                "applied": True,
+                "post_render_reviewed": True,
+                "bookkeeping_pass": True,
+                "uncovered_issue_count": 0,
+                "terminal_no_broll_delivery": False,
+                "events": [{"strategy": "restore_regions"}],
+            },
+        }
+
+        for mutation in (
+            {"type": "subtitle_leak", "description": "Source subtitle remains at the edge."},
+            {"type": "character_leak", "description": "Source person remains at the edge."},
+            {"end": 1.31},
+            {"end": 47.0},
+            {"description": "The whole gameplay background remains inside the card."},
+        ):
+            attacked = json.loads(json.dumps(base))
+            attacked["issues"][0].update(mutation)
+            self.assertFalse(
+                precise_v1.accept_bounded_transition_edge_warnings(
+                    attacked,
+                    selected_version="v7b_residual_cleanup",
+                    hard_ad_start_sec=46.144,
+                )["pass"],
+                mutation,
+            )
+
+        attacked = json.loads(json.dumps(base))
+        attacked["fallback"] = True
+        self.assertFalse(
+            precise_v1.accept_bounded_transition_edge_warnings(
+                attacked,
+                selected_version="v7b_residual_cleanup",
+                hard_ad_start_sec=46.144,
+            )["pass"]
+        )
+
     def test_residual_cleanup_clamps_crossing_issue_and_excludes_hard_ad_issue(self) -> None:
         issues = precise_v1.residual_issues_before_hard_ad(
             {
