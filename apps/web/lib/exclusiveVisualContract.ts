@@ -609,6 +609,37 @@ function hookCandidateRank(
   );
 }
 
+/** Keep the retention-first hook pool, but do not pin every similar script to
+ * its single top row forever. Candidates inside the same hook/meme tier and a
+ * negligible score band are quality-equivalent; pick among them from the
+ * exact script hash so retries stay deterministic while adjacent videos gain
+ * a different opening. */
+function diverseHookCandidate(
+  candidates: readonly DapitalLibraryCandidateSummary[],
+  scriptSeed: string,
+): DapitalLibraryCandidateSummary | undefined {
+  const ranked = [...candidates].sort(hookCandidateRank);
+  const best = ranked[0];
+  if (!best) return undefined;
+  const hookTag = (candidate: DapitalLibraryCandidateSummary) =>
+    (candidate.hookUseCases?.length ?? 0) > 0 ? 1 : 0;
+  const memePool = (candidate: DapitalLibraryCandidateSummary) =>
+    HOOK_LIBRARY_MANIFEST_PATTERN.test(candidate.sourceManifest ?? "") ||
+    candidate.memeCategories.length > 0
+      ? 1
+      : 0;
+  const cohort = ranked.filter((candidate) =>
+    hookTag(candidate) === hookTag(best) &&
+    memePool(candidate) === memePool(best) &&
+    candidate.score >= best.score - 4
+  );
+  const bucket = Number.parseInt(
+    createHash("sha256").update(scriptSeed).digest("hex").slice(0, 8),
+    16,
+  );
+  return cohort[bucket % cohort.length] ?? best;
+}
+
 function officialFirstAppearanceRank(candidate: DapitalLibraryCandidateSummary): number {
   const idText = [
     candidate.clipId,
@@ -1079,7 +1110,13 @@ export async function buildExclusiveVisualContract(params: {
       // shock clips over keyword-matched generic stock); other semantic lines
       // keep strong-relevance first.
       const primary = line.slot === "hook_graphic"
-        ? fallback[0] ?? gallery[0]
+        ? topicSourced
+          // A real news hook should open on the strongest literal/semantic
+          // match when one exists; a random reaction meme throws away the
+          // card's information advantage. The retention pool remains the
+          // bounded fallback when the library has no real match.
+          ? gallery[0] ?? diverseHookCandidate(fallback, `${scriptSha256}:${line.lineNumber}`)
+          : diverseHookCandidate(fallback, `${scriptSha256}:${line.lineNumber}`) ?? gallery[0]
         : gallery[0] ?? fallback[0];
       if (primary) {
         line.assetIds = [primary.clipId];

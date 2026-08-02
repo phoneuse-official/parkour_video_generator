@@ -194,6 +194,31 @@ function buildContract(params: {
 }
 
 describe("topic-card news gates", () => {
+  it("prefers a semantically matched news hook over a generic retention meme", async () => {
+    const contract = await buildContract({
+      companyId: "dapital",
+      script: DAPITAL_NEWS_SCRIPT,
+      ctaTokens: ["ALPHA"],
+      topicScope: { topicId: CLUELY_TOPIC_ID, factClaims: DAPITAL_NEWS_FACTS },
+      loader: async (params) => {
+        if (params.slot !== "hook_graphic") return fullLibraryLoader(params);
+        const semantic = libraryCandidate(params);
+        semantic.clipId = "news-hook-semantic";
+        semantic.score = 120;
+        const meme = libraryCandidate(params);
+        meme.clipId = "generic-reaction-meme";
+        meme.score = 200;
+        meme.summary = "Man plays guitar while the crowd reacts";
+        meme.semanticTags = ["guitar", "crowd", "reaction"];
+        meme.memeCategories = ["shock"];
+        meme.sourceManifest = "generic-meme-hook.yaml";
+        return [meme, semantic];
+      },
+    });
+    assert.equal(contract.approved, true, contract.errors.join("; "));
+    assert.deepEqual(contract.lines[0].assetIds, ["news-hook-semantic"]);
+  });
+
   it("passes a card-sourced script naming a real company with a real number end to end", async () => {
     // Writer-slot and canonical-copy gates are untouched by the relaxation.
     assert.deepEqual(

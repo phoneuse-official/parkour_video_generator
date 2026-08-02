@@ -393,6 +393,39 @@ describe("exclusive visual contract", () => {
     );
   });
 
+  it("rotates only quality-equivalent retention hooks across distinct scripts", async () => {
+    const selected = new Set<string>();
+    for (const label of ["amber", "blue", "coral", "denim", "ember", "frost", "green", "hazel"]) {
+      const script = [
+        `Stewie: My ${label} market tab yelled first and I treated the loudest post like gospel.`,
+        "Peter: You trusted a loud post before reading the quieter replies beside it.",
+        "Stewie: I reopened the original post beside my notes on the laptop screen.",
+        "Peter: I compared the post timeline with the notes beside my keyboard.",
+        "Stewie: Dapital keeps market posts together while I compare their context.",
+        "Peter: Comment ALPHA and I'll send you my checklist for checking original posts.",
+      ].join("\n");
+      const contract = await buildExclusiveVisualContract({
+        companyId: "dapital",
+        referenceId: `hook-${label}`,
+        script,
+        approvedCtaTokens: ["ALPHA"],
+        candidateLoader: async ({ slot, segment }) => {
+          if (slot !== "hook_graphic") return fullyApprovedLoader({ slot, segment });
+          return [
+            candidate(slot, { clipId: "hook-a", score: 94, sourceManifest: "meme-hook-a.yaml" }),
+            candidate(slot, { clipId: "hook-b", score: 92, sourceManifest: "meme-hook-b.yaml" }),
+            candidate(slot, { clipId: "hook-c", score: 90, sourceManifest: "meme-hook-c.yaml" }),
+            candidate(slot, { clipId: "hook-weak", score: 70, sourceManifest: "meme-hook-weak.yaml" }),
+          ];
+        },
+      });
+      assert.equal(contract.approved, true, contract.errors.join("; "));
+      selected.add(contract.lines[0].assetIds[0]);
+      assert.notEqual(contract.lines[0].assetIds[0], "hook-weak");
+    }
+    assert.ok(selected.size >= 2, `expected hook diversity, got ${[...selected].join(", ")}`);
+  });
+
   it("binds every contract row to the real script expectation and slot before AI is allowed", async () => {
     const script = [
       "Stewie: My laptop froze while a crowded market post filled the screen.",
