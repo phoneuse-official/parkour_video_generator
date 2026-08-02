@@ -123,14 +123,30 @@ def issue_survives_terminal_no_broll(issue: Any) -> bool:
 
 
 def broll_safe_fallback_strategy(issue: Any) -> str:
-    if not issue_blocks_broll_release(issue) or issue_is_fatal_broll_failure(issue):
+    if not isinstance(issue, dict) or issue_is_fatal_broll_failure(issue):
         return ""
     issue_type = normalize_extraction_issue_type(issue.get("type"))
-    if issue_type == "missing_material":
+    # Reviewers often return corrected crop geometry for a real source panel.
+    # Applying that geometry is the only recovery that preserves the operator's
+    # required output (source B-roll re-cut onto our Minecraft/character canvas).
+    # The old policy used the current, already-leaking crop for background leaks;
+    # when the re-review failed it omitted the whole interval and could collapse
+    # a useful body timeline to zero B-roll.  Trust only explicit, bounded
+    # keep/adjust suggestions with keyframes; malformed or geometry-free reports
+    # retain their existing card/omit fail-safe below.
+    if issue_type in {
+        "background_leak",
+        "missing_material",
+        "overtrimmed",
+        "undertrimmed",
+    }:
         action = normalize_extraction_issue_type(issue.get("suggested_action"))
         keyframes = issue.get("suggested_regions_keyframes")
         if action in {"keep_regions", "adjust_regions"} and isinstance(keyframes, list) and keyframes:
             return "restore_regions"
+    if not issue_blocks_broll_release(issue):
+        return ""
+    if issue_type == "missing_material":
         return "omit"
     if issue_type in SOURCE_CARD_FALLBACK_ISSUE_TYPES:
         return "source_card"

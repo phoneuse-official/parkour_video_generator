@@ -739,3 +739,57 @@
 - variant 越过旧失败点 42%，完成 Background Composite → Subtitle Render → Packaging，于 15:06:07 UTC COMPLETED。最终 79.976s、1080×1920、H.264 + AAC 双声道、72,556,422 bytes；debug body=808、hard-ad=273/273、hard-ad characters=260、explicit speaker track。Interview Peter 使用正式黄色资产且不镜像，仅 Stewie 做 variant 镜像。
 - 生产正文/CTA contact sheet 人工通过：Minecraft 新背景 + 我方人物/字幕 + 独立媒体卡；CTA 仍为两段产品视频与一张优惠图在同一原生画布内重组。variant 与 parent 平均 frame-hash similarity=0.5423、max=0.7656，不是 master-in-master；音乐、voice、背景、布局/位移 profile 均生效。
 - 暂未铺剩余 64：代码复核发现 fan-out endpoint 自身仍会在创建 rows 前重读已被 janitor 清空的 live parent 质量合同，属于同一竞态的入口侧残留。正在将 fan-out 也改为 snapshot quality proof + snapshot artifacts；完成第二次本地/回归/部署后再铺。
+
+### 2026-08-02 15:07–15:24 UTC — `3ba6feb` 部署；65 个 variant 原子铺出并进入首轮画面验收
+
+- fan-out endpoint 改为从 jobs 树外 snapshot 读取 deterministic quality proof 和稳定 artifacts；proof 仍校验 version/ok/jobId、父 row 仍选择 `peter_interviewcoder`，错误 Peter 不能借用旧 proof。新增 live parent 部分清理后仍可 fanout、live source 回收后 proof 仍成立及 Peter 不一致 fail-closed 回归；worker 全套 `751/751`、compile/diff clean。
+- 修复提交推送并按正常 `scripts/deploy-vps.sh` 部署为 `3ba6feb82d56377e6b2ba29934acd2590c5699fb`。pre-build 备份 `/Users/abdullaababakre/.parkourforge/backups/20260802T151409Z-4ef558ba`、pre-activation 备份 `/Users/abdullaababakre/.parkourforge/backups/20260802T151613Z-95a0685b`；identity/smoke 通过，五服务 active。
+- 部署监测切换为 `pf-codex-monitor-3ba6feb.service`，每 30 秒写 `/data/parkourforge/runtime/ops/monitor-2026-08-02-3ba6feb.jsonl`；`pf-auto-variants` inactive。Cluely/Dapital 120 goal 继续保持 114/92 个 PAUSED、live=0。
+- 经正式 authenticated `batch-variants` endpoint 一次创建剩余 64 个 variant；响应 `existingCount=1 / count=64 / totalCount=65`。数据库核实 variant index 恰好 1..65、无缺号/重复，Peter/hard-ad 合同违规为 0。
+- 首轮 3 个进入 Background Composite，余 61 QUEUED；15:23 UTC 状态为 1 COMPLETED、3 PROCESSING、61 QUEUED，无失败，磁盘剩余约 53.4GiB。首轮完成前继续以真实 debug + contact sheet 验收“原音频和逐件独立 B-roll → Minecraft + 我方 Peter/Stewie + 我方字幕”，不把 DB COMPLETED 单独视为合格。
+- 操作员再次消歧：这里的“提取原 hard ad 音频和 B-roll”不是只处理广告，也不是沿用原 CTA 画布；整支原视频只提供原音频和逐件摘出的正文/广告 B-roll。hard ad 恰好两段产品视频 + 一张优惠图按原时间线贴到同一个 Minecraft/Peter/Stewie/字幕模板；禁止原片整帧、原人物层、绿幕抠像、raw CTA 尾接和 master-in-master。该合同继续作为首轮与后续批量的发布门。
+
+### 2026-08-02 15:24–15:42 UTC — 首轮 3 个 variant 生产成片通过结构与视觉验收
+
+- 首轮 v2/v3/v4 三路真实 1080×1920 合成均完成，0 失败。三份 compose debug 一致证明：`broll_render_strategy=standalone_image_video_assets_no_chroma_key`、正文独立素材 808 帧、hard ad 产品素材 273/273 帧、hard-ad 我方角色 260 帧、`masked_source_region_frames=0`、`safe_fallback_source_card_frames=0`、`track_source=explicit_speaker_track`、Interview Peter 禁止水平镜像。
+- v2 最终文件 H.264 + AAC 双声道、80.253s、70,311,310 bytes；v3/v4 也均正式 COMPLETED。正文与 CTA contact sheet 写入 `/data/parkourforge/runtime/ops/job_b6216796_v{2,3,4}-{body,cta}-contact.jpg` 并逐张人工复核。
+- 三支正文均为不同 Minecraft 背景 + 我方 Peter/Stewie/字幕，软件截图/录屏作为独立矩形卡片按原时间线出现；没有原视频整帧、原人物层或绿幕抠像。CTA 均在相同原生模板里依次重组两段产品录屏与一张优惠图，保留原广告音频、我方人物和字幕，不是 raw CTA 尾接。`peter_interviewcoder` 为黄色正式资产且不镜像。
+- v2 与 v4 平均 frame-hash similarity=0.5632、max=0.8906、48 个采样，视觉上背景/角色姿态/字幕模板/卡片位置均有显著变化；不是 master-in-master 或伪变体。
+- v3 的 `signal-yellow-boxed` 字幕编码明显慢于 v2/v4，但进程持续占用 CPU、先完成静音字幕视频再完成音频 mux，最终正常 COMPLETED；判定为模板成本而非 worker 卡死/资产缺失。
+- 外部 janitor 在 v4 完成后删除其 scratch work-dir；权威 render-artifact DB 已先记录 content-addressed 持久副本 `/data/parkourforge/generated/history/remix-artifacts/e327761c...mp4`，70,770,670 bytes、availability=available，contact sheet 从该副本成功生成。故 scratch `final_path` 暂时不存在不等于成片丢失，后续验收统一先解析 artifact store。
+- 首轮通过后剩余队列继续有界并发；exclusive 两个 120 goal 与 `pf-auto-variants` 仍保持暂停。持续监测 65 个 variant 的失败率、artifact 落盘和磁盘水位。
+
+### 2026-08-02 15:42–15:46 UTC — 放量容量审计；无需删除，7 个新源已可用
+
+- 初看根盘仅约 52–53GiB free，而 8×65 variants + 120+120 exclusive 的预计产物量可能超过 50GiB，因此先运行权威回收器 dry-run，没有直接删文件。根盘 `/data/parkourforge/generated/renders` 的安全候选为 261 个已有下载回执且超过 7 天的旧片，约 21.45GB；未交付活片仍严格拒删。
+- 文件系统核实后容量风险被显著证伪：Remix content-addressed artifact store `/data/parkourforge/generated/history/remix-artifacts` 是独立 `/dev/sdb` 492GB 卷，当前约 138GB used / 329GB available；根盘只承担并发 scratch，外部 janitor 在 artifact 成功入库后回收。故当前没有执行任何删除。
+- catalog 在 04:51 UTC 已刷新到 127 条；`used_remix_source_keys()` 后，≤60s 仍有 11 个真正未 claim 源，足够后续 7 个 master。前七候选覆盖 Google/Anthropic、HTMX、NVIDIA AI courses、Windows/tech 等，时长 43.5–50.6s（另有 59.5s）。
+- 旧 `/root/make-masters.py` 只发 `variantCount=1`，没有显式 `batchVariantTarget=65`，不能直接作为本轮 7×65 权威下单器。后续将通过正式 `/api/jobs` 一次提交 7 个 selected source，并显式绑定 `batchVariantTarget=65`、`hardAdId=ad_c0594f3c`、`stewie_clean+peter_interviewcoder`；当前 65 个 variant 达到稳定样本门前不会提前创建。
+
+### 2026-08-02 15:46–16:13 UTC — 10/10 稳定样本通过；剩余 7 个 master 原子创建
+
+- 当前 canary variant 连续完成 v5–v10；达到 10 个 terminal 样本时精确为 `COMPLETED=10 / FAILED=0 / PROCESSING=3 / QUEUED=52`。artifact DB 同时核实 10 条记录、10/10 `availability=available` 且文件真实存在于独立 `/dev/sdb`；不是只看 job rows。
+- v5/v6/v7 与 v8 的 compose debug 继续全部满足：body standalone B-roll=808 frames、hard ad=273/273、hard-ad characters=260、source-region/chroma fallback=0、Interview Peter 不镜像。v2/v3/v4 的完整 contact sheet 抽检未发现共同缺陷，因此判定达到可创建更多 master 的稳定门；原 65 队列继续有界并发。
+- 通过正式 `/api/jobs` 一次原子提交 7 个真正未 claim 源，并显式设置 `variantCount=1`、`batchVariantTarget=65`、`hardAdId=ad_c0594f3c`、`selectedCharacterIds=[stewie_clean,peter_interviewcoder]`。新 master：`job_ae579877`（DXmNK1iAajW）、`job_10beb0a9`（DOIgqI4gXaa）、`job_4afb44d5`（DPZlvTNCapj）、`job_8a5fc315`（DZz1NnnhxNg）、`job_12bc4453`（DXhC_dcgclT）、`job_af628dc0`（DZxiYbAoB9H）、`job_e6103ade`（DZa_bpEoKrX）。
+- DB 复核：7/7 source claims、7/7 target=65、Peter/hard-ad 合同全一致，children=0；第一个 master 立即进入 Source Download → Preparing Remix input，其余 6 个保持 QUEUED。master lane 与 3 个 variant lane 并行，root free≈53GiB、Remix artifact volume free≈329GiB。
+- 此时 Cluely/Dapital 120 goal 继续 paused，避免在新 master 的源/质量合同尚未实弹通过前把 CPU、供应商和磁盘压力同时拉满。监测继续由 `pf-codex-monitor-3ba6feb.service` 每 30 秒落盘。
+
+### 2026-08-02 16:13–16:45 UTC — 操作员再次锁定 Remix 不可变合同；第二个 master 进入 V5 修复
+
+- 不可变合同重申：原视频只是**原音频 + 逐件独立 B-roll**的素材源；最终画布始终是 Minecraft 跑酷 + 我方 Peter/Stewie + 我方字幕。独立 B-roll 按原时间线贴回，禁止原片整帧、原人物层、绿幕抠像、raw CTA 尾接或 master-in-master。
+- hard ad 同样不是保留/改造原广告画布：仅提取源广告音频、2 段产品视频和 1 张优惠码图，在同一 Minecraft + `peter_interviewcoder`/Stewie + 字幕版式中重组。少量裁剪边缘可容忍，但完成状态不等于质量通过。
+- 新 master `job_ae579877` 已证实 hard-ad manifest 含精确三件：`live_interview_demo` 视频、`dsa_solution_demo` 视频、`discount_code_card` 图片。V4 真实 Final QA 拒绝两个泄漏：41.9–42.6s 卡片消失后的 `background_leak`，以及 47.534s 边界过早造成的 `subtitle_leak`。这是 case 提取/边界 QA 问题，未作放宽。
+- V5 repaired plan/case/video 已生成；16:45 UTC 数据库仍为 PROCESSING / `Precise Extract · V5 Repair` / 67%，心跳持续刷新、ffmpeg 活跃，V5 Final QA 尚未落盘。后续 6 个 master 保持 QUEUED，exclusive 两个 120 goal 继续 paused。
+
+### 2026-08-02 16:45–17:22 UTC — 新 master 有效 B-roll 被收敛梯清空；停线并用真实源完成本地修复
+
+- `job_ae579877` 的 V5 dense audit 真跑 96 个样本、报告 19 个问题；V5/V6 的阻断主要是 source-card crop 过高，仍带入原视频雪地/跑酷背景条。旧恢复策略无视 reviewer 提供的 `adjust_regions + suggested_regions_keyframes`，继续复用已经泄漏的旧 crop，随后 residual rung 只能大量 omit。
+- 对 V4/V5/V6/V7 计划逐一按 hard-ad 边界 47.534s 计算正文可见 B-roll：32.084s / 31.304s / 28.617s / **0.000s**。V7 虽可能通过终极无 B-roll 逻辑，但这会把“原音频 + 独立 B-roll 重组”退化成纯跑酷，明确违反操作员合同，因此没有把状态绿灯当质量通过。
+- 通过正式 batch-action 将其余 6 个尚未开始的 master 全部暂停（changed=6），随后 stop `job_ae579877`（changed=1）；7 个新 master 均为 PAUSED、children=0。没有让旧收敛逻辑继续产片；Cluely/Dapital 120 goal 仍分别保持 114/92 个 PAUSED。
+- 修复不是放宽门禁：`background_leak/missing_material/overtrimmed/undertrimmed` 只有在 reviewer 给出合法有界的 keep/adjust keyframes 时才采用 `restore_regions`；无几何/坏几何继续沿用 source-card/omit fail-safe。非 missing-material crop 修正只能改已有 keep segment，不能把相邻 `full_green` 空档凭空变成 B-roll；dense 160ms 的几何用于修正它实际审阅的完整 director segment。
+- combined recovery 先用 `prefer_dense_repairs` 去掉宽泛 Final-QA 猜测，再合并 frame-level dense 坐标；身份、源字幕、人物泄漏等 fatal/high-risk 类型仍维持 fail closed。production hard-ad workflow 已有双重禁止无 B-roll 交付：precise pipeline 的 `production_broll_required=True` 拒绝 terminal rung，master quality gate 还要求正文 retained B-roll 达到按时长计算的最低秒数。
+- 直接从生产复制 `job_ae579877` 的真实 creator-sanitized source、V4 plan/QA、96 点 dense payload 与字幕轨，在本机走修改后的同一 recovery/render/ledger/compose/burn-subtitle 链。修复计划正文保留 30.659s 独立 B-roll、green gap 16.875s，hard-ad 边界未触碰；20.0/20.5s 只余约 1–2px 可接受边缘，21.0s 没有素材时为纯模板，不再伪造背景卡片。
+- 完整本地成片 `/tmp/remix-ae579877.9Ux6g8/local-final-subtitled.mp4`：56.656s、1080×1920、H.264 + AAC 双声道、37,032,832 bytes。正文始终是 Minecraft + 我方黄色 `peter_interviewcoder`/Stewie + 我方字幕 + 独立 PNG/MP4；无源整帧/绿幕/旧 CTA。hard ad 按原音频时间线依次显示 2 段产品视频和 `interviewpeter20` 优惠图，仍在同一 Minecraft/人物/字幕模板中。
+- compose debug：`broll_render_strategy=standalone_image_video_assets_no_chroma_key`、body standalone=923 frames、hard-ad standalone=272/272 frames、hard-ad characters=269、`masked_source_region_frames=0`、`safe_fallback_source_card_frames=0`、keep/reject failures=0、Interview Peter 禁止镜像。正文与 CTA 两份 contact sheet 已逐帧人工通过。
+- 回归：定向 44/44；worker 完整 `754/754`；compileall、`git diff --check` 全过。改动尚未部署，生产仍为 `3ba6feb`。
+- 为取得正常部署窗口，17:22 UTC 通过正式 batch-action 精确暂停 canary 尚未 claim 的 40 个 QUEUED variants（changed=40 / skipped=0 / missing=0）；当时 22 个已完成、3 个旧 release 正在渲染且不被强杀。等待这 3 个自然收敛后再走正常部署。

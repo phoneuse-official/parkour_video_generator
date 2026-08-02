@@ -1087,6 +1087,15 @@ def _apply_issue_to_frames(
         updated = copy.deepcopy(row)
         updated["time_sec"] = round(time_sec, 3)
         if effective_strategy == RESTORE_REGIONS_PRESENTATION:
+            # A crop correction may only tighten/expand an already-present
+            # source panel.  It must not invent B-roll inside a row the
+            # director explicitly marked full_green.  Missing-material is the
+            # one exception: its contract is specifically to restore absent
+            # material from reviewed geometry.
+            if issue_type != "missing_material" and "keep" not in str(
+                row.get("action") or ""
+            ):
+                continue
             restored_regions = _card_regions(
                 _issue_regions_at(issue, time_sec),
                 fallback_id,
@@ -1114,7 +1123,7 @@ def _apply_issue_to_frames(
         if rows_by_time.get(time_sec) != updated:
             rows_by_time[time_sec] = updated
             changed += 1
-    if round(end, 3) not in rows_by_time:
+    if changed > 0 and round(end, 3) not in rows_by_time:
         rows_by_time[round(end, 3)] = restore
         changed += 1
     return [rows_by_time[key] for key in sorted(rows_by_time)], changed, effective_strategy
@@ -1214,6 +1223,26 @@ def _apply_issue_to_segments(
         if overlap_end - overlap_start <= 1e-6:
             rebuilt.append(copy.deepcopy(segment))
             continue
+        if (
+            effective_strategy == RESTORE_REGIONS_PRESENTATION
+            and issue_type != "missing_material"
+            and "keep" not in str(segment.get("action") or "")
+        ):
+            rebuilt.append(copy.deepcopy(segment))
+            continue
+        if (
+            effective_strategy == RESTORE_REGIONS_PRESENTATION
+            and issue_type != "missing_material"
+        ):
+            # Dense review windows are deliberately short (normally 160 ms),
+            # but their geometry judges the director segment that paints that
+            # window.  Tightening only the sampled sliver leaves the same bad
+            # rectangle on both sides and causes full-video QA to rediscover a
+            # multi-second leak.  Apply the reviewed crop to the complete
+            # overlapping keep segment; full_green gaps remain untouched by
+            # the guard above.
+            overlap_start = seg_start
+            overlap_end = seg_end
         before = _slice_segment(segment, seg_start, overlap_start)
         if effective_strategy == RESTORE_REGIONS_PRESENTATION:
             middle = _slice_segment(segment, overlap_start, overlap_end)

@@ -2131,11 +2131,18 @@ def main() -> int:
     ]
 
     selected_dense_payload = dict(selected_dense_keep.get("payload") or {})
+    # Prefer frame-level crop coordinates to broad full-video guesses before
+    # recovery.  Feeding both into the fallback used to apply an imprecise
+    # multi-second rectangle first, then re-touch tiny dense windows; the next
+    # review still saw snow/gameplay strips and the terminal rung deleted all
+    # body B-roll.  The dense audit is authoritative for geometry while fatal
+    # identity/subtitle/character classes retain their existing fail-closed
+    # behavior inside ``prefer_dense_repairs``.
     combined_recovery_issues = merge_issues(
-        [
-            *list(selected_final_qa_payload.get("issues") or []),
-            *list(selected_dense_payload.get("issues") or []),
-        ]
+        prefer_dense_repairs(
+            list(selected_final_qa_payload.get("issues") or []),
+            list(selected_dense_payload.get("issues") or []),
+        )
     )
     if (
         qa_has_creator_identity_leak(selected_final_qa_payload)

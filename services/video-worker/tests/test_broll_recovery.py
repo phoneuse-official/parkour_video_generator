@@ -188,6 +188,198 @@ class BrollRecoveryTests(unittest.TestCase):
             "source_card",
         )
 
+    def test_background_leak_uses_reviewed_crop_instead_of_deleting_broll(self) -> None:
+        plan = {
+            "duration_sec": 12.0,
+            "segments": [
+                {
+                    "start": 0.0,
+                    "end": 4.0,
+                    "action": "keep_regions",
+                    "regions_keyframes": [
+                        {
+                            "t": 0.0,
+                            "regions_norm": [
+                                {"shape": "rect", "x": 0.0, "y": 0.05, "w": 1.0, "h": 0.40}
+                            ],
+                        },
+                        {
+                            "t": 4.0,
+                            "regions_norm": [
+                                {"shape": "rect", "x": 0.0, "y": 0.05, "w": 1.0, "h": 0.40}
+                            ],
+                        },
+                    ],
+                },
+                {
+                    "start": 4.0,
+                    "end": 6.0,
+                    "action": "full_green",
+                    "regions_keyframes": [],
+                },
+                {
+                    "start": 6.0,
+                    "end": 12.0,
+                    "action": "keep_regions",
+                    "regions_keyframes": [
+                        {
+                            "t": 6.0,
+                            "regions_norm": [
+                                {"shape": "rect", "x": 0.0, "y": 0.05, "w": 1.0, "h": 0.40}
+                            ],
+                        },
+                        {
+                            "t": 12.0,
+                            "regions_norm": [
+                                {"shape": "rect", "x": 0.0, "y": 0.05, "w": 1.0, "h": 0.40}
+                            ],
+                        },
+                    ],
+                },
+            ],
+        }
+        issue = {
+            "type": "background_leak",
+            "severity": "high",
+            "start": 0.0,
+            "end": 10.5,
+            "suggested_action": "adjust_regions",
+            "suggested_regions_keyframes": [
+                {
+                    "t": 1.0,
+                    "regions_norm": [
+                        {"shape": "rect", "x": 0.0, "y": 0.095, "w": 1.0, "h": 0.315}
+                    ],
+                },
+                {
+                    "t": 6.0,
+                    "regions_norm": [
+                        {"shape": "rect", "x": 0.0, "y": 0.098, "w": 1.0, "h": 0.277}
+                    ],
+                },
+            ],
+        }
+
+        recovered, events = build_safe_fallback_plan(plan, [issue])
+
+        self.assertEqual(len(events), 1)
+        self.assertEqual(events[0]["strategy"], "restore_regions")
+        repaired = [
+            segment
+            for segment in recovered["segments"]
+            if segment.get("safe_fallback") == "restore_regions"
+        ]
+        self.assertEqual(len(repaired), 2)
+        self.assertTrue(all(segment["action"] == "keep_regions" for segment in repaired))
+        untouched_gap = next(
+            segment
+            for segment in recovered["segments"]
+            if segment["start"] == 4.0 and segment["end"] == 6.0
+        )
+        self.assertEqual(untouched_gap["action"], "full_green")
+        self.assertIsNone(untouched_gap.get("safe_fallback"))
+        self.assertEqual(
+            repaired[0]["regions_keyframes"][0]["regions_norm"][0]["h"],
+            0.315,
+        )
+        self.assertEqual(
+            repaired[0]["regions_keyframes"][-1]["regions_norm"][0]["h"],
+            0.277,
+        )
+
+    def test_background_leak_with_malformed_review_geometry_keeps_card_fallback(self) -> None:
+        plan = {
+            "frames": [
+                {
+                    "time_sec": 0.0,
+                    "action": "keep_regions",
+                    "regions_norm": [
+                        {"shape": "rect", "x": 0.1, "y": 0.2, "w": 0.3, "h": 0.2}
+                    ],
+                },
+                {
+                    "time_sec": 1.0,
+                    "action": "keep_regions",
+                    "regions_norm": [
+                        {"shape": "rect", "x": 0.1, "y": 0.2, "w": 0.3, "h": 0.2}
+                    ],
+                },
+            ]
+        }
+        issue = {
+            "type": "background_leak",
+            "start": 0.2,
+            "end": 0.6,
+            "suggested_action": "adjust_regions",
+            "suggested_regions_keyframes": [],
+        }
+
+        recovered, events = build_safe_fallback_plan(plan, [issue])
+
+        self.assertEqual(events[0]["strategy"], "source_card")
+        self.assertTrue(
+            any(row.get("safe_fallback") == "source_card" for row in recovered["frames"])
+        )
+
+    def test_dense_crop_repairs_the_whole_keep_segment_but_not_adjacent_green(self) -> None:
+        original_region = {"shape": "rect", "x": 0.0, "y": 0.0, "w": 1.0, "h": 0.4}
+        corrected_region = {"shape": "rect", "x": 0.0, "y": 0.08, "w": 1.0, "h": 0.32}
+        plan = {
+            "segments": [
+                {
+                    "start": 19.0,
+                    "end": 20.0,
+                    "action": "full_green",
+                    "regions_keyframes": [],
+                },
+                {
+                    "start": 20.0,
+                    "end": 21.0,
+                    "action": "keep_regions",
+                    "regions_keyframes": [
+                        {"t": 20.0, "regions_norm": [original_region]},
+                        {"t": 21.0, "regions_norm": [original_region]},
+                    ],
+                },
+                {
+                    "start": 21.0,
+                    "end": 22.0,
+                    "action": "full_green",
+                    "regions_keyframes": [],
+                },
+            ]
+        }
+        dense_issue = {
+            "type": "background_leak",
+            "severity": "high",
+            "start": 20.13,
+            "end": 20.29,
+            "safe_to_apply": True,
+            "material_present": True,
+            "suggested_action": "adjust_regions",
+            "suggested_regions_keyframes": [
+                {"t": 20.13, "regions_norm": [corrected_region]},
+                {"t": 20.29, "regions_norm": [corrected_region]},
+            ],
+        }
+
+        recovered, events = build_safe_fallback_plan(plan, [dense_issue])
+
+        self.assertEqual(events[0]["strategy"], "restore_regions")
+        repaired = next(
+            segment for segment in recovered["segments"] if segment.get("safe_fallback")
+        )
+        self.assertEqual((repaired["start"], repaired["end"]), (20.0, 21.0))
+        self.assertTrue(
+            all(
+                keyframe["regions_norm"][0]["y"] == 0.08
+                and keyframe["regions_norm"][0]["h"] == 0.32
+                for keyframe in repaired["regions_keyframes"]
+            )
+        )
+        self.assertEqual(recovered["segments"][0]["action"], "full_green")
+        self.assertEqual(recovered["segments"][-1]["action"], "full_green")
+
     def test_subtitle_leak_uses_omission_fallback(self) -> None:
         plan = {
             "segments": [
