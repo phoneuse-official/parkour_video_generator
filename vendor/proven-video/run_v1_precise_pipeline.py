@@ -962,6 +962,36 @@ def residual_issues_before_hard_ad(
     return blocking_broll_issues(scoped)
 
 
+def precision_overtrim_repair_issues(
+    qa_payload: dict[str, object],
+    hard_ad_start_sec: float | None,
+) -> list[dict[str, object]]:
+    """Return one bounded set of crop-expansion repairs after residual cleanup.
+
+    The safe-fallback ladder resolves leaks by omitting or carding intervals;
+    it cannot repair the opposite failure where a useful source panel was
+    cropped too tightly.  Only run this extra rung when *every* remaining
+    blocker is an explicit overtrimmed/adjust-regions finding.  Mixed leak,
+    identity, subtitle, character, timeout, or manual-review findings remain
+    fail-closed.
+    """
+
+    scoped = scope_dense_payload_to_source_timeline(qa_payload, hard_ad_start_sec)
+    blockers = blocking_broll_issues(scoped)
+    if not blockers:
+        return []
+    if any(
+        str(issue.get("type") or "").strip().casefold().replace("-", "_")
+        != "overtrimmed"
+        or str(issue.get("suggested_action") or "").strip().casefold()
+        != "adjust_regions"
+        or not list(issue.get("suggested_regions_keyframes") or [])
+        for issue in blockers
+    ):
+        return []
+    return blockers
+
+
 def resolve_terminal_strip_source(
     *,
     selected_plan: Path,
@@ -2158,6 +2188,169 @@ def main() -> int:
             }
 
     # ------------------------------------------------------------------
+    # v8 — one precision crop-expansion repair.
+    #
+    # Residual cleanup is deliberately omission-oriented.  A final reviewer
+    # can instead find that a clean source panel was cropped too tightly (for
+    # example, only the right pane of Settings survived).  Reuse the normal QA
+    # repairer exactly once when every remaining blocker is an explicit
+    # overtrimmed/adjust-regions finding, then re-render and re-review.  This is
+    # not a generic forced-delivery path and cannot waive mixed leak classes.
+    # ------------------------------------------------------------------
+    overtrim_plan_path: Path | None = None
+    overtrim_video_path: Path | None = None
+    overtrim_qa_path: Path | None = None
+    overtrim_issues = precision_overtrim_repair_issues(
+        selected_final_qa_payload,
+        args.hard_ad_start_sec,
+    )
+    if (
+        args.hard_ad_start_sec is not None
+        and not bool(gate_result.get("release_ready"))
+        and not fatal_recovery_blocked
+        and overtrim_issues
+    ):
+        overtrim_plan_path = run_dir / f"{stem}_full_video_plan_v8_overtrim_repaired.json"
+        overtrim_video_path = run_dir / f"{stem}_full_video_case_v8_overtrim_repaired.mp4"
+        overtrim_qa_dir = run_dir / "final_qa_v8_overtrim_repaired"
+        overtrim_qa_path = (
+            overtrim_qa_dir
+            / f"{overtrim_video_path.stem}_full_video_final_qa.json"
+        )
+        steps.append(
+            run_step(
+                "apply_precision_overtrim_repairs_v8",
+                [
+                    PYTHON,
+                    str(CODEX_ROOT / "run_apply_full_video_qa_repairs.py"),
+                    "--full-plan",
+                    str(selected_plan),
+                    "--qa",
+                    str(selected_final_qa_path),
+                    "--negative-profile",
+                    str(negative_profile_path),
+                    "--output",
+                    str(overtrim_plan_path),
+                    "--hard-ad-start-sec",
+                    f"{args.hard_ad_start_sec:.3f}",
+                ],
+            )
+        )
+        preserve_authored_hard_ad(overtrim_plan_path, args.hard_ad_start_sec)
+        steps.append(
+            run_step(
+                "render_v8_overtrim_repaired",
+                [
+                    PYTHON,
+                    str(CODEX_ROOT / "run_apply_full_video_plan.py"),
+                    "--original",
+                    str(original),
+                    "--full-plan",
+                    str(overtrim_plan_path),
+                    "--output",
+                    str(overtrim_video_path),
+                ],
+            )
+        )
+        overtrim_qa_cmd = [
+            PYTHON,
+            str(FINAL_QA),
+            "--original",
+            str(original),
+            "--plan",
+            str(overtrim_video_path.with_suffix(".plan.json")),
+            "--processed",
+            str(overtrim_video_path),
+            "--work-dir",
+            str(overtrim_qa_dir),
+            "--model",
+            str(args.model),
+            "--fallback-models",
+            str(args.fallback_models),
+            "--hard-ad-start-sec",
+            f"{args.hard_ad_start_sec:.3f}",
+        ]
+        try:
+            steps.append(
+                run_step_cached_with_timeout(
+                    "full_video_final_qa_v8_overtrim_repaired",
+                    overtrim_qa_cmd,
+                    [overtrim_qa_path],
+                    timeout_sec=final_qa_timeout_sec,
+                )
+            )
+            overtrim_post_qa = scope_creator_identity_payload(
+                read_json(overtrim_qa_path),
+                args.hard_ad_start_sec,
+            )
+        except TimeoutError as exc:
+            timeout_payload = json.loads(str(exc))
+            timeout_payload["name"] = "full_video_final_qa_v8_overtrim_repaired"
+            timeout_payload["timeout_fallback"] = False
+            timeout_payload["release_blocked"] = True
+            steps.append(timeout_payload)
+            overtrim_post_qa = write_timeout_blocking_final_qa(
+                overtrim_qa_path,
+                int(final_qa_timeout_sec or 0),
+                "v8 precision overtrim review timed out",
+            )
+        except Exception as exc:
+            steps.append(
+                {
+                    "name": "full_video_final_qa_v8_overtrim_repaired",
+                    "cmd": overtrim_qa_cmd,
+                    "seconds": 0.0,
+                    "returncode": 1,
+                    "stdout": "",
+                    "stderr": str(exc),
+                    "release_blocked": True,
+                }
+            )
+            overtrim_post_qa = {
+                "overall_score": None,
+                "pass": False,
+                "summary": "Final QA v8 precision overtrim repair failed; release remains blocked.",
+                "issues": [
+                    {
+                        "start": 0.0,
+                        "end": 0.0,
+                        "severity": "high",
+                        "type": "qa_timeout_risky_fallback",
+                        "description": f"v8 precision overtrim review failed: {exc}",
+                        "safe_to_apply": False,
+                        "suggested_action": "manual_review",
+                    }
+                ],
+                "meta": {"execution_error": str(exc)},
+            }
+        write_json(overtrim_qa_path, overtrim_post_qa)
+        selected_plan = overtrim_plan_path
+        selected_video = overtrim_video_path
+        selected_final_qa_path = overtrim_qa_path
+        selected_final_qa_payload = overtrim_post_qa
+        selected_version = "v8_overtrim_repaired"
+        selected_dense_keep = {
+            **selected_dense_keep,
+            "payload": {
+                "pass": bool(selected_final_qa_payload.get("pass")),
+                "flagged_count": len(blocking_broll_issues(selected_final_qa_payload)),
+                "issues": blocking_broll_issues(selected_final_qa_payload),
+                "precision_overtrim_repair": True,
+            },
+        }
+        gate_result = {
+            **forced_delivery_gate(
+                selected_final_qa_payload,
+                video=selected_video,
+                plan=selected_plan,
+            ),
+            "precision_overtrim_repair_applied": True,
+            "precision_overtrim_repair_count": len(overtrim_issues),
+            "recovery_budget_exhausted": True,
+            "terminal_no_broll_delivery": False,
+        }
+
+    # ------------------------------------------------------------------
     # v7 — terminal no-B-roll delivery (the last rung of the escape ladder)
     #
     # Repair-first has run out of moves: the bounded safe-fallback budget is
@@ -2543,6 +2736,9 @@ def main() -> int:
             "plan_v7_residual_cleanup": str(residual_plan_path or ""),
             "video_v7_residual_cleanup": str(residual_video_path or ""),
             "final_qa_v7_residual_cleanup": str(residual_qa_path or ""),
+            "plan_v8_overtrim_repaired": str(overtrim_plan_path or ""),
+            "video_v8_overtrim_repaired": str(overtrim_video_path or ""),
+            "final_qa_v8_overtrim_repaired": str(overtrim_qa_path or ""),
             "selected_plan": str(selected_plan),
             "selected_video": str(selected_video),
             "selected_final_qa": str(selected_final_qa_path),
@@ -2581,6 +2777,13 @@ def main() -> int:
             "video": str(residual_video_path or ""),
             "delivery_qa": str(residual_qa_path or ""),
             "bookkeeping_qa": str(residual_bookkeeping_path or ""),
+        },
+        "precision_overtrim_repair": {
+            "applied": bool(overtrim_plan_path),
+            "issue_count": len(overtrim_issues),
+            "plan": str(overtrim_plan_path or ""),
+            "video": str(overtrim_video_path or ""),
+            "delivery_qa": str(overtrim_qa_path or ""),
         },
         "terminal_no_broll": {
             "applied": terminal_no_broll_applied,

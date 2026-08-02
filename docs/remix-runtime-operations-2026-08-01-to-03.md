@@ -616,3 +616,17 @@
 - 09:42 UTC 立即通过正式 stop，确认 master=`PAUSED`、final/proof/children 均为空、ffmpeg 清空，没有坏成片泄出。
 - 新裁决不放宽人物泄漏：仅当广角问题为 `character_leak + adjust_regions + circle`，且上下文 2 秒内至少三次 dense 结果都为 `safe_to_apply + material_present + rect`、至少一次与原问题重叠、时间跨度至少 1.5s、所有矩形共同交集保留最小候选面积至少 80% 时，才用共同交集替换圆形并保留原 `character_leak` 类型。`full_green` 人物泄漏、单点证据、几何不一致和 identity/subtitle 风险仍不覆盖。
 - 对生产原始 v4 QA + 96 点 dense JSON 实际回放：59.0–61.83s 收敛为单一 `rect(x=0,y=.07,w=1,h=.32)`，三个局部候选被共同交集消费，不再反向覆盖统一矩形。定向 18/18、worker 全套 `734/734`、compileall 与 diff check 通过。待提交/正常部署后复用同一 v4/dense 证据继续重验。
+
+### 2026-08-02 09:47–10:12 UTC — `4cffcae` 部署前先做离线完整实片；随后正常激活
+
+- repeated dense crop evidence 修复提交推送为 `4cffcaec9cc1abe6ada9a99c1cafc9fa53fe17a2`。首次正常部署在 pre-activation 前按操作员建议主动中止：代码级 `734/734` 与生产 JSON 回放尚不足以替代完整实片。deploy trap 确认恢复 `e5aa4c3`、三服务健康、锁清除。
+- 用本机该提交的 `git archive` 写入独立 VPS 测试目录 `/data/parkourforge/runtime/ops/offline-4cffcae-local-20260802T0958Z`，不切 release、不占生产队列。离线 v5 产出 10 件真实独立素材（3 PNG + 7 MP4）、覆盖 55.15s；compose debug=`standalone_image_video_assets_no_chroma_key`、正文素材帧 1655、hard-ad 帧 273。完整 79.5s / 18.3MB 预览和 contact sheet 实看为完整矩形媒体卡，不是 source-region/green-screen 散贴；59–61.83s spyware 面板完整无蓝色顶条。
+- 离线快捷预览未调用付费 speaker 识别，因此角色临时走 Stewie template fallback、CTA 也显示 Stewie；该预览只验 B-roll 素材化/时间线，不用于验生产 speaker/Peter/CTA。生产管线仍必须生成 explicit speaker track，并在 70.386s hard-ad 边界截断人物层。
+- 离线视觉通过后重新正常部署；pre-build 备份 `/Users/abdullaababakre/.parkourforge/backups/20260802T100815Z-5ccb85cc`、pre-activation 备份 `/Users/abdullaababakre/.parkourforge/backups/20260802T101021Z-ec9519f0` 均验证，Next/TS/nginx/identity/smoke 全过。部署 monitor 切为 `pf-codex-monitor-4cffcae` → `/data/parkourforge/runtime/ops/monitor-2026-08-02-4cffcae.jsonl`。
+
+### 2026-08-02 10:13–10:38 UTC — 第七次线上 canary：大漏收敛，最终两处过裁需要精确扩框
+
+- 仅把旧 repair-source/v5/dense-v5 缓存可恢复移动到 `/data/parkourforge/runtime/ops/quarantine/job_b6216796-pre-4cffcae-v5-cache`，保留 v4 175 点 + dense 96 点权威证据。正式 start 后新 repair source/plan 实证 59.0–61.83s 全段固定 `rect(x=0,y=.07,w=1,h=.32)`；61.83–62.0 仅余 0.17s 较宽框，按轻微漏容忍交后续 QA。
+- v5 重新完成 96/96 dense；Final QA 抓到 46–47s 一整秒纯 Minecraft 仍开框，另有 57.8–58/61.86–62 尾边界与三个转场框问题。v6 只剩 46–47s，但该轮没有实际应用 full-green；v7 residual plan 将 45.92–47.08 置空，清掉大漏。
+- v7 最终拒绝仅剩两处 `overtrimmed`：28.7–28.95s Messages 横向瞬缩；54.6–58s Settings 只保留右 pane、丢左导航与标题。没有 final/proof/children，job FAILED 后队列自动清空，无坏成片泄出。
+- 在独立目录 `/data/parkourforge/runtime/ops/offline-overtrim-v8-4cffcae` 用 final-QA 建议真实生成 v8 plan/case 并抽帧：Messages 全宽恢复；Settings `rect(x=.024,y=.03,w=.952,h=.36)` 全段保留左右 pane 与标题，58s 后转空。决定新增一次性 v8 precision-overtrim rung：仅当全部剩余 blocker 都是 `overtrimmed + adjust_regions + 有 keyframes` 时扩框、重渲染、重审；任何 mixed leak/identity/subtitle/character/timeout 仍 fail closed。定向 20/20、worker `736/736`、compileall/diff check 通过，待提交/正常部署后复用现有 v7 证据重验。

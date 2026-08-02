@@ -203,6 +203,87 @@ class V1PreciseGateTests(unittest.TestCase):
 
         self.assertEqual(preferred, [final_issue, dense_issue])
 
+    def test_precision_overtrim_repair_accepts_only_explicit_crop_expansions(self) -> None:
+        issues = [
+            {
+                "type": "overtrimmed",
+                "start": 28.7,
+                "end": 28.95,
+                "severity": "medium",
+                "suggested_action": "adjust_regions",
+                "suggested_regions_keyframes": [
+                    {
+                        "t": 28.7,
+                        "regions_norm": [
+                            {"shape": "rect", "x": 0.0, "y": 0.055, "w": 1.0, "h": 0.345}
+                        ],
+                    }
+                ],
+            },
+            {
+                "type": "overtrimmed",
+                "start": 54.6,
+                "end": 58.0,
+                "severity": "medium",
+                "suggested_action": "adjust_regions",
+                "suggested_regions_keyframes": [
+                    {
+                        "t": 54.6,
+                        "regions_norm": [
+                            {"shape": "rect", "x": 0.024, "y": 0.03, "w": 0.952, "h": 0.36}
+                        ],
+                    }
+                ],
+            },
+        ]
+
+        selected = precise_v1.precision_overtrim_repair_issues(
+            {"issues": issues},
+            70.386,
+        )
+
+        self.assertEqual(selected, issues)
+
+    def test_precision_overtrim_repair_rejects_mixed_or_hard_ad_findings(self) -> None:
+        overtrim = {
+            "type": "overtrimmed",
+            "start": 54.6,
+            "end": 58.0,
+            "severity": "medium",
+            "suggested_action": "adjust_regions",
+            "suggested_regions_keyframes": [
+                {
+                    "t": 54.6,
+                    "regions_norm": [
+                        {"shape": "rect", "x": 0.024, "y": 0.03, "w": 0.952, "h": 0.36}
+                    ],
+                }
+            ],
+        }
+        mixed = {
+            "type": "subtitle_leak",
+            "start": 12.0,
+            "end": 13.0,
+            "severity": "high",
+            "suggested_action": "full_green",
+        }
+        hard_ad_only = {**overtrim, "start": 72.0, "end": 73.0}
+
+        self.assertEqual(
+            precise_v1.precision_overtrim_repair_issues(
+                {"issues": [overtrim, mixed]},
+                70.386,
+            ),
+            [],
+        )
+        self.assertEqual(
+            precise_v1.precision_overtrim_repair_issues(
+                {"issues": [hard_ad_only]},
+                70.386,
+            ),
+            [],
+        )
+
     def test_dense_keep_step_defaults_to_balanced(self) -> None:
         self.assertEqual(precise_v1.effective_dense_keep_step(None, "balanced"), 0.75)
         self.assertEqual(precise_v1.effective_dense_keep_step(None, "fast"), 1.25)
