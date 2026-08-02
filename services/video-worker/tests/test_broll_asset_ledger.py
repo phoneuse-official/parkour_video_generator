@@ -20,7 +20,10 @@ from app.broll_asset_ledger import (  # noqa: E402
     validate_broll_asset_ledger,
     validate_standalone_broll_compose_debug,
 )
-from app.remix_master_quality import interviewcoder_master_quality_verdict  # noqa: E402
+from app.remix_master_quality import (  # noqa: E402
+    interviewcoder_master_quality_verdict,
+    read_interviewcoder_master_quality_proof,
+)
 
 
 def _write_source(path: Path, duration_sec: float = 8.0, fps: int = 10) -> Path:
@@ -478,6 +481,52 @@ class InterviewCoderMasterQualityTests(unittest.TestCase):
 
             self.assertFalse(verdict["ok"])
             self.assertIn("peter_interviewcoder", verdict["reason"])
+
+    def test_snapshot_proof_survives_live_media_reclaim(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            work = Path(tmp_dir)
+            row, _ledger, _manifest = self._fixture(work)
+            (work / "remix_master_quality_proof.json").write_text(
+                json.dumps(
+                    {
+                        "ok": True,
+                        "applicable": True,
+                        "version": 1,
+                        "jobId": "job_1",
+                        "peterAsset": "peter_interviewcoder",
+                    }
+                ),
+                encoding="utf-8",
+            )
+            # The stable proof is sufficient even if the live source/B-roll
+            # paths have already been pruned by the operator janitor.
+            Path(str(row["original_path"])).unlink()
+
+            verdict = read_interviewcoder_master_quality_proof(row, work_dir=work)
+
+            self.assertIsNotNone(verdict)
+            self.assertTrue(verdict["ok"])
+
+    def test_snapshot_proof_rejects_wrong_interview_peter_contract(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            work = Path(tmp_dir)
+            row, _ledger, _manifest = self._fixture(work, peter=False)
+            (work / "remix_master_quality_proof.json").write_text(
+                json.dumps(
+                    {
+                        "ok": True,
+                        "applicable": True,
+                        "version": 1,
+                        "jobId": "job_1",
+                        "peterAsset": "peter_interviewcoder",
+                    }
+                ),
+                encoding="utf-8",
+            )
+
+            self.assertIsNone(
+                read_interviewcoder_master_quality_proof(row, work_dir=work)
+            )
 
 
 if __name__ == "__main__":

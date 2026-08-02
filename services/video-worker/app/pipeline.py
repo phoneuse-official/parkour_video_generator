@@ -123,6 +123,7 @@ from .broll_asset_ledger import (
 from .job_completion import handle_job_completed
 from .remix_master_quality import (
     interviewcoder_master_quality_verdict,
+    read_interviewcoder_master_quality_proof,
     write_interviewcoder_master_quality_proof,
 )
 from .variant_uniqueness import write_variant_uniqueness_report
@@ -6116,27 +6117,10 @@ def render_batch_variant_job(variant_job_id: str) -> None:
     # between individual validation reads.
     parent_quality: dict[str, Any] | None = None
     if stable_parent_work_dir is not None:
-        try:
-            proof = json.loads(
-                (stable_parent_work_dir / "remix_master_quality_proof.json").read_text(
-                    encoding="utf-8"
-                )
-            )
-            if (
-                isinstance(proof, dict)
-                and bool(proof.get("ok"))
-                and int(proof.get("version") or 0) == 1
-                and str(proof.get("jobId") or "") == str(parent_job_id)
-                and str(proof.get("peterAsset") or "") == "peter_interviewcoder"
-                and "peter_interviewcoder"
-                in {
-                    str(value)
-                    for value in json.loads(str(parent_row["selected_character_ids"] or "[]"))
-                }
-            ):
-                parent_quality = proof
-        except (OSError, TypeError, ValueError):
-            parent_quality = None
+        parent_quality = read_interviewcoder_master_quality_proof(
+            parent_row,
+            work_dir=stable_parent_work_dir,
+        )
 
     if parent_quality is None:
         # Legacy/no-snapshot masters still use the live deterministic contract.

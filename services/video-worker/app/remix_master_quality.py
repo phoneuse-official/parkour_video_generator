@@ -268,8 +268,51 @@ def write_interviewcoder_master_quality_proof(row: Any) -> dict[str, Any]:
     return verdict
 
 
+def read_interviewcoder_master_quality_proof(
+    row: Any,
+    *,
+    work_dir: Path,
+) -> dict[str, Any] | None:
+    """Read the immutable completion proof from a master snapshot.
+
+    Snapshot publication hash-verifies this file together with the independent
+    B-roll package. Fan-out and rendering can therefore use it after an
+    operator janitor has pruned the live parent, while still proving the exact
+    job and required unmirrored Interview Peter asset.
+    """
+
+    try:
+        proof = json.loads(
+            (work_dir / REMIX_MASTER_QUALITY_PROOF).read_text(encoding="utf-8")
+        )
+        selected = json.loads(str(_row_value(row, "selected_character_ids", "[]") or "[]"))
+    except (OSError, TypeError, ValueError):
+        return None
+    selected_ids = {
+        str(value).strip()
+        for value in selected
+        if str(value).strip()
+    } if isinstance(selected, list) else set()
+    try:
+        version = int(proof.get("version") or 0) if isinstance(proof, dict) else 0
+    except (TypeError, ValueError):
+        return None
+    if not (
+        isinstance(proof, dict)
+        and bool(proof.get("ok"))
+        and bool(proof.get("applicable"))
+        and version == REMIX_MASTER_QUALITY_VERSION
+        and str(proof.get("jobId") or "") == str(_row_value(row, "id", "") or "")
+        and str(proof.get("peterAsset") or "") == "peter_interviewcoder"
+        and "peter_interviewcoder" in selected_ids
+    ):
+        return None
+    return proof
+
+
 __all__ = [
     "REMIX_MASTER_QUALITY_PROOF",
     "interviewcoder_master_quality_verdict",
+    "read_interviewcoder_master_quality_proof",
     "write_interviewcoder_master_quality_proof",
 ]

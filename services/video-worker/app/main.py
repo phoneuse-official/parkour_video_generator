@@ -60,7 +60,10 @@ from .config import (
     _env_int,
 )
 from .backgrounds import background_source_summary, supabase_background_index_cache_payload
-from .remix_master_quality import interviewcoder_master_quality_verdict
+from .remix_master_quality import (
+    interviewcoder_master_quality_verdict,
+    read_interviewcoder_master_quality_proof,
+)
 from .db import (
     begin_remix_source_refresh_attempt,
     FANOUT_STATE_BLOCKED,
@@ -190,6 +193,7 @@ from .soft_ad_learning import (
 )
 from .batch_master_snapshot import (
     batch_master_snapshot_available,
+    batch_master_snapshot_work_dir,
     restore_batch_master_work_dir,
 )
 from .storage_cleanup import (
@@ -4506,6 +4510,9 @@ def _create_batch_variants(
     )
 
     parent_work_dir = Path(str(row["work_dir"] or ""))
+    snapshot_work_dir = batch_master_snapshot_work_dir(job_id)
+    if not full_remix_for_hard_ad_change and snapshot_work_dir is not None:
+        parent_work_dir = snapshot_work_dir
     if not full_remix_for_hard_ad_change and not parent_work_dir.exists():
         # The work dir can be reclaimed between completion and the first fan.
         # Rebuild it from the master snapshot rather than failing; only report
@@ -4535,7 +4542,16 @@ def _create_batch_variants(
         # concatenated into the source before planning), so the parent's case
         # artifacts are irrelevant and must not be required here.
         if not full_remix_for_hard_ad_change:
-            quality = interviewcoder_master_quality_verdict(row)
+            quality = (
+                read_interviewcoder_master_quality_proof(
+                    row,
+                    work_dir=snapshot_work_dir,
+                )
+                if snapshot_work_dir is not None
+                else None
+            )
+            if quality is None:
+                quality = interviewcoder_master_quality_verdict(row)
             if not quality.get("ok"):
                 reason = str(
                     quality.get("reason")

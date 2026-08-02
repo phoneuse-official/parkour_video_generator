@@ -730,3 +730,12 @@
 - 新生产形状回归主动留下 parent 目录与 ledger、清空其 `broll_assets/`，然后证明 variant ledger 的原音频、plan 和所有资产均解析到 snapshot；batch-master 定向 41/41、worker 完整 748/748、diff check 通过。
 - 部署前本机真实完整合成复刻同一故障：`/tmp/remix-snapshot-local.5sHyPt/live/broll_assets` 已可恢复移动为 `.pruned-by-janitor`，只从 snapshot 的 8 件独立 body B-roll + 原音频读取，完整渲染 `/tmp/remix-snapshot-local.5sHyPt/output/variant.mp4`。结果 79.5s、1080×1920、H.264 + AAC、53,697,701 bytes；debug=`standalone_image_video_assets_no_chroma_key`、body=1162、hard-ad=273/273、hard-ad character=260。正文与 CTA contact sheet 人工通过，Interview Peter 正向，CTA 仍为两视频一优惠图在 Minecraft 原生画布内重组。
 - 当前改动尚未部署；生产 release 仍 `e7fcbed`，monitor active，全局 live=0，单 variant FAILED，剩余 64 未创建，Cluely/Dapital 120 goal 继续 paused。
+
+### 2026-08-02 14:48–15:07 UTC — `bd785e4` 部署；同一失败 variant 生产复跑完整通过
+
+- snapshot lease 修复提交推送为 `bd785e43352ee7c2a274d1250ad496c22b200b0a`（`remix: lease variant assets from master snapshot`）。首次正常部署因 Vercel 仍为 `e7fcbed` 被 identity 守卫拒绝，VPS 未切；Production 对齐后重跑同一 `scripts/deploy-vps.sh` 成功。pre-build 备份 `/Users/abdullaababakre/.parkourforge/backups/20260802T145144Z-527bf689`、pre-activation 备份 `/Users/abdullaababakre/.parkourforge/backups/20260802T145345Z-05188513`；locked deps、Next/TS、20 static pages、nginx、原子激活、identity、smoke 与五服务均通过。
+- 部署 monitor 切换为 `pf-codex-monitor-bd785e4.service`，每 30 秒写 `/data/parkourforge/runtime/ops/monitor-2026-08-02-bd785e4.jsonl`；首样本 release 正确、全局 idle、ffmpeg=0、exclusive 双 goal 继续 paused。旧 `pf-codex-monitor-e7fcbed` 已停止。
+- 只通过带 operator session 和 worker-proxy header 的正式 batch-action 恢复 `job_b6216796_v1_8499e3`；剩余 64 未创建。生产 live parent 的 `broll_assets/` 仍为 0，snapshot 为 20 个文件；variant 私有 ledger 10 项全部重绑定到 `/batch_masters/job_b6216796/files/...`，DB `original_path` 也改为 snapshot source。compose 命令的 case/plan、speaker/subtitle 与 hard-ad manifest 全为 snapshot 路径。
+- variant 越过旧失败点 42%，完成 Background Composite → Subtitle Render → Packaging，于 15:06:07 UTC COMPLETED。最终 79.976s、1080×1920、H.264 + AAC 双声道、72,556,422 bytes；debug body=808、hard-ad=273/273、hard-ad characters=260、explicit speaker track。Interview Peter 使用正式黄色资产且不镜像，仅 Stewie 做 variant 镜像。
+- 生产正文/CTA contact sheet 人工通过：Minecraft 新背景 + 我方人物/字幕 + 独立媒体卡；CTA 仍为两段产品视频与一张优惠图在同一原生画布内重组。variant 与 parent 平均 frame-hash similarity=0.5423、max=0.7656，不是 master-in-master；音乐、voice、背景、布局/位移 profile 均生效。
+- 暂未铺剩余 64：代码复核发现 fan-out endpoint 自身仍会在创建 rows 前重读已被 janitor 清空的 live parent 质量合同，属于同一竞态的入口侧残留。正在将 fan-out 也改为 snapshot quality proof + snapshot artifacts；完成第二次本地/回归/部署后再铺。

@@ -774,6 +774,53 @@ class FanOutApiTests(unittest.TestCase):
             # The rebuilt dir — not the reclaimed path — is what fan-out reads.
             self.assertEqual(resolved_from, [restored])
 
+    def test_partially_pruned_parent_fans_from_snapshot_proof(self) -> None:
+        """Fan-out must not race the five-minute operator janitor either."""
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            stable = Path(tmp_dir) / "snapshot" / "files"
+            stable.mkdir(parents=True)
+            row = self._row("/live/job_master")
+            row["hard_ad_id"] = "ad_interviewcoder"
+            resolved_from: list[Path] = []
+            inserted, patches = self._patched_variant_creation(
+                row,
+                restored=None,
+                snapshot_available=True,
+                resolved_from=resolved_from,
+            )
+
+            with (
+                mock.patch("app.main._validated_hard_ad_id", return_value="ad_interviewcoder"),
+                mock.patch("app.main.batch_master_snapshot_work_dir", return_value=stable),
+                mock.patch(
+                    "app.main.read_interviewcoder_master_quality_proof",
+                    return_value={"ok": True, "applicable": True},
+                ) as read_proof,
+                mock.patch(
+                    "app.main.interviewcoder_master_quality_verdict",
+                    side_effect=AssertionError("live quality contract must not be read"),
+                ),
+            ):
+                for patch in patches:
+                    patch.start()
+                try:
+                    result = create_batch_variants(
+                        "job_master",
+                        BatchVariantsRequest(
+                            count=2,
+                            hardAdId="ad_interviewcoder",
+                        ),
+                    )
+                finally:
+                    for patch in patches:
+                        patch.stop()
+
+            self.assertTrue(result["ok"])
+            self.assertEqual(len(inserted), 2)
+            self.assertEqual(resolved_from, [stable])
+            read_proof.assert_called_once_with(row, work_dir=stable)
+
     def test_reclaimed_work_dir_without_a_snapshot_is_a_terminal_409(self) -> None:
         row = self._row("/gone/job_master")
         _inserted, patches = self._patched_variant_creation(
