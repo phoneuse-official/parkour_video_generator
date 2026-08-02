@@ -90,12 +90,17 @@ from .db import (
 )
 from .hard_ads import (
     append_hard_ad_to_video,
+    bind_hard_ad_remix_to_appended_source,
     build_preappended_hard_ad_visual_filter,
     get_hard_ad,
+    hard_ad_master_remix_manifest_path,
+    hard_ad_path,
     hard_ad_source_path,
+    prepare_interviewcoder_hard_ad_remix,
     row_hard_ad_id,
     row_has_preappended_hard_ad_source,
     should_preappend_hard_ad_to_source,
+    validate_interviewcoder_hard_ad_remix_manifest,
 )
 from .green_screen_qa import (
     detect_green_contamination,
@@ -106,7 +111,12 @@ from .negative_profile import clamp_case_plan_with_negative_profile, load_negati
 from .soft_ad_bridge import build_reference_soft_ad_editor_state, render_soft_ad_editor_state
 from .script_variants import rewrite_subtitle_track_for_variant
 from .batch_master_snapshot import restore_batch_master_work_dir
+from .broll_asset_ledger import build_broll_asset_ledger
 from .job_completion import handle_job_completed
+from .remix_master_quality import (
+    interviewcoder_master_quality_verdict,
+    write_interviewcoder_master_quality_proof,
+)
 from .variant_uniqueness import write_variant_uniqueness_report
 from .variant_visual_profile import (
     build_variant_visual_profile,
@@ -2479,22 +2489,59 @@ def prepare_remix_source_video(job_id: str, row, source: Path, work_dir: Path) -
                 return output_path
         except OSError:
             pass
-        if output_path.exists() and output_path.stat().st_size > 1024:
-            update_job(job_id, {"original_path": str(output_path), "work_dir": str(work_dir)})
-            return output_path
         hard_ad_id = row_hard_ad_id(row)
         hard_ad = get_hard_ad(hard_ad_id)
         if hard_ad is None:
             raise RuntimeError(f"Hard ad asset is missing: {hard_ad_id}")
-        update_job(job_id, {"phase": "Preparing Remix input", "progress": 7})
-        append_hard_ad_to_video(
-            main_video=source,
+        remixed_ad_path = prepare_interviewcoder_hard_ad_remix(
             ad=hard_ad,
-            output_path=output_path,
-            variant_profile=None,
+            work_dir=work_dir,
+            job_id=job_id,
         )
+        requires_remix_proof = remixed_ad_path.resolve() != hard_ad_path(hard_ad).resolve()
+        if output_path.exists() and output_path.stat().st_size > 1024:
+            if requires_remix_proof:
+                cached_proof = validate_interviewcoder_hard_ad_remix_manifest(
+                    hard_ad_master_remix_manifest_path(work_dir),
+                    ad_id=hard_ad_id,
+                    job_id=job_id,
+                    appended_source_path=output_path,
+                )
+                if not cached_proof.get("ok"):
+                    output_path.unlink(missing_ok=True)
+                else:
+                    update_job(job_id, {"original_path": str(output_path), "work_dir": str(work_dir)})
+                    return output_path
+            else:
+                update_job(job_id, {"original_path": str(output_path), "work_dir": str(work_dir)})
+                return output_path
+        update_job(job_id, {"phase": "Preparing Remix input", "progress": 7})
+        main_duration_sec = _safe_video_duration(source)
+        append_kwargs: dict[str, Any] = {
+            "main_video": source,
+            "ad": hard_ad,
+            "output_path": output_path,
+            "variant_profile": None,
+        }
+        if requires_remix_proof:
+            append_kwargs["ad_video_path"] = remixed_ad_path
+        append_hard_ad_to_video(**append_kwargs)
         if not output_path.exists() or output_path.stat().st_size < 1024:
             raise RuntimeError("Failed to include the hard ad in the Remix input.")
+        if requires_remix_proof:
+            bind_hard_ad_remix_to_appended_source(
+                work_dir=work_dir,
+                appended_source=output_path,
+                main_duration_sec=main_duration_sec,
+            )
+            proof = validate_interviewcoder_hard_ad_remix_manifest(
+                hard_ad_master_remix_manifest_path(work_dir),
+                ad_id=hard_ad_id,
+                job_id=job_id,
+                appended_source_path=output_path,
+            )
+            if not proof.get("ok"):
+                raise RuntimeError(str(proof.get("reason") or "InterviewCoder hard-ad remix proof failed."))
         update_job(job_id, {"original_path": str(output_path), "work_dir": str(work_dir)})
         return output_path
 
@@ -3975,6 +4022,7 @@ def render_subtitles(
     base_video_path: Path,
     negative_profile_path: Path | None = None,
     variant_profile: dict[str, Any] | None = None,
+    track_path_override: Path | None = None,
 ) -> Path:
     template_id = profile_subtitle_template(row["subtitle_template_id"], variant_profile)
     profile_position = profile_subtitle_position(str(row["subtitle_position"] or "bottom"), variant_profile)
@@ -3982,7 +4030,7 @@ def render_subtitles(
     if subtitle_position == "none":
         return base_video_path
 
-    track_path = subtitle_track_path_for_job(work_dir)
+    track_path = track_path_override or subtitle_track_path_for_job(work_dir)
     frames_dir = subtitle_frames_dir_for_job(work_dir)
     output_path = subtitled_video_path_for_job(work_dir, job_id, template_id)
 
@@ -3999,6 +4047,8 @@ def render_subtitles(
     )
 
     if not _subtitle_track_has_segments(track_path):
+        if track_path_override is not None:
+            return base_video_path
         ensured_track = ensure_subtitle_track(job_id, row, work_dir)
         if ensured_track is None or not _subtitle_track_has_segments(ensured_track):
             return base_video_path
@@ -4335,6 +4385,37 @@ def process_queued_job(job_id: str) -> None:
         negative_profile = extract_summary.get("negative_profile")
         case_overrides = None
 
+        hard_ad_start_for_ledger = _hard_ad_start_for_visual_qa(
+            job_id,
+            row,
+            Path(str(summary["original"])),
+            work_dir,
+        )
+        if hard_ad_start_for_ledger is not None and hard_ad_master_remix_manifest_path(work_dir).is_file():
+            bind_hard_ad_remix_to_appended_source(
+                work_dir=work_dir,
+                appended_source=Path(str(summary["original"])),
+                main_duration_sec=hard_ad_start_for_ledger,
+            )
+        update_job(
+            job_id,
+            {"original_path": str(summary["original"]), "work_dir": str(work_dir)},
+        )
+        build_broll_asset_ledger(
+            source=Path(str(summary["original"])),
+            plan_path=case_plan,
+            work_dir=work_dir,
+            protected_start_sec=hard_ad_start_for_ledger,
+        )
+        precompose_quality = interviewcoder_master_quality_verdict(get_job_row(job_id) or row)
+        if not precompose_quality.get("ok"):
+            raise RuntimeError(
+                str(
+                    precompose_quality.get("reason")
+                    or "InterviewCoder master failed the pre-compose quality contract."
+                )
+            )
+
         stewie_asset, peter_asset = choose_character_assets(json.loads(row["selected_character_ids"]))
         compose_output = work_dir / f"{job_id}_final.mp4"
         background_output = work_dir / f"{job_id}_minecraft_bg_segment.mp4"
@@ -4372,6 +4453,21 @@ def process_queued_job(job_id: str) -> None:
                 work_dir,
                 subtitle_track,
             )
+        compose_speaker_track = speaker_track
+        compose_subtitle_track = subtitle_track
+        if hard_ad_start_for_ledger is not None:
+            if speaker_track.exists():
+                compose_speaker_track = _write_timeline_before(
+                    speaker_track,
+                    work_dir / "speaker_track.pre_hard_ad.json",
+                    hard_ad_start_for_ledger,
+                )
+            if subtitle_track.exists():
+                compose_subtitle_track = _write_timeline_before(
+                    subtitle_track,
+                    work_dir / "subtitle_track.pre_hard_ad.json",
+                    hard_ad_start_for_ledger,
+                )
 
         update_job(
             job_id,
@@ -4416,10 +4512,10 @@ def process_queued_job(job_id: str) -> None:
         if source_mask_manifest.exists():
             compose_args.extend(["--mask-manifest", str(source_mask_manifest)])
         compose_args.extend(profile_compose_args(variant_profile))
-        if speaker_track.exists():
-            compose_args.extend(["--speaker-track", str(speaker_track)])
-        if has_subtitle_segments:
-            compose_args.extend(["--subtitle-track", str(subtitle_track)])
+        if compose_speaker_track.exists():
+            compose_args.extend(["--speaker-track", str(compose_speaker_track)])
+        if _subtitle_track_has_segments(compose_subtitle_track):
+            compose_args.extend(["--subtitle-track", str(compose_subtitle_track)])
         if negative_profile and Path(str(negative_profile)).exists():
             compose_args.extend(["--negative-profile", str(negative_profile)])
         if case_overrides and Path(case_overrides).exists():
@@ -4497,6 +4593,7 @@ def process_queued_job(job_id: str) -> None:
             base_web_output,
             negative_profile_path=negative_profile_path,
             variant_profile=variant_profile,
+            track_path_override=compose_subtitle_track,
         )
         final_output = _append_hard_ad_if_configured(job_id, get_job_row(job_id) or row, final_output, work_dir, variant_profile)
         _write_variant_uniqueness_report_safe(
@@ -4505,8 +4602,10 @@ def process_queued_job(job_id: str) -> None:
             final_video=final_output,
             variant_profile=variant_profile,
             compose_debug_path=debug_json,
-            subtitle_track_path=subtitle_track_path_for_job(work_dir),
+            subtitle_track_path=compose_subtitle_track,
         )
+        quality_row = get_job_row(job_id) or row
+        write_interviewcoder_master_quality_proof(quality_row)
         update_job(
             job_id,
             {
@@ -5841,20 +5940,25 @@ def _remix_preappended_hard_ad_for_variant(
     )
     run_process(command, on_heartbeat=on_heartbeat)
     validate_render_duration(input_path, output_path, "Batch hard-ad remix")
-    (work_dir / "hard_ad_variant_remix.json").write_text(
-        json.dumps(
-            {
-                "version": 1,
-                "jobId": variant_job_id,
-                "hardAdStartSec": round(float(hard_ad_start_sec), 3),
-                "mode": mode,
-                "input": str(input_path),
-                "output": str(output_path),
-            },
-            ensure_ascii=False,
-            indent=2,
-        ),
-        encoding="utf-8",
+    if not output_path.is_file() or output_path.stat().st_size <= 1024:
+        raise RuntimeError("Batch hard-ad remix did not produce a usable video.")
+    input_sha256 = _sha256_file(input_path)
+    output_sha256 = _sha256_file(output_path)
+    if input_sha256 == output_sha256:
+        raise RuntimeError("Batch hard-ad remix left the video byte-identical to its parent.")
+    _atomic_write_json(
+        work_dir / "hard_ad_variant_remix.json",
+        {
+            "version": 2,
+            "jobId": variant_job_id,
+            "hardAdStartSec": round(float(hard_ad_start_sec), 3),
+            "mode": mode,
+            "input": str(input_path.resolve()),
+            "inputSha256": input_sha256,
+            "output": str(output_path.resolve()),
+            "outputSha256": output_sha256,
+            "remixed": True,
+        },
     )
     return output_path
 
@@ -5884,6 +5988,21 @@ def render_batch_variant_job(variant_job_id: str) -> None:
     parent_row = get_job_row(parent_job_id)
     if parent_row is None:
         update_job(variant_job_id, {"status": "FAILED", "phase": "Failed", "error_message": "Parent job not found"})
+        return
+
+    parent_quality = interviewcoder_master_quality_verdict(parent_row)
+    if not parent_quality.get("ok"):
+        update_job(
+            variant_job_id,
+            {
+                "status": "FAILED",
+                "phase": "Failed",
+                "error_message": str(
+                    parent_quality.get("reason")
+                    or "Parent master failed the InterviewCoder publish contract."
+                ),
+            },
+        )
         return
 
     parent_work_dir = Path(str(parent_row["work_dir"] or ""))

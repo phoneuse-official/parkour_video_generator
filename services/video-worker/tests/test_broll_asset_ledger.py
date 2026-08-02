@@ -1,0 +1,236 @@
+from __future__ import annotations
+
+import json
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+import cv2
+import numpy as np
+
+
+WORKER_ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(WORKER_ROOT))
+
+from app.broll_asset_ledger import (  # noqa: E402
+    BROLL_ASSET_LEDGER_NAME,
+    build_broll_asset_ledger,
+    validate_broll_asset_ledger,
+)
+from app.remix_master_quality import interviewcoder_master_quality_verdict  # noqa: E402
+
+
+def _write_source(path: Path, duration_sec: float = 8.0, fps: int = 10) -> Path:
+    writer = cv2.VideoWriter(str(path), cv2.VideoWriter_fourcc(*"mp4v"), fps, (320, 240))
+    if not writer.isOpened():
+        raise RuntimeError("test video writer did not open")
+    for index in range(int(duration_sec * fps)):
+        frame = np.zeros((240, 320, 3), dtype=np.uint8)
+        frame[:] = (18, 28, 42)
+        second = index / fps
+        if second < 2.0:
+            cv2.rectangle(frame, (32, 40), (286, 198), (220, 180, 40), -1)
+        elif second >= 3.0:
+            x = 32 + int((index % 20) * 5)
+            cv2.rectangle(frame, (x, 40), (min(318, x + 150), 198), (30, 200, 240), -1)
+        writer.write(frame)
+    writer.release()
+    return path
+
+
+class BrollAssetLedgerTests(unittest.TestCase):
+    def test_classifies_static_and_moving_items_and_binds_the_plan(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            work = Path(tmp_dir)
+            source = _write_source(work / "source.mp4")
+            plan = work / "plan.json"
+            plan.write_text(
+                json.dumps(
+                    {
+                        "segments": [
+                            {
+                                "start": 0.0,
+                                "end": 2.0,
+                                "action": "keep_regions",
+                                "regions_norm": [{"x": 0.1, "y": 0.1, "w": 0.8, "h": 0.8}],
+                            },
+                            {"start": 2.0, "end": 3.0, "action": "full_green"},
+                            {
+                                "start": 3.0,
+                                "end": 7.0,
+                                "action": "keep_regions",
+                                "regions_norm": [{"x": 0.05, "y": 0.1, "w": 0.9, "h": 0.8}],
+                            },
+                            {
+                                "start": 7.0,
+                                "end": 8.0,
+                                "action": "keep_regions",
+                                "regions_norm": [{"x": 0.0, "y": 0.0, "w": 1.0, "h": 1.0}],
+                            },
+                        ]
+                    }
+                ),
+                encoding="utf-8",
+            )
+
+            ledger = build_broll_asset_ledger(
+                source=source,
+                plan_path=plan,
+                work_dir=work,
+                protected_start_sec=7.0,
+            )
+            verdict = validate_broll_asset_ledger(
+                ledger_path=work / BROLL_ASSET_LEDGER_NAME,
+                source=source,
+                plan_path=plan,
+                protected_start_sec=7.0,
+            )
+
+            self.assertTrue(verdict["ok"], verdict)
+            self.assertEqual(ledger["itemCount"], 2)
+            self.assertEqual(ledger["imageCount"], 1)
+            self.assertEqual(ledger["videoCount"], 1)
+            self.assertEqual(ledger["coverageSec"], 6.0)
+            self.assertTrue(all(item["renderStrategy"] == "direct_source_per_frame_crop" for item in ledger["items"]))
+
+    def test_changed_plan_hash_invalidates_the_ledger(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            work = Path(tmp_dir)
+            source = _write_source(work / "source.mp4")
+            plan = work / "plan.json"
+            plan.write_text(
+                json.dumps(
+                    {
+                        "segments": [
+                            {
+                                "start": 0.0,
+                                "end": 5.0,
+                                "action": "keep_regions",
+                                "regions_norm": [{"x": 0.1, "y": 0.1, "w": 0.8, "h": 0.8}],
+                            }
+                        ]
+                    }
+                ),
+                encoding="utf-8",
+            )
+            build_broll_asset_ledger(source=source, plan_path=plan, work_dir=work, protected_start_sec=7.0)
+            plan.write_text('{"segments":[]}', encoding="utf-8")
+
+            verdict = validate_broll_asset_ledger(
+                ledger_path=work / BROLL_ASSET_LEDGER_NAME,
+                source=source,
+                plan_path=plan,
+                protected_start_sec=7.0,
+            )
+
+            self.assertFalse(verdict["ok"])
+            self.assertIn("hash", verdict["reason"])
+
+
+class InterviewCoderMasterQualityTests(unittest.TestCase):
+    def _fixture(self, work: Path, *, terminal: bool = False, peter: bool = True):
+        source = work / "source.mp4"
+        source.write_bytes(b"video")
+        plan = work / "selected.json"
+        plan.write_text(
+            json.dumps(
+                {
+                    "segments": [
+                        {
+                            "start": 0.0,
+                            "end": 10.0,
+                            "action": "keep_regions",
+                            "regions_norm": [{"x": 0.1, "y": 0.1, "w": 0.8, "h": 0.8}],
+                        },
+                        {
+                            "start": 10.0,
+                            "end": 12.0,
+                            "action": "keep_regions",
+                            "regions_norm": [{"x": 0.0, "y": 0.0, "w": 1.0, "h": 1.0}],
+                        },
+                    ]
+                }
+            ),
+            encoding="utf-8",
+        )
+        report = work / "job_v1_precise_report.json"
+        report.write_text(
+            json.dumps(
+                {
+                    "artifacts": {"selected_plan": str(plan)},
+                    "gate_result": {"release_ready": True, "terminal_no_broll_delivery": terminal},
+                }
+            ),
+            encoding="utf-8",
+        )
+        row = {
+            "id": "job_1",
+            "project_mode": "growth",
+            "parent_job_id": "",
+            "hard_ad_id": "ad_1",
+            "work_dir": str(work),
+            "original_path": str(source),
+            "selected_character_ids": json.dumps(
+                ["stewie_clean", "peter_interviewcoder" if peter else "peter_clean"]
+            ),
+        }
+        ledger = {
+            "coverageSec": 10.0,
+            "itemCount": 2,
+            "imageCount": 1,
+            "videoCount": 1,
+        }
+        manifest = {
+            "hardAdStartSec": 10.0,
+            "durationSec": 2.0,
+            "productVisualWindows": [{}, {}, {}],
+        }
+        return row, ledger, manifest
+
+    def test_publish_contract_requires_broll_product_visuals_and_interview_peter(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            row, ledger, manifest = self._fixture(Path(tmp_dir))
+            with (
+                mock.patch("app.remix_master_quality.get_hard_ad", return_value={"id": "ad_1", "brand": "InterviewCoder"}),
+                mock.patch("app.remix_master_quality.is_interviewcoder_hard_ad", return_value=True),
+                mock.patch("app.remix_master_quality.validate_interviewcoder_hard_ad_remix_manifest", return_value={"ok": True, "manifest": manifest}),
+                mock.patch("app.remix_master_quality.validate_broll_asset_ledger", return_value={"ok": True, "ledger": ledger}),
+                mock.patch("app.remix_master_quality.probe_video", return_value={"durationSec": 12.0}),
+            ):
+                verdict = interviewcoder_master_quality_verdict(row)
+
+            self.assertTrue(verdict["ok"], verdict)
+            self.assertEqual(verdict["brollItemCount"], 2)
+            self.assertEqual(verdict["peterAsset"], "peter_interviewcoder")
+
+    def test_terminal_no_broll_artifact_cannot_publish(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            row, _ledger, manifest = self._fixture(Path(tmp_dir), terminal=True)
+            with (
+                mock.patch("app.remix_master_quality.get_hard_ad", return_value={"id": "ad_1", "brand": "InterviewCoder"}),
+                mock.patch("app.remix_master_quality.is_interviewcoder_hard_ad", return_value=True),
+                mock.patch("app.remix_master_quality.validate_interviewcoder_hard_ad_remix_manifest", return_value={"ok": True, "manifest": manifest}),
+                mock.patch("app.remix_master_quality.probe_video", return_value={"durationSec": 12.0}),
+            ):
+                verdict = interviewcoder_master_quality_verdict(row)
+
+            self.assertFalse(verdict["ok"])
+            self.assertIn("diagnostic", verdict["reason"])
+
+    def test_wrong_peter_asset_fails_before_fanout(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            row, _ledger, _manifest = self._fixture(Path(tmp_dir), peter=False)
+            with (
+                mock.patch("app.remix_master_quality.get_hard_ad", return_value={"id": "ad_1", "brand": "InterviewCoder"}),
+                mock.patch("app.remix_master_quality.is_interviewcoder_hard_ad", return_value=True),
+            ):
+                verdict = interviewcoder_master_quality_verdict(row)
+
+            self.assertFalse(verdict["ok"])
+            self.assertIn("peter_interviewcoder", verdict["reason"])
+
+
+if __name__ == "__main__":
+    unittest.main()

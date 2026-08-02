@@ -402,6 +402,59 @@ def safe_fallback_plan_has_broll(
     )
 
 
+def retained_broll_duration_sec(
+    plan_payload: dict[str, object] | None,
+    *,
+    protected_start_sec: float | None = None,
+) -> float:
+    """Measure unique visible B-roll seconds before a protected hard-ad tail.
+
+    A boolean keep is too weak for a publish gate: one retained frame used to
+    let an otherwise empty master fan out 65 copies. This uses the same render-
+    visibility semantics as ``safe_fallback_plan_has_broll`` and unions the
+    retained intervals so overlapping plan rows cannot inflate the proof.
+    """
+
+    kind, units = _plan_units(plan_payload)
+    duration = _plan_duration_sec(plan_payload)
+    protected = _normalized_protected_start(protected_start_sec)
+    intervals: list[tuple[float, float]] = []
+    if kind == "frames":
+        ordered = _ordered_frame_rows(units)
+        for index, unit in enumerate(ordered):
+            if not _unit_retains_broll(unit):
+                continue
+            start = _finite_float(unit.get("time_sec"))
+            end = (
+                _finite_float(ordered[index + 1].get("time_sec"), start)
+                if index + 1 < len(ordered)
+                else (duration if duration is not None else start + 1.0)
+            )
+            if protected is not None:
+                end = min(end, protected)
+            if end - start > 1e-6 and (protected is None or start < protected):
+                intervals.append((max(0.0, start), end))
+    else:
+        for unit in units:
+            if not _unit_retains_broll(unit):
+                continue
+            start = max(0.0, _finite_float(unit.get("start")))
+            end = _finite_float(unit.get("end"), start)
+            if protected is not None:
+                end = min(end, protected)
+            if end - start > 1e-6 and (protected is None or start < protected):
+                intervals.append((start, end))
+    if not intervals:
+        return 0.0
+    merged: list[list[float]] = []
+    for start, end in sorted(intervals):
+        if not merged or start > merged[-1][1] + 1e-6:
+            merged.append([start, end])
+        else:
+            merged[-1][1] = max(merged[-1][1], end)
+    return round(sum(end - start for start, end in merged), 3)
+
+
 def plan_retains_hard_ad(
     plan_payload: dict[str, object] | None,
     *,
@@ -700,11 +753,10 @@ def payload_has_creator_identity_leak(payload: dict[str, object] | None) -> bool
 def terminal_no_broll_delivery_enabled() -> bool:
     """Operator kill switch for the last rung of the escape ladder.
 
-    Default ON: with it off, budget exhaustion has no exit and the pipeline
-    goes back to refusing to ship (the 2026-08-01 便秘 failure, 5 of 7 masters
-    dead). It is a switch rather than an opt-in flag precisely because the
-    blocked state is the one that costs output — but the rung does change what
-    ships, so it must be disableable without a redeploy.
+    Default ON as a diagnostic renderer so a failed extraction still leaves an
+    inspectable artifact. Production proved that artifact is not a usable
+    deliverable: the separate InterviewCoder publish/fan-out contract always
+    rejects it, so it cannot become a master or seed 65 variants.
     """
 
     raw = str(os.getenv("CODEX_TERMINAL_NO_BROLL_DELIVERY", "1")).strip().casefold()
@@ -1265,6 +1317,7 @@ __all__ = [
     "issue_key",
     "payload_has_creator_identity_leak",
     "plan_retains_hard_ad",
+    "retained_broll_duration_sec",
     "safe_fallback_plan_has_broll",
     "terminal_delivery_permitted",
     "terminal_no_broll_delivery_enabled",

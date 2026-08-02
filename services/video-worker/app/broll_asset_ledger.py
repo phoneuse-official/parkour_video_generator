@@ -1,0 +1,319 @@
+"""Turn a precise extraction plan into auditable image/video B-roll items.
+
+The compositor intentionally reads the original source and crops every frame
+at render time. That preserves more detail than first encoding standalone
+clips, while this ledger supplies the missing asset semantics: contiguous
+items, image-vs-video classification, exact source/target intervals, crop
+evidence, and preview frames.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import math
+from pathlib import Path
+from typing import Any
+
+import cv2
+import numpy as np
+
+
+BROLL_ASSET_LEDGER_VERSION = 1
+BROLL_ASSET_LEDGER_NAME = "broll_asset_ledger.json"
+
+
+def _finite(value: object, default: float = 0.0) -> float:
+    try:
+        parsed = float(value)
+    except (TypeError, ValueError):
+        return default
+    return parsed if math.isfinite(parsed) else default
+
+
+def _sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _keeps(row: dict[str, Any]) -> bool:
+    return "keep" in str(row.get("action") or "").strip().casefold()
+
+
+def _regions(row: dict[str, Any]) -> list[dict[str, Any]]:
+    values = [item for item in list(row.get("regions_norm") or []) if isinstance(item, dict)]
+    if values:
+        return values
+    bbox = row.get("bbox_norm")
+    return [bbox] if isinstance(bbox, dict) else []
+
+
+def _bbox(regions: list[dict[str, Any]]) -> dict[str, float] | None:
+    boxes: list[tuple[float, float, float, float]] = []
+    for region in regions:
+        if all(key in region for key in ("x", "y", "w", "h")):
+            x = max(0.0, min(1.0, _finite(region.get("x"))))
+            y = max(0.0, min(1.0, _finite(region.get("y"))))
+            right = max(x, min(1.0, x + _finite(region.get("w"))))
+            bottom = max(y, min(1.0, y + _finite(region.get("h"))))
+        elif all(key in region for key in ("cx", "cy", "r")):
+            cx, cy, radius = _finite(region.get("cx")), _finite(region.get("cy")), _finite(region.get("r"))
+            x, y = max(0.0, cx - radius), max(0.0, cy - radius)
+            right, bottom = min(1.0, cx + radius), min(1.0, cy + radius)
+        else:
+            continue
+        if right - x > 1e-4 and bottom - y > 1e-4:
+            boxes.append((x, y, right, bottom))
+    if not boxes:
+        return None
+    left = min(item[0] for item in boxes)
+    top = min(item[1] for item in boxes)
+    right = max(item[2] for item in boxes)
+    bottom = max(item[3] for item in boxes)
+    return {
+        "x": round(left, 6),
+        "y": round(top, 6),
+        "w": round(right - left, 6),
+        "h": round(bottom - top, 6),
+    }
+
+
+def _iou(left: dict[str, float] | None, right: dict[str, float] | None) -> float:
+    if left is None or right is None:
+        return 0.0
+    lx1, ly1 = left["x"] + left["w"], left["y"] + left["h"]
+    rx1, ry1 = right["x"] + right["w"], right["y"] + right["h"]
+    ix0, iy0 = max(left["x"], right["x"]), max(left["y"], right["y"])
+    ix1, iy1 = min(lx1, rx1), min(ly1, ry1)
+    intersection = max(0.0, ix1 - ix0) * max(0.0, iy1 - iy0)
+    union = left["w"] * left["h"] + right["w"] * right["h"] - intersection
+    return intersection / union if union > 1e-9 else 0.0
+
+
+def _timeline_units(plan: dict[str, Any], protected_start_sec: float | None) -> list[dict[str, Any]]:
+    protected = _finite(protected_start_sec, -1.0)
+    limit = protected if protected > 0.0 else float("inf")
+    units: list[dict[str, Any]] = []
+    frames = [item for item in list(plan.get("frames") or []) if isinstance(item, dict)]
+    if frames:
+        ordered = sorted(frames, key=lambda item: _finite(item.get("time_sec")))
+        duration = _finite(plan.get("duration_sec"), limit if math.isfinite(limit) else 0.0)
+        for index, row in enumerate(ordered):
+            start = _finite(row.get("time_sec"))
+            end = (
+                _finite(ordered[index + 1].get("time_sec"), start)
+                if index + 1 < len(ordered)
+                else (duration if duration > start else start + 1.0)
+            )
+            end = min(end, limit)
+            regions = _regions(row)
+            if _keeps(row) and regions and end - start > 1e-4 and start < limit:
+                units.append({"start": start, "end": end, "regions": regions, "bbox": _bbox(regions)})
+        return units
+    for row in [item for item in list(plan.get("segments") or []) if isinstance(item, dict)]:
+        start = _finite(row.get("start"))
+        end = min(_finite(row.get("end"), start), limit)
+        regions = _regions(row)
+        if _keeps(row) and regions and end - start > 1e-4 and start < limit:
+            units.append({"start": start, "end": end, "regions": regions, "bbox": _bbox(regions)})
+    return sorted(units, key=lambda item: (item["start"], item["end"]))
+
+
+def _group_items(units: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    groups: list[dict[str, Any]] = []
+    for unit in units:
+        previous = groups[-1] if groups else None
+        same_asset = bool(
+            previous
+            and unit["start"] - previous["end"] <= 0.12
+            and len(unit["regions"]) == int(previous["regionCount"])
+            and _iou(previous.get("lastBbox"), unit.get("bbox")) >= 0.35
+        )
+        if not same_asset:
+            groups.append(
+                {
+                    "start": unit["start"],
+                    "end": unit["end"],
+                    "regionCount": len(unit["regions"]),
+                    "firstBbox": unit.get("bbox"),
+                    "lastBbox": unit.get("bbox"),
+                    "keyframes": [unit],
+                }
+            )
+            continue
+        previous["end"] = max(previous["end"], unit["end"])
+        previous["lastBbox"] = unit.get("bbox")
+        previous["keyframes"].append(unit)
+    return groups
+
+
+def _bbox_at(item: dict[str, Any], timestamp: float) -> dict[str, float] | None:
+    keyframes = list(item.get("keyframes") or [])
+    if not keyframes:
+        return None
+    chosen = min(
+        keyframes,
+        key=lambda row: abs((float(row["start"]) + float(row["end"])) / 2.0 - timestamp),
+    )
+    return chosen.get("bbox") if isinstance(chosen.get("bbox"), dict) else None
+
+
+def _sample_crop(cap: cv2.VideoCapture, timestamp: float, bbox: dict[str, float] | None) -> np.ndarray | None:
+    if bbox is None:
+        return None
+    cap.set(cv2.CAP_PROP_POS_MSEC, max(0.0, timestamp) * 1000.0)
+    ok, frame = cap.read()
+    if not ok or frame is None:
+        return None
+    height, width = frame.shape[:2]
+    x0 = max(0, min(width - 1, int(round(bbox["x"] * width))))
+    y0 = max(0, min(height - 1, int(round(bbox["y"] * height))))
+    x1 = max(x0 + 1, min(width, int(round((bbox["x"] + bbox["w"]) * width))))
+    y1 = max(y0 + 1, min(height, int(round((bbox["y"] + bbox["h"]) * height))))
+    crop = frame[y0:y1, x0:x1]
+    return crop.copy() if crop.size else None
+
+
+def _classify_and_preview(
+    source: Path,
+    items: list[dict[str, Any]],
+    preview_dir: Path,
+) -> None:
+    cap = cv2.VideoCapture(str(source))
+    if not cap.isOpened():
+        raise RuntimeError(f"Could not open B-roll source: {source}")
+    preview_dir.mkdir(parents=True, exist_ok=True)
+    try:
+        for index, item in enumerate(items, start=1):
+            start, end = float(item["start"]), float(item["end"])
+            epsilon = min(0.08, max(0.0, (end - start) * 0.05))
+            timestamps = np.linspace(start + epsilon, max(start + epsilon, end - epsilon), 4)
+            crops: list[np.ndarray] = []
+            normalized: list[np.ndarray] = []
+            for timestamp in timestamps:
+                crop = _sample_crop(cap, float(timestamp), _bbox_at(item, float(timestamp)))
+                if crop is None:
+                    continue
+                crops.append(crop)
+                gray = cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY)
+                normalized.append(cv2.resize(gray, (160, 160), interpolation=cv2.INTER_AREA))
+            scores = [
+                float(np.mean(cv2.absdiff(normalized[offset - 1], normalized[offset])))
+                for offset in range(1, len(normalized))
+            ]
+            motion_score = float(np.median(scores)) if scores else 0.0
+            media_type = "video" if motion_score >= 3.5 and end - start >= 0.45 else "image"
+            preview = crops[len(crops) // 2] if crops else None
+            preview_path = preview_dir / f"broll_{index:03d}_{media_type}.png"
+            if preview is not None:
+                cv2.imwrite(str(preview_path), preview)
+            item.update(
+                {
+                    "id": f"broll_{index:03d}",
+                    "mediaType": media_type,
+                    "motionScore": round(motion_score, 3),
+                    "previewPath": str(preview_path.resolve()) if preview_path.is_file() else None,
+                }
+            )
+    finally:
+        cap.release()
+
+
+def build_broll_asset_ledger(
+    *,
+    source: Path,
+    plan_path: Path,
+    work_dir: Path,
+    protected_start_sec: float | None,
+) -> dict[str, Any]:
+    plan = json.loads(plan_path.read_text(encoding="utf-8"))
+    if not isinstance(plan, dict):
+        raise RuntimeError("B-roll plan is malformed.")
+    items = _group_items(_timeline_units(plan, protected_start_sec))
+    _classify_and_preview(source, items, work_dir / "broll_assets")
+    public_items: list[dict[str, Any]] = []
+    for item in items:
+        public_items.append(
+            {
+                "id": item["id"],
+                "mediaType": item["mediaType"],
+                "sourceStartSec": round(float(item["start"]), 3),
+                "sourceEndSec": round(float(item["end"]), 3),
+                "targetStartSec": round(float(item["start"]), 3),
+                "targetEndSec": round(float(item["end"]), 3),
+                "durationSec": round(float(item["end"]) - float(item["start"]), 3),
+                "regionCount": int(item["regionCount"]),
+                "firstBbox": item.get("firstBbox"),
+                "lastBbox": item.get("lastBbox"),
+                "motionScore": item["motionScore"],
+                "previewPath": item["previewPath"],
+                "renderStrategy": "direct_source_per_frame_crop",
+            }
+        )
+    coverage = round(sum(float(item["durationSec"]) for item in public_items), 3)
+    payload = {
+        "version": BROLL_ASSET_LEDGER_VERSION,
+        "sourcePath": str(source.resolve()),
+        "planPath": str(plan_path.resolve()),
+        "planSha256": _sha256(plan_path),
+        "protectedHardAdStartSec": (
+            round(float(protected_start_sec), 3) if protected_start_sec is not None else None
+        ),
+        "renderStrategy": "direct_source_per_frame_crop_no_chroma_key",
+        "itemCount": len(public_items),
+        "imageCount": sum(item["mediaType"] == "image" for item in public_items),
+        "videoCount": sum(item["mediaType"] == "video" for item in public_items),
+        "coverageSec": coverage,
+        "items": public_items,
+    }
+    output = work_dir / BROLL_ASSET_LEDGER_NAME
+    staged = output.with_suffix(".tmp")
+    staged.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+    staged.replace(output)
+    return payload
+
+
+def validate_broll_asset_ledger(
+    *,
+    ledger_path: Path,
+    source: Path,
+    plan_path: Path,
+    protected_start_sec: float,
+) -> dict[str, Any]:
+    try:
+        payload = json.loads(ledger_path.read_text(encoding="utf-8"))
+    except (OSError, TypeError, ValueError):
+        return {"ok": False, "reason": "B-roll asset ledger is missing or unreadable."}
+    try:
+        version = int(payload.get("version") or 0) if isinstance(payload, dict) else 0
+    except (TypeError, ValueError):
+        version = 0
+    if not isinstance(payload, dict) or version != BROLL_ASSET_LEDGER_VERSION:
+        return {"ok": False, "reason": "B-roll asset ledger is malformed or stale."}
+    try:
+        if Path(str(payload.get("sourcePath") or "")).resolve() != source.resolve():
+            return {"ok": False, "reason": "B-roll asset ledger targets another source."}
+        if Path(str(payload.get("planPath") or "")).resolve() != plan_path.resolve():
+            return {"ok": False, "reason": "B-roll asset ledger targets another plan."}
+        if str(payload.get("planSha256") or "") != _sha256(plan_path):
+            return {"ok": False, "reason": "B-roll asset ledger plan hash is stale."}
+    except OSError:
+        return {"ok": False, "reason": "B-roll asset ledger binding is invalid."}
+    if abs(_finite(payload.get("protectedHardAdStartSec"), -1.0) - protected_start_sec) > 0.05:
+        return {"ok": False, "reason": "B-roll asset ledger hard-ad boundary is stale."}
+    items = [item for item in list(payload.get("items") or []) if isinstance(item, dict)]
+    if len(items) != int(payload.get("itemCount") or 0):
+        return {"ok": False, "reason": "B-roll asset ledger item count is inconsistent."}
+    if any(item.get("mediaType") not in {"image", "video"} for item in items):
+        return {"ok": False, "reason": "B-roll asset ledger contains an unclassified item."}
+    return {"ok": True, "reason": "", "ledger": payload}
+
+
+__all__ = [
+    "BROLL_ASSET_LEDGER_NAME",
+    "build_broll_asset_ledger",
+    "validate_broll_asset_ledger",
+]

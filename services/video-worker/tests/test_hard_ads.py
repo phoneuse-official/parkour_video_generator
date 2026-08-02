@@ -596,8 +596,11 @@ class BatchVariantHardAdOverlayTests(unittest.TestCase):
             source = root / "composite.mp4"
             source.write_bytes(b"video")
             profile = {"is_variant": True, "hard_ad_mode": "inset_dark"}
+            def fake_run(command, **_kwargs):
+                Path(command[-1]).write_bytes(b"remixed-variant-video" * 128)
+
             with mock.patch.object(pipeline, "ffprobe_has_audio", return_value=True), mock.patch.object(
-                pipeline, "run_process"
+                pipeline, "run_process", side_effect=fake_run
             ) as run, mock.patch.object(pipeline, "validate_render_duration") as validate:
                 output = pipeline._remix_preappended_hard_ad_for_variant(
                     input_path=source,
@@ -618,8 +621,11 @@ class BatchVariantHardAdOverlayTests(unittest.TestCase):
             self.assertEqual(output, root / "job_demo_v4_hard_ad_remixed.mp4")
             validate.assert_called_once_with(source, output, "Batch hard-ad remix")
             audit = json.loads((root / "hard_ad_variant_remix.json").read_text(encoding="utf-8"))
+            self.assertEqual(audit["version"], 2)
             self.assertEqual(audit["mode"], "inset_dark")
             self.assertEqual(audit["hardAdStartSec"], 8.25)
+            self.assertTrue(audit["remixed"])
+            self.assertNotEqual(audit["inputSha256"], audit["outputSha256"])
 
     def test_clips_variant_character_and_caption_timelines_before_hard_ad(self) -> None:
         from app import pipeline

@@ -60,6 +60,7 @@ from .config import (
     _env_int,
 )
 from .backgrounds import background_source_summary, supabase_background_index_cache_payload
+from .remix_master_quality import interviewcoder_master_quality_verdict
 from .db import (
     begin_remix_source_refresh_attempt,
     FANOUT_STATE_BLOCKED,
@@ -4534,6 +4535,22 @@ def _create_batch_variants(
         # concatenated into the source before planning), so the parent's case
         # artifacts are irrelevant and must not be required here.
         if not full_remix_for_hard_ad_change:
+            quality = interviewcoder_master_quality_verdict(row)
+            if not quality.get("ok"):
+                reason = str(
+                    quality.get("reason")
+                    or "Parent master failed the InterviewCoder publish contract."
+                )
+                _mark_fanout(job_id, state=FANOUT_STATE_BLOCKED, blocked_reason=reason)
+                raise HTTPException(
+                    status_code=409,
+                    detail={
+                        "code": "master_quality_unverified",
+                        "message": reason,
+                        "retryable": False,
+                        "jobId": job_id,
+                    },
+                )
             case_video, case_plan, _ = resolve_batch_case_artifacts(parent_work_dir)
             if case_video is None:
                 raise HTTPException(status_code=400, detail="Parent job is missing the case video needed for batch variants.")

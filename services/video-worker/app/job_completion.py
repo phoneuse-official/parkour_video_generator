@@ -24,6 +24,7 @@ from .storage_cleanup import (
     cleanup_after_job_completed,
     row_is_batch_master_candidate,
 )
+from .remix_master_quality import interviewcoder_master_quality_verdict
 
 
 _EXTRACTION_ISSUE_TYPES = frozenset(
@@ -269,6 +270,17 @@ def _fan_out_declared_variants(row: Any) -> dict[str, Any]:
         return {"ok": False, "skipped": True, "reason": "job has no id"}
     if not row_is_batch_master_candidate(row):
         return {"ok": False, "skipped": True, "reason": "not a completed growth master"}
+    quality = interviewcoder_master_quality_verdict(row)
+    if not quality.get("ok"):
+        return {
+            "ok": False,
+            "skipped": True,
+            "reason": str(
+                quality.get("reason")
+                or "master failed the InterviewCoder publish contract"
+            ),
+            "quality": quality,
+        }
     target = _declared_variant_target(row)
     if target <= 0:
         return {"ok": False, "skipped": True, "reason": "no declared variant target"}

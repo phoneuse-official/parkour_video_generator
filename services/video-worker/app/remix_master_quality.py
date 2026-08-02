@@ -1,0 +1,249 @@
+"""Deterministic publish/fan-out contract for InterviewCoder Remix masters."""
+
+from __future__ import annotations
+
+import json
+import math
+from pathlib import Path
+from typing import Any
+
+from .broll_recovery import plan_retains_hard_ad, retained_broll_duration_sec
+from .broll_asset_ledger import BROLL_ASSET_LEDGER_NAME, validate_broll_asset_ledger
+from .hard_ads import (
+    get_hard_ad,
+    hard_ad_master_remix_manifest_path,
+    is_interviewcoder_hard_ad,
+    probe_video,
+    row_hard_ad_id,
+    validate_interviewcoder_hard_ad_remix_manifest,
+)
+
+
+REMIX_MASTER_QUALITY_VERSION = 1
+REMIX_MASTER_QUALITY_PROOF = "remix_master_quality_proof.json"
+
+
+def _row_value(row: Any, key: str, default: Any = None) -> Any:
+    try:
+        if key in row.keys():
+            return row[key]
+    except Exception:
+        pass
+    if isinstance(row, dict):
+        return row.get(key, default)
+    return default
+
+
+def _finite_float(value: object, default: float = 0.0) -> float:
+    try:
+        parsed = float(value)
+    except (TypeError, ValueError):
+        return default
+    return parsed if math.isfinite(parsed) else default
+
+
+def _selected_characters(row: Any) -> set[str]:
+    raw = _row_value(row, "selected_character_ids", "[]")
+    try:
+        values = json.loads(str(raw or "[]"))
+    except (TypeError, ValueError):
+        values = []
+    if not isinstance(values, list):
+        return set()
+    return {str(value).strip() for value in values if str(value).strip()}
+
+
+def _latest_report(work_dir: Path) -> tuple[Path | None, dict[str, Any] | None]:
+    try:
+        reports = sorted(
+            work_dir.glob("**/*_v1_precise_report.json"),
+            key=lambda item: item.stat().st_mtime,
+            reverse=True,
+        )
+    except OSError:
+        reports = []
+    if not reports:
+        return None, None
+    try:
+        payload = json.loads(reports[0].read_text(encoding="utf-8"))
+    except (OSError, TypeError, ValueError):
+        return reports[0], None
+    return reports[0], payload if isinstance(payload, dict) else None
+
+
+def _selected_plan(report: dict[str, Any]) -> Path | None:
+    artifacts = report.get("artifacts") if isinstance(report.get("artifacts"), dict) else {}
+    for key in ("selected_plan", "plan_v7", "plan_v6", "plan_v5", "plan_v4"):
+        value = str(artifacts.get(key) or "").strip()
+        if value and Path(value).is_file():
+            return Path(value)
+    return None
+
+
+def _not_applicable(reason: str) -> dict[str, Any]:
+    return {"ok": True, "applicable": False, "reason": reason}
+
+
+def interviewcoder_master_quality_verdict(row: Any) -> dict[str, Any]:
+    """Prove a master has useful main B-roll and a re-authored product ad.
+
+    This contract is checked once before a master can become COMPLETED and
+    again before any variant rows are created. It deliberately does not use an
+    LLM: durations, selected plan actions, official asset hashes, the Peter ID,
+    and the appended-ad boundary are all deterministic facts.
+    """
+
+    if str(_row_value(row, "project_mode", "growth") or "growth") != "growth":
+        return _not_applicable("not a growth render")
+    if str(_row_value(row, "parent_job_id", "") or "").strip():
+        return _not_applicable("row is a variant")
+    ad_id = row_hard_ad_id(row)
+    if not ad_id:
+        return _not_applicable("no hard ad configured")
+    ad = get_hard_ad(ad_id)
+    if not ad or not is_interviewcoder_hard_ad(ad):
+        return _not_applicable("not an InterviewCoder hard ad")
+
+    job_id = str(_row_value(row, "id", "") or "").strip()
+    if "peter_interviewcoder" not in _selected_characters(row):
+        return {
+            "ok": False,
+            "applicable": True,
+            "reason": "InterviewCoder master must use the peter_interviewcoder asset.",
+        }
+    work_dir = Path(str(_row_value(row, "work_dir", "") or ""))
+    original_path = Path(str(_row_value(row, "original_path", "") or ""))
+    if not work_dir.is_dir() or not original_path.is_file():
+        return {
+            "ok": False,
+            "applicable": True,
+            "reason": "InterviewCoder master work/source artifacts are unavailable.",
+        }
+    manifest_verdict = validate_interviewcoder_hard_ad_remix_manifest(
+        hard_ad_master_remix_manifest_path(work_dir),
+        ad_id=ad_id,
+        job_id=job_id,
+        appended_source_path=original_path,
+    )
+    if not manifest_verdict.get("ok"):
+        return {"ok": False, "applicable": True, "reason": manifest_verdict.get("reason")}
+    manifest = dict(manifest_verdict.get("manifest") or {})
+    boundary = _finite_float(manifest.get("hardAdStartSec"), -1.0)
+    ad_duration = _finite_float(manifest.get("durationSec"), -1.0)
+    source_duration = _finite_float(probe_video(original_path).get("durationSec"), -1.0)
+    if (
+        boundary <= 0.0
+        or ad_duration <= 0.0
+        or source_duration <= 0.0
+        or abs((boundary + ad_duration) - source_duration) > max(0.6, source_duration * 0.02)
+    ):
+        return {
+            "ok": False,
+            "applicable": True,
+            "reason": "InterviewCoder hard-ad boundary does not match the appended source timeline.",
+        }
+
+    report_path, report = _latest_report(work_dir)
+    if report is None:
+        return {"ok": False, "applicable": True, "reason": "Precise extraction report is missing."}
+    gate = report.get("gate_result") if isinstance(report.get("gate_result"), dict) else {}
+    safe_fallback = report.get("safe_fallback") if isinstance(report.get("safe_fallback"), dict) else {}
+    if bool(gate.get("terminal_no_broll_delivery")) or bool(
+        safe_fallback.get("terminal_no_broll_delivery")
+    ):
+        return {
+            "ok": False,
+            "applicable": True,
+            "reason": "Terminal no-B-roll output is diagnostic only and cannot complete or fan out.",
+        }
+    if not bool(gate.get("release_ready")):
+        return {
+            "ok": False,
+            "applicable": True,
+            "reason": str(gate.get("reason") or "Precise extraction release gate did not pass."),
+        }
+    plan_path = _selected_plan(report)
+    if plan_path is None:
+        return {"ok": False, "applicable": True, "reason": "Selected extraction plan is missing."}
+    try:
+        plan = json.loads(plan_path.read_text(encoding="utf-8"))
+    except (OSError, TypeError, ValueError):
+        return {"ok": False, "applicable": True, "reason": "Selected extraction plan is unreadable."}
+    if not isinstance(plan, dict):
+        return {"ok": False, "applicable": True, "reason": "Selected extraction plan is malformed."}
+    retained_sec = retained_broll_duration_sec(plan, protected_start_sec=boundary)
+    required_sec = round(min(12.0, max(4.0, boundary * 0.15)), 3)
+    if retained_sec + 1e-6 < required_sec:
+        return {
+            "ok": False,
+            "applicable": True,
+            "reason": (
+                f"Main content retains only {retained_sec:.3f}s of B-roll; "
+                f"at least {required_sec:.3f}s is required."
+            ),
+            "retainedBrollSec": retained_sec,
+            "requiredBrollSec": required_sec,
+        }
+    ledger_verdict = validate_broll_asset_ledger(
+        ledger_path=work_dir / BROLL_ASSET_LEDGER_NAME,
+        source=original_path,
+        plan_path=plan_path,
+        protected_start_sec=boundary,
+    )
+    if not ledger_verdict.get("ok"):
+        return {"ok": False, "applicable": True, "reason": ledger_verdict.get("reason")}
+    ledger = dict(ledger_verdict.get("ledger") or {})
+    ledger_coverage = _finite_float(ledger.get("coverageSec"), -1.0)
+    if abs(ledger_coverage - retained_sec) > 0.35:
+        return {
+            "ok": False,
+            "applicable": True,
+            "reason": "B-roll asset ledger coverage does not match the selected plan.",
+        }
+    if int(ledger.get("itemCount") or 0) <= 0:
+        return {"ok": False, "applicable": True, "reason": "B-roll asset ledger contains no usable items."}
+    if not plan_retains_hard_ad(plan, protected_start_sec=boundary):
+        return {
+            "ok": False,
+            "applicable": True,
+            "reason": "Selected plan does not preserve the complete remixed hard-ad window.",
+        }
+    return {
+        "ok": True,
+        "applicable": True,
+        "reason": "",
+        "version": REMIX_MASTER_QUALITY_VERSION,
+        "jobId": job_id,
+        "reportPath": str(report_path),
+        "planPath": str(plan_path),
+        "hardAdStartSec": round(boundary, 3),
+        "hardAdDurationSec": round(ad_duration, 3),
+        "retainedBrollSec": retained_sec,
+        "requiredBrollSec": required_sec,
+        "brollItemCount": int(ledger.get("itemCount") or 0),
+        "imageBrollCount": int(ledger.get("imageCount") or 0),
+        "videoBrollCount": int(ledger.get("videoCount") or 0),
+        "productVisualWindowCount": len(list(manifest.get("productVisualWindows") or [])),
+        "peterAsset": "peter_interviewcoder",
+    }
+
+
+def write_interviewcoder_master_quality_proof(row: Any) -> dict[str, Any]:
+    verdict = interviewcoder_master_quality_verdict(row)
+    if not verdict.get("ok"):
+        raise RuntimeError(str(verdict.get("reason") or "InterviewCoder master quality proof failed."))
+    if not verdict.get("applicable"):
+        return verdict
+    work_dir = Path(str(_row_value(row, "work_dir", "") or ""))
+    path = work_dir / REMIX_MASTER_QUALITY_PROOF
+    staged = path.with_suffix(".tmp")
+    staged.write_text(json.dumps(verdict, ensure_ascii=False, indent=2), encoding="utf-8")
+    staged.replace(path)
+    return verdict
+
+
+__all__ = [
+    "REMIX_MASTER_QUALITY_PROOF",
+    "interviewcoder_master_quality_verdict",
+    "write_interviewcoder_master_quality_proof",
+]

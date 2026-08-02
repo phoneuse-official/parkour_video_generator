@@ -402,3 +402,89 @@
 - 回归钉住单个 content-only 和 mixed assignments，确认重试文本不再复活 canonical CTA；定向 `75/75`、TypeScript 干净、完整 web `1209/1209`。
 - 1123 失败后 goal replacement 自动取得 1124 evergreen 并进入媒体；未重试旧行。1121/1122/1123 已共同证明 topic card 依次轮转 cold-wallet/PONS/CZ，失败均发生在付费媒体前，留下的三个写稿合同问题已全部进入待部署修复。
 - render lease 首次真实并发边界验收：1120 `job_bab6dbac` 在 `Rendering`，真实进程树只有这一条 Remotion/compositor；1119 `job_e4a1400c` 同时为 `Waiting for slot`，没有第二个 compositor；1124 仍可并行 `Generating media`。单 compositor RSS 约 9.7GiB 时主机 available 仍 16GiB，远高于旧版双渲染的 598MiB。由此确认锁只串行整机渲染，不串行写稿/媒体生成。
+
+### 2026-08-02 00:02–00:13 UTC — lease 交接、成片抽检与 `e3fd4e9` 部署空窗
+
+- 1120 于 00:02:39 UTC 完成；同一采样中旧 compositor 已归零、1119 从 `Waiting for slot` 切到 `Rendering`，下一采样只出现 1119 的新 compositor。全程没有两条 compositor 重叠。单条渲染观测低水位约 10.6GiB available，渲染完成立即恢复约 29GiB。
+- 1120 技术验收：48.867s / 89,564,317 bytes / 1080×1920 / 30fps / H.264 + AAC，音频 mean -21.2dB / peak -0.4dB。10 帧 contact sheet 实看无黑屏、双角色、双字幕或素材长霸屏，产品/CTA 在后段；脚本讲“裁剪截图漏掉限定句”的判断机制。Whisper fallback 未造成可见字幕结构异常。
+- 1119 于 00:06:24 UTC 完成。技术验收：44.467s / 85,180,159 bytes / 1080×1920 / 30fps / H.264 + AAC，音频 mean -21.0dB / peak 0.0dB；contact sheet 同样通过，脚本讲“翻译链丢上下文”，产品和 CTA 晚出场。两条都只计 evergreen 样本，不计新闻路线通过。
+- 1124 `job_cbd06381d647` 在 1119 完成后继续独占渲染，于 00:12:26 UTC `COMPLETED`；至此全局可进入 deploy drain。Vercel Production 已对齐 `e3fd4e9099abdfc0ccf0b8277b017daf76f62b47`，本地/origin 同 SHA；下一步走正常 deploy-vps，部署后以新的 1131–1133 topic slots 重验 cold-wallet/PONS/CZ。
+
+### 2026-08-02 00:13–00:18 UTC — `e3fd4e9` 正常部署
+
+- 部署前硬门：本地/origin/Vercel Production 均为 `e3fd4e9099abdfc0ccf0b8277b017daf76f62b47`；全局 `QUEUED=0 / PROCESSING=0`；无 Remotion/ffmpeg；五个生产服务 active；磁盘 59GiB free。只 stash 本文件的运行日志增量，未丢弃用户改动。
+- 正常 `scripts/deploy-vps.sh` 完成，未使用 force/skip。pre-build 备份 `/Users/abdullaababakre/.parkourforge/backups/20260802T001407Z-bebb99f3`，pre-activation 备份 `/Users/abdullaababakre/.parkourforge/backups/20260802T001611Z-469c9f1a`，均离机验证；Next build/TypeScript、nginx、smoke 和 release prune 全过。
+- 生产 release 已为 `e3fd4e9099abdfc0ccf0b8277b017daf76f62b47`。五服务 active，部署后 DB live 仍为 0，主机 available 28GiB、磁盘 60GiB free；exclusive worker 启动日志明确为 `concurrency=3 speedMode=1 renderJobs=1`。stash 已恢复，ops log 保留为唯一未提交文件。
+- 部署后按 3+3+3 有界推进 1125–1133：前六条是正常目标 evergreen，1131–1133 分别必须重验 cold-wallet/PONS/CZ。每组三条继续要求只一条真实 compositor；三个新闻脚本必须带签名 topic authority、通过事实/合规/去重、完成最终成片抽检后才扩大批量。
+
+### 2026-08-02 00:18–00:27 UTC — Dapital 1125–1133 有界启动
+
+- 先通过正式 `batch-action start` 启动 `job_7649d91f` / `job_e783da19` / `job_cfb2c409`；三条全被 resident worker claim，依次取得 1125–1127，并于 00:26 UTC 前全部越过 Script authoring 进入 `Generating media`。
+- 为避免每三条终态后监测空档，又只排入下一个有界窗口 6 条：`job_ef1bad14` / `job_eb3102c3` / `job_6f542bff` / `job_daaa7171` / `job_c1386086` / `job_5e89d0a7`。当时全局严格为 `PROCESSING=3 / QUEUED=6`，其余 Dapital、Cluely、Interviewcoder master/variant 仍保持 paused。
+- 这 6 条只会在前三条退出后按正式 allocator 补位；预期覆盖 1128–1133，但如果 goal replacement 插入，将以实际 `scriptNumber` 和合同 `topicId` 为准，不以 row 顺序猜测。
+- 持续采样时可用内存约 29GiB，尚无 compositor，无新失败/停滞。本轮不再加量，直到 1131–1133 用新版合同完成脚本与成片验收。
+- Interviewcoder 硬广验收继续作为强制门：master 的 hard ad 必须作为整条 remix 输入发生真实视觉变换，variant 必须通过独立 `Hard-ad Remix` 且产出非 `original` 审计件；任何 raw tail append 均不计交付。
+
+### 2026-08-02 00:29–00:37 UTC — 1125 完成；抽帧发现“广告客串”仍被全程品牌视觉破坏
+
+- 1125 `job_7649d91f` 完成，goal 变为 `COMPLETED=17 / FAILED=10`；文件 97,113,372 bytes / 49.033s / 1080×1920 / 30fps / H.264 + AAC。10 帧 contact sheet 显示单套 Peter/Stewie、字幕清晰、语义素材持续切换，无黑屏/双人/长时间定帧。
+- 但脚本合同是 `integrationStyle=punchline`，首个 `official_product` 在 line 9；成片却从第一帧就挂 Dapital 常驻徽标，Peter 也全程穿品牌衣服。这在脚本层完成了“前 80% 营养、广告晚出场”，却在视觉层重新变成纯广号，不作为批量放行样式。
+- 本地修复以签名 visual contract 的首个 `official_product/cta` line 为唯一品牌入场点：入场前使用中性首帧和中性 Peter/Stewie，Dapital 常驻 chrome 也从该句才开始；无广式仍全程中性；没有 integration contract 的历史输入保持原样。
+- 定向表现回归 3/3，TypeScript 干净，web 全套 `1210/1210`。该修复尚未部署；当前有界任务继续自然收敛，待队列空窗正常部署后，必须用新成片验证 line 1–8 中性、line 9 品牌入场，才允许扩量。
+
+### 2026-08-02 00:38–00:42 UTC — 1129 常青稿仍会用新造网名承载 roast
+
+- 1127/1126 依次完成，goal 达到 `COMPLETED=19`；渲染租约交接时 compositor 归零后内存回到约 29GiB，再由下一条单独入场。
+- 1129 `job_eb3102c3` 三稿均在媒体生成前拒绝：前两稿新造虚构网名/人名后对其进行侮辱，第三稿的 group-chat hook 与历史成片过近。goal 同事务创建 replacement `job_42fc5fa97d93`，无媒体调用和重复花费。
+- 上版“命名对象保持中性”纠错对 evergreen 还太抽象，且“调侃 documented event”本身更像新闻指令。修复将 retry 按是否有真实 topic binding 分流：evergreen 禁止新造任何第三方人名/网名/公司/平台，只能称“post/sender/group chat”并把所有 roast 打向 Stewie；topic-bound 继续保留凭证主体，但禁止侮辱/指控/猜测。
+- 定向 33/33、TypeScript 干净、web 全套 `1211/1211`。修复尚未部署；1130/1131 已在旧生产 release 上开始写稿，继续收集证据，不再增加队列。
+
+### 2026-08-02 00:42–00:59 UTC — 播放量优先策略确认；新闻数字重试收敛修复推送
+
+- 操作员明确内容目标以播放量为第一优先级：常青 Peter/Stewie 戏剧、群聊传闻、夸张或虚构数字不再仅因“非真实”成为硬阻断；此前本地试做的“所有无凭证精确市场数字一律拒绝”已完整回退，从未提交或部署。仍保留的硬底线是：真实新闻 topic 的 FACTS 不得错绑/改单位/丢限定词，不能向观众承诺收益或普遍成功，不能给出交易建议，也不能编造产品能力。延迟品牌入场、新闻机制营养和 hard-ad 真实 remix 继续保留，因为它们服务留存、可信度与观看体验。
+- 1128 `job_ef1bad14` 与 1130 `job_6f542bff` 已完成；其中 Cardano 旧帖和日文 ETH 群聊均属于明确的角色化/传闻式戏剧，不因带虚构预测数字而否决。goal 当时到 `COMPLETED=21`。
+- UTC 午夜后自动采集生成 `dapital-2026-08-02.json`，新闻 topic 已换为当日五题；因此 1131–1133 不再沿用前一天 cold-wallet/PONS/CZ 的预期，以实际签名 contract 为准。
+- 1131 `job_daaa7171` 命中 Moscow mining ban（through 2032 / estimated 1GW），三稿分别触发收益承诺和 FACTS 数字错绑；1133 `job_5e89d0a7` 命中 Iran-linked exchange flow，又把 “more than $4B” 丢成精确 `$4B`，并凭空增加 “five screenshots / three headlines”。两条都在媒体前失败，goal 各自创建新 replacement，未重放旧任务。
+- 精确收敛修复只改 retry 指令：收益承诺明确移除 second-person/universal outcome；topic 数字必须留在短的字面事实句中，绑定原 counted noun、完整单位、限定词和方向，禁止把 FACTS 数字挪作笑话、日期、排名或不同对象；不重要数字可省略，hook 可先用机制悖论开场。回归钉住 Moscow 2032/1 场景，TypeScript 干净，完整 web `1212/1212`。
+- 修复提交并推送 `dd79283` (`exclusive: make topic fact retries literal`)；它连同 `96089e8` 的延迟品牌视觉和 `f47e48d` 的常青命名对象收敛都尚未部署。生产仍为 `e3fd4e9`，当前有界窗口为 `PROCESSING=3 / QUEUED=1`，不再追加任务，待自然排空后按正常部署门上线并以小批量实片验证。
+- 1132 `job_c1386086` 已通过真实新闻合同：首句为“4,500 addresses ... losses ... near $89 million”，中段解释弱密钥/可预测模式与链上扫币机制，后段才接 Dapital；截至记录时在媒体生成。其最终成片必须完成新闻事实、观看价值及视觉抽检，但旧 release 下仍预期从首帧带品牌，只能证明新闻链，不能替代部署后的延迟品牌 E2E。
+
+### 2026-08-02 01:01–01:14 UTC — 1132 新闻成片通过；常青重试改为保留戏剧、剥离产品结果
+
+- 1132 于 01:05:36 UTC 完成：48.4667s / 104,093,538 bytes / 1080×1920 / 30fps / H.264 + AAC。签名 topic `dapital-2026-08-02-01` 的 4,500 addresses / losses near $89M 事实原样进入脚本，中段真实解释 weak/predictable keys 与 sweep 机制；新闻权威链首次在当日新卡上走完整片。
+- 12 帧 contact sheet 实看无黑屏、双人、双字幕或合成损坏，新闻/设备安全/链上相关 B-roll 持续切换，字幕清晰。旧生产版也再次暴露预期问题：Dapital logo 从第一帧常驻，Peter 很早穿品牌衣，尽管正式产品桥在 line 9；因此它只计“新闻内容链通过”，不计延迟品牌视觉通过。待部署 `96089e8` 后必须重验 line 1-8 中性、line 9+ 品牌入场。
+- 其 plan 为 48.47s / 12 个 panel，即 14.86 次变化/分钟；deterministic QA 同时报 `15 visual changes/min`。不是空白或素材霸屏，而是每个 3.9–5.1s dialogue line 恰好一个权威画面。当前规则又把 >14 beats 作为可能杂乱警告，和 ≥20/min 的赢家带在约 48s 时存在张力。暂不凭单片改门；部署后观察实片，若仍慢，优先给长机制句第二个有意义且有凭证的 beat，禁止无意义闪图。
+- 1136 `job_6b84b8a72996` 三稿在媒体前失败：一次 hook 撞历史，两次把常青虚构场景写成外部事实，且分别附带 unsupported product capability / unrelated real brand。goal 创建 replacement；没有媒体消费或同任务重放。
+- 按“播放量优先”修复 retry，而非删戏剧：明确保留 funny fictional scene，只剥离产品替人物 verified/caught/showed/found/tracked/ranked/predicted/fixed 等结果；line 9 必须用批准 bridge，line 10-11 由 HUMAN 自己 compare/reread/notice/decide/change mind。定向 14/14、TypeScript 干净；首次 full run 因旧确定性文案断言 1212/1213，恢复旧固定子句并保留新规则后 full web `1213/1213`。
+- 修复提交推送 `e4c6bed` (`exclusive: keep fictional retries human-owned`)。1136 replacement 已在旧 release 自行取得 1137 并通过；其脚本是“100 个 Solana tabs + group-chat echo chamber”的粗口戏剧，包含可分享的角色冲突与“最响的帖子不等于信息全貌”机制，按当前播放量策略保留。生产仍待 1134/1135/1137 自然排空后部署。
+
+### 2026-08-02 01:14–01:32 UTC — 有界窗口排空；实片发现首屏 hook 模板复用并修复
+
+- 媒体阶段上游动态 AI B-roll 多次触发 165s timeout；两次后 relay degrade 180s 并回退 approved library。若干 Whisper 请求返回 HTML，系统使用均匀字幕时序。任务全程 heartbeat 正常，没有第二次 generate POST，也没有逻辑死锁；真正风险转为降级后的相关性/字幕观感。
+- render lease 连续交接 1134 → 1135 → 1137：任一时刻仅一个 compositor，后继明确 `Waiting for slot`；单渲染最低 available 约 12.6GiB，完成即回 29GiB。三条依次完成，Dapital goal 最终 `COMPLETED=25 / FAILED=14 / PAUSED=95`，全局 `PROCESSING=0 / QUEUED=0`。
+- 技术验收：1134 45.266s / 86,752,790 bytes / mean -21.7dB / max -0.8dB；1135 45.833s / 91,355,270 bytes / -20.9/-1.7dB；1137 43.933s / 82,873,299 bytes / -21.7/-2.9dB；均 1080×1920 / 30fps / H.264 + AAC。
+- 12 帧 contact sheets 无黑屏、双人、双字幕或坏帧，但抓到播放量级问题：三支首屏都落到老人/吉他 reaction 素材（1134 为 Powell clip，1135/1137 同一 guitar clip），与 Nvidia、Solana feed/tabs 的字面信息不对应；1135/1137 连续复用同一 hook，且图库降级后现金/手机素材重复。代码根因是 signed visual contract 对 `hook_graphic` 总取 hook-ranked pool 第 1 名，明确无视语义，也无 per-script rotation。
+- 修复保持 retention-first 而不退回呆板 stock：evergreen 只在相同 hook/meme 质量层且与第一名分差 ≤4 的候选中按完整 script hash 稳定轮换；同脚本重试仍幂等，低分素材永不因轮换上位。topic 新闻若存在 strong semantic gallery，优先它；只有无真实匹配时才回 retention pool，避免事实新闻用随机 reaction meme 浪费信息优势。
+- 回归：8 个不同脚本至少分散到 2 个等质 hook 且从不选 weak；topic loader 即使给 generic meme 更高 raw score，仍绑定 exact semantic news hook。定向 80/80、TypeScript 干净、完整 web `1215/1215`。提交推送 `43a7c68` (`exclusive: diversify retention hooks by script`)。
+- 运行探针事故如实记录：一次只读 `glob` 在 completed job 的 `work_dir=null` 时错误退化到 `/**/*.json`，SSH 断开后留下 `python3 -` 单核 100% 进程约 10 分钟。经 `/proc` 精确确认父子 PID 后仅 TERM 该两进程；生产服务/worker/jobs 未触碰，随后队列继续正常完成。后续任何目录探针必须先 fail closed 验证非空、绝对路径和预期前缀。
+
+### 2026-08-02 01:36–01:44 UTC — `43a7c68` 正常部署；三条 post-deploy canary 启动并双写监测
+
+- Vercel Production 对齐 `43a7c683e5e5af148f58533c4967621633085822` 后，只 stash 本 ops log；正常运行 `scripts/deploy-vps.sh`，未用 force/skip。守卫确认 origin/Vercel/HEAD 同 SHA、全局无 live job、无真实 render process；pre-build 备份 `/Users/abdullaababakre/.parkourforge/backups/20260802T013746Z-1aa18c0b`、pre-activation 备份 `/Users/abdullaababakre/.parkourforge/backups/20260802T013948Z-00bef271` 均离机验证。
+- Next build、TypeScript、静态页、nginx、版本身份与完整 smoke 全过；生产原子切换到 `43a7c68`，五个应用/worker 服务、四个 systemd timers 与外部 `pf-janitor` 均 active。exclusive worker 启动参数 `concurrency=3 speedMode=1 renderJobs=1`。stash 已恢复。
+- 通过正式 batch-action 只启动最早三个未花费 Dapital paused 行：`job_38841c46` / `job_3afe903c` / `job_3fcb8dac`；响应 `changed=3 / skipped=0 / missing=0`。它们预期取得 1138–1140 evergreen，先验证延迟品牌视觉、hook 轮换与新重试收敛；若通过，再启动 1141–1143 三个 topic slots 验证新闻首屏语义优先。
+- 新监测同时 stdout + 持久 JSONL 双写：`/data/parkourforge/runtime/ops/monitor-2026-08-02-43a7c68.jsonl`，每 45 秒记录 UTC、release、所有 live job/phase/number/topic/heartbeat、goal 状态、compositor 进程数与 MemAvailable。首样本 01:44:05 UTC：3× Script authoring，`COMPLETED=25 / FAILED=14 / PAUSED=92 / PROCESSING=3`，comp=0，MemAvailable=29,611MB。
+
+### 2026-08-02 01:44–02:20 UTC — Dapital canary 排空；Remix 成片审计推翻“COMPLETED=可用”
+
+- 监测持续写入同一 JSONL。1138/1139 从媒体降级进入单 compositor 渲染并依次完成；goal replacements 在脚本阶段继续吸收拒稿，最终采样到 `COMPLETED=27 / FAILED=18 / PAUSED=92 / PROCESSING=1`，随后最后一条自然终态。02:20 UTC `/root/status.py` 显示全局队列空、ffmpeg=0，五个 ParkourForge 服务和 `pf-janitor` / scheduler active。未扩大 Dapital，也未启动 Cluely。
+- 对 4 个预定 InterviewCoder completed masters、`job_739be41c` 终极无 B-roll探针及硬广尾段做 contact-sheet 审计。结论按发布标准为 **0 个可用**：主体基本只有 Minecraft + Peter/Stewie/字幕，没有内容 B-roll；硬广尾段也没有可识别的产品演示/B-roll。`job_739be41c` 生成的 65 个 variant 全来自 terminal no-B-roll master，不计交付。DB 的 `COMPLETED` 只证明文件曾生成，不能再作为质量权威。
+- 原始 `ad_c0594f3c_Interviewcoder-CTA.mov` 本身包含操作员截图中的坏叠层（Zoom/UI、角色、Minecraft、无关面板同时堆叠）。原有 master 直接保留 raw tail；variant 的 `inset_blur/color_pop/inset_dark` 只证明像素变化，不能证明产品画面合格。此前 SSIM `0.654` 的验收因此作废。
+
+### 2026-08-02 02:20–02:34 UTC — Remix 发布合同与素材化 B-roll 路径完成，本地实片/全套回归通过
+
+- 新的 InterviewCoder master 发布合同同时要求：`peter_interviewcoder`；precise gate release-ready 且不是 terminal no-B-roll；主体有效 B-roll 至少 `max(4s, 主体15%)`（封顶12s）；硬广全窗口由计划完整保留；三段官方产品 UI remix manifest 与当前 ad/job/source/hash 严格绑定。合同在 master 标 `COMPLETED` 前、自动 fanout、手工 batch-variants API、variant render 四处重复 fail closed；因此 terminal no-Broll 可以留下诊断件，但不能完成或孵 65 个变体。
+- 按操作员建议把计划转成 `broll_asset_ledger.json`：连续素材归并，逐件标记 `image/video`、原始/目标时间、裁剪框、运动分数和预览帧；最终合成确认继续走已有 `--plan` 直接从原视频逐帧裁贴的无色键路径，避免先编码独立 clip 的画质损失。ledger 与 selected plan SHA、源路径、hard-ad 边界绑定，覆盖秒数必须与实际计划一致。
+- InterviewCoder hard ad 不再直接接 raw 画面。保留 9.167s 原音频/CTA，但画面重编为 blurred/dimmed motion bed + 三张 checked-in 官方 UI（live coding 01/02 + homepage）+ 官方 brand strip + `peter_interviewcoder_yellow_transparent.png`。master 的人物/字幕时间线在 hard-ad 边界前截断，避免给已重编广告再叠第二套人物/字幕。
+- 本地真实 FFmpeg 原型使用生产 hard-ad 原文件。v1 抽 9 帧发现误用了白衬衫 Peter，判废；v2 改为黄色 InterviewCoder Peter 后抽帧通过：无旧三层乱叠，产品 UI 占主体、三段切换，Peter 资产正确。输出 1080×1920/30fps/H.264+AAC/9.167s；原/新音频 mean `-17.5/-17.6dB`、peak `0.0/-0.5dB`，音频与时长未丢失。
+- 验证：新增素材账本/发布合同攻击回归；定向 160/160、worker 全套 712/712、Python compileall、TypeScript 干净、web 全套 1215/1215。Remix/Cluely 仍保持停线；下一步只在全局空队列、Vercel 对齐和正常部署门通过后部署，并只开 1 个新 master 做完整人工抽帧，禁止直接铺 65。

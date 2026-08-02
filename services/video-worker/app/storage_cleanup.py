@@ -23,19 +23,23 @@ PRESERVED_BATCH_MASTER_NAMES = (
     "creator_contamination_commit.json",
     "speaker_track.json",
     "speaker_track.confirmed.json",
+    "hard_ad_master_remix.json",
+    "remix_master_quality_proof.json",
+    "broll_asset_ledger.json",
 )
 PRESERVED_BATCH_MASTER_SUFFIXES = (
     "_source_with_hard_ad.mp4",
     "_v1_precise_report.json",
     "_negative_profile.json",
     "_full_video_plan.json",
+    "_hard_ad_master_remix.mp4",
 )
 PRESERVED_BATCH_MASTER_GLOBS = (
     "*_full_video_case_v*.mp4",
     "*_full_video_plan_v*.json",
     "*.plan.json",
 )
-PRESERVED_BATCH_MASTER_DIRS = ("subtitle_frames",)
+PRESERVED_BATCH_MASTER_DIRS = ("subtitle_frames", "broll_assets")
 AUTO_COMPLETED_CLEANUP_ENV = "CODEX_AUTO_CLEAN_COMPLETED_CACHE"
 
 
