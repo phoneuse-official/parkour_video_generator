@@ -14,7 +14,10 @@ import { BRollLayer } from "./BRollLayer";
 import { CaptionLayer } from "./CaptionLayer";
 import { SfxLayer } from "./SfxLayer";
 import { MusicBedLayer } from "./MusicBedLayer";
-import { resolveContentOnlyPresentation } from "@/lib/contentOnlyPresentation";
+import {
+  characterAssetFolderForLine,
+  resolveContentOnlyPresentation,
+} from "@/lib/contentOnlyPresentation";
 
 const DapitalBrandLayer: React.FC<{ assetBaseUrl?: string }> = ({ assetBaseUrl }) => {
   const frame = useCurrentFrame();
@@ -126,11 +129,15 @@ export const MainComposition: React.FC<MainCompositionInputProps> = ({
   segments,
   spanningBrolls,
 }) => {
+  const firstOfficialLineNumber = authoritativeQualityContract?.contract.lines.find(
+    (line) => line.expectation === "official_product" || line.expectation === "cta",
+  )?.lineNumber;
   const brandPresentation = resolveContentOnlyPresentation({
     companyId,
     companyAssetFolder,
     openingFrameFile,
     integrationStyle: authoritativeQualityContract?.contract.integrationStyle,
+    firstOfficialLineNumber,
   });
   const placedSegments = segments.map((seg, index) => ({
     ...seg,
@@ -145,6 +152,11 @@ export const MainComposition: React.FC<MainCompositionInputProps> = ({
   const transitionFrames = placedSegments
     .filter((_, i) => i > 0 && placedSegments[i].speaker !== placedSegments[i - 1].speaker)
     .map((seg) => seg.from);
+  const brandStartFrame = brandPresentation.brandStartLineNumber === undefined
+    ? 0
+    : placedSegments.find(
+      (segment) => segment.lineNumber >= brandPresentation.brandStartLineNumber!,
+    )?.from;
 
   return (
     <AbsoluteFill style={{ backgroundColor: "black" }}>
@@ -159,7 +171,11 @@ export const MainComposition: React.FC<MainCompositionInputProps> = ({
           assetBaseUrl={assetBaseUrl}
         />
       )}
-      {brandPresentation.showDapitalBrandLayer ? <DapitalBrandLayer assetBaseUrl={assetBaseUrl} /> : null}
+      {brandPresentation.showDapitalBrandLayer && brandStartFrame !== undefined ? (
+        <Sequence from={brandStartFrame} name="dapital-brand-entry">
+          <DapitalBrandLayer assetBaseUrl={assetBaseUrl} />
+        </Sequence>
+      ) : null}
 
       {/* Spanning b-roll track: absolute-framed clips that hold across two
           lines. Rendered before the per-segment sequences so the characters
@@ -197,7 +213,7 @@ export const MainComposition: React.FC<MainCompositionInputProps> = ({
           ))}
           <CharacterLayer
             speaker={seg.speaker}
-            companyAssetFolder={brandPresentation.characterAssetFolder}
+            companyAssetFolder={characterAssetFolderForLine(brandPresentation, seg.lineNumber)}
             characterPreset={visualStyle?.characterPreset}
             stewieAssetVariant={visualStyle?.stewieAssetVariant}
             stewieAssetFile={visualStyle?.stewieAssetFile}
