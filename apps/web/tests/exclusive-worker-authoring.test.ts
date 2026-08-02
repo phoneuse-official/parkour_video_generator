@@ -125,6 +125,26 @@ describe("A7(a) hook-clash retry guidance", () => {
     assert.match(guidance, /mechanism-paradox hook may lead before the exact FACTS appear later/i);
   });
 
+  it("preserves an evergreen fictional scene while removing unsupported product outcomes", () => {
+    const guidance = sourceFreeInventoryRetryGuidanceByAngle(
+      "dapital",
+      [{
+        angle: "G56 — two summaries",
+        reasons: [
+          "source-free Dapital inventory contains an unsupported capability or performance claim",
+          "visual contract: Line 10 makes a literal external claim without a trusted source receipt",
+        ],
+      }],
+      ["G56"],
+      ["ALPHA"],
+      { echoHookClashes: true },
+    );
+    assert.match(guidance, /Keep the funny fictional scene/i);
+    assert.match(guidance, /Turn 9 must be one prompt-listed canonical Dapital bridge verbatim/i);
+    assert.match(guidance, /make the HUMAN compare, reread, notice, decide, or change their mind/i);
+    assert.match(guidance, /never say Dapital, it, the app, feed, product, or tool verified, caught, showed, found, tracked, ranked, predicted, remembered, exposed, fixed, or produced anything/i);
+  });
+
   it("does not resurrect the canonical CTA while retrying a content-only topic", () => {
     const guidance = sourceFreeInventoryRetryGuidanceByAngle(
       "dapital",

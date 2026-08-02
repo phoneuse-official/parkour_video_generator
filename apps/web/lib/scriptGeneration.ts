@@ -864,7 +864,7 @@ function sourceFreeInventoryIssueRetryGuidance(
   }
   if (companyId === "dapital" &&
     reasons.some((reason) => /unsupported capability/i.test(reason))) {
-    corrections.push("Remove capability-loaded words such as verified, receipt, performance, ranking, leaderboard, trade history, copy trade, and alpha outside the CTA token.");
+    corrections.push("Keep the funny fictional scene, but remove every product result or capability claim. Turn 9 must be one prompt-listed canonical Dapital bridge verbatim. In turns 10-11, make the HUMAN compare, reread, notice, decide, or change their mind; never say Dapital, it, the app, feed, product, or tool verified, caught, showed, found, tracked, ranked, predicted, remembered, exposed, fixed, or produced anything. Remove capability-loaded words such as verified, receipt, performance, ranking, leaderboard, trade history, copy trade, and alpha outside the CTA token.");
   }
   if (reasons.some((reason) => /pronoun-based product capability/i.test(reason))) {
     corrections.push("Audit every line after the official bridge. Replace any line-opening It that could imply product behavior with a clear human or concrete subject. Object pronouns are allowed when the person is plainly restating, comparing, checking, or reading an established claim, post, question, or disagreement. A line-opening This or That must immediately name a concrete subject, such as That question.");
