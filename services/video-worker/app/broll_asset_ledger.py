@@ -526,6 +526,27 @@ def validate_standalone_broll_compose_debug(debug_path: Path) -> dict[str, Any]:
         accepted = 0
     if accepted <= 0:
         return {"ok": False, "reason": "Standalone B-roll package rendered no body timeline frames."}
+    if str(payload.get("hard_ad_manifest") or ""):
+        if payload.get("hard_ad_render_strategy") != "minecraft_plus_extracted_product_broll":
+            return {
+                "ok": False,
+                "reason": "Hard ad was not re-authored from extracted product B-roll over Minecraft.",
+            }
+        try:
+            hard_ad_frames = int(payload.get("standalone_hard_ad_frames") or 0)
+            expected_hard_ad_frames = int(payload.get("hard_ad_expected_frames") or 0)
+            character_frames = int(payload.get("hard_ad_character_frames") or 0)
+        except (TypeError, ValueError):
+            hard_ad_frames = 0
+            expected_hard_ad_frames = 0
+            character_frames = 0
+        if expected_hard_ad_frames <= 0 or hard_ad_frames != expected_hard_ad_frames:
+            return {
+                "ok": False,
+                "reason": "Extracted hard-ad B-roll did not cover the complete CTA timeline.",
+            }
+        if character_frames <= 0:
+            return {"ok": False, "reason": "Hard ad rendered without our Peter/Stewie speaker layer."}
     return {"ok": True, "reason": "", "debug": payload}
 
 

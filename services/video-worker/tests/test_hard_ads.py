@@ -771,7 +771,7 @@ class BatchVariantHardAdOverlayTests(unittest.TestCase):
             ])
             self.assertEqual(len(list(root.glob(".*.tmp"))), 0)
 
-    def test_hard_ad_overlay_policy_clips_both_speakers_and_subtitles(self) -> None:
+    def test_legacy_hard_ad_overlay_policy_clips_speakers_and_subtitles(self) -> None:
         from app import pipeline
 
         with tempfile.TemporaryDirectory() as tmp_dir:
@@ -788,10 +788,11 @@ class BatchVariantHardAdOverlayTests(unittest.TestCase):
             speaker.write_text(json.dumps(payload), encoding="utf-8")
             subtitle.write_text(json.dumps(payload), encoding="utf-8")
 
-            compose_speaker, compose_subtitle = pipeline._write_pre_hard_ad_overlay_tracks(
+            compose_speaker, compose_subtitle = pipeline._resolve_hard_ad_overlay_tracks(
                 speaker_track=speaker,
                 subtitle_track=subtitle,
                 output_dir=root / "render",
+                source_work_dir=root,
                 hard_ad_start_sec=8.0,
             )
 
@@ -805,6 +806,40 @@ class BatchVariantHardAdOverlayTests(unittest.TestCase):
                         {"start": 7.5, "end": 8.0, "text": "hard ad"},
                     ],
                 )
+
+    def test_extracted_hard_ad_keeps_our_speaker_and_subtitle_tracks(self) -> None:
+        from app import pipeline
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir)
+            speaker = root / "speaker.json"
+            subtitle = root / "subtitle.json"
+            payload = {
+                "segments": [
+                    {"start": 7.5, "end": 9.0, "speaker": "stewie", "text": "hard ad"},
+                ],
+            }
+            speaker.write_text(json.dumps(payload), encoding="utf-8")
+            subtitle.write_text(json.dumps(payload), encoding="utf-8")
+            (root / "hard_ad_master_remix.json").write_text(
+                json.dumps(
+                    {"visualStrategy": "extracted_source_broll_timeline_recomposition_v1"}
+                ),
+                encoding="utf-8",
+            )
+
+            compose_speaker, compose_subtitle = pipeline._resolve_hard_ad_overlay_tracks(
+                speaker_track=speaker,
+                subtitle_track=subtitle,
+                output_dir=root / "render",
+                source_work_dir=root,
+                hard_ad_start_sec=8.0,
+            )
+
+            self.assertEqual(compose_speaker, speaker)
+            self.assertEqual(compose_subtitle, subtitle)
+            self.assertFalse((root / "render" / "speaker_track.pre_hard_ad.json").exists())
+            self.assertFalse((root / "render" / "subtitle_track.pre_hard_ad.json").exists())
 
     def test_clips_legacy_snake_case_timeline_without_rewriting_key_shape(self) -> None:
         from app import pipeline

@@ -94,6 +94,7 @@ from .hard_ads import (
     build_preappended_hard_ad_visual_filter,
     get_hard_ad,
     hard_ad_master_remix_manifest_path,
+    hard_ad_remix_uses_extracted_broll_only,
     hard_ad_path,
     hard_ad_source_path,
     prepare_interviewcoder_hard_ad_remix,
@@ -2177,20 +2178,23 @@ def _write_timeline_before(
     return output_path
 
 
-def _write_pre_hard_ad_overlay_tracks(
+def _resolve_hard_ad_overlay_tracks(
     *,
     speaker_track: Path,
     subtitle_track: Path,
     output_dir: Path,
+    source_work_dir: Path,
     hard_ad_start_sec: float,
 ) -> tuple[Path, Path]:
-    """Keep generated character and caption overlays out of the hard ad.
+    """Resolve character/caption timelines for a pre-appended hard ad.
 
-    The hard-ad interval is source-owned: its extracted product B-roll and
-    original audio must remain clean even when the source itself has no burnt
-    captions.  Therefore both overlay tracks are clipped unconditionally when
-    present, including the extracted-B-roll-only remix mode.
+    The extracted-B-roll InterviewCoder contract treats the ad as source audio
+    plus product media, then re-authors it in the normal Minecraft + our
+    Peter/Stewie + subtitle format.  Those overlays must therefore span the ad.
+    Legacy pre-composed ads remain source-owned and keep the old clipping rule.
     """
+    if hard_ad_remix_uses_extracted_broll_only(source_work_dir):
+        return speaker_track, subtitle_track
     compose_speaker_track = speaker_track
     compose_subtitle_track = subtitle_track
     if speaker_track.exists():
@@ -4492,10 +4496,11 @@ def process_queued_job(job_id: str) -> None:
         compose_speaker_track = speaker_track
         compose_subtitle_track = subtitle_track
         if hard_ad_start_for_ledger is not None:
-            compose_speaker_track, compose_subtitle_track = _write_pre_hard_ad_overlay_tracks(
+            compose_speaker_track, compose_subtitle_track = _resolve_hard_ad_overlay_tracks(
                 speaker_track=speaker_track,
                 subtitle_track=subtitle_track,
                 output_dir=work_dir,
+                source_work_dir=work_dir,
                 hard_ad_start_sec=hard_ad_start_for_ledger,
             )
 
@@ -4540,6 +4545,9 @@ def process_queued_job(job_id: str) -> None:
             "--peter-template",
             str(ORIGINAL_PETER_TEMPLATE),
         ]
+        hard_ad_remix_manifest = hard_ad_master_remix_manifest_path(work_dir)
+        if hard_ad_remix_manifest.is_file():
+            compose_args.extend(["--hard-ad-manifest", str(hard_ad_remix_manifest)])
         source_mask_manifest = work_dir / "source_mask_manifest.json"
         if source_mask_manifest.exists():
             compose_args.extend(["--mask-manifest", str(source_mask_manifest)])
@@ -6142,10 +6150,11 @@ def render_batch_variant_job(variant_job_id: str) -> None:
                 raise RuntimeError(
                     "Batch variant parent speaker track is missing; refusing to duplicate hard-ad characters."
                 )
-            compose_speaker_track, compose_subtitle_track = _write_pre_hard_ad_overlay_tracks(
+            compose_speaker_track, compose_subtitle_track = _resolve_hard_ad_overlay_tracks(
                 speaker_track=parent_speaker_track,
                 subtitle_track=parent_track,
                 output_dir=work_dir,
+                source_work_dir=parent_work_dir,
                 hard_ad_start_sec=hard_ad_start_sec,
             )
     except Exception as exc:
@@ -6217,6 +6226,9 @@ def render_batch_variant_job(variant_job_id: str) -> None:
             "--peter-template",
             str(ORIGINAL_PETER_TEMPLATE),
         ]
+        parent_hard_ad_remix_manifest = hard_ad_master_remix_manifest_path(parent_work_dir)
+        if parent_hard_ad_remix_manifest.is_file():
+            compose_args.extend(["--hard-ad-manifest", str(parent_hard_ad_remix_manifest)])
         compose_args.extend(profile_compose_args(variant_profile))
         if compose_speaker_track.exists():
             compose_args.extend(["--speaker-track", str(compose_speaker_track)])
@@ -6237,7 +6249,7 @@ def render_batch_variant_job(variant_job_id: str) -> None:
         validate_render_duration(case_video, compose_output, "Batch composite")
 
         packaging_source = compose_output
-        if hard_ad_start_sec is not None:
+        if hard_ad_start_sec is not None and not hard_ad_remix_uses_extracted_broll_only(parent_work_dir):
             packaging_source = _remix_preappended_hard_ad_for_variant(
                 input_path=compose_output,
                 work_dir=work_dir,
@@ -6280,7 +6292,7 @@ def render_batch_variant_job(variant_job_id: str) -> None:
                 variant_profile=variant_profile,
             )
 
-            if hard_ad_start_sec is not None:
+            if hard_ad_start_sec is not None and not hard_ad_remix_uses_extracted_broll_only(parent_work_dir):
                 _write_timeline_before(
                     variant_track,
                     variant_track,

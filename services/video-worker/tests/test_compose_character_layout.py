@@ -22,12 +22,35 @@ sys.modules[spec.name] = compose
 spec.loader.exec_module(compose)
 
 
+def _write_short_video(path: Path, color: tuple[int, int, int]) -> Path:
+    writer = compose.cv2.VideoWriter(
+        str(path),
+        compose.cv2.VideoWriter_fourcc(*"mp4v"),
+        10,
+        (40, 30),
+    )
+    if not writer.isOpened():
+        raise RuntimeError("test video writer did not open")
+    frame = np.full((30, 40, 3), color, dtype=np.uint8)
+    writer.write(frame)
+    writer.write(frame)
+    writer.release()
+    return path
+
+
 class ComposeCharacterLayoutTests(unittest.TestCase):
-    def test_standalone_assets_render_clean_card_and_preserve_hard_ad_tail(self) -> None:
+    def test_standalone_assets_reauthor_hard_ad_over_minecraft(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             root = Path(tmp_dir)
             asset = root / "asset.png"
             compose.cv2.imwrite(str(asset), np.full((30, 40, 3), (20, 90, 220), dtype=np.uint8))
+            hard_ad_asset = root / "hard-ad.png"
+            compose.cv2.imwrite(
+                str(hard_ad_asset),
+                np.full((30, 40, 3), (210, 60, 30), dtype=np.uint8),
+            )
+            hard_ad_video_one = _write_short_video(root / "hard-ad-one.mp4", (210, 60, 30))
+            hard_ad_video_two = _write_short_video(root / "hard-ad-two.mp4", (30, 180, 220))
             ledger = root / "ledger.json"
             ledger.write_text(
                 json.dumps(
@@ -48,19 +71,47 @@ class ComposeCharacterLayoutTests(unittest.TestCase):
                 ),
                 encoding="utf-8",
             )
-            provider = compose.StandaloneBrollAssets(str(ledger))
+            hard_ad_manifest = root / "hard-ad.json"
+            hard_ad_manifest.write_text(
+                json.dumps(
+                    {
+                        "version": 2,
+                        "visualStrategy": "extracted_source_broll_timeline_recomposition_v1",
+                        "hardAdStartSec": 2.0,
+                        "durationSec": 1.0,
+                        "brollAssets": [
+                            {"id": "one", "mediaType": "video", "path": str(hard_ad_video_one)},
+                            {"id": "two", "mediaType": "video", "path": str(hard_ad_video_two)},
+                            {"id": "three", "mediaType": "image", "path": str(hard_ad_asset)},
+                        ],
+                        "productVisualWindows": [
+                            {"startSec": 0.0, "endSec": 0.3, "brollId": "one"},
+                            {"startSec": 0.3, "endSec": 0.6, "brollId": "two"},
+                            {"startSec": 0.6, "endSec": 1.0, "brollId": "three"},
+                        ],
+                    }
+                ),
+                encoding="utf-8",
+            )
+            provider = compose.StandaloneBrollAssets(str(ledger), str(hard_ad_manifest))
             background = np.zeros((100, 100, 3), dtype=np.uint8)
             original = np.full((100, 100, 3), 170, dtype=np.uint8)
             try:
                 body, accepted = provider.composite(background, original, 0.5, None)
-                hard_ad, hard_ad_accepted = provider.composite(background, original, 2.1, None)
+                # The first product clip is only 0.2s long while its timeline
+                # window is 0.3s.  The final decoded frame must be held rather
+                # than dropping the B-roll card before the next window begins.
+                hard_ad, hard_ad_accepted = provider.composite(background, original, 2.25, None)
             finally:
                 provider.close()
 
             self.assertTrue(accepted)
             self.assertTrue(np.array_equal(body[15:35, 25:55], np.full((20, 30, 3), (20, 90, 220))))
             self.assertTrue(hard_ad_accepted)
-            self.assertTrue(np.array_equal(hard_ad, original))
+            self.assertGreater(int(hard_ad[20, 50, 0]), 180)
+            self.assertLess(int(hard_ad[20, 50, 1]), 90)
+            self.assertTrue(np.array_equal(hard_ad[99, 99], background[99, 99]))
+            self.assertFalse(np.array_equal(hard_ad, original))
 
     def test_shadow_tracker_records_candidate_without_changing_compose_mode(self) -> None:
         background = np.full((100, 140, 3), (10, 20, 30), dtype=np.uint8)
@@ -526,6 +577,14 @@ class ComposeCharacterLayoutTests(unittest.TestCase):
         self.assertFalse(compose.should_flip_peter_on_right("peter", 80, 300, 1080))
         self.assertTrue(compose.should_flip_peter_on_right("peter", 700, 300, 1080))
         self.assertFalse(compose.should_flip_peter_on_right("stewie", 700, 300, 1080))
+
+    def test_interview_peter_never_flips_readable_shirt_branding(self) -> None:
+        self.assertFalse(
+            compose.peter_asset_allows_horizontal_flip(
+                "/assets/peter_interviewcoder_yellow_transparent.png"
+            )
+        )
+        self.assertTrue(compose.peter_asset_allows_horizontal_flip("/assets/peter_default.png"))
 
     def test_source_destination_rect_preserves_size_and_applies_safe_offset(self) -> None:
         variation = compose.VisualVariation(source_scale=0.965, source_x_offset_px=24, source_y_offset_px=-14)

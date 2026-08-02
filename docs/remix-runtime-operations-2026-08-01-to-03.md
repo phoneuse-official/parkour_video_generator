@@ -655,3 +655,21 @@
 - 视觉复核同时发现 CTA 仍继承生成字幕：黄色词块压住产品 demo，并在优惠码图上重复叠 `20 / OFF / interviewpeter20`。这不是素材提取失败，而是 extracted-B-roll-only 分支特意没有截断 subtitle track；正式批量前判为不合格。
 - 按操作员要求先本地测试：代码改为 hard-ad 边界无条件截断 speaker + subtitle 两条生成 overlay，正文字幕保留，CTA 只保留原广告音频和三件源 B-roll。新增双轨策略回归，worker 全套 `740/740` 通过。
 - 从 batch-master 快照拉取真实 61MB 成片与 9.167s hard-ad remix，在本机拼出完整 79.572s / 58.7MB 对照 `/tmp/remix-local-cta-clean/job_b6216796_local_clean_cta.mp4`；完整、58–64s、68–80s contact sheet 人工复核通过，边界音频连续且 68–80s 无 ≥0.4s/-45dB 静音。下一步才允许提交、正常部署并让同一 canary 走一次生产代码路径；仍不创建 variant。
+
+### 2026-08-02 11:48–11:56 UTC — `734fe82` 正常部署；同一 canary 生产冷重验启动
+
+- CTA product-visual overlay 策略与本地验收证据提交推送为 `734fe82110dfdaae660cc42bb6f696f574c55547`（`remix: keep hard ad product visuals unobstructed`）。首次正常部署被 Vercel 仍为 `32f829f` 的 identity 守卫拒绝，VPS 没有切换；等 Production 对齐后重跑正常流程成功。
+- pre-build 备份 `/Users/abdullaababakre/.parkourforge/backups/20260802T114805Z-2adfd6da`、pre-activation 备份 `/Users/abdullaababakre/.parkourforge/backups/20260802T115016Z-aa857100` 均离机验证；Next/TS、20 static pages、nginx、原子激活、identity、smoke 全过。
+- 部署监测切到 `pf-codex-monitor-734fe82`，每 30 秒写 `/data/parkourforge/runtime/ops/monitor-2026-08-02-734fe82.jsonl`；首样本 release 正确、全局 live=0、ffmpeg=0、children=0，Dapital/Cluely 120 goal 分别 92/114 个 PAUSED，`pf-auto-variants` inactive。旧 `pf-codex-monitor-32f829f` 已停止。
+- 11:53:42 UTC 通过正式 `/api/jobs/job_b6216796/retry` 冷重启同一 master，`batchVariantTarget=null`。11:56 UTC 已过输入恢复和 negative profile，进入 `Precise Extract · Planning`，无错误/子任务/其他 live job。本轮不复用旧 QA，只有生产路径最终成片重新通过完整 contact sheet 后才允许创建 1 个 variant。
+
+### 2026-08-02 12:30–12:52 UTC — 操作员重申最终 Remix 合同；错误方向 canary 已停，本地真实全片通过
+
+- 操作员澄清此前“只保留 hard-ad B-roll”的准确含义：原视频（包括 hard ad）只作为**音频和独立 B-roll 素材来源**；最终画布始终是 Minecraft 跑酷，人物始终是我们的 Peter/Stewie（InterviewCoder 使用 `peter_interviewcoder`），字幕仍用现有模板。不得保留原广告整幅 CTA、原广告人物层，也不得把 hard ad 当成深色尾片直接拼接。
+- `734fe82` 的 CTA 无人物/无生成字幕方向因此被否决。12:30 UTC 在生产 canary 进度 67 时通过正式 stop 置为 PAUSED；`final_path=null`、children=0、ffmpeg=0，没有错误方向成片或 variant 泄出。12:52 UTC monitor 仍确认全局 live=0、Dapital/Cluely 两个 120 goal live=0、`pf-auto-variants` inactive。
+- 本地改造让 master 与 variant 都把 `hard_ad_master_remix.json` 作为三素材时间线输入：CTA 从 Minecraft 空白画布开始，按原音频时间依次贴回恰好两段产品视频和一张优惠图，再叠我们的 speaker track 与完整字幕；extracted-B-roll 分支不再调用旧的 pre-appended variant 二次套娃函数。
+- 使用该 canary 的真实 `source.mp4`、v8 plan、ledger、speaker/subtitle track、Minecraft 背景、两个 hard-ad MP4 与一个 PNG 完整合成 `/tmp/remix-local-correct-format/final-v2.mp4`：1080×1920、30fps、79.482s、H264+AAC 双声道。compose debug 为 `hard_ad_render_strategy=minecraft_plus_extracted_product_broll`、正文独立素材 1162 帧、CTA 产品素材 273 帧、CTA 我方人物 260 帧、`track_source=explicit_speaker_track`。
+- 完整正文与 66–79s CTA contact sheet 人工复核：正文/广告均为 Minecraft + 我方人物 + 独立矩形 B-roll + 字幕；CTA 两段产品视频与优惠图顺序正确，没有原 CTA 整幅尾片。补修短视频素材不足展示窗口时保持最后一帧，消除第一段产品画面尾部约 1.5s 露空；本地 `silencedetect=-45dB/0.25s` 仅在 70.09–70.38s 检出 0.288s 自然停顿。
+- 首次本地 swapped variant 视觉检查发现 `peter_interviewcoder` 被向右站位规则水平翻转，衣服品牌成为反字；新增资产级禁止翻转规则，其他普通 Peter 保留原行为。用同一真实素材完整重渲染后，换位/色调/产品卡位移仍生效，Interview Peter 正向，CTA 三素材 273 帧与人物 260 帧不变，证明 variant 是从原音频/B-roll 重新合成而非套娃。
+- CTA proof 再收紧为“三窗口首尾连续覆盖完整广告 + 产品素材覆盖每一个实际可解码 CTA 帧”。第一次真实回放暴露容器声明时长 79.553s 比实际帧时间线多 2 帧，旧分母把真实 273/273 误算为 273/275；改为在解码循环中独立计数 CTA 实际帧，不放宽缺帧容差。最终真实 debug=`standalone_hard_ad_frames=273 / hard_ad_expected_frames=273`，质量合同通过。
+- 最终定向回归 88/88、worker 全套 743/743、compileall 与 diff check 全过；新增真实短 MP4 结束后保持最后一帧及 Interview Peter 品牌不镜像回归。当前改动未提交、未部署；下一门是提交/正常部署，再对同一 canary 做生产成片 + 单 variant 双重视觉验收。

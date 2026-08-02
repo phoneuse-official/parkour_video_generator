@@ -128,6 +128,10 @@ def parse_args() -> argparse.Namespace:
         "--broll-ledger",
         help="Versioned standalone image/video B-roll manifest. When set, final composition reads only these assets for the authored body.",
     )
+    parser.add_argument(
+        "--hard-ad-manifest",
+        help="Extracted hard-ad B-roll/audio manifest; product assets are re-authored over Minecraft instead of preserving a pre-composed tail.",
+    )
     parser.add_argument("--mask-manifest", help="Optional v1 source-mask manifest for per-frame alpha compositing")
     parser.add_argument("--negative-profile", help="Optional negative profile JSON used to exclude template character regions during compose")
     parser.add_argument("--overrides", help="Optional manual override JSON for case-only compositing")
@@ -2195,6 +2199,11 @@ def should_flip_peter_on_right(track_name: str, x: int, w: int, frame_width: int
     return x + w / 2.0 > frame_width / 2.0
 
 
+def peter_asset_allows_horizontal_flip(asset_path: str) -> bool:
+    """Keep readable Interview Peter shirt lettering in its authored direction."""
+    return "interviewcoder" not in Path(str(asset_path or "")).stem.casefold()
+
+
 def smoothstep(edge0: float, edge1: float, x: np.ndarray) -> np.ndarray:
     if edge1 <= edge0:
         return (x >= edge1).astype(np.float32)
@@ -2726,6 +2735,7 @@ def apply_character(
     character_scale: float = 1.0,
     stewie_scale: float = 1.0,
     peter_scale: float = 1.0,
+    peter_allow_horizontal_flip: bool = True,
     peter_x_offset_px: int = 0,
     stewie_x_offset_px: int = 0,
     character_y_offset_px: int = 0,
@@ -2784,7 +2794,9 @@ def apply_character(
         ring_center = (x + w // 2, y + h // 2)
 
     asset = resize_rgba(asset_rgba, w, h)
-    if should_flip_peter_on_right(track.name, x, w, frame.shape[1]):
+    if peter_allow_horizontal_flip and should_flip_peter_on_right(
+        track.name, x, w, frame.shape[1]
+    ):
         asset = cv2.flip(asset, 1)
     if p_in < 1.0:
         ring_color = (255, 220, 120) if track.name == "stewie" else (220, 220, 255)
@@ -2806,7 +2818,7 @@ def composite_case_only(background: np.ndarray, case_frame: np.ndarray) -> np.nd
 class StandaloneBrollAssets:
     """Sequential reader for the materialized no-chroma B-roll package."""
 
-    def __init__(self, ledger_path: str) -> None:
+    def __init__(self, ledger_path: str, hard_ad_manifest_path: str | None = None) -> None:
         payload = json.loads(Path(ledger_path).read_text(encoding="utf-8"))
         if int(payload.get("version") or 0) != 3:
             raise RuntimeError("Standalone B-roll ledger is missing or stale.")
@@ -2814,6 +2826,9 @@ class StandaloneBrollAssets:
             raise RuntimeError("Standalone B-roll ledger uses an unsupported render strategy.")
         self.protected_start_sec = payload.get("protectedHardAdStartSec")
         self.items: list[dict[str, object]] = []
+        self.hard_ad_items: list[dict[str, object]] = []
+        self.hard_ad_manifest_path = str(hard_ad_manifest_path or "")
+        self.hard_ad_render_strategy = "none"
         self.body_asset_frames = 0
         self.hard_ad_frames = 0
         for raw in list(payload.get("items") or []):
@@ -2823,25 +2838,97 @@ class StandaloneBrollAssets:
             asset_path = Path(str(item.get("assetPath") or ""))
             if not asset_path.is_file():
                 raise RuntimeError(f"Standalone B-roll asset is missing: {asset_path}")
-            if item.get("mediaType") == "image":
-                image = cv2.imread(str(asset_path), cv2.IMREAD_COLOR)
-                if image is None:
-                    raise RuntimeError(f"Standalone B-roll image is unreadable: {asset_path}")
-                item["image"] = image
-            elif item.get("mediaType") == "video":
-                cap = cv2.VideoCapture(str(asset_path))
-                if not cap.isOpened():
-                    raise RuntimeError(f"Standalone B-roll video is unreadable: {asset_path}")
-                item["capture"] = cap
-                item["lastLocalSec"] = -1.0
-            else:
-                raise RuntimeError("Standalone B-roll asset has no media type.")
+            self._open_media(item, asset_path)
             self.items.append(item)
         if not self.items:
             raise RuntimeError("Standalone B-roll package contains no body assets.")
+        if hard_ad_manifest_path:
+            self._load_hard_ad_manifest(hard_ad_manifest_path)
+
+    def _open_media(self, item: dict[str, object], asset_path: Path) -> None:
+        if item.get("mediaType") == "image":
+            image = cv2.imread(str(asset_path), cv2.IMREAD_COLOR)
+            if image is None:
+                raise RuntimeError(f"Standalone B-roll image is unreadable: {asset_path}")
+            item["image"] = image
+            return
+        if item.get("mediaType") == "video":
+            cap = cv2.VideoCapture(str(asset_path))
+            if not cap.isOpened():
+                raise RuntimeError(f"Standalone B-roll video is unreadable: {asset_path}")
+            item["capture"] = cap
+            item["lastLocalSec"] = -1.0
+            fps = float(cap.get(cv2.CAP_PROP_FPS) or 0.0)
+            frame_count = float(cap.get(cv2.CAP_PROP_FRAME_COUNT) or 0.0)
+            item["mediaFps"] = fps
+            item["mediaDurationSec"] = frame_count / fps if fps > 0.0 and frame_count > 0.0 else 0.0
+            return
+        raise RuntimeError("Standalone B-roll asset has no media type.")
+
+    def _load_hard_ad_manifest(self, manifest_path: str) -> None:
+        payload = json.loads(Path(manifest_path).read_text(encoding="utf-8"))
+        if int(payload.get("version") or 0) != 2:
+            raise RuntimeError("Hard-ad B-roll manifest is missing or stale.")
+        if payload.get("visualStrategy") != "extracted_source_broll_timeline_recomposition_v1":
+            raise RuntimeError("Hard-ad B-roll manifest does not describe extracted source assets.")
+        boundary = float(payload.get("hardAdStartSec") or -1.0)
+        if boundary < 0.0 or self.protected_start_sec is None or abs(
+            boundary - float(self.protected_start_sec)
+        ) > 0.05:
+            raise RuntimeError("Hard-ad B-roll manifest boundary does not match the body ledger.")
+        assets = {
+            str(item.get("id") or ""): dict(item)
+            for item in list(payload.get("brollAssets") or [])
+            if isinstance(item, dict) and str(item.get("id") or "")
+        }
+        windows = list(payload.get("productVisualWindows") or [])
+        if len(assets) != 3 or len(windows) != 3:
+            raise RuntimeError("Hard-ad B-roll package must contain exactly two videos and one image.")
+        duration = float(payload.get("durationSec") or 0.0)
+        if duration <= 0.0:
+            raise RuntimeError("Hard-ad B-roll package duration is invalid.")
+        media_types = sorted(str(item.get("mediaType") or "") for item in assets.values())
+        if media_types != ["image", "video", "video"]:
+            raise RuntimeError("Hard-ad B-roll package media types are invalid.")
+        timeline: list[tuple[float, float, dict[str, object]]] = []
+        for raw_window in windows:
+            if not isinstance(raw_window, dict):
+                raise RuntimeError("Hard-ad B-roll window is invalid.")
+            asset = assets.get(str(raw_window.get("brollId") or ""))
+            if asset is None:
+                raise RuntimeError("Hard-ad B-roll window references an unknown asset.")
+            start_rel = float(raw_window.get("startSec") or 0.0)
+            end_rel = float(raw_window.get("endSec") or 0.0)
+            if start_rel < 0.0 or end_rel <= start_rel:
+                raise RuntimeError("Hard-ad B-roll window has invalid timing.")
+            timeline.append((start_rel, end_rel, asset))
+        timeline.sort(key=lambda row: (row[0], row[1]))
+        cursor = 0.0
+        for start_rel, end_rel, _asset in timeline:
+            if abs(start_rel - cursor) > 0.02:
+                raise RuntimeError("Hard-ad B-roll windows do not continuously cover the CTA.")
+            cursor = end_rel
+        if abs(cursor - duration) > 0.05:
+            raise RuntimeError("Hard-ad B-roll windows do not cover the complete CTA duration.")
+        for start_rel, end_rel, asset in timeline:
+            start = boundary + start_rel
+            end = boundary + end_rel
+            item: dict[str, object] = {
+                "id": str(asset.get("id") or ""),
+                "mediaType": str(asset.get("mediaType") or ""),
+                "assetPath": str(asset.get("path") or ""),
+                "targetStartSec": start,
+                "targetEndSec": end,
+            }
+            asset_path = Path(str(item["assetPath"]))
+            if not asset_path.is_file():
+                raise RuntimeError(f"Hard-ad B-roll asset is missing: {asset_path}")
+            self._open_media(item, asset_path)
+            self.hard_ad_items.append(item)
+        self.hard_ad_render_strategy = "minecraft_plus_extracted_product_broll"
 
     def close(self) -> None:
-        for item in self.items:
+        for item in self.items + self.hard_ad_items:
             cap = item.get("capture")
             if isinstance(cap, cv2.VideoCapture):
                 cap.release()
@@ -2853,12 +2940,25 @@ class StandaloneBrollAssets:
         cap = item.get("capture")
         if not isinstance(cap, cv2.VideoCapture):
             return None
+        media_fps = float(item.get("mediaFps") or 0.0)
+        media_duration = float(item.get("mediaDurationSec") or 0.0)
+        frame_step = 1.0 / media_fps if media_fps > 0.0 else 0.04
+        last_frame = item.get("lastFrame")
+        if media_duration > 0.0 and local_sec >= max(0.0, media_duration - frame_step):
+            if isinstance(last_frame, np.ndarray):
+                return last_frame
+            local_sec = max(0.0, media_duration - frame_step)
         last_local = float(item.get("lastLocalSec") or -1.0)
+        if isinstance(last_frame, np.ndarray) and abs(local_sec - last_local) < 1e-4:
+            return last_frame
         if last_local < 0.0 or local_sec < last_local or local_sec - last_local > 0.25:
             cap.set(cv2.CAP_PROP_POS_MSEC, max(0.0, local_sec) * 1000.0)
         ok, frame = cap.read()
         item["lastLocalSec"] = local_sec
-        return frame if ok and frame is not None else None
+        if ok and frame is not None:
+            item["lastFrame"] = frame
+            return frame
+        return last_frame if isinstance(last_frame, np.ndarray) else None
 
     def composite(
         self,
@@ -2867,28 +2967,43 @@ class StandaloneBrollAssets:
         t: float,
         variation: VisualVariation | None,
     ) -> tuple[np.ndarray, bool]:
-        # The appended hard-ad has its own independently extracted three-asset
-        # composition. Preserve that complete frame here; body assets stop at
-        # the exact boundary in the ledger.
-        if self.protected_start_sec is not None and t >= float(self.protected_start_sec):
-            self.hard_ad_frames += 1
-            return original_frame.copy(), True
         out = background.copy()
         accepted = False
         frame_height, frame_width = out.shape[:2]
-        for item in self.items:
+        in_hard_ad = self.protected_start_sec is not None and t >= float(self.protected_start_sec)
+        active_items = self.hard_ad_items if in_hard_ad else self.items
+        if in_hard_ad and not active_items:
+            raise RuntimeError("Extracted hard-ad B-roll assets are required for the protected tail.")
+        for item in active_items:
             start = float(item.get("targetStartSec") or 0.0)
             end = float(item.get("targetEndSec") or start)
             if not (start <= t < end):
                 continue
             frame = self._frame(item, t - start)
             bbox = normalize_bbox(item.get("targetBbox"))
-            if frame is None or bbox is None:
+            if frame is None:
                 continue
-            x = max(0, min(frame_width - 1, int(round(bbox["x"] * frame_width))))
-            y = max(0, min(frame_height - 1, int(round(bbox["y"] * frame_height))))
-            width = max(2, min(frame_width - x, int(round(bbox["w"] * frame_width))))
-            height = max(2, min(frame_height - y, int(round(bbox["h"] * frame_height))))
+            if bbox is not None:
+                x = max(0, min(frame_width - 1, int(round(bbox["x"] * frame_width))))
+                y = max(0, min(frame_height - 1, int(round(bbox["y"] * frame_height))))
+                width = max(2, min(frame_width - x, int(round(bbox["w"] * frame_width))))
+                height = max(2, min(frame_height - y, int(round(bbox["h"] * frame_height))))
+            else:
+                asset_height, asset_width = frame.shape[:2]
+                max_width = frame_width * 0.90
+                max_height = frame_height * 0.34
+                fit_scale = min(max_width / max(1, asset_width), max_height / max(1, asset_height))
+                fit_scale *= max(0.72, min(1.18, variation.source_scale if variation else 1.0))
+                width = max(2, min(frame_width, int(round(asset_width * fit_scale))))
+                height = max(2, min(frame_height, int(round(asset_height * fit_scale))))
+                x = int(round((frame_width - width) / 2.0)) + (
+                    variation.source_x_offset_px if variation else 0
+                )
+                y = int(round(frame_height * 0.07)) + (
+                    variation.source_y_offset_px if variation else 0
+                )
+                x = max(0, min(frame_width - width, x))
+                y = max(0, min(frame_height - height, y))
             asset = grade_bgr(
                 frame,
                 brightness=(variation.source_brightness if variation else 0.0),
@@ -2902,7 +3017,9 @@ class StandaloneBrollAssets:
             out[y : y + height, x : x + width] = asset
             out = draw_source_border(out, x, y, width, height, "thin_outline")
             accepted = True
-        if accepted:
+        if accepted and in_hard_ad:
+            self.hard_ad_frames += 1
+        elif accepted:
             self.body_asset_frames += 1
         return out, accepted
 
@@ -3434,7 +3551,11 @@ def main() -> int:
         plan_payload = json.loads(Path(args.plan).read_text(encoding="utf-8"))
         plan_rows = plan_rows_from_payload(plan_payload, compose_debug_stats)
         subtitle_blur_windows = parse_subtitle_blur_windows(plan_payload)
-    standalone_assets = StandaloneBrollAssets(args.broll_ledger) if args.broll_ledger else None
+    standalone_assets = (
+        StandaloneBrollAssets(args.broll_ledger, args.hard_ad_manifest)
+        if args.broll_ledger
+        else None
+    )
     mask_provider: SourceMaskProvider | None = None
     if args.mask_manifest:
         mask_provider = SourceMaskProvider(args.mask_manifest)
@@ -3538,12 +3659,22 @@ def main() -> int:
     max_hold_frames = min(3, max(1, int(round(fps * 0.1))))
     last_time_sec = -1.0
     last_bg_frame: np.ndarray | None = None
+    hard_ad_character_frames = 0
+    hard_ad_timeline_frames = 0
+    peter_allow_horizontal_flip = peter_asset_allows_horizontal_flip(args.peter_asset)
     while True:
         t = read_frame_time_sec(source_cap, frame_index, fps, last_time_sec)
         ok_source, source_frame = source_cap.read()
         if not ok_source or source_frame is None:
             break
         last_time_sec = t
+        if (
+            standalone_assets is not None
+            and standalone_assets.protected_start_sec is not None
+            and standalone_assets.hard_ad_manifest_path
+            and t >= float(standalone_assets.protected_start_sec)
+        ):
+            hard_ad_timeline_frames += 1
 
         ok_bg, bg_frame = bg_cap.read()
         if ok_bg and bg_frame is not None:
@@ -3596,7 +3727,15 @@ def main() -> int:
                     frame = apply_subtitle_blur_windows(frame, subtitle_blur_windows, t)
         else:
             frame = composite_case_only(bg_frame, source_frame)
-        for track in active_tracks(tracks, t):
+        frame_tracks = active_tracks(tracks, t)
+        if (
+            standalone_assets is not None
+            and standalone_assets.protected_start_sec is not None
+            and t >= float(standalone_assets.protected_start_sec)
+            and frame_tracks
+        ):
+            hard_ad_character_frames += 1
+        for track in frame_tracks:
             asset = stewie_asset if track.name == "stewie" else peter_asset
             frame = apply_character(
                 frame,
@@ -3607,6 +3746,7 @@ def main() -> int:
                 character_scale=character_scale,
                 stewie_scale=stewie_scale,
                 peter_scale=peter_scale,
+                peter_allow_horizontal_flip=peter_allow_horizontal_flip,
                 peter_x_offset_px=visual_variation.peter_x_offset_px,
                 stewie_x_offset_px=visual_variation.stewie_x_offset_px,
                 character_y_offset_px=visual_variation.character_y_offset_px,
@@ -3656,6 +3796,14 @@ def main() -> int:
             "standalone_hard_ad_frames": (
                 standalone_assets.hard_ad_frames if standalone_assets is not None else 0
             ),
+            "hard_ad_manifest": (
+                standalone_assets.hard_ad_manifest_path if standalone_assets is not None else ""
+            ),
+            "hard_ad_render_strategy": (
+                standalone_assets.hard_ad_render_strategy if standalone_assets is not None else "none"
+            ),
+            "hard_ad_character_frames": hard_ad_character_frames,
+            "hard_ad_expected_frames": hard_ad_timeline_frames,
             "source_mask_manifest": args.mask_manifest,
             "masked_source_region_frames": int(
                 compose_debug_stats.get("masked_source_region_frames", 0) or 0
@@ -3723,6 +3871,7 @@ def main() -> int:
             "character_scale": character_scale,
             "stewie_scale": stewie_scale,
             "peter_scale": peter_scale,
+            "peter_horizontal_flip_allowed": peter_allow_horizontal_flip,
             "source_transform": {
                 "scale": visual_variation.source_scale,
                 "xOffsetPx": visual_variation.source_x_offset_px,

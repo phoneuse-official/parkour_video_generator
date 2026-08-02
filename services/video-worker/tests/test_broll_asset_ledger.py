@@ -73,6 +73,33 @@ class BrollAssetLedgerTests(unittest.TestCase):
             )
             self.assertTrue(validate_standalone_broll_compose_debug(debug)["ok"])
 
+    def test_compose_proof_requires_reauthored_hard_ad_assets_and_characters(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            debug = Path(tmp_dir) / "compose.json"
+            payload = {
+                "broll_render_strategy": "standalone_image_video_assets_no_chroma_key",
+                "standalone_body_asset_frames": 50,
+                "hard_ad_manifest": "/tmp/hard-ad.json",
+                "hard_ad_render_strategy": "minecraft_plus_extracted_product_broll",
+                "standalone_hard_ad_frames": 20,
+                "hard_ad_expected_frames": 20,
+                "hard_ad_character_frames": 10,
+            }
+            debug.write_text(json.dumps(payload), encoding="utf-8")
+            self.assertTrue(validate_standalone_broll_compose_debug(debug)["ok"])
+
+            for key in ("standalone_hard_ad_frames", "hard_ad_character_frames"):
+                broken = dict(payload)
+                broken[key] = 0
+                debug.write_text(json.dumps(broken), encoding="utf-8")
+                verdict = validate_standalone_broll_compose_debug(debug)
+                self.assertFalse(verdict["ok"])
+
+            partial = dict(payload)
+            partial["standalone_hard_ad_frames"] = 10
+            debug.write_text(json.dumps(partial), encoding="utf-8")
+            self.assertFalse(validate_standalone_broll_compose_debug(debug)["ok"])
+
     def test_classifies_static_and_moving_items_and_binds_the_plan(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             work = Path(tmp_dir)
