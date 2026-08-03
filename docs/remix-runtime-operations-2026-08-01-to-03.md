@@ -1195,3 +1195,9 @@
 
 - 为扩大实际来源覆盖而不提高峰值并发，从 `job_4afb44d5` / `job_8a5fc315` / `job_12bc4453` / `job_af628dc0` / `job_e6103ade` 各选 8 个 PAUSED variant，一次 authenticated batch-action 恢复精确 40/40。
 - 启动时间基线为 `2026-08-03T13:53:27Z`；继续使用全局最多 4 processing、任一 render failure 或终态后 90 秒未得到 available artifact 就立即停止的门禁。Exclusive 不恢复。
+
+### 2026-08-03 14:05–14:13 UTC — 第三批首波交付与两个新 master 实物抽检通过
+
+- 前 4 个 variants 全部 COMPLETED，0 FAILED / 0 artifact overdue；前三份持久 artifact 在抽检时均已 available，文件可读。全局仍严格 4 processing，新任务只在旧任务终态后补位。
+- 从 artifact authority 直接取 `job_4afb44d5` variant 10 和 `job_8a5fc315` variant 4，分别生成全片 4×3 与 CTA 4×2 contact sheets，固化在 `/data/parkourforge/runtime/ops/third-batch-visual/`。
+- 人工逐格通过：正文画布是持续的跑酷背景 + 我方正向 `peter_interviewcoder` / Stewie + 我方字幕，来源内容只以独立 B-roll 卡片按时间线进入。CTA 都完整显示 live-interview 产品视频、DSA 产品视频和 coupon 图；没有旧 Peter、原片整帧/raw CTA、绿幕套娃或 master-in-master。
