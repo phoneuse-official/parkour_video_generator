@@ -1051,3 +1051,21 @@
 - 从生产拉回 V7c plan/QA、sanitized original、negative profile 与报告到 `/tmp/remix-e6103ade-wrong-region.Lkc9kA`。真实夹具命中新门；3–4 / 4–5 / 5–5.92s 三个 segment 均从两个矩形变为一个任务管理器矩形，hard-ad 58.429s 保护元数据保持。
 - 使用同一 `run_apply_full_video_qa_repairs.py` 与 `run_apply_full_video_plan.py` 本地真实重渲染 58s 全片；4.5/5.5s 前后 contact sheet 人工确认任务管理器保留、独立 Microsoft logo 框消失，没有扩大主面板或引入新素材。本地外部 QA 未取得模型响应，只返回 deterministic warning，已明确**不计作真实 QA 通过**；部署后仍必须跑生产真实 QA。
 - 定向修复/攻击/终极交付测试 109/109、worker 全套 781/781、compileall 与 diff check 通过。攻击覆盖：没有额外框、建议框不是现有框、subtitle 风险、混合 issue、circle geometry 均拒绝。
+
+### 2026-08-03 07:22–07:42 UTC — `562df36` CI/正常部署通过；生产 V8 纯减法命中
+
+- 修复以 `562df363e525fff3e9da256977e013c27d177dee` 提交推送；GitHub CI `30793518044` 的 release-governance 与 verify 均 success。为建立部署窗口，分 40/40/11 三批暂停 91 个未开工 variants；4 个 processing 未强杀并全部自然完成，窗口收敛为 155 completed / 300 paused / 0 live / 0 failed。
+- 正常 `scripts/deploy-vps.sh` 全流程成功；pre-build/pre-activation 离机备份分别为 `/Users/abdullaababakre/.parkourforge/backups/20260803T073723Z-18590f29` 与 `/Users/abdullaababakre/.parkourforge/backups/20260803T073925Z-995abc1d`。locked deps、Next/TypeScript、20 pages、nginx、release identity 与 smoke 全过。
+- 新 monitor `pf-codex-monitor-562df36-e6103ade.service` active，每 30 秒写 `/data/parkourforge/runtime/ops/monitor-2026-08-03-562df36-job_e6103ade.jsonl`；旧 target monitor 停止。只重试 `job_e6103ade`，300 variants 与 Exclusive 均未恢复。
+- 生产真实生成 V8 repair source，恰好 1 条 `wrong_region`；3–4 / 4–5 / 5–5.92s 三段在每个 authored keyframe 都从两个 rect 变为一个任务管理器 rect，hard-ad 58.429s 保护不变。证明严格入口与实际修复脚本在生产路径命中。
+
+### 2026-08-03 07:45–07:53 UTC — V8 真实 QA 抓到源人物边缘；新增单次严格收缩 V9 并本地实渲
+
+- V8 真实 Final QA 没有放行：54.0–54.92s 唯一 blocker=`character_leak`，当前游戏面板 rect=`[0.16,0.09,0.68,0.30]` 底部多含源角色/背景边缘；reviewer 建议保持 x/y/w、仅把 h 收到 `0.26`。任务 FAILED、children=0，无发布污染。
+- 没有把 character leak 当作操作员允许的小边漏，也没有将其降级成 warning。新增且仅新增一个 V9：只在 V8 之后、恰好一个 CTA 前 ≤1.5s 的 `character_leak` 时可进入；必须只有一个静态 rect keyframe，且建议 rect 在每个重叠 segment 的每个 authored keyframe 中均为现有 rect 的严格包含子集、面积至少缩小 5%。多 issue、subtitle/identity、移动/circle/empty、移动/新增/扩大、CTA 内或非严格收缩全部拒绝；V9 后仍必须真实全片 QA。
+- 拉回生产 V8 plan/QA，本地真实入口命中；`run_apply_full_video_qa_repairs.py` 只改变 1 个 segment，54–54.92s 三个关键帧全部变为 `h=0.26`，hard-ad 保护元数据不变。真实重渲染与 V8/V9 对照抽帧确认主游戏面板完整，底部多余角色/背景边缘被删。
+
+### 2026-08-03 07:53–07:56 UTC — V9 收缩口进一步收紧；提交前全套绿
+
+- 提交前逐行复核发现，“建议 rect 必须严格包含于当前 rect”的坐标判定使用了 `0.01` 容差，与“不允许移动/恢复新像素”的合同不完全一致。已收紧为仅允许 `1e-4` 数值误差，并新增“横移 0.5% 画幅同时收缩”攻击测试，该输入必须拒绝。生产实例 x/y/w 完全不变，不受影响。
+- 定向 `test_v1_precise_gate` 35/35；worker 全套 783/783；`compileall` 与 `git diff --check` 全过。本地 V9 实物与对照 sheet 仍位于 `/tmp/remix-e6103ade-wrong-region.Lkc9kA/`；下一步为提交/CI/正常部署，然后仅重试 `job_e6103ade`。

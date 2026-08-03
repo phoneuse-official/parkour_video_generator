@@ -546,6 +546,145 @@ class V1PreciseGateTests(unittest.TestCase):
                     [],
                 )
 
+    def test_final_character_crop_is_a_strict_existing_rectangle_contraction(self) -> None:
+        current = {"shape": "rect", "x": 0.16, "y": 0.09, "w": 0.68, "h": 0.30}
+        contracted = {"shape": "rect", "x": 0.16, "y": 0.09, "w": 0.68, "h": 0.26}
+        plan = {
+            "segments": [
+                {
+                    "start": 54.0,
+                    "end": 54.92,
+                    "action": "keep_regions",
+                    "regions_keyframes": [
+                        {"t": 54.0, "regions_norm": [current]},
+                        {"t": 54.92, "regions_norm": [current]},
+                    ],
+                }
+            ]
+        }
+        issue = {
+            "start": 54.0,
+            "end": 54.92,
+            "severity": "high",
+            "type": "character_leak",
+            "description": "The bottom edge includes the top of Peter's head.",
+            "suggested_action": "adjust_regions",
+            "suggested_regions_keyframes": [
+                {"t": 54.5, "regions_norm": [contracted]},
+            ],
+        }
+
+        self.assertEqual(
+            precise_v1.final_character_contraction_repair_issues(
+                {"pass": False, "issues": [issue]},
+                plan,
+                58.429,
+            ),
+            [issue],
+        )
+
+    def test_final_character_crop_rejects_non_contractive_or_unsafe_shapes(self) -> None:
+        current = {"shape": "rect", "x": 0.16, "y": 0.09, "w": 0.68, "h": 0.30}
+        contracted = {"shape": "rect", "x": 0.16, "y": 0.09, "w": 0.68, "h": 0.26}
+        plan = {
+            "segments": [
+                {
+                    "start": 54.0,
+                    "end": 54.92,
+                    "action": "keep_regions",
+                    "regions_keyframes": [
+                        {"t": 54.0, "regions_norm": [current]},
+                        {"t": 54.92, "regions_norm": [current]},
+                    ],
+                }
+            ]
+        }
+        issue = {
+            "start": 54.0,
+            "end": 54.92,
+            "severity": "high",
+            "type": "character_leak",
+            "description": "The bottom edge includes a character head.",
+            "suggested_action": "adjust_regions",
+            "suggested_regions_keyframes": [
+                {"t": 54.5, "regions_norm": [contracted]},
+            ],
+        }
+        attacks = (
+            {**issue, "type": "subtitle_leak"},
+            {
+                **issue,
+                "suggested_regions_keyframes": [
+                    {"t": 54.5, "regions_norm": [current]},
+                ],
+            },
+            {
+                **issue,
+                "suggested_regions_keyframes": [
+                    {
+                        "t": 54.5,
+                        "regions_norm": [
+                            {"shape": "rect", "x": 0.10, "y": 0.05, "w": 0.80, "h": 0.35}
+                        ],
+                    },
+                ],
+            },
+            {
+                **issue,
+                "suggested_regions_keyframes": [
+                    {
+                        "t": 54.5,
+                        "regions_norm": [
+                            {
+                                "shape": "rect",
+                                "x": 0.155,
+                                "y": 0.09,
+                                "w": 0.68,
+                                "h": 0.26,
+                            }
+                        ],
+                    },
+                ],
+            },
+            {
+                **issue,
+                "suggested_regions_keyframes": [
+                    {
+                        "t": 54.5,
+                        "regions_norm": [
+                            {"shape": "circle", "cx": 0.5, "cy": 0.2, "r": 0.12}
+                        ],
+                    },
+                ],
+            },
+            {
+                **issue,
+                "suggested_regions_keyframes": [
+                    {"t": 54.2, "regions_norm": [contracted]},
+                    {"t": 54.7, "regions_norm": [contracted]},
+                ],
+            },
+            {**issue, "start": 58.5, "end": 59.0},
+        )
+        for attack in attacks:
+            with self.subTest(attack=attack):
+                self.assertEqual(
+                    precise_v1.final_character_contraction_repair_issues(
+                        {"pass": False, "issues": [attack]},
+                        plan,
+                        58.429,
+                    ),
+                    [],
+                )
+        self.assertEqual(
+            precise_v1.final_character_contraction_repair_issues(
+                {"pass": False, "issues": [issue, issue]},
+                plan,
+                58.429,
+            ),
+            [],
+        )
+
     def test_dense_truth_clips_broad_restore_and_retimes_second_panel(self) -> None:
         qa = {
             "pass": False,
