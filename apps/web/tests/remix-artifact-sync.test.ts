@@ -246,6 +246,82 @@ describe("Remix artifact authority sync", () => {
     );
   });
 
+  it("imports a child after bootstrap truncates its registered master without weakening delivery isolation", async () => {
+    const masterPath = path.join(root, "truncated-root-master.mp4");
+    const childPath = path.join(root, "truncated-root-child.mp4");
+    const foreignPath = path.join(root, "truncated-root-foreign.mp4");
+    await Promise.all([
+      writeFile(masterPath, fakeMp4("truncated-root-master")),
+      writeFile(childPath, fakeMp4("truncated-root-child")),
+      writeFile(foreignPath, fakeMp4("truncated-root-foreign")),
+    ]);
+    const master = {
+      id: "job_truncated_root",
+      title: "Truncated root",
+      status: "COMPLETED",
+      finalPath: masterPath,
+      sourceVideoId: "truncated-source",
+      sourceRef: "https://www.instagram.com/reel/TRUNCATED/",
+      remixSourceKey: "instagram:TRUNCATED",
+      deliveryRootId: "remix:job_truncated_root",
+    };
+    const first = await sync.syncRemixArtifactsFromJobs([master]);
+    assert.deepEqual(first.errors, []);
+    assert.equal(first.indexed, 1);
+
+    // Production bootstrap is newest-first and capped, so the child can be
+    // present without its older master. The registered master is sufficient
+    // only when its stable delivery/source identities all match.
+    const child = await sync.syncRemixArtifactsFromJobs([{
+      id: "job_truncated_child",
+      title: "Truncated root · variant 501",
+      status: "COMPLETED",
+      finalPath: childPath,
+      parentJobId: "job_truncated_root",
+      variantIndex: 501,
+      sourceVideoId: "truncated-source",
+      sourceRef: "https://www.instagram.com/reel/TRUNCATED/",
+      remixSourceKey: "instagram:TRUNCATED",
+      deliveryRootId: "remix:job_truncated_root",
+    }]);
+    assert.deepEqual(child.errors, []);
+    assert.equal(child.indexed, 1);
+    const childArtifact = store.getRenderArtifact("remix:job_truncated_child")!;
+    assert.equal(childArtifact.groupId, "remix:job_truncated_root");
+    assert.equal(childArtifact.deliveryRootId, "remix:job_truncated_root");
+    assert.equal(childArtifact.parentArtifactId, store.getRenderArtifact("remix:job_truncated_root")?.id);
+
+    const foreign = await sync.syncRemixArtifactsFromJobs([{
+      id: "job_truncated_foreign",
+      title: "Foreign reel · variant 1",
+      status: "COMPLETED",
+      finalPath: foreignPath,
+      parentJobId: "job_truncated_root",
+      variantIndex: 1,
+      sourceVideoId: "foreign-source",
+      sourceRef: "https://www.instagram.com/reel/FOREIGN/",
+      remixSourceKey: "instagram:FOREIGN",
+      deliveryRootId: "remix:job_truncated_root",
+    }]);
+    assert.match(foreign.errors[0] ?? "", /different or unverifiable source/);
+    assert.equal(store.getRenderArtifact("remix:job_truncated_foreign"), null);
+
+    const unknown = await sync.syncRemixArtifactsFromJobs([{
+      id: "job_unknown_root_child",
+      title: "Unknown root child",
+      status: "COMPLETED",
+      finalPath: foreignPath,
+      parentJobId: "job_unknown_root",
+      variantIndex: 1,
+      sourceVideoId: "unknown-source",
+      sourceRef: "https://www.instagram.com/reel/UNKNOWN/",
+      remixSourceKey: "instagram:UNKNOWN",
+      deliveryRootId: "remix:job_unknown_root",
+    }]);
+    assert.match(unknown.errors[0] ?? "", /does not identify an existing job or registered delivery/);
+    assert.equal(store.getRenderArtifact("remix:job_unknown_root_child"), null);
+  });
+
   it("rejects outside-root, invalid-MP4, and symlink authority targets without writing aliases", async () => {
     const invalidPath = path.join(root, "invalid.mp4");
     await writeFile(invalidPath, Buffer.from("not an mp4"));

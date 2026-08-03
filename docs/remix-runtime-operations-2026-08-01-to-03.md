@@ -1141,3 +1141,11 @@
 - 首批前 4 个新 variants 全部完成，八个 master 累计 162/520 COMPLETED；本批 0 FAILED。完成后队列自动补入下一条，始终只保持 4 PROCESSING，没有扩大并发。本次快照：162 COMPLETED / 322 PAUSED / 4 PROCESSING / 32 QUEUED / 0 FAILED；实渲阶段为 Packaging 99%、Subtitle 98%、Composite 68%/10%。
 - worker 与 `pf-codex-monitor-28aa9c9-e6103ade.service` 都为 active；磁盘可用 51,094,642,688 bytes。字幕 98% 长停留期间实查 ffmpeg/Python 高 CPU 运行并且 heartbeat 续租，判定为正常渲染，未误重启。
 - 应用内旧的 `remix` 心跳守望在 06:59 UTC 已过期；已原地更新同一 automation，每 10 分钟主动唤醒本任务，持续到 2026-08-04 06:59 UTC，通知策略为 `failed_runs_only`。新 prompt 固定当前 immutable Remix 合同、每批≤40、失败先停队列取证和 Remix 稳定前 Exclusive 保持 PAUSED。VPS 30 秒监测与 Codex 10 分钟反应心跳同时生效。
+
+### 2026-08-03 10:06–10:28 UTC — 发现 artifact 同步窗口故障；立即停止放量并保全成片
+
+- 首批继续 0 渲染失败，但 artifact authority 检查发现系统性交付故障：`job_ae579877_v55_e0706e` 成功入库后，后续 `job_b6216796` / `job_ae579877` 的多个已完成变体没有 artifact row。这些任务是渲染完成但尚未构成持久交付，因此不计作可交付成品。
+- 立即用 authenticated batch-action 暂停 30 个尚未开工的 QUEUED variants；已在渲染的 4 个不强杀、自然收尾。截至 10:27 UTC 为 165 COMPLETED / 352 PAUSED / 3 PROCESSING / 0 QUEUED / 0 FAILED；Exclusive 两个 120 goal 继续 114/92 PAUSED。
+- 根因为 `/api/bootstrap` 终态历史默认只返回最新 500 行。当 8×65=520 个 variants 存在时，较旧的 `job_b6216796` master 被截出窗口；artifact sync 因此误报 `remix:job_b6216796 does not identify an existing job`。同步采用全批 preflight，一个根失败又连带阻断其他 master 的 artifact 写入。
+- 修复不是简单调大 500：当 master 不在 bootstrap 窗口时，只允许用已登记的 immutable artifact root 回填，并同时核对 pipeline、master variant id、group id、delivery root 和完整 source key。未知 root、缺失 source identity 或跨来源仍 fail closed。新回归覆盖 bootstrap 截断后同源子任务可入库、跨源和未知 root 必须拒绝；Web typecheck、全套 1216/1216 tests 和 `git diff --check` 全过。
+- 修复部署前确认 6 份缺 artifact 的 worker final 文件仍存在，但 link count=1，有被外部 janitor 删除的风险。已在 jobs 树外 `/data/parkourforge/runtime/ops/artifact-rescue-20260803-bootstrap500/` 为 6 份建立硬链接保全（共享 inode，不复制数据块）。待最后 3 个 processing 自然完成后，再建立保全、正常部署、回填 artifact 并逐份核验 availability/文件/尺寸。

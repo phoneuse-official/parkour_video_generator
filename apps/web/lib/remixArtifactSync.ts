@@ -298,9 +298,34 @@ function validatedDeclaredDeliveryRoot(
   const match = /^remix:(job_[a-zA-Z0-9_-]+)$/.exec(declared);
   if (!match) throw new Error(`Worker supplied an invalid delivery root: ${declared}.`);
   const target = byId.get(match[1]);
-  if (!target) throw new Error(`Worker delivery root ${declared} does not identify an existing job.`);
-
   const sourceKey = rootSourceKey(root);
+
+  if (!target) {
+    // /api/bootstrap intentionally caps terminal history. Once a delivery has
+    // enough variants, its (older) master can fall outside that window while
+    // freshly completed children are still eligible for import. The immutable
+    // registry is authoritative for an already-indexed delivery root, but it
+    // is only safe as a fallback when every stable identity agrees: semantic
+    // alias, master variant id, group, delivery root, and source reel.
+    const registeredTarget = getRenderArtifact(declared);
+    const registeredSourceKey = registeredTarget?.sourceKey;
+    if (
+      !registeredTarget ||
+      registeredTarget.pipeline !== "remix" ||
+      registeredTarget.variantId !== match[1] ||
+      registeredTarget.groupId !== declared ||
+      registeredTarget.deliveryRootId !== declared
+    ) {
+      throw new Error(`Worker delivery root ${declared} does not identify an existing job or registered delivery.`);
+    }
+    // Missing source identity must remain fail-closed: without both sides of
+    // the comparison, a forged/stale worker root could merge two deliveries.
+    if (!sourceKey || !registeredSourceKey || sourceKey !== registeredSourceKey) {
+      throw new Error(`Worker delivery root ${declared} belongs to a different or unverifiable source.`);
+    }
+    return declared;
+  }
+
   const targetSourceKey = rootSourceKey(rootJob(target, byId));
   if (sourceKey && targetSourceKey && sourceKey !== targetSourceKey) {
     throw new Error(`Worker delivery root ${declared} belongs to a different source.`);
