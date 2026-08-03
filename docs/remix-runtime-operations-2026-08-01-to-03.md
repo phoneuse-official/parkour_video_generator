@@ -1322,3 +1322,9 @@
 - 从五个仍有余量的来源各恢复 8 个精确 PAUSED variants：`job_4afb44d5` 33–40、`job_8a5fc315` 28–35、`job_12bc4453` 30–37、`job_af628dc0` 28–35、`job_e6103ade` 20–27。
 - authenticated batch-action 响应 requested/changed=40/40、skipped=0、missing=0；启动后权威状态为 4 PROCESSING / 36 QUEUED。继续沿用 FAILED/PAUSED 或终态 90 秒仍无 available artifact 即停止的门禁。
 - 第六批保持全局最多 4 processing、单一 parent 最多 3 processing；Exclusive 继续 PAUSED。
+
+### 2026-08-03 21:59–22:00 UTC — 第六批 `job_4afb44d5` 8/8 收口
+
+- `job_4afb44d5` 本批 variant 33–40 精确 8/8 COMPLETED；第六批有界监控达到 11/40，继续为 0 FAILED / 0 PAUSED / 0 artifact overdue。
+- 对该来源 8 份终态交付逐条验收：8/8 各自恰好 1 条 available remix artifact，真实文件存在/尺寸、source key、group/delivery root 与 semantic alias 全部一致，0 errors。
+- `job_8a5fc315` 已接管释放的槽位；全局继续最多 4 processing，不调整并发。
