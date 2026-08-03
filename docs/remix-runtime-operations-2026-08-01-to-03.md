@@ -1352,3 +1352,16 @@
 - `job_af628dc0` 本批 variant 28–35 精确 8/8 COMPLETED；第六批达到 33/40，继续 0 FAILED / 0 PAUSED / 0 artifact overdue。
 - 8/8 来源级持久交付验收通过：每份恰好 1 条 available remix artifact，真实文件存在/尺寸、source key、group/delivery root 与 semantic alias 全部一致，0 errors。
 - 尾部只剩 `job_e6103ade` 7 份；保持最多 3 processing，不临时放宽。
+
+### 2026-08-03 23:38–23:40 UTC — 第六批 40/40 全量验收通过
+
+- 第六批最终精确为 40 COMPLETED / 0 FAILED / 0 PAUSED / 0 live / 0 artifact overdue，五个来源各 8 份；尾部保持最多 3 processing。
+- 独立从 jobs DB 与 artifact authority 重新读取 40 行：40/40 各自恰好 1 条 available remix artifact，真实文件存在且实际尺寸匹配，source key、group/delivery root 与 semantic alias 全部一致，0 errors。
+- artifact 登记延迟为 1.533–25.925s，中位数 17.405s；五个来源各抽一份持久 MP4 完整读取至 EOF 并计算 SHA-256，均无读错误或中途缺块。
+- 六个核心服务全部 active；磁盘可用 51,618,742,272 bytes。Exclusive 继续 PAUSED。
+
+### 2026-08-03 23:41 UTC — 启动第七个有界 40 批
+
+- 从五个仍有余量的来源各恢复 8 个精确 PAUSED variants：`job_4afb44d5` 41–48、`job_8a5fc315` 36–43、`job_12bc4453` 38–45、`job_af628dc0` 36–43、`job_e6103ade` 28–35。
+- authenticated batch-action 响应 requested/changed=40/40、skipped=0、missing=0；启动后为 4 PROCESSING / 36 QUEUED，独立有界监测已启动。
+- 延续全局最多 4、单一 parent 最多 3 processing，以及 FAILED/PAUSED 或终态后 90 秒仍无 available artifact 即停止的门禁；Exclusive 继续 PAUSED。
