@@ -1182,3 +1182,16 @@
 - 从另一个 root `job_ae579877` 选取 variant 64 的持久 artifact 而非 jobs 临时目录，文件 57.388s 且尺寸与 authority DB 一致。全片与 CTA contact sheets 固化在 `/data/parkourforge/runtime/ops/job_ae579877-review/v64-midbatch-*-contact.jpg`。
 - 人工逐格通过：正文画布始终为 Minecraft + 我方 `peter_interviewcoder`/Stewie + 我方字幕，原片仅以独立 B-roll 卡片进入；CTA 三窗为两段不同产品视频 + coupon 图，仍在同一我方模板内。Interview Peter 正向，没有原整帧、旧 Peter、绿幕布局、raw CTA 或 master-in-master。
 - 视觉中点通过后未改变并发，继续以最多 4 processing 跑完本批；12:54 UTC 为 191 COMPLETED / 4 PROCESSING / 14 QUEUED / 311 PAUSED / 0 FAILED，artifact 过期数仍为 0。
+
+### 2026-08-03 13:49–13:52 UTC — 第二批 40/40 收口，持久交付全量验收通过
+
+- 最后四个变体在不提高并发、不误重启 worker 的前提下自然收口；本批最终为 40 COMPLETED / 0 FAILED / 0 live / 0 artifact overdue，全局 209 COMPLETED / 311 PAUSED。
+- 以 `updated_at >= 2026-08-03T10:51:00Z` 和 8 个已验收 master 为边界重新从 jobs DB 取数，精确得到 40 条：`job_b6216796` 15、`job_ae579877` 8、`job_10beb0a9` 17。
+- 40/40 每条都只有 1 条 `render_artifacts` 记录，`pipeline=remix`、`availability=available`，持久文件存在且实际尺寸与 DB 一致；`remix:<job_id>` 别名精确指向该 artifact，group/delivery root 都与父 master 一致，source key 与 job authority 一致。
+- 三个来源各抽一份完整读取并计算 SHA-256，分别为 `8c5c3e81…7879` / `03df46fa…35a8` / `6e192191…0cde`，没有读取错误或文件中途缺失。
+- 验收后磁盘可用 52,244,570,112 bytes，Web、video worker、production worker、exclusive worker、scheduler 和 release monitor 全部 active；Exclusive 仍保持 PAUSED。
+
+### 2026-08-03 13:53 UTC — 启动第三个有界 40 批，扩大到另外五个 master
+
+- 为扩大实际来源覆盖而不提高峰值并发，从 `job_4afb44d5` / `job_8a5fc315` / `job_12bc4453` / `job_af628dc0` / `job_e6103ade` 各选 8 个 PAUSED variant，一次 authenticated batch-action 恢复精确 40/40。
+- 启动时间基线为 `2026-08-03T13:53:27Z`；继续使用全局最多 4 processing、任一 render failure 或终态后 90 秒未得到 available artifact 就立即停止的门禁。Exclusive 不恢复。
