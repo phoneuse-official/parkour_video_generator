@@ -340,6 +340,30 @@ class PlanStabilizationTests(unittest.TestCase):
             self.assertEqual(len(mid), 1)
             self.assertAlmostEqual(mid[0]["x"], 0.1, places=4)
 
+    def test_explicit_full_green_gap_is_never_resurrected(self):
+        from app.pipeline import _stabilize_plan_regions
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            plan_path = tmp_path / "case.plan.json"
+            panel = {"shape": "rect", "x": 0.1, "y": 0.1, "w": 0.6, "h": 0.3}
+            plan_path.write_text(json.dumps({"frames": [
+                {"time_sec": 9.0, "action": "keep_regions", "regions_norm": [dict(panel)]},
+                {
+                    "time_sec": 10.0,
+                    "action": "full_green",
+                    "regions_norm": [],
+                    "notes": "source material is absent; full_green is correct",
+                },
+                {"time_sec": 11.0, "action": "keep_regions", "regions_norm": [dict(panel)]},
+            ]}), encoding="utf-8")
+
+            stats = _stabilize_plan_regions(plan_path, None)
+
+            self.assertEqual(stats["filled"], 0)
+            on_disk = json.loads(plan_path.read_text(encoding="utf-8"))
+            self.assertEqual(on_disk["frames"][1]["action"], "full_green")
+            self.assertEqual(on_disk["frames"][1]["regions_norm"], [])
+
     def test_geometric_suppression_spans(self):
         from app.pipeline import _geometric_suppression_spans
         with tempfile.TemporaryDirectory() as tmp:

@@ -3023,6 +3023,8 @@ def apply_dense_audit_repairs_to_plan(
     case_plan: Path,
     run_dir: Path,
     extra_spans: list[tuple[float, float]] | None = None,
+    *,
+    include_dense_summary: bool = True,
 ) -> int:
     """Apply the dense-keep audit's verdicts to the plan the composite consumes.
 
@@ -3038,7 +3040,17 @@ def apply_dense_audit_repairs_to_plan(
       union with the audit's suggested rect — expansion-only, so this can
       never introduce a new crop.
     """
-    summaries = sorted(run_dir.glob("dense_keep_v5/*_dense_keep_issues_summary.json"))
+    # The precise orchestrator already folds dense V5 evidence into any later
+    # selected V6/V7 plan.  Replaying that older summary after selection can
+    # resurrect a panel that the final post-render review deliberately removed
+    # (for example an overtrimmed suggestion at a later full_green boundary).
+    # Callers working from the selected plan can therefore apply only their
+    # newly measured residue/green-QA spans.
+    summaries = (
+        sorted(run_dir.glob("dense_keep_v5/*_dense_keep_issues_summary.json"))
+        if include_dense_summary
+        else []
+    )
     issues: list = []
     if summaries:
         try:
@@ -3396,25 +3408,30 @@ def _stabilize_plan_regions(case_plan: Path, negative_profile_path: Path | None)
         next_rects = [r for r in (_rect_of(x) for x in (next_f.get("regions_norm") or [])) if r]
         cur_regions = list(cur_f.get("regions_norm") or [])
         cur_rects = [r for r in (_rect_of(x) for x in cur_regions) if r]
-        # gap fill: neighbor pair matches each other but nothing matches at cur
+        # gap fill: neighbor pair matches each other but nothing matches at cur.
+        # Never turn an explicit full_green decision back into source material.
+        # A final reviewer may have intentionally greened exactly that interval;
+        # preserving a brief omission is safer than reintroducing gameplay,
+        # captions, or a source character between two similar panels.
         row_filled = 0
-        for a in prev_rects:
-            match_next = next((b for b in next_rects if _rect_iou(a, b) >= 0.5), None)
-            if match_next is None:
-                continue
-            if any(_rect_iou(a, c) >= 0.3 for c in cur_rects):
-                continue
-            mid = tuple((a[k] + match_next[k]) / 2.0 for k in range(4))
-            cur_regions.append({
-                "shape": "rect",
-                "x": round(mid[0], 6),
-                "y": round(mid[1], 6),
-                "w": round(mid[2] - mid[0], 6),
-                "h": round(mid[3] - mid[1], 6),
-            })
-            cur_rects.append(mid)  # type: ignore[arg-type]
-            row_filled += 1
-            stats["filled"] += 1
+        if str(cur_f.get("action") or "") != "full_green":
+            for a in prev_rects:
+                match_next = next((b for b in next_rects if _rect_iou(a, b) >= 0.5), None)
+                if match_next is None:
+                    continue
+                if any(_rect_iou(a, c) >= 0.3 for c in cur_rects):
+                    continue
+                mid = tuple((a[k] + match_next[k]) / 2.0 for k in range(4))
+                cur_regions.append({
+                    "shape": "rect",
+                    "x": round(mid[0], 6),
+                    "y": round(mid[1], 6),
+                    "w": round(mid[2] - mid[0], 6),
+                    "h": round(mid[3] - mid[1], 6),
+                })
+                cur_rects.append(mid)  # type: ignore[arg-type]
+                row_filled += 1
+                stats["filled"] += 1
         if row_filled and cur_regions and not str(cur_f.get("action") or "").startswith("keep"):
             cur_f["action"] = "keep_regions"
         # isolated presence: at cur but unmatched in BOTH neighbors
@@ -3812,6 +3829,151 @@ def apply_non_extraction_release_compatibility(
     }
 
 
+def _reset_case_plan_from_selected_full_plan(
+    selected_plan: Path,
+    case_plan: Path,
+) -> None:
+    """Rebuild the compositor sidecar from the final selected plan.
+
+    ``run_apply_full_video_plan.py`` writes both a full segment plan and a
+    frame sidecar.  Later operational recovery used to mutate only the
+    sidecar.  On a retry the cached sidecar then survived even when it no
+    longer matched the V6/V7 plan that actually passed post-render QA.  Since
+    the standalone B-roll ledger consumes the sidecar directly from the raw
+    source, that mismatch can turn a reviewed ``full_green`` interval back
+    into source gameplay.
+
+    Treat the selected full plan as authoritative on every entry and recreate
+    the lightweight frame shape before applying the current run's strictly
+    subtractive post-selection clamps.
+    """
+
+    from .video_case_loop import normalize_regions
+
+    payload = json.loads(selected_plan.read_text(encoding="utf-8"))
+    if not isinstance(payload, dict):
+        raise RuntimeError("Selected precise plan is not an object.")
+
+    rows_by_time: dict[float, dict[str, Any]] = {}
+
+    def normalized_row(
+        *,
+        timestamp: float,
+        action: str,
+        confidence: float,
+        regions_value: object,
+        notes: str,
+        safe_fallback: str,
+    ) -> dict[str, Any]:
+        regions = (
+            normalize_regions(regions_value, 720, 1280)
+            if action != "full_green"
+            else []
+        )
+        return {
+            "time_sec": round(float(timestamp), 3),
+            "action": "keep_regions" if regions else "full_green",
+            "confidence": float(confidence),
+            "regions_norm": regions,
+            "bbox_norm": row_bbox(regions) if regions else None,
+            "notes": str(notes or ""),
+            "safe_fallback": str(safe_fallback or ""),
+        }
+
+    frame_rows = [row for row in list(payload.get("frames") or []) if isinstance(row, dict)]
+    if frame_rows:
+        for row in frame_rows:
+            timestamp = round(float(row.get("time_sec") or 0.0), 3)
+            action = str(row.get("action") or "full_green")
+            regions_value: object = row.get("regions_norm") or []
+            if action != "full_green" and not regions_value and isinstance(row.get("bbox_norm"), dict):
+                regions_value = [row["bbox_norm"]]
+            rows_by_time[timestamp] = normalized_row(
+                timestamp=timestamp,
+                action=action,
+                confidence=float(row.get("confidence") or 0.0),
+                regions_value=regions_value,
+                notes=str(row.get("notes") or row.get("reason") or ""),
+                safe_fallback=str(row.get("safe_fallback") or ""),
+            )
+    else:
+        segments = sorted(
+            (row for row in list(payload.get("segments") or []) if isinstance(row, dict)),
+            key=lambda row: (float(row.get("start") or 0.0), float(row.get("end") or 0.0)),
+        )
+        if not segments:
+            raise RuntimeError("Selected precise plan has no frames or segments.")
+        for segment in segments:
+            start = round(float(segment.get("start") or 0.0), 3)
+            end = round(float(segment.get("end") or start), 3)
+            action = str(segment.get("action") or "full_green")
+            confidence = float(segment.get("confidence") or 0.0)
+            reason = str(segment.get("reason") or segment.get("notes") or "")
+            safe_fallback = str(segment.get("safe_fallback") or "")
+            if action == "full_green":
+                rows_by_time[start] = normalized_row(
+                    timestamp=start,
+                    action="full_green",
+                    confidence=confidence,
+                    regions_value=[],
+                    notes=reason,
+                    safe_fallback=safe_fallback,
+                )
+                rows_by_time[end] = normalized_row(
+                    timestamp=end,
+                    action="full_green",
+                    confidence=confidence,
+                    regions_value=[],
+                    notes=reason,
+                    safe_fallback=safe_fallback,
+                )
+                continue
+
+            keyframes = [
+                row
+                for row in list(segment.get("regions_keyframes") or [])
+                if isinstance(row, dict)
+            ]
+            if not keyframes and segment.get("regions_norm"):
+                keyframes = [
+                    {"t": start, "regions_norm": segment.get("regions_norm")},
+                    {"t": end, "regions_norm": segment.get("regions_norm")},
+                ]
+            for keyframe in keyframes:
+                timestamp = round(float(keyframe.get("t") or start), 3)
+                rows_by_time[timestamp] = normalized_row(
+                    timestamp=timestamp,
+                    action=action,
+                    confidence=confidence,
+                    regions_value=keyframe.get("regions_norm") or [],
+                    notes=reason,
+                    safe_fallback=safe_fallback,
+                )
+            rows_by_time.setdefault(
+                end,
+                normalized_row(
+                    timestamp=end,
+                    action="full_green",
+                    confidence=confidence,
+                    regions_value=[],
+                    notes=f"segment boundary after {reason}",
+                    safe_fallback="",
+                ),
+            )
+
+    rows = [rows_by_time[key] for key in sorted(rows_by_time)]
+    if not rows:
+        raise RuntimeError("Selected precise plan produced an empty case sidecar.")
+    reset_payload = {
+        "frames": rows,
+        "selected_full_plan": str(selected_plan.resolve()),
+        "selected_full_plan_sha256": _sha256_file(selected_plan),
+    }
+    staged = case_plan.with_name(f".{case_plan.name}.{uuid.uuid4().hex}.selected.tmp")
+    staged.write_text(json.dumps(reset_payload, ensure_ascii=False, indent=2), encoding="utf-8")
+    staged.replace(case_plan)
+
+
 def run_proven_extract(
     job_id: str,
     original_path: Path,
@@ -3877,6 +4039,8 @@ def run_proven_extract(
     negative_profile = Path(str(artifacts.get("negative_profile") or ""))
     if not case_plan.exists() or not case_video.exists():
         raise RuntimeError("Proven extract did not produce the expected precise plan/video artifacts.")
+    if full_plan_v4.exists() and full_plan_v4.resolve() != case_plan.resolve():
+        _reset_case_plan_from_selected_full_plan(full_plan_v4, case_plan)
     extract_ok, extract_note = validate_case_only_not_empty(case_plan, case_video)
     if not extract_ok:
         raise RuntimeError(extract_note)
@@ -3914,6 +4078,7 @@ def run_proven_extract(
         case_plan,
         Path(str(report_payload.get("run_dir") or report_path.parent)),
         extra_spans=residue_spans + green_spans,
+        include_dense_summary=False,
     )
     if audit_repaired:
         print(f"[proven-extract] applied {audit_repaired} background_leak repair(s) to plan (audit + residue + green-qa)", flush=True)

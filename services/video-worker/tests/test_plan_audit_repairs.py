@@ -1,9 +1,13 @@
+import hashlib
 import json
 import tempfile
 import unittest
 from pathlib import Path
 
-from app.pipeline import apply_dense_audit_repairs_to_plan
+from app.pipeline import (
+    _reset_case_plan_from_selected_full_plan,
+    apply_dense_audit_repairs_to_plan,
+)
 
 
 def frames_plan(rows):
@@ -118,6 +122,106 @@ class PlanAuditRepairTests(unittest.TestCase):
         changed, updated = self.run_repair(plan, issues, extra_spans=[(4.0, 5.0)])
         first = (updated if changed else plan)["frames"][0]
         self.assertEqual(first["action"], "keep_regions")
+
+    def test_selected_plan_does_not_replay_stale_dense_overtrimmed_repairs(self):
+        plan = frames_plan([
+            keep_row(9.0),
+            {
+                "time_sec": 10.0,
+                "action": "full_green",
+                "confidence": 100.0,
+                "regions_norm": [],
+                "bbox_norm": None,
+                "notes": "source material is absent; full_green is correct",
+            },
+            keep_row(11.0),
+        ])
+        issue = {
+            "type": "overtrimmed",
+            "safe_to_apply": True,
+            "material_present": True,
+            "start": 9.88,
+            "end": 10.04,
+            "suggested_regions_keyframes": [
+                {"t": 9.88, "regions_norm": [{"x": 0.05, "y": 0.08, "w": 0.9, "h": 0.3}]},
+            ],
+        }
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            plan_path = root / "case.plan.json"
+            plan_path.write_text(json.dumps(plan), encoding="utf-8")
+            dense = root / "dense_keep_v5"
+            dense.mkdir()
+            (dense / "x_dense_keep_issues_summary.json").write_text(
+                json.dumps({"issues": [issue]}), encoding="utf-8"
+            )
+
+            changed = apply_dense_audit_repairs_to_plan(
+                plan_path,
+                root,
+                include_dense_summary=False,
+            )
+
+            self.assertEqual(changed, 0)
+            on_disk = json.loads(plan_path.read_text(encoding="utf-8"))
+            self.assertEqual(on_disk["frames"][1]["action"], "full_green")
+
+    def test_selected_full_plan_resets_a_stale_keep_sidecar(self):
+        rect = {"shape": "rect", "x": 0.05, "y": 0.08, "w": 0.9, "h": 0.3}
+        full_plan = {
+            "segments": [
+                {
+                    "start": 9.0,
+                    "end": 10.0,
+                    "action": "keep_regions",
+                    "confidence": 100.0,
+                    "reason": "source panel",
+                    "regions_keyframes": [
+                        {"t": 9.0, "regions_norm": [rect]},
+                        {"t": 10.0, "regions_norm": [rect]},
+                    ],
+                },
+                {
+                    "start": 10.0,
+                    "end": 11.0,
+                    "action": "full_green",
+                    "confidence": 100.0,
+                    "reason": "source material is absent; full_green is correct",
+                    "regions_keyframes": [],
+                },
+                {
+                    "start": 11.0,
+                    "end": 12.0,
+                    "action": "keep_regions",
+                    "confidence": 100.0,
+                    "reason": "next source panel",
+                    "regions_keyframes": [
+                        {"t": 11.0, "regions_norm": [rect]},
+                        {"t": 12.0, "regions_norm": [rect]},
+                    ],
+                },
+            ]
+        }
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            selected = root / "selected.json"
+            sidecar = root / "case.plan.json"
+            selected.write_text(json.dumps(full_plan), encoding="utf-8")
+            sidecar.write_text(
+                json.dumps(frames_plan([keep_row(9.0), keep_row(10.0), keep_row(11.0)])),
+                encoding="utf-8",
+            )
+
+            _reset_case_plan_from_selected_full_plan(selected, sidecar)
+
+            on_disk = json.loads(sidecar.read_text(encoding="utf-8"))
+            row_at_ten = next(row for row in on_disk["frames"] if row["time_sec"] == 10.0)
+            self.assertEqual(row_at_ten["action"], "full_green")
+            self.assertEqual(row_at_ten["regions_norm"], [])
+            self.assertEqual(
+                on_disk["selected_full_plan_sha256"],
+                hashlib.sha256(selected.read_bytes()).hexdigest(),
+            )
 
 
 if __name__ == "__main__":
