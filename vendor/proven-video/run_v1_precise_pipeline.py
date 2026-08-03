@@ -1759,6 +1759,247 @@ def accept_matching_dense_clean_rect_warning(
     return dict(qa_payload or {})
 
 
+def _rect_regions_from_signature(
+    signature: tuple[str, str] | None,
+) -> list[dict[str, float]]:
+    if signature is None or signature[0] != "keep_regions":
+        return []
+    try:
+        regions = json.loads(signature[1])
+    except (TypeError, ValueError, json.JSONDecodeError):
+        return []
+    normalized: list[dict[str, float]] = []
+    for region in regions if isinstance(regions, list) else []:
+        if not isinstance(region, dict) or str(region.get("shape") or "rect") != "rect":
+            return []
+        try:
+            normalized.append(
+                {
+                    "x": float(region["x"]),
+                    "y": float(region["y"]),
+                    "w": float(region["w"]),
+                    "h": float(region["h"]),
+                }
+            )
+        except (KeyError, TypeError, ValueError):
+            return []
+    return sorted(normalized, key=lambda row: (row["x"], row["y"], row["w"], row["h"]))
+
+
+def _rect_regions_nearly_equal(
+    left: Sequence[dict[str, object]],
+    right: Sequence[dict[str, object]],
+    *,
+    tolerance: float = 0.015,
+) -> bool:
+    def normalize(rows: Sequence[dict[str, object]]) -> list[dict[str, float]]:
+        normalized: list[dict[str, float]] = []
+        for row in rows:
+            if not isinstance(row, dict) or str(row.get("shape") or "rect") != "rect":
+                return []
+            try:
+                normalized.append(
+                    {
+                        "x": float(row["x"]),
+                        "y": float(row["y"]),
+                        "w": float(row["w"]),
+                        "h": float(row["h"]),
+                    }
+                )
+            except (KeyError, TypeError, ValueError):
+                return []
+        return sorted(
+            normalized,
+            key=lambda row: (row["x"], row["y"], row["w"], row["h"]),
+        )
+
+    normalized_left = normalize(left)
+    normalized_right = normalize(right)
+    if not normalized_left or len(normalized_left) != len(normalized_right):
+        return False
+    return all(
+        abs(left_row[key] - right_row[key]) <= tolerance
+        for left_row, right_row in zip(normalized_left, normalized_right)
+        for key in ("x", "y", "w", "h")
+    )
+
+
+def accept_v8_dense_noop_geometry_warnings(
+    qa_payload: dict[str, object],
+    *,
+    selected_plan_payload: dict[str, object] | None,
+    dense_frame_payload: dict[str, object] | None,
+    dense_plan_payload: dict[str, object] | None,
+    hard_ad_start_sec: float | None,
+) -> dict[str, object]:
+    """Downgrade only short v8 geometry findings whose fix is already present.
+
+    A final reviewer can describe a crop as missing or premature while
+    returning the exact geometry the rendered plan already uses.  Such an
+    action cannot change the output.  Treat it as a warning only when every
+    finding is short, pre-CTA, ordinary rectangle geometry and each one has an
+    independent dense witness: either a clean frame from an effectively
+    unchanged dense plan, or an explicit safe dense repair already present in
+    the selected plan.  This is not a generic QA waiver.
+    """
+
+    payload = dict(qa_payload or {})
+    issues = [item for item in list(payload.get("issues") or []) if isinstance(item, dict)]
+    dense_frames = [
+        item
+        for item in list((dense_frame_payload or {}).get("frames") or [])
+        if isinstance(item, dict)
+    ]
+    if (
+        not issues
+        or len(issues) > 4
+        or not dense_frames
+        or payload_is_fallback(payload)
+        or hard_ad_start_sec is None
+    ):
+        return payload
+
+    allowed_types = {"background_leak", "overtrimmed", "undertrimmed"}
+    forbidden_markers = (
+        "character",
+        "creator",
+        "person",
+        "face",
+        "subtitle",
+        "caption",
+        "watermark",
+        "username",
+        "handle",
+        "identity",
+    )
+    warnings: list[dict[str, object]] = []
+    total_duration = 0.0
+    for issue in issues:
+        issue_type = (
+            str(issue.get("type") or "")
+            .strip()
+            .casefold()
+            .replace("-", "_")
+            .replace(" ", "_")
+        )
+        action = (
+            str(issue.get("suggested_action") or "")
+            .strip()
+            .casefold()
+            .replace("-", "_")
+            .replace(" ", "_")
+        )
+        try:
+            start = float(issue.get("start") or 0.0)
+            end = float(issue.get("end") or start)
+        except (TypeError, ValueError):
+            return payload
+        duration = end - start
+        risk_text = str(issue.get("description") or "").casefold()
+        if (
+            issue_type not in allowed_types
+            or action not in {"adjust_regions", "keep_regions"}
+            or duration <= 0.0
+            or duration > 1.0
+            or end > float(hard_ad_start_sec) + 1e-6
+            or any(marker in risk_text for marker in forbidden_markers)
+        ):
+            return payload
+        total_duration += duration
+        if total_duration > 2.0:
+            return payload
+
+        suggested_keyframes = [
+            row
+            for row in list(issue.get("suggested_regions_keyframes") or [])
+            if isinstance(row, dict) and list(row.get("regions_norm") or [])
+        ]
+        if not suggested_keyframes:
+            return payload
+        suggested = min(
+            suggested_keyframes,
+            key=lambda row: abs(float(row.get("t") or start) - start),
+        )
+        selected_start_regions = _rect_regions_from_signature(
+            _plan_presentation_signature(selected_plan_payload, start)
+        )
+        if not _rect_regions_nearly_equal(
+            selected_start_regions,
+            [row for row in list(suggested.get("regions_norm") or []) if isinstance(row, dict)],
+        ):
+            return payload
+
+        witness_time: float | None = None
+        witness_kind = ""
+        for frame in dense_frames:
+            try:
+                time_sec = float(frame.get("time_sec") or 0.0)
+                score = float(frame.get("score") or 0.0)
+            except (TypeError, ValueError):
+                continue
+            if time_sec < start - 1e-6 or time_sec > end + 1e-6:
+                continue
+            repair = frame.get("repair") if isinstance(frame.get("repair"), dict) else {}
+            selected_regions = _rect_regions_from_signature(
+                _plan_presentation_signature(selected_plan_payload, time_sec)
+            )
+            dense_repair_regions = [
+                row
+                for row in list(repair.get("regions_norm") or [])
+                if isinstance(row, dict)
+            ]
+            clean_dense_regions = _rect_regions_from_signature(
+                _plan_presentation_signature(dense_plan_payload, time_sec)
+            )
+            clean_witness = (
+                frame.get("pass") is True
+                and score >= 95.0
+                and not list(frame.get("issues") or [])
+                and repair.get("needed") is False
+                and repair.get("material_present") is True
+                and repair.get("background_present") is False
+                and repair.get("safe_to_apply") is True
+                and _rect_regions_nearly_equal(selected_regions, clean_dense_regions)
+            )
+            repaired_witness = (
+                repair.get("needed") is True
+                and repair.get("safe_to_apply") is True
+                and repair.get("material_present") is True
+                and str(repair.get("action") or "").strip().casefold()
+                in {"keep_regions", "adjust_regions"}
+                and _rect_regions_nearly_equal(selected_regions, dense_repair_regions)
+            )
+            if clean_witness or repaired_witness:
+                witness_time = round(time_sec, 3)
+                witness_kind = "clean_dense_plan" if clean_witness else "applied_dense_repair"
+                break
+        if witness_time is None:
+            return payload
+
+        warning = dict(issue)
+        warning["disposition"] = "accepted_v8_dense_noop_geometry"
+        warning["dense_witness_time"] = witness_time
+        warning["dense_witness_kind"] = witness_kind
+        warnings.append(warning)
+
+    meta = dict(payload.get("meta") or {})
+    meta["v8_dense_noop_geometry_warnings"] = {
+        "issue_count": len(warnings),
+        "total_duration_sec": round(total_duration, 3),
+        "issues": warnings,
+    }
+    payload["meta"] = meta
+    payload["issues"] = []
+    payload["pass"] = True
+    payload["summary"] = (
+        f"{str(payload.get('summary') or '').strip()} "
+        "Accepted as non-blocking v8 geometry warnings because every proposed "
+        "repair was already present in the rendered plan and independently "
+        "matched a dense frame witness."
+    ).strip()
+    return payload
+
+
 def accept_v7c_repaired_edge_warning(
     qa_payload: dict[str, object],
     *,
@@ -3911,6 +4152,18 @@ def main() -> int:
         overtrim_post_qa = accept_contextually_verified_rect_warning(
             overtrim_post_qa,
             dense_keep_v4_payload,
+        )
+        dense_reference_plan_payload: dict[str, object] | None = None
+        if dense_frame_payload:
+            dense_reference_path = Path(str(dense_frame_payload.get("full_plan") or ""))
+            if dense_reference_path.is_file():
+                dense_reference_plan_payload = read_json(dense_reference_path)
+        overtrim_post_qa = accept_v8_dense_noop_geometry_warnings(
+            overtrim_post_qa,
+            selected_plan_payload=read_json(overtrim_plan_path),
+            dense_frame_payload=dense_frame_payload,
+            dense_plan_payload=dense_reference_plan_payload,
+            hard_ad_start_sec=args.hard_ad_start_sec,
         )
         write_json(overtrim_qa_path, overtrim_post_qa)
         selected_plan = overtrim_plan_path

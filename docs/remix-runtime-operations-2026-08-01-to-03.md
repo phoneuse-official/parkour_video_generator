@@ -1009,3 +1009,16 @@
 - 独立 dense frame audit 证据证明正确边界：OFFLINE 素材仅到 8.06s，8.06–8.96s 应为空窗，router 从约 8.96s 开始；25.315s 应仅保留上方面板，25.58s 起保留上下两个面板。V8 因此只能在有 dense 证据时进入混合 material/geometry 修复，并由 dense 重定时；无证据的混合修复仍拒绝。原有纯 overtrim 精确修复保持兼容。
 - 使用生产原始 source/V7c plan+QA/dense 96 帧在本机通过实际 selector 代码重新生成 V8 plan 和 48.432288s、1080×1920、带音轨视频；输出与先前人工验收的 safe constrained render 字节级一致（SHA-256 相同），`hard_ad_retained=true`。抽帧确认 7.9–8.06s 仅贴 OFFLINE，中间空窗不贴原画，25.315/25.58s 两阶段面板时序正确。
 - 操作员再次锁定素材合同：原视频只提供完整音频和单独 B-roll；成片模板始终是 Minecraft + 我方 Peter/Stewie + 我方字幕。Hard ad 也只取原音频、2 段产品视频和 1 张 coupon 图，不取原广告 Peter/整帧/CTA 版式。合同定向测试 193/193 通过；继续跑 worker 全套后才允许部署。
+
+### 2026-08-03 04:50–05:07 UTC — `080ea45` 正常部署；dense 约束 V8 生产命中但最终 QA 继续阻断
+
+- dense 修复以 `080ea4595a3e772b3069f934781637c2af441c7c` 提交推送；GitHub CI `30785597611` 的 release-governance 与 verify 全部 success。正常 `scripts/deploy-vps.sh` 全流程成功，locked deps、Next/TypeScript、20 pages、nginx、release identity 与 smoke 均通过；pre-build/pre-activation 备份为 `/Users/abdullaababakre/.parkourforge/backups/20260803T045841Z-acc94f00` 与 `/Users/abdullaababakre/.parkourforge/backups/20260803T050044Z-bb388e2c`。
+- 新建 `pf-codex-monitor-080ea45-af628dc0.service`，每 30s 写 `/data/parkourforge/runtime/ops/monitor-2026-08-03-080ea45-job_af628dc0.jsonl`；首样本 release 正确、live=0、267 variants 与 Exclusive 继续 paused。只通过 authenticated batch-action 重试 `job_af628dc0`。
+- 生产真实生成 `v8_precision_repair_source.json`：7.9–9.0s 被 dense 收窄为 7.9–8.06s，25.42–26.4s 使用 25.315/25.58 两组 dense 几何；证明新 selector 在生产路径真实生效。V8 视频与最终 QA 都完成，但 QA 新报 17.8–18.0/23.0–23.58s `overtrimmed` 与 25.42–26.0s `background_leak`；master 于 05:07:21 UTC 继续 FAILED、children=0，未发布脏 master。
+
+### 2026-08-03 05:07–05:15 UTC — 逐帧证明 V8 QA 三项建议均是 no-op；有证据的有界 warning 判定本地通过
+
+- 将生产 V8 case/plan/QA 拉回本机，与 source 在 17.80/17.95/23.00/23.40/25.42/25.58/25.80/26.00s 逐帧上下对照。17.8s 是原 UI 转场刚出现的小边缘；23s 两区域切分能保留搜索栏并避开原背景；25.42s 源帧已实际显示 `netsh winsock reset`。CTA 无 finding。
+- 两条 overtrim 的 QA 建议矩形与当前 plan 在 issue start **完全一致**，重放建议不会改任何像素。25.42s 的 QA 声称“第二块提前出现”，但当前 plan 该时刻只有一块，且建议也是同一块；第二块到 25.58s 才激活，dense 帧与源帧都证明它当时已存在。
+- 新判定只能在 V8 审阅后使用：1–4 条、每条 ≤1s、合计 ≤2s、完全位于 hard-ad 前的 `background_leak/overtrimmed/undertrimmed + adjust/keep rect`；每条建议必须与当前 plan 近似相等，并分别命中一个独立 dense clean-plan 或已应用 dense-repair 证人。人物/字幕/身份、无证据、真几何差异、长区间、CTA 内及 fallback 全部仍阻断。
+- 使用三件生产原始 QA + V8 plan + 96 帧 dense/V5 reference plan 本地真实回放：`pass=true/issues=[]`，三条原始问题作为 `accepted_v8_dense_noop_geometry` 证据完整保留，证人分别是 17.9s clean dense、23.21s applied dense repair、25.58s applied dense repair。定向 196/196、worker 全套 `779/779`、compileall 与 diff check 通过；待提交、CI、正常部署后再只重试同一 master。

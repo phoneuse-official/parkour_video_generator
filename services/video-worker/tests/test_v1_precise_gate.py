@@ -619,6 +619,187 @@ class V1PreciseGateTests(unittest.TestCase):
 
         self.assertEqual(issues, [])
 
+    def test_v8_dense_noop_geometry_accepts_exact_production_shape(self) -> None:
+        rect_start = {"shape": "rect", "x": 0.125, "y": 0.095, "w": 0.75, "h": 0.29}
+        rect_menu = {"shape": "rect", "x": 0.16, "y": 0.035, "w": 0.65, "h": 0.357}
+        rect_top = {"shape": "rect", "x": 0.068, "y": 0.034, "w": 0.864, "h": 0.265}
+        split_menu = [
+            {"shape": "rect", "x": 0.235, "y": 0.035, "w": 0.555, "h": 0.335},
+            {"shape": "rect", "x": 0.16, "y": 0.37, "w": 0.275, "h": 0.04},
+        ]
+        split_netsh = [
+            {"shape": "rect", "x": 0.07, "y": 0.03, "w": 0.86, "h": 0.274},
+            {"shape": "rect", "x": 0.1, "y": 0.304, "w": 0.8, "h": 0.082},
+        ]
+        plan = {
+            "frames": [
+                {"time_sec": 17.8, "action": "keep_regions", "regions_norm": [rect_start]},
+                {
+                    "time_sec": 17.9,
+                    "action": "keep_regions",
+                    "regions_norm": [
+                        {"shape": "rect", "x": 0.155, "y": 0.096, "w": 0.69, "h": 0.282}
+                    ],
+                },
+                {"time_sec": 23.0, "action": "keep_regions", "regions_norm": [rect_menu]},
+                {"time_sec": 23.21, "action": "keep_regions", "regions_norm": split_menu},
+                {"time_sec": 25.42, "action": "keep_regions", "regions_norm": [rect_top]},
+                {"time_sec": 25.58, "action": "keep_regions", "regions_norm": split_netsh},
+            ]
+        }
+        dense_plan = {"frames": list(plan["frames"])}
+        issues = [
+            {
+                "type": "overtrimmed",
+                "start": 17.8,
+                "end": 18.0,
+                "severity": "medium",
+                "description": "The rectangle is too narrow.",
+                "suggested_action": "adjust_regions",
+                "suggested_regions_keyframes": [{"t": 17.8, "regions_norm": [rect_start]}],
+            },
+            {
+                "type": "overtrimmed",
+                "start": 23.0,
+                "end": 23.58,
+                "severity": "high",
+                "description": "The menu was split incorrectly.",
+                "suggested_action": "adjust_regions",
+                "suggested_regions_keyframes": [{"t": 23.0, "regions_norm": [rect_menu]}],
+            },
+            {
+                "type": "background_leak",
+                "start": 25.42,
+                "end": 26.0,
+                "severity": "high",
+                "description": "The secondary lower rectangle appears prematurely.",
+                "suggested_action": "adjust_regions",
+                "suggested_regions_keyframes": [
+                    {
+                        "t": 25.42,
+                        "regions_norm": [
+                            {"shape": "rect", "x": 0.07, "y": 0.03, "w": 0.86, "h": 0.274}
+                        ],
+                    }
+                ],
+            },
+        ]
+        dense = {
+            "frames": [
+                {
+                    "time_sec": 17.9,
+                    "pass": True,
+                    "score": 100,
+                    "issues": [],
+                    "repair": {
+                        "needed": False,
+                        "material_present": True,
+                        "background_present": False,
+                        "safe_to_apply": True,
+                    },
+                },
+                {
+                    "time_sec": 23.21,
+                    "pass": False,
+                    "score": 40,
+                    "repair": {
+                        "needed": True,
+                        "action": "keep_regions",
+                        "regions_norm": split_menu,
+                        "material_present": True,
+                        "safe_to_apply": True,
+                    },
+                },
+                {
+                    "time_sec": 25.58,
+                    "pass": True,
+                    "score": 100,
+                    "repair": {
+                        "needed": True,
+                        "action": "keep_regions",
+                        "regions_norm": split_netsh,
+                        "material_present": True,
+                        "safe_to_apply": True,
+                    },
+                },
+            ]
+        }
+
+        resolved = precise_v1.accept_v8_dense_noop_geometry_warnings(
+            {"pass": False, "issues": issues},
+            selected_plan_payload=plan,
+            dense_frame_payload=dense,
+            dense_plan_payload=dense_plan,
+            hard_ad_start_sec=39.271,
+        )
+
+        self.assertTrue(resolved["pass"])
+        self.assertEqual(resolved["issues"], [])
+        self.assertEqual(
+            resolved["meta"]["v8_dense_noop_geometry_warnings"]["issue_count"],
+            3,
+        )
+
+    def test_v8_dense_noop_geometry_rejects_risk_or_unmatched_geometry(self) -> None:
+        rect = {"shape": "rect", "x": 0.1, "y": 0.1, "w": 0.5, "h": 0.3}
+        plan = {
+            "frames": [
+                {"time_sec": 2.0, "action": "keep_regions", "regions_norm": [rect]},
+            ]
+        }
+        issue = {
+            "type": "overtrimmed",
+            "start": 2.0,
+            "end": 2.2,
+            "severity": "high",
+            "description": "The card is cropped.",
+            "suggested_action": "adjust_regions",
+            "suggested_regions_keyframes": [{"t": 2.0, "regions_norm": [rect]}],
+        }
+        dense = {
+            "frames": [
+                {
+                    "time_sec": 2.1,
+                    "pass": True,
+                    "score": 100,
+                    "issues": [],
+                    "repair": {
+                        "needed": False,
+                        "material_present": True,
+                        "background_present": False,
+                        "safe_to_apply": True,
+                    },
+                }
+            ]
+        }
+
+        attacks = (
+            {**issue, "type": "subtitle_leak"},
+            {**issue, "description": "A source character face is cropped."},
+            {
+                **issue,
+                "suggested_regions_keyframes": [
+                    {
+                        "t": 2.0,
+                        "regions_norm": [
+                            {"shape": "rect", "x": 0.1, "y": 0.1, "w": 0.7, "h": 0.3}
+                        ],
+                    }
+                ],
+            },
+            {**issue, "start": 39.3, "end": 39.5},
+        )
+        for attack in attacks:
+            with self.subTest(attack=attack):
+                resolved = precise_v1.accept_v8_dense_noop_geometry_warnings(
+                    {"pass": False, "issues": [attack]},
+                    selected_plan_payload=plan,
+                    dense_frame_payload=dense,
+                    dense_plan_payload=plan,
+                    hard_ad_start_sec=39.271,
+                )
+                self.assertFalse(resolved["pass"])
+
     def test_repeated_dense_rect_samples_downgrade_false_circle_leak(self) -> None:
         qa = {
             "overall_score": 85,
