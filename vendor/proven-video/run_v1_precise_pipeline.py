@@ -1446,6 +1446,126 @@ def final_character_contraction_repair_issues(
     return blockers
 
 
+def final_mixed_contraction_repair_issues(
+    qa_payload: dict[str, object],
+    selected_plan_payload: dict[str, object] | None,
+    hard_ad_start_sec: float | None,
+) -> list[dict[str, object]]:
+    """Return one last mixed crop only when every finding is pure subtraction.
+
+    The second real character-edge review can also sharpen an unchanged nearby
+    ordinary B-roll rectangle.  Accept at most two disjoint findings, require
+    at least one character leak, and prove every suggested rectangle with the
+    same strict-subset validator used by v9.  Background and character crops
+    may be combined; no other issue type can enter this final rung.
+    """
+
+    scoped = scope_dense_payload_to_source_timeline(qa_payload, hard_ad_start_sec)
+    blockers = blocking_broll_issues(scoped)
+    if not 1 <= len(blockers) <= 2:
+        return []
+    normalized_for_geometry: list[tuple[dict[str, object], dict[str, object]]] = []
+    intervals: list[tuple[float, float]] = []
+    saw_character = False
+    total_duration = 0.0
+    forbidden_background_markers = (
+        "character",
+        "creator",
+        "person",
+        "face",
+        "head",
+        "peter",
+        "stewie",
+        "subtitle",
+        "caption",
+        "watermark",
+        "username",
+        "handle",
+        "identity",
+    )
+    for issue in blockers:
+        issue_type = (
+            str(issue.get("type") or "")
+            .strip()
+            .casefold()
+            .replace("-", "_")
+            .replace(" ", "_")
+        )
+        if issue_type not in {"background_leak", "character_leak"}:
+            return []
+        try:
+            start = float(issue.get("start") or 0.0)
+            end = float(issue.get("end") or start)
+        except (TypeError, ValueError):
+            return []
+        duration = end - start
+        max_duration = 1.5 if issue_type == "character_leak" else 4.0
+        if duration <= 0.0 or duration > max_duration:
+            return []
+        if any(min(end, right) > max(start, left) + 1e-6 for left, right in intervals):
+            return []
+        intervals.append((start, end))
+        total_duration += duration
+        if total_duration > 5.0:
+            return []
+
+        description = str(issue.get("description") or "").casefold()
+        if issue_type == "character_leak":
+            saw_character = True
+        elif any(marker in description for marker in forbidden_background_markers):
+            return []
+
+        keyframes = [
+            row
+            for row in list(issue.get("suggested_regions_keyframes") or [])
+            if isinstance(row, dict)
+        ]
+        if not keyframes:
+            return []
+        first_regions = list(keyframes[0].get("regions_norm") or [])
+        if not first_regions or any(
+            list(row.get("regions_norm") or []) != first_regions for row in keyframes[1:]
+        ):
+            return []
+        geometry_issue = {
+            **issue,
+            "type": "character_leak",
+            "description": "character edge strict contraction geometry proof",
+            "suggested_regions_keyframes": [
+                {
+                    "t": float(keyframes[0].get("t") or start),
+                    "regions_norm": first_regions,
+                }
+            ],
+        }
+        normalized_for_geometry.append((issue, geometry_issue))
+
+    if not saw_character:
+        return []
+    for original, geometry_issue in normalized_for_geometry:
+        try:
+            cursor = float(original.get("start") or 0.0)
+            issue_end = float(original.get("end") or cursor)
+        except (TypeError, ValueError):
+            return []
+        while cursor < issue_end - 1e-6:
+            chunk_end = min(issue_end, cursor + 1.5)
+            geometry_chunk = {
+                **geometry_issue,
+                "start": cursor,
+                "end": chunk_end,
+            }
+            accepted = final_character_contraction_repair_issues(
+                {"pass": False, "issues": [geometry_chunk]},
+                selected_plan_payload,
+                hard_ad_start_sec,
+            )
+            if not accepted:
+                return []
+            cursor = chunk_end
+    return blockers
+
+
 def dense_constrained_precision_repair_payload(
     qa_payload: dict[str, object],
     dense_frame_payload: dict[str, object] | None,
@@ -4752,6 +4872,210 @@ def main() -> int:
             ),
             "character_contraction_repair_applied": True,
             "character_contraction_repair_count": len(character_crop_issues),
+            "recovery_budget_exhausted": True,
+            "terminal_no_broll_delivery": False,
+        }
+
+    # ------------------------------------------------------------------
+    # v10 — one final, bounded contraction after a real v9 re-review.
+    #
+    # Some moving source panels expose a few more pixels at the edge than the
+    # first reviewer estimated.  Permit exactly one more strict subset crop,
+    # then stop.  This reuses the same fail-closed predicate and requires a
+    # fresh real full-video review; there is deliberately no v11 loop.
+    # ------------------------------------------------------------------
+    second_character_crop_issues: list[dict[str, object]] = []
+    if selected_version == "v9_character_contracted":
+        second_character_crop_issues = final_mixed_contraction_repair_issues(
+            selected_final_qa_payload,
+            read_json(selected_plan),
+            args.hard_ad_start_sec,
+        )
+    if (
+        args.hard_ad_start_sec is not None
+        and not bool(gate_result.get("release_ready"))
+        and not fatal_recovery_blocked
+        and second_character_crop_issues
+    ):
+        second_character_plan_path = (
+            run_dir / f"{stem}_full_video_plan_v10_character_contracted.json"
+        )
+        second_character_video_path = (
+            run_dir / f"{stem}_full_video_case_v10_character_contracted.mp4"
+        )
+        second_character_qa_dir = run_dir / "final_qa_v10_character_contracted"
+        second_character_qa_path = (
+            second_character_qa_dir
+            / f"{second_character_video_path.stem}_full_video_final_qa.json"
+        )
+        second_character_repair_source_path = (
+            run_dir / f"{stem}_full_video_v10_character_repair_source.json"
+        )
+        write_json(second_character_repair_source_path, selected_final_qa_payload)
+        steps.append(
+            run_step(
+                "apply_character_contraction_repairs_v10",
+                [
+                    PYTHON,
+                    str(CODEX_ROOT / "run_apply_full_video_qa_repairs.py"),
+                    "--full-plan",
+                    str(selected_plan),
+                    "--qa",
+                    str(second_character_repair_source_path),
+                    "--negative-profile",
+                    str(negative_profile_path),
+                    "--output",
+                    str(second_character_plan_path),
+                    "--hard-ad-start-sec",
+                    f"{args.hard_ad_start_sec:.3f}",
+                ],
+            )
+        )
+        preserve_authored_hard_ad(
+            second_character_plan_path,
+            args.hard_ad_start_sec,
+        )
+        steps.append(
+            run_step(
+                "render_v10_character_contracted",
+                [
+                    PYTHON,
+                    str(CODEX_ROOT / "run_apply_full_video_plan.py"),
+                    "--original",
+                    str(original),
+                    "--full-plan",
+                    str(second_character_plan_path),
+                    "--output",
+                    str(second_character_video_path),
+                ],
+            )
+        )
+        second_character_qa_cmd = [
+            PYTHON,
+            str(FINAL_QA),
+            "--original",
+            str(original),
+            "--plan",
+            str(second_character_video_path.with_suffix(".plan.json")),
+            "--processed",
+            str(second_character_video_path),
+            "--work-dir",
+            str(second_character_qa_dir),
+            "--model",
+            str(args.model),
+            "--fallback-models",
+            str(args.fallback_models),
+            "--hard-ad-start-sec",
+            f"{args.hard_ad_start_sec:.3f}",
+        ]
+        try:
+            steps.append(
+                run_step_cached_with_timeout(
+                    "full_video_final_qa_v10_character_contracted",
+                    second_character_qa_cmd,
+                    [second_character_qa_path],
+                    timeout_sec=final_qa_timeout_sec,
+                )
+            )
+            second_character_post_qa = scope_creator_identity_payload(
+                read_json(second_character_qa_path),
+                args.hard_ad_start_sec,
+            )
+        except TimeoutError as exc:
+            timeout_payload = json.loads(str(exc))
+            timeout_payload["name"] = "full_video_final_qa_v10_character_contracted"
+            timeout_payload["timeout_fallback"] = False
+            timeout_payload["release_blocked"] = True
+            steps.append(timeout_payload)
+            second_character_post_qa = write_timeout_blocking_final_qa(
+                second_character_qa_path,
+                int(final_qa_timeout_sec or 0),
+                "v10 character contraction review timed out",
+            )
+        except Exception as exc:
+            steps.append(
+                {
+                    "name": "full_video_final_qa_v10_character_contracted",
+                    "cmd": second_character_qa_cmd,
+                    "seconds": 0.0,
+                    "returncode": 1,
+                    "stdout": "",
+                    "stderr": str(exc),
+                    "release_blocked": True,
+                }
+            )
+            second_character_post_qa = {
+                "overall_score": None,
+                "pass": False,
+                "summary": (
+                    "Final QA v10 character contraction failed; release remains blocked."
+                ),
+                "issues": [
+                    {
+                        "start": 0.0,
+                        "end": 0.0,
+                        "severity": "high",
+                        "type": "qa_timeout_risky_fallback",
+                        "description": (
+                            f"v10 character contraction review failed: {exc}"
+                        ),
+                        "safe_to_apply": False,
+                        "suggested_action": "manual_review",
+                    }
+                ],
+                "meta": {"execution_error": str(exc)},
+            }
+        second_character_bookkeeping_source = next(
+            (
+                path
+                for path in (
+                    Path(str(third_residual_cleanup["bookkeeping"]))
+                    if third_residual_cleanup
+                    else None,
+                    Path(str(second_residual_cleanup["bookkeeping"]))
+                    if second_residual_cleanup
+                    else None,
+                    residual_bookkeeping_path,
+                    safe_fallback_bookkeeping_path,
+                )
+                if path is not None and path.is_file()
+            ),
+            None,
+        )
+        if second_character_bookkeeping_source is not None:
+            second_character_post_qa = finalize_safe_fallback_post_qa(
+                read_json(second_character_bookkeeping_source),
+                second_character_post_qa,
+                plan_payload=read_json(second_character_plan_path),
+                protected_start_sec=args.hard_ad_start_sec,
+            )
+        write_json(second_character_qa_path, second_character_post_qa)
+        selected_plan = second_character_plan_path
+        selected_video = second_character_video_path
+        selected_final_qa_path = second_character_qa_path
+        selected_final_qa_payload = second_character_post_qa
+        selected_version = "v10_character_contracted"
+        selected_dense_keep = {
+            **selected_dense_keep,
+            "payload": {
+                "pass": bool(selected_final_qa_payload.get("pass")),
+                "flagged_count": len(
+                    blocking_broll_issues(selected_final_qa_payload)
+                ),
+                "issues": blocking_broll_issues(selected_final_qa_payload),
+                "second_character_contraction_repair": True,
+            },
+        }
+        gate_result = {
+            **forced_delivery_gate(
+                selected_final_qa_payload,
+                video=selected_video,
+                plan=selected_plan,
+            ),
+            "second_character_contraction_repair_applied": True,
+            "second_character_contraction_repair_count": len(
+                second_character_crop_issues
+            ),
             "recovery_budget_exhausted": True,
             "terminal_no_broll_delivery": False,
         }

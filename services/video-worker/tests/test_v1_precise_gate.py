@@ -685,6 +685,160 @@ class V1PreciseGateTests(unittest.TestCase):
             [],
         )
 
+    def test_final_mixed_crop_accepts_two_disjoint_production_contractions(self) -> None:
+        wide = {"shape": "rect", "x": 0.038, "y": 0.068, "w": 0.924, "h": 0.324}
+        narrow = {**wide, "w": 0.71}
+        tall = {"shape": "rect", "x": 0.16, "y": 0.09, "w": 0.68, "h": 0.26}
+        shorter = {**tall, "h": 0.235}
+        plan = {
+            "segments": [
+                {
+                    "start": 3.0,
+                    "end": 4.0,
+                    "action": "keep_regions",
+                    "regions_keyframes": [
+                        {"t": 3.0, "regions_norm": [wide]},
+                        {"t": 4.0, "regions_norm": [wide]},
+                    ],
+                },
+                {
+                    "start": 4.0,
+                    "end": 5.92,
+                    "action": "keep_regions",
+                    "regions_keyframes": [
+                        {"t": 4.0, "regions_norm": [wide]},
+                        {"t": 5.92, "regions_norm": [wide]},
+                    ],
+                },
+                {
+                    "start": 54.0,
+                    "end": 54.92,
+                    "action": "keep_regions",
+                    "regions_keyframes": [
+                        {"t": 54.0, "regions_norm": [tall]},
+                        {"t": 54.92, "regions_norm": [tall]},
+                    ],
+                },
+            ]
+        }
+        background = {
+            "type": "background_leak",
+            "start": 3.0,
+            "end": 5.92,
+            "description": "The panel rectangle is too wide.",
+            "suggested_action": "adjust_regions",
+            "suggested_regions_keyframes": [
+                {"t": 3.0, "regions_norm": [narrow]},
+                {"t": 5.92, "regions_norm": [narrow]},
+            ],
+        }
+        character = {
+            "type": "character_leak",
+            "start": 54.0,
+            "end": 54.92,
+            "description": "The top of the cartoon character head reaches the edge.",
+            "suggested_action": "adjust_regions",
+            "suggested_regions_keyframes": [
+                {"t": 54.0, "regions_norm": [shorter]},
+                {"t": 54.92, "regions_norm": [shorter]},
+            ],
+        }
+
+        self.assertEqual(
+            precise_v1.final_mixed_contraction_repair_issues(
+                {"pass": False, "issues": [background, character]},
+                plan,
+                58.429,
+            ),
+            [background, character],
+        )
+
+    def test_final_mixed_crop_rejects_general_or_temporal_repair(self) -> None:
+        current = {"shape": "rect", "x": 0.1, "y": 0.1, "w": 0.7, "h": 0.3}
+        contracted = {**current, "w": 0.6}
+        plan = {
+            "segments": [
+                {
+                    "start": 3.0,
+                    "end": 5.0,
+                    "action": "keep_regions",
+                    "regions_keyframes": [
+                        {"t": 3.0, "regions_norm": [current]},
+                        {"t": 5.0, "regions_norm": [current]},
+                    ],
+                },
+                {
+                    "start": 10.0,
+                    "end": 11.0,
+                    "action": "keep_regions",
+                    "regions_keyframes": [
+                        {"t": 10.0, "regions_norm": [current]},
+                        {"t": 11.0, "regions_norm": [current]},
+                    ],
+                },
+            ]
+        }
+        background = {
+            "type": "background_leak",
+            "start": 3.0,
+            "end": 5.0,
+            "description": "The panel crop is too wide.",
+            "suggested_action": "adjust_regions",
+            "suggested_regions_keyframes": [
+                {"t": 3.0, "regions_norm": [contracted]},
+                {"t": 5.0, "regions_norm": [contracted]},
+            ],
+        }
+        character = {
+            "type": "character_leak",
+            "start": 10.0,
+            "end": 11.0,
+            "description": "A character face reaches the edge.",
+            "suggested_action": "adjust_regions",
+            "suggested_regions_keyframes": [
+                {"t": 10.0, "regions_norm": [contracted]},
+                {"t": 11.0, "regions_norm": [contracted]},
+            ],
+        }
+        attacks = (
+            [background],
+            [{**background, "type": "subtitle_leak"}, character],
+            [{**background, "description": "A creator face leaks."}, character],
+            [
+                {
+                    **background,
+                    "suggested_regions_keyframes": [
+                        {"t": 3.0, "regions_norm": [contracted]},
+                        {"t": 5.0, "regions_norm": [{**contracted, "w": 0.55}]},
+                    ],
+                },
+                character,
+            ],
+            [
+                {**background, "start": 10.2, "end": 10.8},
+                character,
+            ],
+            [
+                {
+                    **background,
+                    "suggested_regions_keyframes": [
+                        {"t": 3.0, "regions_norm": [{**current, "w": 0.75}]}
+                    ],
+                },
+                character,
+            ],
+        )
+        for issues in attacks:
+            with self.subTest(issues=issues):
+                self.assertEqual(
+                    precise_v1.final_mixed_contraction_repair_issues(
+                        {"pass": False, "issues": issues},
+                        plan,
+                        58.429,
+                    ),
+                    [],
+                )
+
     def test_dense_truth_clips_broad_restore_and_retimes_second_panel(self) -> None:
         qa = {
             "pass": False,

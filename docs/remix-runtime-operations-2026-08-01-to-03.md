@@ -1069,3 +1069,23 @@
 
 - 提交前逐行复核发现，“建议 rect 必须严格包含于当前 rect”的坐标判定使用了 `0.01` 容差，与“不允许移动/恢复新像素”的合同不完全一致。已收紧为仅允许 `1e-4` 数值误差，并新增“横移 0.5% 画幅同时收缩”攻击测试，该输入必须拒绝。生产实例 x/y/w 完全不变，不受影响。
 - 定向 `test_v1_precise_gate` 35/35；worker 全套 783/783；`compileall` 与 `git diff --check` 全过。本地 V9 实物与对照 sheet 仍位于 `/tmp/remix-e6103ade-wrong-region.Lkc9kA/`；下一步为提交/CI/正常部署，然后仅重试 `job_e6103ade`。
+
+### 2026-08-03 07:56–08:09 UTC — `0d945e9` CI/正常部署通过；建立 V9 专属监测
+
+- V9 以 `0d945e952176b882b0ad603c832ee243c71aa235` 提交并推送 main。GitHub CI `30795494312`：release-governance 2m08s success，verify 6m28s success。
+- 部署前守卫：七批已验收 variants = 155 COMPLETED / 300 PAUSED；全局 PROCESSING/QUEUED = 0；`job_e6103ade` = FAILED、children=0；Cluely/Dapital 120 goals 分别仍有 114/92 PAUSED，没有恢复。
+- 正常 `scripts/deploy-vps.sh` 全流程通过：locked dependencies、Next/TypeScript、20 pages、nginx、release identity 与 smoke 全绿。pre-build/pre-activation 离机备份分别为 `/Users/abdullaababakre/.parkourforge/backups/20260803T080406Z-89e6f7f4` 与 `/Users/abdullaababakre/.parkourforge/backups/20260803T080616Z-551c74df`。
+- 停止旧 release monitor，新建 `pf-codex-monitor-0d945e9-e6103ade.service`，每 30 秒写 `/data/parkourforge/runtime/ops/monitor-2026-08-03-0d945e9-job_e6103ade.jsonl`。首条样本确认 release=`0d945e9`、target 仍 FAILED、live=[]、ffmpeg=0、磁盘可用约 49.7GiB。待只重试该 master，不恢复其他队列。
+
+### 2026-08-03 08:09–08:16 UTC — 生产 V9 真实命中，二次审稿仍保持阻断
+
+- authenticated batch-action 只重试 `job_e6103ade`（changed=1）。任务从缓存证据链依次重渲 V6/V7/V7b/V7c/V8，再真正进入 V9；全程 heartbeat 持续、error=null，不是 67% 卡死。
+- V9 生产证据：repair source 恰好 1 条 `character_leak`；54–54.92s 三个关键帧全为 `[0.16,0.09,0.68,0.26]`；58.429s 后 hard-ad segment 与 V8 完全相同。V9 review 的 original/processed/overlay/lower-band 四份视频都实际生成，不是 fallback。
+- 真实 V9 Final QA 仍拒绝发布：3–5.92s `background_leak` 建议宽度 `0.924 -> 0.71`；54–54.92s `character_leak` 建议高度 `0.26 -> 0.235`。master 于 08:16:05 UTC FAILED、children=0，没有污染 fanout。
+
+### 2026-08-03 08:16–08:31 UTC — 两处建议经本地实渲确认安全；有界 V10 完成
+
+- 先验证而非豁免：将生产 V9 QA 拉到 `/tmp/remix-e6103ade-wrong-region.Lkc9kA/production-v9-qa.json`，使用与生产相同的 repair/render 脚本同时应用两个收缩，生成 `v10-plan.json` 与 67.566s/1080×1920/带音轨 `v10.mp4`。
+- 3.02/3.50/4.50/5.50/5.90s 实物确认：Task Manager 裁到 w=0.71 后主面板的关键 GPU/曲线/数据内容仍完整可读，没有转成空窗或过裁到无用；54.02/54.50/54.88s 确认 h=0.235 仍保留游戏/设置面板，底边人物像素进一步移除。对照 sheet=`/tmp/remix-e6103ade-wrong-region.Lkc9kA/v10-sheet.png`。
+- 新增最后一次 V10：仅在 V9 真实审稿后可达，最多 2 个互不重叠的 `background_leak/character_leak`，必须至少含 1 个 character finding，每个建议 rect 必须是现有 rect 的静态严格包含子集且面积至少缩 5%。subtitle/identity/人物语义混入 background finding、重叠区间、时变建议、扩大/移动/circle/空几何和 CTA 内问题全拒；V10 后必须再跑真实 Final QA，明确没有 V11 循环。
+- 本地生产夹具精确命中两项收缩，V10 计划 3–5.92s 全为 w=0.71、54–54.92s 全为 h=0.235，58.429s 后 hard ad 与 V9 字节结构相同。定向 37/37，worker 全套 785/785，compileall 与 diff check 全过。
