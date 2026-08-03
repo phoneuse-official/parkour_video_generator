@@ -1334,3 +1334,9 @@
 - `job_8a5fc315` 本批 variant 28–35 精确 8/8 COMPLETED；第六批整体达到 17/40，0 FAILED / 0 PAUSED / 0 artifact overdue。
 - 对该来源 8 份终态交付逐条验收：8/8 各自恰好 1 条 available remix artifact，持久文件存在/尺寸、source key、group/delivery root 与 semantic alias 全部一致，0 errors。
 - `job_12bc4453` 已自然接管并发槽位；未改变全局或父级并发约束。
+
+### 2026-08-03 22:27–22:30 UTC — 第六批 20/40 中点验收与实物抽检通过
+
+- 中点精确为 20 COMPLETED / 4 PROCESSING / 16 QUEUED / 0 FAILED / 0 PAUSED / 0 artifact overdue；完成分布为 `job_4afb44d5` 8、`job_8a5fc315` 8、`job_12bc4453` 4。
+- 20/20 重新独立验收持久交付：每份恰好 1 条 available remix artifact，真实文件存在/尺寸、source key、group/delivery root 与 semantic alias 全部一致，0 errors；artifact 登记延迟为 1.533–25.925s，中位数 14.257s。
+- 从 authority 取得 `job_12bc4453` variant 33 的持久 MP4，生成全片/CTA contact sheets 固化在 `/data/parkourforge/runtime/ops/sixth-batch-visual/12bc-v33-*.jpg`。逐格确认独立正文 B-roll、我方角色/字幕与跑酷模板完整，CTA 是两段产品视频 + coupon；无旧 Peter、原整帧、绿幕套娃或 raw CTA。
