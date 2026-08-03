@@ -1135,3 +1135,9 @@
 - variant 1/2/3 全部 `COMPLETED / Ready to review`，0 失败；三份持久 artifact 均 availability=`available`，分别为 59.8/59.8/62.2MB、H.264 + AAC、1080×1920、30fps、时长 67.80/68.046/68.275s。完成后临时 jobs 目录被 janitor 回收，但持久 artifact 可正常读取/抽帧，证明成品不再依赖工作目录。
 - 逐个人工查看全片与 CTA contact sheet：三套背景变体都保持 Minecraft + 正向 `peter_interviewcoder`/Stewie + 我方字幕；主体 B-roll 位置/内容继承 master；三份 CTA 都完整显示 live interview video、DSA solution video 与 coupon image，没有原片整帧尾帧。
 - 八个 master 的 520 个 variants 在放量前统计为 158 COMPLETED / 362 PAUSED / 0 FAILED / 0 live，磁盘可用 52,487,876,608 bytes。根据“每批最多 40”合同恢复首批 40，随后实测收敛为 158 COMPLETED / 322 PAUSED / 4 PROCESSING / 36 QUEUED。Exclusive 仍保持 PAUSED。
+
+### 2026-08-03 09:45–10:06 UTC — 首批稳定产出；续期 Codex 主动守望
+
+- 首批前 4 个新 variants 全部完成，八个 master 累计 162/520 COMPLETED；本批 0 FAILED。完成后队列自动补入下一条，始终只保持 4 PROCESSING，没有扩大并发。本次快照：162 COMPLETED / 322 PAUSED / 4 PROCESSING / 32 QUEUED / 0 FAILED；实渲阶段为 Packaging 99%、Subtitle 98%、Composite 68%/10%。
+- worker 与 `pf-codex-monitor-28aa9c9-e6103ade.service` 都为 active；磁盘可用 51,094,642,688 bytes。字幕 98% 长停留期间实查 ffmpeg/Python 高 CPU 运行并且 heartbeat 续租，判定为正常渲染，未误重启。
+- 应用内旧的 `remix` 心跳守望在 06:59 UTC 已过期；已原地更新同一 automation，每 10 分钟主动唤醒本任务，持续到 2026-08-04 06:59 UTC，通知策略为 `failed_runs_only`。新 prompt 固定当前 immutable Remix 合同、每批≤40、失败先停队列取证和 Remix 稳定前 Exclusive 保持 PAUSED。VPS 30 秒监测与 Codex 10 分钟反应心跳同时生效。
