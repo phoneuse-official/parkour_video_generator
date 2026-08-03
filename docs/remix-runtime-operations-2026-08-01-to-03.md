@@ -1229,3 +1229,9 @@
 
 - `job_af628dc0` 本批 variant 4–11 全部 COMPLETED，第三批达到 33/40，仍为 0 FAILED / 0 artifact overdue。尾部仅剩 `job_e6103ade` 7 份，因父级并发上限自然收缩为 3 processing，未临时放宽上限。
 - 对 `job_af628dc0` 8 份终态交付全量验收：8/8 各自恰好 1 条 available remix artifact，文件存在/尺寸、source key、group/delivery root 和 semantic alias 全部一致，0 errors。
+
+### 2026-08-03 16:23–16:25 UTC — 第三批 40/40 全量验收通过；启动第四批 40
+
+- 第三批最终 40 COMPLETED / 0 FAILED / 0 live / 0 artifact overdue，五个 master 各 8 份。40/40 各自恰好 1 条 available remix artifact，文件存在/尺寸、source key、group/delivery root 和 semantic alias 全部一致，0 errors。
+- 本批 artifact 登记延迟为 2.273–25.308s，中位数 12.185s。五个 master 各抽一份完整文件计算 SHA-256，均能读至 EOF，无中途缺块。六个核心服务全 active，磁盘可用 51,718,946,816 bytes。
+- 验收后恢复第四个有界 40 批：`job_10beb0a9` / `job_4afb44d5` / `job_8a5fc315` / `job_12bc4453` / `job_af628dc0` 各 8 份，batch-action 精确 changed 40/40。时间基线为 `2026-08-03T16:25:19Z`，继续使用全局最多 4 processing 和终态 90s artifact 门禁；Exclusive 不恢复。
