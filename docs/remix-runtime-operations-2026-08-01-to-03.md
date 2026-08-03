@@ -1037,3 +1037,17 @@
 - 05:52 UTC 监测：第八个 master=`PROCESSING / Subtitle Analysis / 72%`、error=null、children=0；线上 release=`1bda5a9`，磁盘可用约 53.9GB。此前七批 variants 为 126 completed / 4 processing / 116 queued / 209 paused / 0 failed；Exclusive 仍不恢复。
 - 操作员再次明确且覆盖任何含糊表述：**不是把原视频当模板或底片**。源视频只是素材仓，Remix 只取（1）原始完整音轨，（2）逐件标记、裁干净并保留原时间码的正文 B-roll，（3）hard ad 中同样逐件裁出的 2 段产品视频与 1 张 coupon 图。最终画面从零装进固定模板：Minecraft 跑酷背景 + 我方 `peter_interviewcoder`/Stewie + 我方字幕；正文和 hard ad 都不得出现原整帧、原人物、原字幕、绿幕式区域、raw CTA 或套娃 master。
 - 后续 master/variant 只有在 compose proof、持久 artifact、ffprobe 与正文/CTA contact sheet **同时**证明上述合同才算通过；角色字段或任务 COMPLETED 本身不构成画面验收。少量裁边边漏可接受，但不能以此允许原整帧/原人物层重新进入成片。
+
+### 2026-08-03 05:52–07:11 UTC — 第八个来源实弹跑完整个有限恢复梯；最终阻断单个错误素材区
+
+- `job_e6103ade` 正常越过字幕分析、creator cleanup、negative profile 与 96 点逐帧规划。V4 QA 发现 7 段 3D flip/fade 过渡露源 Minecraft，V5 删除这些过渡；V5 QA 又同时发现 6 段漏背景和 24–25s BEFORE/AFTER 面板被误删，V6 按明确矩形恢复面板并继续删漏点。
+- V6 收敛为 1.1–2.0s 面板入场 overtrim 与 3–6s 多保留 Microsoft logo 装饰区；V7 调整后仍有 4 段漏点，V7b 的真实 QA 暴露该源几乎每个 UI pop-in/scale transition 都会露底片跑酷，共 21 段。因为这不是“少量可接受边漏”，没有放宽；V7c 使用 reviewer 的 `empty -> rect` 时序关键帧逐段修正。
+- V7c 最终把 21 段收敛到唯一 blocker：3.0–5.92s `wrong_region`，当前 plan 同时保留任务管理器主面板与一个 Microsoft logo sticker；logo 在约 5s 消失后该第二框还会露源 Minecraft。任务于 07:11:23 UTC FAILED，children=0、fanout=null，没有发布脏 master。专用 monitor 全程 active，心跳和磁盘正常。
+- 同期此前七批 variants 从 126 增至 149 completed，4 processing / 93 queued / 209 paused / 0 failed；磁盘可用约 52.7GB。Exclusive 继续 paused。
+
+### 2026-08-03 07:11–07:22 UTC — 对生产单点实现严格 `wrong_region` 纯减法 V8；本地实渲通过
+
+- 根因：现有 V8 明确拒绝所有 `wrong_region`，即使 reviewer 的建议只是从两个已有矩形删掉一个错误矩形，也无法到达最后一次重渲染。没有改成通用放行；新增的入口只接受**恰好一个** CTA 前、≤4s 的 `wrong_region + adjust/keep`，且只有一个静态 rect keyframe。建议保留矩形必须在每个重叠 keep segment 的每个 authored keyframe 中近似存在，并且每个 keyframe 都必须还有额外矩形可被删除。混合问题、移动几何、circle/empty、新增/扩大区域、无严格减法、CTA 内或人物/字幕/身份风险描述全部拒绝。
+- 从生产拉回 V7c plan/QA、sanitized original、negative profile 与报告到 `/tmp/remix-e6103ade-wrong-region.Lkc9kA`。真实夹具命中新门；3–4 / 4–5 / 5–5.92s 三个 segment 均从两个矩形变为一个任务管理器矩形，hard-ad 58.429s 保护元数据保持。
+- 使用同一 `run_apply_full_video_qa_repairs.py` 与 `run_apply_full_video_plan.py` 本地真实重渲染 58s 全片；4.5/5.5s 前后 contact sheet 人工确认任务管理器保留、独立 Microsoft logo 框消失，没有扩大主面板或引入新素材。本地外部 QA 未取得模型响应，只返回 deterministic warning，已明确**不计作真实 QA 通过**；部署后仍必须跑生产真实 QA。
+- 定向修复/攻击/终极交付测试 109/109、worker 全套 781/781、compileall 与 diff check 通过。攻击覆盖：没有额外框、建议框不是现有框、subtitle 风险、混合 issue、circle geometry 均拒绝。

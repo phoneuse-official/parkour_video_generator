@@ -388,6 +388,164 @@ class V1PreciseGateTests(unittest.TestCase):
             [],
         )
 
+    def test_wrong_region_v8_only_removes_a_proven_extra_rectangle(self) -> None:
+        primary = {"shape": "rect", "x": 0.038, "y": 0.068, "w": 0.924, "h": 0.324}
+        extra = {"shape": "rect", "x": 0.75, "y": 0.575, "w": 0.19, "h": 0.107}
+        plan = {
+            "segments": [
+                {
+                    "start": start,
+                    "end": end,
+                    "action": "keep_regions",
+                    "regions_keyframes": [
+                        {"t": start, "regions_norm": [primary, extra]},
+                        {"t": end, "regions_norm": [primary, extra]},
+                    ],
+                }
+                for start, end in ((3.0, 4.0), (4.0, 5.0), (5.0, 5.92))
+            ]
+        }
+        issue = {
+            "start": 3.0,
+            "end": 5.92,
+            "severity": "high",
+            "type": "wrong_region",
+            "description": "A second box captures a template-added logo sticker.",
+            "suggested_action": "adjust_regions",
+            "suggested_regions_keyframes": [
+                {"t": 4.5, "regions_norm": [primary]},
+            ],
+        }
+        payload = {"pass": False, "issues": [issue]}
+
+        self.assertEqual(
+            precise_v1.precision_wrong_region_subtraction_issues(
+                payload,
+                plan,
+                59.0,
+            ),
+            [issue],
+        )
+        selected, selected_issues = precise_v1.select_precision_repair_payload(
+            payload,
+            None,
+            59.0,
+            plan,
+        )
+        self.assertEqual(selected["issues"], [issue])
+        self.assertEqual(selected_issues, [issue])
+
+    def test_wrong_region_subtraction_rejects_addition_risk_and_mixed_findings(self) -> None:
+        primary = {"shape": "rect", "x": 0.038, "y": 0.068, "w": 0.924, "h": 0.324}
+        extra = {"shape": "rect", "x": 0.75, "y": 0.575, "w": 0.19, "h": 0.107}
+        base_plan = {
+            "segments": [
+                {
+                    "start": 3.0,
+                    "end": 5.92,
+                    "action": "keep_regions",
+                    "regions_keyframes": [
+                        {"t": 3.0, "regions_norm": [primary, extra]},
+                        {"t": 5.92, "regions_norm": [primary, extra]},
+                    ],
+                }
+            ]
+        }
+        base_issue = {
+            "start": 3.0,
+            "end": 5.92,
+            "severity": "high",
+            "type": "wrong_region",
+            "description": "A second box captures a decorative logo sticker.",
+            "suggested_action": "adjust_regions",
+            "suggested_regions_keyframes": [
+                {"t": 4.5, "regions_norm": [primary]},
+            ],
+        }
+        attacks = [
+            (
+                {"pass": False, "issues": [base_issue]},
+                {
+                    "segments": [
+                        {
+                            **base_plan["segments"][0],
+                            "regions_keyframes": [
+                                {"t": 3.0, "regions_norm": [primary]},
+                                {"t": 5.92, "regions_norm": [primary]},
+                            ],
+                        }
+                    ]
+                },
+            ),
+            (
+                {
+                    "pass": False,
+                    "issues": [
+                        {
+                            **base_issue,
+                            "suggested_regions_keyframes": [
+                                {
+                                    "t": 4.5,
+                                    "regions_norm": [
+                                        {"shape": "rect", "x": 0.2, "y": 0.2, "w": 0.4, "h": 0.2}
+                                    ],
+                                }
+                            ],
+                        }
+                    ],
+                },
+                base_plan,
+            ),
+            (
+                {
+                    "pass": False,
+                    "issues": [
+                        {**base_issue, "description": "The box captures a source subtitle."}
+                    ],
+                },
+                base_plan,
+            ),
+            (
+                {
+                    "pass": False,
+                    "issues": [
+                        base_issue,
+                        {**base_issue, "type": "background_leak"},
+                    ],
+                },
+                base_plan,
+            ),
+            (
+                {
+                    "pass": False,
+                    "issues": [
+                        {
+                            **base_issue,
+                            "suggested_regions_keyframes": [
+                                {
+                                    "t": 4.5,
+                                    "regions_norm": [
+                                        {"shape": "circle", "cx": 0.5, "cy": 0.2, "r": 0.15}
+                                    ],
+                                }
+                            ],
+                        }
+                    ],
+                },
+                base_plan,
+            ),
+        ]
+        for payload, plan in attacks:
+            with self.subTest(payload=payload, plan=plan):
+                self.assertEqual(
+                    precise_v1.precision_wrong_region_subtraction_issues(
+                        payload,
+                        plan,
+                        59.0,
+                    ),
+                    [],
+                )
+
     def test_dense_truth_clips_broad_restore_and_retimes_second_panel(self) -> None:
         qa = {
             "pass": False,

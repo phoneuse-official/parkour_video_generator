@@ -1091,6 +1091,192 @@ def precision_material_repair_issues(
     return blockers
 
 
+def precision_wrong_region_subtraction_issues(
+    qa_payload: dict[str, object],
+    selected_plan_payload: dict[str, object] | None,
+    hard_ad_start_sec: float | None,
+) -> list[dict[str, object]]:
+    """Admit one final repair only when it can remove an extra source region.
+
+    ``wrong_region`` normally remains fatal because replacing it with an
+    arbitrary reviewer crop can preserve the wrong source content.  A much
+    narrower case is mechanically provable: every suggested rectangle already
+    matches one rectangle in every overlapping keep segment, while at least
+    one overlapping segment contains an additional rectangle.  Applying the
+    review then only deletes that extra region; it cannot restore, enlarge, or
+    invent source material.
+
+    Keep this finite and pre-ad.  Mixed findings, empty/full-green keyframes,
+    non-rect geometry, risky identity/person/subtitle descriptions, or a
+    replacement that is not a strict subset of the current plan all remain
+    fail-closed and never reach v8.
+    """
+
+    scoped = scope_dense_payload_to_source_timeline(qa_payload, hard_ad_start_sec)
+    blockers = blocking_broll_issues(scoped)
+    plan = selected_plan_payload if isinstance(selected_plan_payload, dict) else {}
+    segments = [
+        segment
+        for segment in list(plan.get("segments") or [])
+        if isinstance(segment, dict)
+    ]
+    if len(blockers) != 1 or not segments:
+        return []
+
+    forbidden_markers = (
+        "character",
+        "creator",
+        "person",
+        "face",
+        "subtitle",
+        "caption",
+        "watermark",
+        "username",
+        "handle",
+        "identity",
+    )
+
+    def rect(region: object) -> tuple[float, float, float, float] | None:
+        if not isinstance(region, dict):
+            return None
+        if str(region.get("shape") or "rect").strip().casefold() != "rect":
+            return None
+        try:
+            x = float(region["x"])
+            y = float(region["y"])
+            w = float(region["w"])
+            h = float(region["h"])
+        except (KeyError, TypeError, ValueError):
+            return None
+        if (
+            w < 0.02
+            or h < 0.02
+            or x < -1e-6
+            or y < -1e-6
+            or x + w > 1.0 + 1e-6
+            or y + h > 1.0 + 1e-6
+        ):
+            return None
+        return x, y, w, h
+
+    def near(
+        left: tuple[float, float, float, float],
+        right: tuple[float, float, float, float],
+    ) -> bool:
+        return all(abs(a - b) <= 0.025 for a, b in zip(left, right))
+
+    for issue in blockers:
+        issue_type = (
+            str(issue.get("type") or "")
+            .strip()
+            .casefold()
+            .replace("-", "_")
+            .replace(" ", "_")
+        )
+        action = (
+            str(issue.get("suggested_action") or "")
+            .strip()
+            .casefold()
+            .replace("-", "_")
+            .replace(" ", "_")
+        )
+        try:
+            start = float(issue.get("start") or 0.0)
+            end = float(issue.get("end") or start)
+        except (TypeError, ValueError):
+            return []
+        if (
+            issue_type != "wrong_region"
+            or action not in {"adjust_regions", "keep_regions"}
+            or end <= start
+            or end - start > 4.0
+            or (
+                hard_ad_start_sec is not None
+                and end > float(hard_ad_start_sec) + 1e-6
+            )
+            or any(
+                marker in str(issue.get("description") or "").casefold()
+                for marker in forbidden_markers
+            )
+        ):
+            return []
+
+        suggested_keyframes = [
+            keyframe
+            for keyframe in list(issue.get("suggested_regions_keyframes") or [])
+            if isinstance(keyframe, dict)
+        ]
+        # A single static replacement is mechanically checkable against every
+        # authored keyframe. Temporal/moving wrong-region rewrites remain too
+        # ambiguous for this final rung.
+        if len(suggested_keyframes) != 1:
+            return []
+        suggested_rects: list[tuple[float, float, float, float]] = []
+        for keyframe in suggested_keyframes:
+            regions = list(keyframe.get("regions_norm") or [])
+            parsed = [rect(region) for region in regions]
+            if not regions or any(region is None for region in parsed):
+                return []
+            suggested_rects.extend(
+                region for region in parsed if region is not None
+            )
+        if not suggested_rects:
+            return []
+
+        overlapping = []
+        for segment in segments:
+            try:
+                seg_start = float(segment.get("start") or 0.0)
+                seg_end = float(segment.get("end") or seg_start)
+            except (TypeError, ValueError):
+                continue
+            if min(end, seg_end) <= max(start, seg_start) + 1e-6:
+                continue
+            if str(segment.get("action") or "").strip().casefold() != "keep_regions":
+                return []
+            overlapping.append(segment)
+        if not overlapping:
+            return []
+
+        for segment in overlapping:
+            current_keyframes = [
+                keyframe
+                for keyframe in list(segment.get("regions_keyframes") or [])
+                if isinstance(keyframe, dict)
+            ]
+            if not current_keyframes:
+                return []
+            unique_suggested = {
+                tuple(round(value, 4) for value in suggested)
+                for suggested in suggested_rects
+            }
+            for keyframe in current_keyframes:
+                current_regions = list(keyframe.get("regions_norm") or [])
+                current_rects = [rect(region) for region in current_regions]
+                if not current_regions or any(
+                    region is None for region in current_rects
+                ):
+                    return []
+                concrete_current = [
+                    region for region in current_rects if region is not None
+                ]
+                if any(
+                    not any(
+                        near(suggested, current)
+                        for current in concrete_current
+                    )
+                    for suggested in suggested_rects
+                ):
+                    return []
+                unique_current = {
+                    tuple(round(value, 4) for value in current)
+                    for current in concrete_current
+                }
+                if len(unique_current) <= len(unique_suggested):
+                    return []
+    return blockers
+
+
 def dense_constrained_precision_repair_payload(
     qa_payload: dict[str, object],
     dense_frame_payload: dict[str, object] | None,
@@ -1244,10 +1430,18 @@ def select_precision_repair_payload(
     qa_payload: dict[str, object],
     dense_frame_payload: dict[str, object] | None,
     hard_ad_start_sec: float | None,
+    selected_plan_payload: dict[str, object] | None = None,
 ) -> tuple[dict[str, object], list[dict[str, object]]]:
     """Select v8 input; mixed material repairs require independent evidence."""
 
     scoped = scope_dense_payload_to_source_timeline(qa_payload, hard_ad_start_sec)
+    subtractive_wrong_region = precision_wrong_region_subtraction_issues(
+        scoped,
+        selected_plan_payload,
+        hard_ad_start_sec,
+    )
+    if subtractive_wrong_region:
+        return scoped, subtractive_wrong_region
     legacy_overtrim = precision_overtrim_repair_issues(scoped, hard_ad_start_sec)
     if legacy_overtrim:
         return scoped, legacy_overtrim
@@ -4001,6 +4195,7 @@ def main() -> int:
         selected_final_qa_payload,
         dense_frame_payload,
         args.hard_ad_start_sec,
+        read_json(selected_plan),
     )
     if (
         args.hard_ad_start_sec is not None
