@@ -1168,3 +1168,10 @@
 
 - canary 实物、持久交付与同步延迟全过后，从已验收的 8 个 master children 中只恢复 40 个 PAUSED variants；稳定收敛为 169 COMPLETED / 311 PAUSED / 4 PROCESSING / 36 QUEUED / 0 FAILED。实际组成为 `job_b6216796` 15 个、`job_ae579877` 8 个、`job_10beb0a9` 17 个；因此同时覆盖 bootstrap 窗口外 root 与其他正常 root。
 - 继续固定最多 4 个 processing；该 40 批中只要出现 render failure、artifact 缺失/延迟超界、跨 delivery root 或画面合同失败，就暂停剩余 queued 取证。Exclusive 仍不恢复。
+
+### 2026-08-03 11:05–11:21 UTC — 首波 5/5 交付后安全部署 scheduler 修复
+
+- 该 40 批的首份于 11:05:38 UTC COMPLETED，artifact authority 于 11:05:53.302 UTC 注册：延迟约 15 秒、available、文件存在且尺寸一致。为避免旧 scheduler 每 15 秒的非零噪声继续掩盖真实同步报警，11:11 UTC 暂停当时尚未 claim 的 35 个 variants；已在跑的 4 个不强杀并全部自然完成。开窗前本批为 5 COMPLETED / 35 PAUSED / 0 failed / 0 artifact overdue，全局 live=0、ffmpeg/ffprobe=0。
+- scheduler 修复以 `308aba375dd048b082a7ba799ba927b2a64f0956` 提交推送；GitHub CI `30807392975` 的 release-governance/verify 均 success。正常 `scripts/deploy-vps.sh` 成功，build/TypeScript/20 pages/nginx/release identity/smoke 全过；pre-build/pre-activation 备份为 `/Users/abdullaababakre/.parkourforge/backups/20260803T111719Z-2d715904` 和 `/Users/abdullaababakre/.parkourforge/backups/20260803T111924Z-785d993c`。
+- 新建 `pf-codex-monitor-308aba3-e6103ade.service`，旧 release monitor 停止。部署刚切换时的第一 tick 受 `activation-committed` write gate 拒绝，并在服务重启时终止 TwelveLabs 步骤；这是部署守卫的预期瞬态。紧接的第二个完整 tick 全绿：artifact sync scanned=958 / eligible=7 / unchanged=7 / errors=0，cover queue 0 failed，TwelveLabs 真正处理 1 份样本并 exit 0，forge feature/weights 步骤也成功。top-level-await 故障已从生产消失。
+- 部署验收后只恢复原来暂停的 35 个批内变体：`job_b6216796` 12、`job_ae579877` 6、`job_10beb0a9` 17，response changed=35/35。队列回到 4 PROCESSING / 31 QUEUED，其他 311 个仍 PAUSED，Exclusive 仍 PAUSED。
