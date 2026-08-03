@@ -41,4 +41,11 @@ describe("Remix artifact background boundary", () => {
     assert.match(script, /syncRemixArtifactsFromWorker\(\{ force: !scheduled \}\)/);
     assert.match(script, /if \(!scheduled && summary\.errors\.length === 0/);
   });
+
+  it("keeps the scheduler's Twelve Labs post-step compatible with the CJS tsx transform", async () => {
+    const script = await source("apps/web/scripts/process-twelvelabs-samples.ts");
+    assert.doesNotMatch(script, /^await\s/m);
+    assert.match(script, /async function main\(\)/);
+    assert.match(script, /void main\(\)\.catch\(/);
+  });
 });

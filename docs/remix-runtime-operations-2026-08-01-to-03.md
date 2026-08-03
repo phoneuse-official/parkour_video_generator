@@ -1149,3 +1149,22 @@
 - 根因为 `/api/bootstrap` 终态历史默认只返回最新 500 行。当 8×65=520 个 variants 存在时，较旧的 `job_b6216796` master 被截出窗口；artifact sync 因此误报 `remix:job_b6216796 does not identify an existing job`。同步采用全批 preflight，一个根失败又连带阻断其他 master 的 artifact 写入。
 - 修复不是简单调大 500：当 master 不在 bootstrap 窗口时，只允许用已登记的 immutable artifact root 回填，并同时核对 pipeline、master variant id、group id、delivery root 和完整 source key。未知 root、缺失 source identity 或跨来源仍 fail closed。新回归覆盖 bootstrap 截断后同源子任务可入库、跨源和未知 root 必须拒绝；Web typecheck、全套 1216/1216 tests 和 `git diff --check` 全过。
 - 修复部署前确认 6 份缺 artifact 的 worker final 文件仍存在，但 link count=1，有被外部 janitor 删除的风险。已在 jobs 树外 `/data/parkourforge/runtime/ops/artifact-rescue-20260803-bootstrap500/` 为 6 份建立硬链接保全（共享 inode，不复制数据块）。待最后 3 个 processing 自然完成后，再建立保全、正常部署、回填 artifact 并逐份核验 availability/文件/尺寸。
+
+### 2026-08-03 10:28–10:41 UTC — `73b3c3f` 正常部署；9 份漏入库成片全部恢复
+
+- 最后 3 个 processing 全部自然 COMPLETED，最终部署窗口为 168 COMPLETED / 352 PAUSED / 0 live / 0 FAILED，ffmpeg/ffprobe 都为 0。新完成的 3 份也立即硬链接保全，rescue 目录共 9 份。
+- artifact 窗口修复以 `73b3c3f2b5c337e0a942b7b539a48b1e5470e4ea` 提交推送；GitHub CI `30805735901` 的 release-governance 与 verify 全部 success。正常 `scripts/deploy-vps.sh` 全流程成功，locked dependencies、Next/TypeScript、20 pages、nginx、release identity 和 smoke 全过。pre-build/pre-activation 备份为 `/Users/abdullaababakre/.parkourforge/backups/20260803T103504Z-b278b1de` 与 `/Users/abdullaababakre/.parkourforge/backups/20260803T103705Z-54cee28d`。
+- 新建 `pf-codex-monitor-73b3c3f-e6103ade.service`，每 30 秒写 `/data/parkourforge/runtime/ops/monitor-2026-08-03-73b3c3f-job_e6103ade.jsonl`；旧 release monitor 停止。部署后定时 artifact sync 抢先回填，随后手工 force sync 复核为 scanned=958 / eligible=16 / unchanged=16 / errors=0。
+- 对 09:40 UTC 后的 12 份成片逐份核验：12/12 都只有 1 条 remix artifact row，availability=available，semantic alias 指向正确，group=delivery root，文件存在且尺寸与 DB 一致。其中原先漏失的 9 份，artifact / worker final / rescue 三方 SHA-256 全部一致。
+
+### 2026-08-03 10:41–10:51 UTC — bootstrap 截断场景 canary 通过数据与实物验收
+
+- 只启动旧 root `job_b6216796` 的 variant 50 `job_b6216796_v50_298645`；该 root 仍不在 500 行 bootstrap 窗口内，因此直接命中本次修复而非绕开问题。任务 Background Composite → Subtitle Render → Packaging 正常收敛，10:50:28 UTC COMPLETED，0 error。
+- artifact authority 于 10:50:48.969 UTC 完成注册，即终态后约 21 秒；`remix-version:e4632d9...` 为 available，74,098,510 bytes，真实文件存在，group/delivery root 都是 `remix:job_b6216796`。
+- 从持久 artifact 生成全片和 CTA contact sheets，固化在 `/data/parkourforge/runtime/ops/job_b6216796-review/v50-*-contact.jpg`。人工逐格通过：正文始终是 Minecraft + 我方正向 `peter_interviewcoder`/Stewie + 我方字幕，单独 B-roll 按时间线贴回；CTA 三窗分别显示两段产品视频和 coupon 图，没有原整帧、旧 Peter、绿幕版式或 raw CTA。
+- 同期定位 scheduler 的独立非零噪声：`process-twelvelabs-samples.ts` 在 tsx 的 CJS transform 下使用 top-level await，每个 tick 都报编译错。本地将其改为显式 async main + 有界 catch，用生产同款 package command 真跑返回 queue empty/exit 0；Web typecheck、1217/1217 tests 与 diff check 全过。该修复独立走 CI/部署，不作为 artifact canary 的通过依据。
+
+### 2026-08-03 10:51 UTC — artifact canary 通过后恢复第二个有界 40 批
+
+- canary 实物、持久交付与同步延迟全过后，从已验收的 8 个 master children 中只恢复 40 个 PAUSED variants；稳定收敛为 169 COMPLETED / 311 PAUSED / 4 PROCESSING / 36 QUEUED / 0 FAILED。实际组成为 `job_b6216796` 15 个、`job_ae579877` 8 个、`job_10beb0a9` 17 个；因此同时覆盖 bootstrap 窗口外 root 与其他正常 root。
+- 继续固定最多 4 个 processing；该 40 批中只要出现 render failure、artifact 缺失/延迟超界、跨 delivery root 或画面合同失败，就暂停剩余 queued 取证。Exclusive 仍不恢复。
