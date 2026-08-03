@@ -839,6 +839,127 @@ class V1PreciseGateTests(unittest.TestCase):
                     [],
                 )
 
+    def test_inverse_geometry_conflict_accepts_exact_contract_restore_pair(self) -> None:
+        wide = {"shape": "rect", "x": 0.038, "y": 0.068, "w": 0.924, "h": 0.324}
+        narrow = {"shape": "rect", "x": 0.038, "y": 0.068, "w": 0.71, "h": 0.324}
+        restore = {"shape": "rect", "x": 0.04, "y": 0.07, "w": 0.92, "h": 0.32}
+        previous_plan = {
+            "segments": [
+                {
+                    "start": 3.0,
+                    "end": 5.92,
+                    "action": "keep_regions",
+                    "regions_keyframes": [
+                        {"t": 3.0, "regions_norm": [wide]},
+                        {"t": 5.92, "regions_norm": [wide]},
+                    ],
+                }
+            ]
+        }
+        current_plan = {
+            "segments": [
+                {
+                    "start": 3.0,
+                    "end": 5.92,
+                    "action": "keep_regions",
+                    "regions_keyframes": [
+                        {"t": 3.0, "regions_norm": [narrow]},
+                        {"t": 5.92, "regions_norm": [narrow]},
+                    ],
+                }
+            ]
+        }
+        prior = {
+            "type": "background_leak",
+            "start": 3.0,
+            "end": 5.92,
+            "description": "The crop is too wide.",
+            "suggested_action": "adjust_regions",
+            "suggested_regions_keyframes": [
+                {"t": 3.0, "regions_norm": [narrow]},
+                {"t": 5.92, "regions_norm": [narrow]},
+            ],
+        }
+        inverse = {
+            "type": "overtrimmed",
+            "start": 3.0,
+            "end": 5.92,
+            "description": "The right-side GPU graphs were cropped out.",
+            "suggested_action": "adjust_regions",
+            "suggested_regions_keyframes": [
+                {"t": 3.0, "regions_norm": [restore]},
+            ],
+        }
+
+        self.assertEqual(
+            precise_v1.final_inverse_geometry_conflict_repair_issues(
+                {"pass": False, "issues": [prior]},
+                {"pass": False, "issues": [inverse]},
+                previous_plan,
+                current_plan,
+                58.429,
+            ),
+            [inverse],
+        )
+
+    def test_inverse_geometry_conflict_rejects_unproven_or_risky_restore(self) -> None:
+        wide = {"shape": "rect", "x": 0.04, "y": 0.07, "w": 0.92, "h": 0.32}
+        narrow = {**wide, "w": 0.71}
+        previous_plan = {
+            "frames": [{"time_sec": 3.0, "action": "keep_regions", "regions_norm": [wide]}]
+        }
+        current_plan = {
+            "frames": [{"time_sec": 3.0, "action": "keep_regions", "regions_norm": [narrow]}]
+        }
+        prior = {
+            "type": "background_leak",
+            "start": 3.0,
+            "end": 5.0,
+            "description": "The crop is too wide.",
+            "suggested_action": "adjust_regions",
+            "suggested_regions_keyframes": [{"t": 3.0, "regions_norm": [narrow]}],
+        }
+        inverse = {
+            "type": "overtrimmed",
+            "start": 3.0,
+            "end": 5.0,
+            "description": "The content is cropped.",
+            "suggested_action": "adjust_regions",
+            "suggested_regions_keyframes": [{"t": 3.0, "regions_norm": [wide]}],
+        }
+        attacks = (
+            ({"pass": False, "issues": []}, {"pass": False, "issues": [inverse]}),
+            ({"pass": False, "issues": [prior]}, {"pass": False, "issues": [{**inverse, "type": "subtitle_leak"}]}),
+            ({"pass": False, "issues": [prior]}, {"pass": False, "issues": [{**inverse, "description": "A creator face was cropped."}]}),
+            (
+                {"pass": False, "issues": [prior]},
+                {
+                    "pass": False,
+                    "issues": [
+                        {
+                            **inverse,
+                            "suggested_regions_keyframes": [
+                                {"t": 3.0, "regions_norm": [{**wide, "x": 0.0, "w": 1.0}]}
+                            ],
+                        }
+                    ],
+                },
+            ),
+            ({"pass": False, "issues": [prior]}, {"pass": False, "issues": [inverse, inverse]}),
+        )
+        for previous_qa, current_qa in attacks:
+            with self.subTest(current_qa=current_qa):
+                self.assertEqual(
+                    precise_v1.final_inverse_geometry_conflict_repair_issues(
+                        previous_qa,
+                        current_qa,
+                        previous_plan,
+                        current_plan,
+                        58.429,
+                    ),
+                    [],
+                )
+
     def test_dense_truth_clips_broad_restore_and_retimes_second_panel(self) -> None:
         qa = {
             "pass": False,

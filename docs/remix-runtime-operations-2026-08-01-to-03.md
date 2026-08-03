@@ -1089,3 +1089,22 @@
 - 3.02/3.50/4.50/5.50/5.90s 实物确认：Task Manager 裁到 w=0.71 后主面板的关键 GPU/曲线/数据内容仍完整可读，没有转成空窗或过裁到无用；54.02/54.50/54.88s 确认 h=0.235 仍保留游戏/设置面板，底边人物像素进一步移除。对照 sheet=`/tmp/remix-e6103ade-wrong-region.Lkc9kA/v10-sheet.png`。
 - 新增最后一次 V10：仅在 V9 真实审稿后可达，最多 2 个互不重叠的 `background_leak/character_leak`，必须至少含 1 个 character finding，每个建议 rect 必须是现有 rect 的静态严格包含子集且面积至少缩 5%。subtitle/identity/人物语义混入 background finding、重叠区间、时变建议、扩大/移动/circle/空几何和 CTA 内问题全拒；V10 后必须再跑真实 Final QA，明确没有 V11 循环。
 - 本地生产夹具精确命中两项收缩，V10 计划 3–5.92s 全为 w=0.71、54–54.92s 全为 h=0.235，58.429s 后 hard ad 与 V9 字节结构相同。定向 37/37，worker 全套 785/785，compileall 与 diff check 全过。
+
+### 2026-08-03 08:31–08:42 UTC — `72f1115` CI/正常部署通过；切换 V10 监测
+
+- V10 以 `72f1115e7007f5c34ed1a2641fe681cc99fb7017` 提交并推送 main。GitHub CI `30797715033`：release-governance 13s success，verify 5m00s success。
+- 部署前三项守卫再次成立：全局 live=0；七批 variants=155 COMPLETED / 300 PAUSED；`job_e6103ade`=FAILED/children=0。
+- 正常 `scripts/deploy-vps.sh` 全流程成功，release identity/smoke/nginx/locked build 全过。pre-build/pre-activation 备份分别为 `/Users/abdullaababakre/.parkourforge/backups/20260803T083709Z-60ea254d` 与 `/Users/abdullaababakre/.parkourforge/backups/20260803T083914Z-4b0df351`。
+- 新建 `pf-codex-monitor-72f1115-e6103ade.service`，每 30 秒写 `/data/parkourforge/runtime/ops/monitor-2026-08-03-72f1115-job_e6103ade.jsonl`；首样本 release 正确、target 仍 FAILED、children/live 均空、ffmpeg=0、磁盘可用约 49.6GiB。旧 `0d945e9` monitor 已停。
+
+### 2026-08-03 08:42–08:51 UTC — 生产 V10 精确命中；真实 QA 暴露几何振荡
+
+- 只重试 `job_e6103ade`（changed=1）。生产 V10 repair source 恰好 2 项：3–5.92s `background_leak` 与 54–54.92s `character_leak`；实际 plan 分别收到 w=0.71 与 h=0.235，hard ad 与 V9 相同。说明 helper/路由/应用脚本全在生产真正命中。
+- V10 真实 Final QA 等待约 4m37s 返回，不是 fallback。人物泄漏已消失，只剩 3–5.92s `overtrimmed`：reviewer 明确指出 w=0.71 切掉 Task Manager 右侧相关 GPU graphs，建议恢复约 `[0.04,0.07,0.92,0.32]`。master 继续 FAILED、children=0。
+- 这与紧邻 V9 审稿构成直接振荡：V9 要求 `0.924 -> 0.71`，V10 要求 `0.71 -> 0.92`。没有接受任一一边作为 warning，而是生成混合候选：恢复 Task Manager 宽度、保留已解决人物泄漏的 h=0.235。
+
+### 2026-08-03 08:51–08:59 UTC — V10b 矛盾解析候选本地实渲通过
+
+- 使用生产 V10 QA 在本地对 V10 plan 真实应用/ 渲染，生成 `/tmp/remix-e6103ade-wrong-region.Lkc9kA/v10b-plan.json` 和 `v10b.mp4`。对照 sheet=`v10b-sheet.png`：3.02/3.50/4.50/5.50/5.90s GPU 面板右侧曲线恢复完整，不见 Microsoft sticker/原跑酷泄漏；54.50s 仍保持 h=0.235 的干净人物裁边；hard ad 与 V10 完全相同。
+- 新增的 V10b 不是通用继续重试：只接受当前恰好 1 条 CTA 前、≤4s、无人物/字幕/身份语义的 `overtrimmed + rect adjust`；上一轮必须有同区间的 `background_leak` 收缩，旧建议必须匹配当前窄 plan，新恢复必须匹配上一个宽 plan，且是至少 5% 面积的包含扩展。任一证据缺失/多 issue/不相关几何都拒绝。V10b 后只再跑一次真实 Final QA，不再有几何恢复轮。
+- 生产原始 V9/V10 QA + plan 夹具精确命中矛盾入口。定向 39/39，worker 全套 787/787，compileall 与 diff check 通过。

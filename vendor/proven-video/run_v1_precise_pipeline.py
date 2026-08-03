@@ -1566,6 +1566,168 @@ def final_mixed_contraction_repair_issues(
     return blockers
 
 
+def final_inverse_geometry_conflict_repair_issues(
+    previous_qa_payload: dict[str, object],
+    current_qa_payload: dict[str, object],
+    previous_plan_payload: dict[str, object] | None,
+    current_plan_payload: dict[str, object] | None,
+    hard_ad_start_sec: float | None,
+) -> list[dict[str, object]]:
+    """Resolve one proven contract/restore oscillation without opening a loop.
+
+    The prior review must request a strict background contraction, the next
+    real review of that contraction must request the inverse overtrim restore,
+    and each proposal must match the other rendered plan.  This admits one
+    content-restoring render/review only; identity, subtitles, CTA findings,
+    unrelated geometry, multiple findings, or approximate guesses fail closed.
+    """
+
+    previous = blocking_broll_issues(
+        scope_dense_payload_to_source_timeline(previous_qa_payload, hard_ad_start_sec)
+    )
+    current = blocking_broll_issues(
+        scope_dense_payload_to_source_timeline(current_qa_payload, hard_ad_start_sec)
+    )
+    if (
+        len(current) != 1
+        or hard_ad_start_sec is None
+        or not isinstance(previous_plan_payload, dict)
+        or not isinstance(current_plan_payload, dict)
+    ):
+        return []
+    issue = current[0]
+    issue_type = (
+        str(issue.get("type") or "")
+        .strip()
+        .casefold()
+        .replace("-", "_")
+        .replace(" ", "_")
+    )
+    action = (
+        str(issue.get("suggested_action") or "")
+        .strip()
+        .casefold()
+        .replace("-", "_")
+        .replace(" ", "_")
+    )
+    try:
+        start = float(issue.get("start") or 0.0)
+        end = float(issue.get("end") or start)
+    except (TypeError, ValueError):
+        return []
+    risk_text = str(issue.get("description") or "").casefold()
+    if (
+        issue_type != "overtrimmed"
+        or action not in {"adjust_regions", "keep_regions"}
+        or end <= start
+        or end - start > 4.0
+        or end > float(hard_ad_start_sec) + 1e-6
+        or any(
+            marker in risk_text
+            for marker in (
+                "character",
+                "creator",
+                "person",
+                "face",
+                "head",
+                "subtitle",
+                "caption",
+                "watermark",
+                "identity",
+            )
+        )
+    ):
+        return []
+    prior_matches = []
+    for prior in previous:
+        prior_type = (
+            str(prior.get("type") or "")
+            .strip()
+            .casefold()
+            .replace("-", "_")
+            .replace(" ", "_")
+        )
+        try:
+            prior_start = float(prior.get("start") or 0.0)
+            prior_end = float(prior.get("end") or prior_start)
+        except (TypeError, ValueError):
+            continue
+        overlap = max(0.0, min(end, prior_end) - max(start, prior_start))
+        if (
+            prior_type == "background_leak"
+            and overlap / max(1e-6, min(end - start, prior_end - prior_start)) >= 0.95
+        ):
+            prior_matches.append(prior)
+    if len(prior_matches) != 1:
+        return []
+    prior = prior_matches[0]
+    if (
+        str(prior.get("suggested_action") or "")
+        .strip()
+        .casefold()
+        .replace("-", "_")
+        .replace(" ", "_")
+        not in {"adjust_regions", "keep_regions"}
+    ):
+        return []
+
+    def static_rects(item: dict[str, object]) -> list[dict[str, object]]:
+        rows = [
+            row
+            for row in list(item.get("suggested_regions_keyframes") or [])
+            if isinstance(row, dict)
+        ]
+        if not rows:
+            return []
+        first = [region for region in list(rows[0].get("regions_norm") or []) if isinstance(region, dict)]
+        if not first or any(list(row.get("regions_norm") or []) != first for row in rows[1:]):
+            return []
+        if any(str(region.get("shape") or "rect").casefold() != "rect" for region in first):
+            return []
+        return first
+
+    prior_contraction = static_rects(prior)
+    restore = static_rects(issue)
+    witness_time = min(end - 1e-4, start + 1e-3)
+    previous_regions = _rect_regions_from_signature(
+        _plan_presentation_signature(previous_plan_payload, witness_time)
+    )
+    current_regions = _rect_regions_from_signature(
+        _plan_presentation_signature(current_plan_payload, witness_time)
+    )
+    if (
+        not prior_contraction
+        or not restore
+        or not _rect_regions_nearly_equal(prior_contraction, current_regions, tolerance=0.015)
+        or not _rect_regions_nearly_equal(restore, previous_regions, tolerance=0.015)
+        or len(current_regions) != len(restore)
+    ):
+        return []
+    for contracted, expanded in zip(
+        sorted(current_regions, key=lambda row: (float(row["x"]), float(row["y"]))),
+        sorted(restore, key=lambda row: (float(row["x"]), float(row["y"]))),
+    ):
+        cx = float(contracted["x"])
+        cy = float(contracted["y"])
+        cr = cx + float(contracted["w"])
+        cb = cy + float(contracted["h"])
+        ex = float(expanded["x"])
+        ey = float(expanded["y"])
+        er = ex + float(expanded["w"])
+        eb = ey + float(expanded["h"])
+        contracted_area = float(contracted["w"]) * float(contracted["h"])
+        expanded_area = float(expanded["w"]) * float(expanded["h"])
+        if (
+            cx < ex - 0.015
+            or cy < ey - 0.015
+            or cr > er + 0.015
+            or cb > eb + 0.015
+            or expanded_area / max(contracted_area, 1e-6) < 1.05
+        ):
+            return []
+    return current
+
+
 def dense_constrained_precision_repair_payload(
     qa_payload: dict[str, object],
     dense_frame_payload: dict[str, object] | None,
@@ -4885,6 +5047,8 @@ def main() -> int:
     # fresh real full-video review; there is deliberately no v11 loop.
     # ------------------------------------------------------------------
     second_character_crop_issues: list[dict[str, object]] = []
+    v10_previous_qa_payload: dict[str, object] | None = None
+    v10_previous_plan_payload: dict[str, object] | None = None
     if selected_version == "v9_character_contracted":
         second_character_crop_issues = final_mixed_contraction_repair_issues(
             selected_final_qa_payload,
@@ -4897,6 +5061,8 @@ def main() -> int:
         and not fatal_recovery_blocked
         and second_character_crop_issues
     ):
+        v10_previous_qa_payload = dict(selected_final_qa_payload)
+        v10_previous_plan_payload = read_json(selected_plan)
         second_character_plan_path = (
             run_dir / f"{stem}_full_video_plan_v10_character_contracted.json"
         )
@@ -5076,6 +5242,210 @@ def main() -> int:
             "second_character_contraction_repair_count": len(
                 second_character_crop_issues
             ),
+            "recovery_budget_exhausted": True,
+            "terminal_no_broll_delivery": False,
+        }
+
+    # ------------------------------------------------------------------
+    # v10b — resolve one exact contraction/overtrim contradiction.
+    #
+    # This is not another general recovery rung.  It is reachable only when
+    # v9 requested a strict contraction and the real v10 review requests the
+    # inverse restore that matches the v9 plan.  Apply that single restore,
+    # preserve every other v10 crop, and require one final real review.  No
+    # further geometry recovery follows this point.
+    # ------------------------------------------------------------------
+    inverse_conflict_issues: list[dict[str, object]] = []
+    if (
+        selected_version == "v10_character_contracted"
+        and v10_previous_qa_payload is not None
+        and v10_previous_plan_payload is not None
+    ):
+        inverse_conflict_issues = final_inverse_geometry_conflict_repair_issues(
+            v10_previous_qa_payload,
+            selected_final_qa_payload,
+            v10_previous_plan_payload,
+            read_json(selected_plan),
+            args.hard_ad_start_sec,
+        )
+    if (
+        args.hard_ad_start_sec is not None
+        and not bool(gate_result.get("release_ready"))
+        and not fatal_recovery_blocked
+        and inverse_conflict_issues
+    ):
+        conflict_plan_path = (
+            run_dir / f"{stem}_full_video_plan_v10b_conflict_resolved.json"
+        )
+        conflict_video_path = (
+            run_dir / f"{stem}_full_video_case_v10b_conflict_resolved.mp4"
+        )
+        conflict_qa_dir = run_dir / "final_qa_v10b_conflict_resolved"
+        conflict_qa_path = (
+            conflict_qa_dir
+            / f"{conflict_video_path.stem}_full_video_final_qa.json"
+        )
+        conflict_repair_source_path = (
+            run_dir / f"{stem}_full_video_v10b_conflict_repair_source.json"
+        )
+        write_json(conflict_repair_source_path, selected_final_qa_payload)
+        steps.append(
+            run_step(
+                "apply_inverse_geometry_conflict_repairs_v10b",
+                [
+                    PYTHON,
+                    str(CODEX_ROOT / "run_apply_full_video_qa_repairs.py"),
+                    "--full-plan",
+                    str(selected_plan),
+                    "--qa",
+                    str(conflict_repair_source_path),
+                    "--negative-profile",
+                    str(negative_profile_path),
+                    "--output",
+                    str(conflict_plan_path),
+                    "--hard-ad-start-sec",
+                    f"{args.hard_ad_start_sec:.3f}",
+                ],
+            )
+        )
+        preserve_authored_hard_ad(conflict_plan_path, args.hard_ad_start_sec)
+        steps.append(
+            run_step(
+                "render_v10b_conflict_resolved",
+                [
+                    PYTHON,
+                    str(CODEX_ROOT / "run_apply_full_video_plan.py"),
+                    "--original",
+                    str(original),
+                    "--full-plan",
+                    str(conflict_plan_path),
+                    "--output",
+                    str(conflict_video_path),
+                ],
+            )
+        )
+        conflict_qa_cmd = [
+            PYTHON,
+            str(FINAL_QA),
+            "--original",
+            str(original),
+            "--plan",
+            str(conflict_video_path.with_suffix(".plan.json")),
+            "--processed",
+            str(conflict_video_path),
+            "--work-dir",
+            str(conflict_qa_dir),
+            "--model",
+            str(args.model),
+            "--fallback-models",
+            str(args.fallback_models),
+            "--hard-ad-start-sec",
+            f"{args.hard_ad_start_sec:.3f}",
+        ]
+        try:
+            steps.append(
+                run_step_cached_with_timeout(
+                    "full_video_final_qa_v10b_conflict_resolved",
+                    conflict_qa_cmd,
+                    [conflict_qa_path],
+                    timeout_sec=final_qa_timeout_sec,
+                )
+            )
+            conflict_post_qa = scope_creator_identity_payload(
+                read_json(conflict_qa_path),
+                args.hard_ad_start_sec,
+            )
+        except TimeoutError as exc:
+            timeout_payload = json.loads(str(exc))
+            timeout_payload["name"] = "full_video_final_qa_v10b_conflict_resolved"
+            timeout_payload["timeout_fallback"] = False
+            timeout_payload["release_blocked"] = True
+            steps.append(timeout_payload)
+            conflict_post_qa = write_timeout_blocking_final_qa(
+                conflict_qa_path,
+                int(final_qa_timeout_sec or 0),
+                "v10b conflict-resolution review timed out",
+            )
+        except Exception as exc:
+            steps.append(
+                {
+                    "name": "full_video_final_qa_v10b_conflict_resolved",
+                    "cmd": conflict_qa_cmd,
+                    "seconds": 0.0,
+                    "returncode": 1,
+                    "stdout": "",
+                    "stderr": str(exc),
+                    "release_blocked": True,
+                }
+            )
+            conflict_post_qa = {
+                "overall_score": None,
+                "pass": False,
+                "summary": (
+                    "Final QA v10b conflict resolution failed; release remains blocked."
+                ),
+                "issues": [
+                    {
+                        "start": 0.0,
+                        "end": 0.0,
+                        "severity": "high",
+                        "type": "qa_timeout_risky_fallback",
+                        "description": f"v10b conflict review failed: {exc}",
+                        "safe_to_apply": False,
+                        "suggested_action": "manual_review",
+                    }
+                ],
+                "meta": {"execution_error": str(exc)},
+            }
+        conflict_bookkeeping_source = next(
+            (
+                path
+                for path in (
+                    Path(str(third_residual_cleanup["bookkeeping"]))
+                    if third_residual_cleanup
+                    else None,
+                    Path(str(second_residual_cleanup["bookkeeping"]))
+                    if second_residual_cleanup
+                    else None,
+                    residual_bookkeeping_path,
+                    safe_fallback_bookkeeping_path,
+                )
+                if path is not None and path.is_file()
+            ),
+            None,
+        )
+        if conflict_bookkeeping_source is not None:
+            conflict_post_qa = finalize_safe_fallback_post_qa(
+                read_json(conflict_bookkeeping_source),
+                conflict_post_qa,
+                plan_payload=read_json(conflict_plan_path),
+                protected_start_sec=args.hard_ad_start_sec,
+            )
+        write_json(conflict_qa_path, conflict_post_qa)
+        selected_plan = conflict_plan_path
+        selected_video = conflict_video_path
+        selected_final_qa_path = conflict_qa_path
+        selected_final_qa_payload = conflict_post_qa
+        selected_version = "v10b_conflict_resolved"
+        selected_dense_keep = {
+            **selected_dense_keep,
+            "payload": {
+                "pass": bool(selected_final_qa_payload.get("pass")),
+                "flagged_count": len(
+                    blocking_broll_issues(selected_final_qa_payload)
+                ),
+                "issues": blocking_broll_issues(selected_final_qa_payload),
+                "inverse_geometry_conflict_repair": True,
+            },
+        }
+        gate_result = {
+            **forced_delivery_gate(
+                selected_final_qa_payload,
+                video=selected_video,
+                plan=selected_plan,
+            ),
+            "inverse_geometry_conflict_repair_applied": True,
+            "inverse_geometry_conflict_repair_count": len(inverse_conflict_issues),
             "recovery_budget_exhausted": True,
             "terminal_no_broll_delivery": False,
         }
