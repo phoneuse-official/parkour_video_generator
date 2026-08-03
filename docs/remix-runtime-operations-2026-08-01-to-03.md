@@ -1108,3 +1108,30 @@
 - 使用生产 V10 QA 在本地对 V10 plan 真实应用/ 渲染，生成 `/tmp/remix-e6103ade-wrong-region.Lkc9kA/v10b-plan.json` 和 `v10b.mp4`。对照 sheet=`v10b-sheet.png`：3.02/3.50/4.50/5.50/5.90s GPU 面板右侧曲线恢复完整，不见 Microsoft sticker/原跑酷泄漏；54.50s 仍保持 h=0.235 的干净人物裁边；hard ad 与 V10 完全相同。
 - 新增的 V10b 不是通用继续重试：只接受当前恰好 1 条 CTA 前、≤4s、无人物/字幕/身份语义的 `overtrimmed + rect adjust`；上一轮必须有同区间的 `background_leak` 收缩，旧建议必须匹配当前窄 plan，新恢复必须匹配上一个宽 plan，且是至少 5% 面积的包含扩展。任一证据缺失/多 issue/不相关几何都拒绝。V10b 后只再跑一次真实 Final QA，不再有几何恢复轮。
 - 生产原始 V9/V10 QA + plan 夹具精确命中矛盾入口。定向 39/39，worker 全套 787/787，compileall 与 diff check 通过。
+
+### 2026-08-03 08:59–09:11 UTC — `28aa9c9` CI/正常部署通过；切换 V10b 监测
+
+- 矛盾解析以 `28aa9c9e86367e39172edf12b5031846313cb152` 提交推送。GitHub CI `30799515995`：release-governance 15s success，verify 5m32s success。
+- 部署前守卫：全局 live=0，target=FAILED，children=0；其他队列不恢复。正常 `scripts/deploy-vps.sh` 的 build/TypeScript/nginx/release identity/smoke 全过。pre-build/pre-activation 备份分别为 `/Users/abdullaababakre/.parkourforge/backups/20260803T090555Z-12775890` 与 `/Users/abdullaababakre/.parkourforge/backups/20260803T090810Z-a16bf08f`。
+- 新建 `pf-codex-monitor-28aa9c9-e6103ade.service`，日志 `/data/parkourforge/runtime/ops/monitor-2026-08-03-28aa9c9-job_e6103ade.jsonl`。首样本 release 正确、live/children=[]、ffmpeg=0、磁盘可用约 49.4GiB；旧 monitor 已停。
+
+### 2026-08-03 09:11–09:19 UTC — 生产 V10b 真实命中并通过最终审稿
+
+- authenticated batch-action 只重试 `job_e6103ade`（changed=1），Exclusive 和已暂停 variants 保持不动。任务从 V6 开始重建证据链，heartbeat 每约 30 秒刷新、worker/monitor 均 active。
+- 生产 V10b 修复源恰好 1 条 3.0–5.92s `overtrimmed`；实际计划只将该区间从窄裁切恢复为 `[0.04,0.07,0.92,0.32]`。54.0–54.92s 仍为 `[0.16,0.09,0.68,0.235]`，未回滚已解决的人物泄漏；58.429s 后 hard-ad 计划与 V10 不变。
+- V10b 静音渲染、带音频成片与 original/processed/overlay/lower-band 审阅视频均在生产重新生成。真实 Final QA 返回 `pass=true`、`issues=[]`，不是 fallback；任务随后进入 `Speaker Review` 72%。
+- 这条极端源的 safe-fallback 仍有明确的 intentional omit 区间：系统选择丢弃无法干净提取的短 B-roll，而不是恢复脏整帧。该 QA 绿灯不等于运营验收；仍需完整成片、hard-ad 三资产重组证据和 65 个 fanout 全部成立才允许放量。
+
+### 2026-08-03 09:19–09:30 UTC — 第八个 master 成片并 fanout；后 62 个变体受控暂停
+
+- `job_e6103ade` 依次通过 Speaker Review、Background Composite、Packaging 和 Subtitle Render，09:27:15 UTC 进入 `COMPLETED / Ready to review`；`fanout_state=complete`、`fanout_blocked_reason=null`，同一事务恠好生成 65 个 children。
+- fanout 后立即将 variant 4–65 的 62 个 `QUEUED` 任务用 authenticated batch-action 暂停；状态收敛为 3 PROCESSING / 62 PAUSED，只让前三个做真实变体验收。
+- master 成片 ffprobe：1080×1920、30fps、H.264 + AAC、67.547007s、72,358,896 bytes。jobs 树成片与持久 artifact 的 SHA-256 都为 `e184716431ead177c5199e89e76135cd01ff1e4616bf158af998b848abbb09b7`；artifact availability=`available`。
+- `remix_master_quality_proof.json` 返回 `ok=true`：主体保留 34.479s B-roll（6 items = 4 video + 2 image），Peter asset=`peter_interviewcoder`，product visual windows=3。`hard_ad_master_remix.json` 证明 CTA 使用源音频 + `live_interview_demo` 视频 + `dsa_solution_demo` 视频 + `discount_code_card` 图片，strategy=`extracted_source_broll_timeline_recomposition_v1`。
+- 生成并人工检查 master 全片及 hard-ad contact sheets：最终画布为 Minecraft + 我方 Peter/Stewie + 我方字幕，主体 B-roll 是独立资产按原时间线卡片化重组；CTA 三个产品视窗按 2 视频 + 1 coupon 图片切换，没有原片全帧尾帧、旧 Peter 或绿幕套娃。Interview Peter 衣服文字正向，未镜像。
+
+### 2026-08-03 09:30–09:45 UTC — 前三个变体全部验收；首批 40 个安全放量
+
+- variant 1/2/3 全部 `COMPLETED / Ready to review`，0 失败；三份持久 artifact 均 availability=`available`，分别为 59.8/59.8/62.2MB、H.264 + AAC、1080×1920、30fps、时长 67.80/68.046/68.275s。完成后临时 jobs 目录被 janitor 回收，但持久 artifact 可正常读取/抽帧，证明成品不再依赖工作目录。
+- 逐个人工查看全片与 CTA contact sheet：三套背景变体都保持 Minecraft + 正向 `peter_interviewcoder`/Stewie + 我方字幕；主体 B-roll 位置/内容继承 master；三份 CTA 都完整显示 live interview video、DSA solution video 与 coupon image，没有原片整帧尾帧。
+- 八个 master 的 520 个 variants 在放量前统计为 158 COMPLETED / 362 PAUSED / 0 FAILED / 0 live，磁盘可用 52,487,876,608 bytes。根据“每批最多 40”合同恢复首批 40，随后实测收敛为 158 COMPLETED / 322 PAUSED / 4 PROCESSING / 36 QUEUED。Exclusive 仍保持 PAUSED。
