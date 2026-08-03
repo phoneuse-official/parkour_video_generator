@@ -1235,3 +1235,9 @@
 - 第三批最终 40 COMPLETED / 0 FAILED / 0 live / 0 artifact overdue，五个 master 各 8 份。40/40 各自恰好 1 条 available remix artifact，文件存在/尺寸、source key、group/delivery root 和 semantic alias 全部一致，0 errors。
 - 本批 artifact 登记延迟为 2.273–25.308s，中位数 12.185s。五个 master 各抽一份完整文件计算 SHA-256，均能读至 EOF，无中途缺块。六个核心服务全 active，磁盘可用 51,718,946,816 bytes。
 - 验收后恢复第四个有界 40 批：`job_10beb0a9` / `job_4afb44d5` / `job_8a5fc315` / `job_12bc4453` / `job_af628dc0` 各 8 份，batch-action 精确 changed 40/40。时间基线为 `2026-08-03T16:25:19Z`，继续使用全局最多 4 processing 和终态 90s artifact 门禁；Exclusive 不恢复。
+
+### 2026-08-03 16:35–17:08 UTC — 第四批完成 `job_10beb0a9` 最后 8 份，master 65/65 收口
+
+- 第四批监测总数达到 10/40 时，没有直接把总数误当成 `job_10beb0a9` 收口；逐行权威检查当时仍显示 variant 65 PROCESSING，第 10 份实为来自 `job_4afb44d5`。
+- variant 65 真正进入 COMPLETED 且 artifact available 后重跑验收：本批 variant 58–65 精确 8/8 COMPLETED，每份都只有 1 条 available remix artifact，文件存在/尺寸、source key、group/delivery root 和 semantic alias 全部一致，0 errors。
+- `job_10beb0a9` 的 65 个 children 现在权威状态为 `COMPLETED: 65`，没有 PAUSED/FAILED/live 残留。第四批其他来源继续按原并发和 artifact 门禁运行。
