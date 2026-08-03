@@ -1212,3 +1212,10 @@
 - `job_8a5fc315` 本批 variant 4–11 全部 COMPLETED，第三批整体达到 17/40，仍为 0 FAILED / 0 artifact overdue。`job_12bc4453` 已自动接管释放的并发槽位。
 - 独立对 `job_8a5fc315` 8 份终态交付全量验收：8/8 各自恰好 1 条 available remix artifact，文件存在且尺寸匹配，source key、group/delivery root、semantic alias 全部一致，0 errors。
 - 当时第三批已完成 13 份的 artifact 登记延迟范围为 4.914–18.634s，中位数 10.414s，13/13 available、0 missing。
+
+### 2026-08-03 15:09–15:14 UTC — 第三批 20/40 中点交付与跨来源视觉复核通过
+
+- 中点精确为 20 COMPLETED / 4 PROCESSING / 16 QUEUED / 0 FAILED / 0 artifact overdue；完成分布为 `job_4afb44d5` 8、`job_8a5fc315` 8、`job_12bc4453` 4。
+- 20/20 独立持久交付复核通过：各自恰好 1 条 available artifact，文件存在且尺寸一致，source key、group/delivery root 和 semantic alias 全部一致，0 errors。登记延迟中位数 11.946s，最慢 21.004s。
+- 从持久 artifact 抽取 `job_12bc4453` variant 9 的全片/CTA contact sheets；紧接着 `job_af628dc0` variant 4 首份完成并 available 后也做同样抽检。证据均固化在 `/data/parkourforge/runtime/ops/third-batch-visual/`。
+- 两个新来源都逐格通过：正文保持跑酷画布 + 我方正向 Interview Peter/Stewie/字幕，来源 B-roll 是独立卡片而非原片整帧；CTA 均依次出现两段产品视频 + coupon 图，没有旧 Peter、raw CTA、绿幕式布局或 master-in-master。
