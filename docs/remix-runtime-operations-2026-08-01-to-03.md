@@ -1224,3 +1224,8 @@
 
 - `job_12bc4453` 本批 variant 6–13 全部 COMPLETED，第三批达到 26/40，仍为 0 FAILED / 0 artifact overdue。`job_af628dc0` 和 `job_e6103ade` 已同时接管释放的 4 个槽位。
 - 对 `job_12bc4453` 8 份终态交付全量验收：8/8 各自恰好 1 条 available remix artifact，文件存在/尺寸、source key、group/delivery root 和 semantic alias 全部一致，0 errors。
+
+### 2026-08-03 15:36–15:54 UTC — 第三批第四个 master 8/8 收口
+
+- `job_af628dc0` 本批 variant 4–11 全部 COMPLETED，第三批达到 33/40，仍为 0 FAILED / 0 artifact overdue。尾部仅剩 `job_e6103ade` 7 份，因父级并发上限自然收缩为 3 processing，未临时放宽上限。
+- 对 `job_af628dc0` 8 份终态交付全量验收：8/8 各自恰好 1 条 available remix artifact，文件存在/尺寸、source key、group/delivery root 和 semantic alias 全部一致，0 errors。
