@@ -1254,3 +1254,22 @@
 - `job_8a5fc315` 本批 variant 12–19 全部 COMPLETED，第四批达到 26/40，仍为 0 FAILED / 0 artifact overdue；`job_12bc4453` 与 `job_af628dc0` 已自然接管释放的并发槽位。
 - 对该来源的 8 份终态交付逐条复核：8/8 各自恰好 1 条 available remix artifact，持久文件存在且实际尺寸匹配，source key、group/delivery root 与 `remix:<job_id>` semantic alias 全部一致，0 errors。
 - 核心服务与发布监测均 active；Exclusive 继续保持 PAUSED，没有因 Remix 进度自动恢复。
+
+### 2026-08-03 18:25–18:27 UTC — 第四批 `job_12bc4453` 8/8 收口
+
+- `job_12bc4453` 本批 variant 14–21 全部 COMPLETED。监控总数先到 32 时，逐行核准该来源仍为 7 完成 + 1 渲染中，第 32 条实际来自 `job_af628dc0`；没有用批次总数误判来源收口。
+- variant 21 真正完成并进入 artifact authority 后重跑逐条验收：8/8 各自恰好 1 条 available remix artifact，持久文件存在/尺寸、source key、group/delivery root 与 semantic alias 全部一致，0 errors。
+- 第四批继续为 0 FAILED / 0 artifact overdue，尾部仅剩 `job_af628dc0`；保持其父级最多 3 个 processing 的既有并发约束，不临时放宽。
+
+### 2026-08-03 18:42–18:45 UTC — 第四批 40/40 全量验收通过
+
+- 第四批最终精确为 40 COMPLETED / 0 FAILED / 0 live / 0 artifact overdue，五个来源各 8 份；没有通过扩大并发或跳过 artifact 门禁换取收口。
+- 独立从 jobs DB 与 artifact authority 重新取数并验收 40/40：每条各自恰好 1 条 available remix artifact，持久文件存在且实际尺寸匹配，source key、group/delivery root 与 `remix:<job_id>` alias 全部一致，0 errors。
+- artifact 登记延迟为 2.395–28.856s，中位数 17.812s；五个来源各抽一份持久文件完整读取至 EOF 并计算 SHA-256，均无读错误或中途缺块。
+- Web、video worker、production worker、exclusive worker、scheduler 与 release monitor 全部 active；磁盘可用 51,864,121,344 bytes。Exclusive 仍保持 PAUSED。
+
+### 2026-08-03 18:45 UTC — 启动第五个有界 40 批
+
+- 第四批全量验收通过后，从五个仍有余量的来源各恢复 8 个精确 PAUSED variants：`job_4afb44d5` 25–32、`job_8a5fc315` 20–27、`job_12bc4453` 22–29、`job_af628dc0` 20–27、`job_e6103ade` 12–19。
+- authenticated batch-action 响应为 requested/changed=40/40、skipped=0、missing=0；启动后权威状态为 4 PROCESSING / 36 QUEUED。继续执行全局最多 4 processing、FAILED/PAUSED 或终态后 90 秒仍无 available artifact 即停止的门禁。
+- 本批独立有界监测已启动；Exclusive 不恢复，下一次扩量仍以本批 40/40 持久交付与跨来源实物质量通过为前提。
