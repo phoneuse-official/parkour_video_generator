@@ -1206,3 +1206,9 @@
 
 - `job_4afb44d5` 本批 variant 9–16 全部 COMPLETED，第三批整体达到 10/40，仍为 0 FAILED / 0 artifact overdue。
 - 对该 master 的 8 条完成行做独立全量验证：8/8 各自恰好 1 条 remix artifact，availability、文件存在/尺寸、source key、group/delivery root 和 `remix:<job_id>` alias 全部一致，0 errors。
+
+### 2026-08-03 14:48–15:01 UTC — 第三批第二个 master 8/8 收口
+
+- `job_8a5fc315` 本批 variant 4–11 全部 COMPLETED，第三批整体达到 17/40，仍为 0 FAILED / 0 artifact overdue。`job_12bc4453` 已自动接管释放的并发槽位。
+- 独立对 `job_8a5fc315` 8 份终态交付全量验收：8/8 各自恰好 1 条 available remix artifact，文件存在且尺寸匹配，source key、group/delivery root、semantic alias 全部一致，0 errors。
+- 当时第三批已完成 13 份的 artifact 登记延迟范围为 4.914–18.634s，中位数 10.414s，13/13 available、0 missing。
