@@ -1303,3 +1303,9 @@
 - `job_12bc4453` 本批 variant 22–29 精确 8/8 COMPLETED；终态后等待最后一条进入 artifact authority，再执行来源级验收，没有用 Packaging 99% 代替完成。
 - 8/8 逐条持久交付验收通过：各自恰好 1 条 available remix artifact，真实文件存在/尺寸、source key、group/delivery root 与 semantic alias 全部一致，0 errors。
 - `job_af628dc0` 已达到 3 COMPLETED / 3 PROCESSING / 2 QUEUED；第五批继续 0 FAILED / 0 PAUSED / 0 artifact overdue。
+
+### 2026-08-03 20:41–20:42 UTC — 第五批 `job_af628dc0` 8/8 收口
+
+- `job_af628dc0` 本批 variant 20–27 精确 8/8 COMPLETED；在有界监控的 32/40 快照后，逐行权威查询已显示该来源 8 完成且 `job_e6103ade` 首份也完成，未让监控采样延迟影响来源归属。
+- 对 `job_af628dc0` 的 8 份终态交付独立验收：8/8 各自恰好 1 条 available remix artifact，持久文件存在/尺寸、source key、group/delivery root 与 semantic alias 全部一致，0 errors。
+- 尾部只剩 `job_e6103ade` 的 7 份未完成；仍保持父级最多 3 processing，不因只剩单一来源而临时放宽。
