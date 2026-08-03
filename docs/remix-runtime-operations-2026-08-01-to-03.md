@@ -928,3 +928,19 @@
 - master 于 00:17:27 UTC COMPLETED，最终 55.262993s、1080×1920、H.264 + AAC、57,883,625 bytes；content-addressed artifact=`remix-version:4fee588...`、availability=available 且文件存在。compose debug：正文 standalone=252 frames；hard ad=`minecraft_plus_extracted_product_broll`、273/273 产品素材帧、我方人物 264；source-region/safe-fallback=0、Peter 禁止镜像、explicit speaker track。
 - hard-ad manifest 精确为 `live_interview_demo` video + `dsa_solution_demo` video + `discount_code_card` image，按源广告音频时间线覆盖完整 9.167s；不是 raw CTA。正文/CTA contact sheet 固化在 `/data/parkourforge/runtime/ops/job_8a5fc315-review/` 并人工通过：最终持续为 Minecraft + Interview Peter/Stewie + 我方字幕，原视频只贡献音频和独立 B-roll；正文卡片干净，允许的短边漏未形成可见套娃/绿幕画面。
 - fanout 同事务恰好创建 65 个唯一 index（1–65）；65/65 继承 `ad_c0594f3c`，65/65 继承 `peter_interviewcoder`。自动 claim 前 3 个后，62 个 queued 立即由正式 batch-action pause（requested/changed=62/62，skipped/missing=0）；前三 variants 实物通过前不恢复该批。
+
+### 2026-08-03 00:20–00:38 UTC — 第四个 master 前三 variants 通过；恢复五批并启动第六个来源
+
+- `job_8a5fc315_v1/v2/v3` 于 00:26:11 / 00:28:27 / 00:30:16 UTC 依次 COMPLETED，0 failed。外部 janitor 在完成后迅速回收 scratch/debug，但三份 content-addressed artifacts 均 `availability=available`、无 supersede 且文件存在，大小分别为 50,144,804 / 51,796,689 / 45,654,549 bytes。
+- 直接从三份持久 artifact 生成正文 + CTA contact sheets 到 `/data/parkourforge/runtime/ops/job_8a5fc315-review/` 并逐张人工通过：正文新闻/Fable/Mythos 独立 B-roll、Minecraft、Interview Peter/Stewie 和我方字幕关系正确；hard ad 三件产品素材按时间线重组，无原整帧/绿幕/raw CTA/master-in-master。三种 variant 的背景、人物皮肤/位置、字幕样式有实际变化，Peter 均为黄色 Interview Peter。
+- 复核早期 canary `job_b6216796` 仍满足当前质量证明：retained=26.855s、required=10.558s、10 件正文资产、三件 hard-ad 素材、Peter=`peter_interviewcoder`；其 25 completed / 40 paused variants 因此纳入已验收恢复集合。
+- 先正式 start 第六个来源 `job_12bc4453`（source=`DXhC_dcgclT`、target=65、hard ad=`ad_c0594f3c`、`stewie_clean+peter_interviewcoder`），再恢复 canary + 四个已验收新 master 的全部 234 paused variants。响应 master changed=1；variants requested/changed=234/234、skipped/missing=0。动作结束聚合为 91 completed / 4 processing / 230 queued / 0 failed；新 master 已进 Subtitle Analysis。
+- 新增独立 monitor `pf-codex-monitor-4c9f672-12bc4453.service`，每 30 秒写 `/data/parkourforge/runtime/ops/monitor-2026-08-03-4c9f672-job_12bc4453.jsonl`；部署 monitor 继续 active。新 master 到最终 Background Composite 前将再次暂停 queued variants，Exclusive 两个 120 goal 仍保持 paused/live=0。
+
+### 2026-08-03 00:41 UTC — 操作员再次锁定 Remix 的唯一素材合同
+
+- 原视频只能作为素材仓：保留其完整原音频时间线，并把正文 B-roll 逐件识别为 image/video、细裁成独立资产，再按原始起止时间贴回。最终画布必须始终为 Minecraft + 我方 Peter/Stewie + 我方字幕；严禁原视频整帧、原人物层、原字幕、绿幕式合成、raw CTA 尾接或 master-in-master。
+- InterviewCoder hard ad 完全遵循同一合同：从源广告保留音频，仅提取 `live_interview_demo`、`dsa_solution_demo` 两段产品视频与 `discount_code_card` 一张优惠图，再在同一 Minecraft/我方角色/我方字幕模板中按 0–4.8 / 4.8–7.0 / 7.0–9.167s 重组。旧广告 Peter 不作为素材；模板角色必须是 `peter_interviewcoder` 且不得镜像。
+- 代码复核确认 master 与 variant 都通过 `--original` 取得原音轨、`--broll-ledger` 取得正文独立资产、`--hard-ad-manifest` 取得 CTA 三件独立资产；提取式 manifest 会让 Peter/Stewie 与字幕覆盖完整 hard-ad 时段。发布证明强制 `standalone_image_video_assets_no_chroma_key`、`minecraft_plus_extracted_product_broll`、正文独立资产帧 > 0、CTA 产品帧完整、CTA 我方人物帧 > 0；任一不满足即失败。当前已验收四个 master 与前三 variants 均有 `source-region/safe-fallback=0` 和实物 contact sheet，旧绿幕/raw CTA 产物不在本轮合格集合内。
+- 00:41 UTC 监测：线上 release 仍为 `4c9f672`；`job_12bc4453` 正在精细提取阶段、无 children；五个已验收批 variants 为 91 completed / 4 processing / 230 queued / 0 failed；两套 monitor active，磁盘 free≈52GB。Cluely/Dapital 两个 120 goal 继续 paused/live=0。
+- 用仓库实际 `.venv` 重跑 hard-ad、B-roll ledger 与最终 compositor 三组合同测试，`90/90` 通过；其中明确覆盖：拒绝 legacy green-key proof、原图不能成为最终画面、hard ad 必须三件素材覆盖完整 CTA、必须存在我方角色帧、源广告只映射 `0:a:0` 音轨、提取式 CTA 的我方角色和字幕不得在 hard-ad 边界被裁掉。一次系统 Python 试跑因未安装 OpenCV 只产生环境导入错误，切回项目运行时后全部通过，不计为产品失败。
