@@ -1022,3 +1022,18 @@
 - 两条 overtrim 的 QA 建议矩形与当前 plan 在 issue start **完全一致**，重放建议不会改任何像素。25.42s 的 QA 声称“第二块提前出现”，但当前 plan 该时刻只有一块，且建议也是同一块；第二块到 25.58s 才激活，dense 帧与源帧都证明它当时已存在。
 - 新判定只能在 V8 审阅后使用：1–4 条、每条 ≤1s、合计 ≤2s、完全位于 hard-ad 前的 `background_leak/overtrimmed/undertrimmed + adjust/keep rect`；每条建议必须与当前 plan 近似相等，并分别命中一个独立 dense clean-plan 或已应用 dense-repair 证人。人物/字幕/身份、无证据、真几何差异、长区间、CTA 内及 fallback 全部仍阻断。
 - 使用三件生产原始 QA + V8 plan + 96 帧 dense/V5 reference plan 本地真实回放：`pass=true/issues=[]`，三条原始问题作为 `accepted_v8_dense_noop_geometry` 证据完整保留，证人分别是 17.9s clean dense、23.21s applied dense repair、25.58s applied dense repair。定向 196/196、worker 全套 `779/779`、compileall 与 diff check 通过；待提交、CI、正常部署后再只重试同一 master。
+
+### 2026-08-03 05:15–05:45 UTC — `1bda5a9` 正常部署；第七个 master 与前三 variants 通过实物合同
+
+- V8 有证据 no-op warning 判定以 `1bda5a99904d034e34d10e9e2d7cc81278bf6f8d` 提交推送；GitHub CI `30786671527` 的 release-governance 与 verify 全部 success。正常 `scripts/deploy-vps.sh` 全流程成功，pre-build/pre-activation 备份分别为 `/Users/abdullaababakre/.parkourforge/backups/20260803T052118Z-c19df5a2` 与 `/Users/abdullaababakre/.parkourforge/backups/20260803T052321Z-378e0f72`；线上 health、release identity 与 smoke 全过。
+- 新 monitor `pf-codex-monitor-1bda5a9-af628dc0.service` 每 30 秒记录该 master、children、live jobs 与磁盘。生产真实 V8 最终 QA=`pass=true/issues=0`，三条原始 no-op 警告各自保留 dense 证人；不是静默删掉审稿证据。
+- `job_af628dc0` 于 05:34:02 UTC COMPLETED 并原子 fanout 恰好 65。master 为 48.39s、1080×1920、H.264 + AAC、42,312,661 bytes；持久 artifact 可用且文件存在。quality proof retained=18.927s/required=5.891s、正文 7 件独立 B-roll（3 image + 4 video）、Peter=`peter_interviewcoder`。
+- compose proof：正文=`standalone_image_video_assets_no_chroma_key`、独立素材 568 frames；hard ad=`minecraft_plus_extracted_product_broll`、产品素材 273/273 frames、我方角色 258 frames，source-region/safe-fallback/rejected 均为 0，Peter 禁止镜像。CTA manifest 恰好是 2 段产品视频 + 1 张 coupon 图，按 0–4.8 / 4.8–7.0 / 7.0–9.167s 原音频时间线重组。
+- master 与 v1/v2/v3 的正文/CTA contact sheets 固化在 `/data/parkourforge/runtime/ops/job_af628dc0-review/` 并逐格人工通过：全片画布持续为 Minecraft + 我方 Interview Peter/Stewie + 我方字幕；源视频只贡献原音轨和裁出的独立 B-roll，没有源整帧、原 Peter、原字幕、绿幕布局、raw CTA 或 master-in-master。v1/v2/v3 三份持久 artifacts 均 available、文件存在、无 supersede；其余 62 children 保持 PAUSED。
+
+### 2026-08-03 05:45–05:52 UTC — 启动第八个 master；再次把“素材仓”语义锁为唯一验收合同
+
+- 只启动最后一个预建 master `job_e6103ade`（source=`auto_DZa_bpEoKrX`、hard ad=`ad_c0594f3c`、角色=`stewie_clean+peter_interviewcoder`、target=65）。独立 monitor `pf-codex-monitor-1bda5a9-e6103ade.service` active，每 30 秒写 `/data/parkourforge/runtime/ops/monitor-2026-08-03-1bda5a9-job_e6103ade.jsonl`。
+- 05:52 UTC 监测：第八个 master=`PROCESSING / Subtitle Analysis / 72%`、error=null、children=0；线上 release=`1bda5a9`，磁盘可用约 53.9GB。此前七批 variants 为 126 completed / 4 processing / 116 queued / 209 paused / 0 failed；Exclusive 仍不恢复。
+- 操作员再次明确且覆盖任何含糊表述：**不是把原视频当模板或底片**。源视频只是素材仓，Remix 只取（1）原始完整音轨，（2）逐件标记、裁干净并保留原时间码的正文 B-roll，（3）hard ad 中同样逐件裁出的 2 段产品视频与 1 张 coupon 图。最终画面从零装进固定模板：Minecraft 跑酷背景 + 我方 `peter_interviewcoder`/Stewie + 我方字幕；正文和 hard ad 都不得出现原整帧、原人物、原字幕、绿幕式区域、raw CTA 或套娃 master。
+- 后续 master/variant 只有在 compose proof、持久 artifact、ffprobe 与正文/CTA contact sheet **同时**证明上述合同才算通过；角色字段或任务 COMPLETED 本身不构成画面验收。少量裁边边漏可接受，但不能以此允许原整帧/原人物层重新进入成片。
