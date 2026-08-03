@@ -1248,3 +1248,9 @@
 - 第四批中点精确为 20 COMPLETED / 4 PROCESSING / 16 QUEUED / 0 FAILED / 0 artifact overdue；完成分布为 `job_10beb0a9` 8、`job_4afb44d5` 8、`job_8a5fc315` 4。
 - 20/20 持久交付独立复核通过，artifact 登记延迟为 2.680–25.887s，中位数 15.348s。
 - 从持久 artifact 抽检 `job_8a5fc315` variant 15 全片与 CTA，contact sheets 固化在 `/data/parkourforge/runtime/ops/fourth-batch-visual/`。逐格通过：正文保持跑酷画布 + 我方正向 Interview Peter/Stewie/字幕，CTA 是两段产品视频 + coupon 图，没有原片整帧、旧 Peter、raw CTA、绿幕式布局或 master-in-master。
+
+### 2026-08-03 18:02–18:03 UTC — 第四批 `job_8a5fc315` 8/8 收口
+
+- `job_8a5fc315` 本批 variant 12–19 全部 COMPLETED，第四批达到 26/40，仍为 0 FAILED / 0 artifact overdue；`job_12bc4453` 与 `job_af628dc0` 已自然接管释放的并发槽位。
+- 对该来源的 8 份终态交付逐条复核：8/8 各自恰好 1 条 available remix artifact，持久文件存在且实际尺寸匹配，source key、group/delivery root 与 `remix:<job_id>` semantic alias 全部一致，0 errors。
+- 核心服务与发布监测均 active；Exclusive 继续保持 PAUSED，没有因 Remix 进度自动恢复。
