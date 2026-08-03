@@ -1175,3 +1175,10 @@
 - scheduler 修复以 `308aba375dd048b082a7ba799ba927b2a64f0956` 提交推送；GitHub CI `30807392975` 的 release-governance/verify 均 success。正常 `scripts/deploy-vps.sh` 成功，build/TypeScript/20 pages/nginx/release identity/smoke 全过；pre-build/pre-activation 备份为 `/Users/abdullaababakre/.parkourforge/backups/20260803T111719Z-2d715904` 和 `/Users/abdullaababakre/.parkourforge/backups/20260803T111924Z-785d993c`。
 - 新建 `pf-codex-monitor-308aba3-e6103ade.service`，旧 release monitor 停止。部署刚切换时的第一 tick 受 `activation-committed` write gate 拒绝，并在服务重启时终止 TwelveLabs 步骤；这是部署守卫的预期瞬态。紧接的第二个完整 tick 全绿：artifact sync scanned=958 / eligible=7 / unchanged=7 / errors=0，cover queue 0 failed，TwelveLabs 真正处理 1 份样本并 exit 0，forge feature/weights 步骤也成功。top-level-await 故障已从生产消失。
 - 部署验收后只恢复原来暂停的 35 个批内变体：`job_b6216796` 12、`job_ae579877` 6、`job_10beb0a9` 17，response changed=35/35。队列回到 4 PROCESSING / 31 QUEUED，其他 311 个仍 PAUSED，Exclusive 仍 PAUSED。
+
+### 2026-08-03 12:43–12:54 UTC — 第二批中点 20/40 持久成片视觉复核通过
+
+- 第二批达到 20/40 时累计为 189/520 COMPLETED，本批 0 FAILED、0 artifact overdue。磁盘可用约 50.6GB，worker、release monitor 和 scheduler 正常。
+- 从另一个 root `job_ae579877` 选取 variant 64 的持久 artifact 而非 jobs 临时目录，文件 57.388s 且尺寸与 authority DB 一致。全片与 CTA contact sheets 固化在 `/data/parkourforge/runtime/ops/job_ae579877-review/v64-midbatch-*-contact.jpg`。
+- 人工逐格通过：正文画布始终为 Minecraft + 我方 `peter_interviewcoder`/Stewie + 我方字幕，原片仅以独立 B-roll 卡片进入；CTA 三窗为两段不同产品视频 + coupon 图，仍在同一我方模板内。Interview Peter 正向，没有原整帧、旧 Peter、绿幕布局、raw CTA 或 master-in-master。
+- 视觉中点通过后未改变并发，继续以最多 4 processing 跑完本批；12:54 UTC 为 191 COMPLETED / 4 PROCESSING / 14 QUEUED / 311 PAUSED / 0 FAILED，artifact 过期数仍为 0。
