@@ -284,6 +284,341 @@ class V1PreciseGateTests(unittest.TestCase):
             [],
         )
 
+    def test_precision_material_repair_accepts_explicit_missing_and_timed_geometry(self) -> None:
+        """Production job_af628dc0 may spend its one v8 repair on this set."""
+
+        issues = [
+            {
+                "type": "missing_material",
+                "start": 7.9,
+                "end": 9.0,
+                "severity": "high",
+                "suggested_action": "adjust_regions",
+                "suggested_regions_keyframes": [
+                    {
+                        "t": 7.9,
+                        "regions_norm": [
+                            {"shape": "rect", "x": 0.25, "y": 0.05, "w": 0.5, "h": 0.35}
+                        ],
+                    },
+                    {
+                        "t": 8.96,
+                        "regions_norm": [
+                            {"shape": "rect", "x": 0.25, "y": 0.05, "w": 0.5, "h": 0.35}
+                        ],
+                    },
+                ],
+            },
+            {
+                "type": "background_leak",
+                "start": 25.42,
+                "end": 26.4,
+                "severity": "high",
+                "suggested_action": "adjust_regions",
+                "suggested_regions_keyframes": [
+                    {
+                        "t": 25.42,
+                        "regions_norm": [
+                            {"shape": "rect", "x": 0.07, "y": 0.03, "w": 0.86, "h": 0.274}
+                        ],
+                    },
+                    {
+                        "t": 26.4,
+                        "regions_norm": [
+                            {"shape": "rect", "x": 0.07, "y": 0.035, "w": 0.86, "h": 0.265},
+                            {"shape": "rect", "x": 0.1, "y": 0.315, "w": 0.78, "h": 0.07},
+                        ],
+                    },
+                ],
+            },
+        ]
+
+        self.assertEqual(
+            precise_v1.precision_material_repair_issues(
+                {"pass": False, "issues": issues},
+                39.271,
+            ),
+            issues,
+        )
+
+    def test_precision_material_repair_rejects_unsafe_or_implicit_findings(self) -> None:
+        explicit = {
+            "type": "missing_material",
+            "start": 7.9,
+            "end": 9.0,
+            "severity": "high",
+            "suggested_action": "adjust_regions",
+            "suggested_regions_keyframes": [
+                {
+                    "t": 7.9,
+                    "regions_norm": [
+                        {"shape": "rect", "x": 0.25, "y": 0.05, "w": 0.5, "h": 0.35}
+                    ],
+                }
+            ],
+        }
+        unsafe = (
+            {**explicit, "type": "subtitle_leak"},
+            {**explicit, "type": "character_leak"},
+            {**explicit, "type": "wrong_region"},
+            {**explicit, "suggested_action": "full_green"},
+            {**explicit, "suggested_action": "manual_review"},
+            {**explicit, "suggested_regions_keyframes": []},
+        )
+        for issue in unsafe:
+            with self.subTest(issue=issue):
+                self.assertEqual(
+                    precise_v1.precision_material_repair_issues(
+                        {"pass": False, "issues": [issue]},
+                        39.271,
+                    ),
+                    [],
+                )
+
+        self.assertEqual(
+            precise_v1.precision_material_repair_issues(
+                {
+                    "pass": False,
+                    "issues": [
+                        {**explicit, "start": 40.0, "end": 41.0}
+                    ],
+                },
+                39.271,
+            ),
+            [],
+        )
+
+    def test_dense_truth_clips_broad_restore_and_retimes_second_panel(self) -> None:
+        qa = {
+            "pass": False,
+            "issues": [
+                {
+                    "type": "missing_material",
+                    "start": 7.9,
+                    "end": 9.0,
+                    "severity": "high",
+                    "suggested_action": "adjust_regions",
+                    "suggested_regions_keyframes": [
+                        {
+                            "t": 7.9,
+                            "regions_norm": [
+                                {"shape": "rect", "x": 0.25, "y": 0.05, "w": 0.5, "h": 0.35}
+                            ],
+                        }
+                    ],
+                },
+                {
+                    "type": "background_leak",
+                    "start": 25.42,
+                    "end": 26.4,
+                    "severity": "high",
+                    "suggested_action": "adjust_regions",
+                    "suggested_regions_keyframes": [
+                        {
+                            "t": 25.42,
+                            "regions_norm": [
+                                {"shape": "rect", "x": 0.07, "y": 0.03, "w": 0.86, "h": 0.274}
+                            ],
+                        },
+                        {
+                            "t": 26.4,
+                            "regions_norm": [
+                                {"shape": "rect", "x": 0.07, "y": 0.035, "w": 0.86, "h": 0.265},
+                                {"shape": "rect", "x": 0.1, "y": 0.315, "w": 0.78, "h": 0.07},
+                            ],
+                        },
+                    ],
+                },
+            ],
+        }
+        dense = {
+            "frames": [
+                {
+                    "time_sec": 7.795,
+                    "repair": {"material_present": True, "needed": False},
+                },
+                {
+                    "time_sec": 8.0,
+                    "repair": {"material_present": True, "needed": False},
+                },
+                {
+                    "time_sec": 8.06,
+                    "repair": {
+                        "material_present": False,
+                        "needed": True,
+                        "action": "full_green",
+                    },
+                },
+                {
+                    "time_sec": 8.25,
+                    "repair": {
+                        "material_present": False,
+                        "needed": True,
+                        "action": "full_green",
+                    },
+                },
+                {
+                    "time_sec": 25.315,
+                    "repair": {
+                        "material_present": True,
+                        "needed": True,
+                        "action": "keep_regions",
+                        "regions_norm": [
+                            {"shape": "rect", "x": 0.068, "y": 0.034, "w": 0.864, "h": 0.265}
+                        ],
+                    },
+                },
+                {
+                    "time_sec": 25.58,
+                    "repair": {
+                        "material_present": True,
+                        "needed": True,
+                        "action": "keep_regions",
+                        "regions_norm": [
+                            {"shape": "rect", "x": 0.07, "y": 0.03, "w": 0.86, "h": 0.274},
+                            {"shape": "rect", "x": 0.1, "y": 0.304, "w": 0.8, "h": 0.082},
+                        ],
+                    },
+                },
+            ]
+        }
+
+        constrained = precise_v1.dense_constrained_precision_repair_payload(
+            qa,
+            dense,
+            39.271,
+        )
+
+        missing, leak = constrained["issues"]
+        self.assertEqual((missing["start"], missing["end"]), (7.9, 8.06))
+        self.assertEqual(
+            [row["t"] for row in missing["suggested_regions_keyframes"]],
+            [7.9, 8.06],
+        )
+        self.assertEqual(leak["start"], 25.315)
+        self.assertEqual(
+            [row["t"] for row in leak["suggested_regions_keyframes"]],
+            [25.315, 25.58],
+        )
+        self.assertTrue(
+            constrained["meta"]["dense_constrained_precision_repair"]["applied"]
+        )
+
+        selected, selected_issues = precise_v1.select_precision_repair_payload(
+            qa,
+            dense,
+            39.271,
+        )
+        self.assertEqual(selected_issues, selected["issues"])
+
+    def test_mixed_precision_repair_requires_dense_evidence(self) -> None:
+        mixed = {
+            "pass": False,
+            "issues": [
+                {
+                    "type": "missing_material",
+                    "start": 7.9,
+                    "end": 9.0,
+                    "severity": "high",
+                    "suggested_action": "adjust_regions",
+                    "suggested_regions_keyframes": [
+                        {
+                            "t": 7.9,
+                            "regions_norm": [
+                                {"shape": "rect", "x": 0.25, "y": 0.05, "w": 0.5, "h": 0.35}
+                            ],
+                        }
+                    ],
+                }
+            ],
+        }
+        _payload, issues = precise_v1.select_precision_repair_payload(
+            mixed,
+            None,
+            39.271,
+        )
+        self.assertEqual(issues, [])
+
+        pure_overtrim = {
+            "pass": False,
+            "issues": [
+                {
+                    "type": "overtrimmed",
+                    "start": 4.0,
+                    "end": 4.3,
+                    "severity": "medium",
+                    "suggested_action": "adjust_regions",
+                    "suggested_regions_keyframes": [
+                        {
+                            "t": 4.0,
+                            "regions_norm": [
+                                {"shape": "rect", "x": 0.1, "y": 0.1, "w": 0.8, "h": 0.3}
+                            ],
+                        }
+                    ],
+                }
+            ],
+        }
+        _payload, issues = precise_v1.select_precision_repair_payload(
+            pure_overtrim,
+            None,
+            39.271,
+        )
+        self.assertEqual(issues, pure_overtrim["issues"])
+
+    def test_mixed_precision_repair_requires_dense_evidence_for_every_issue(self) -> None:
+        missing = {
+            "type": "missing_material",
+            "start": 7.9,
+            "end": 9.0,
+            "severity": "high",
+            "suggested_action": "adjust_regions",
+            "suggested_regions_keyframes": [
+                {
+                    "t": 7.9,
+                    "regions_norm": [
+                        {"shape": "rect", "x": 0.25, "y": 0.05, "w": 0.5, "h": 0.35}
+                    ],
+                }
+            ],
+        }
+        leak_without_dense_support = {
+            "type": "background_leak",
+            "start": 25.42,
+            "end": 26.4,
+            "severity": "high",
+            "suggested_action": "adjust_regions",
+            "suggested_regions_keyframes": [
+                {
+                    "t": 25.42,
+                    "regions_norm": [
+                        {"shape": "rect", "x": 0.07, "y": 0.03, "w": 0.86, "h": 0.274}
+                    ],
+                }
+            ],
+        }
+        dense_for_missing_only = {
+            "frames": [
+                {"time_sec": 8.0, "repair": {"material_present": True, "needed": False}},
+                {
+                    "time_sec": 8.06,
+                    "repair": {
+                        "material_present": False,
+                        "needed": True,
+                        "action": "full_green",
+                    },
+                },
+            ]
+        }
+
+        _payload, issues = precise_v1.select_precision_repair_payload(
+            {"pass": False, "issues": [missing, leak_without_dense_support]},
+            dense_for_missing_only,
+            39.271,
+        )
+
+        self.assertEqual(issues, [])
+
     def test_repeated_dense_rect_samples_downgrade_false_circle_leak(self) -> None:
         qa = {
             "overall_score": 85,

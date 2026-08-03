@@ -994,3 +994,18 @@
 - 同时修正一个真实策略洞：`background_leak + full_green/omit` 以前会退化成 source-card，可能保留幽灵框；现在只对这两个明确动作执行 omit。没有明确动作的 background leak 仍使用原 card 兜底。
 - 从生产拉回真实 source（22MB）、V7b plan/QA/case 到 `/tmp/remix-af628dc0-v7c.EiGmQM`。新规则精确产生 3 个事件：overtrim restore 2 units、background crop restore 3 units、phantom-window omit 3 units，`hard_ad_retained=true`。真实本地 V7c extraction render 为 48.432s/1080×1920；前后 contact sheet 人工确认：2.0–2.4s 路由器完整、8.08–8.42s OFFLINE 卡片收窄、32.74–32.8s 纯绿空窗、39.271s hard-ad 完整保留。
 - 定向测试 `75/75`，worker 全套 `772/772`，compileall 与 `git diff --check` 全过。Exclusive 与 267 paused variants 保持不动；待提交、CI、正常部署后只重试同一 master。
+
+### 2026-08-03 03:50–04:02 UTC — `c318444` CI/正常部署通过；同源第七个 master 重试
+
+- 修复以 `c3184444dddde1d72a4ffb6d67f2d44f4e50d584` 提交并正常推送 main。GitHub CI `30782827690` 的 release-governance（14s）与 verify 全部 success。部署窗口内 4 个旧 processing variants 自然完成，已验收六批收敛为 123 completed / 267 paused / 0 live / 0 failed；没有强杀任务。
+- 正常 `scripts/deploy-vps.sh` 全流程成功：locked deps、Next/TypeScript、20 pages、nginx、release identity 与 smoke 均通过。pre-build/pre-activation 离机备份分别为 `/Users/abdullaababakre/.parkourforge/backups/20260803T035703Z-44f15bab` 与 `/Users/abdullaababakre/.parkourforge/backups/20260803T035909Z-0b8029e2`；线上 health current=`c318444`，web/video-worker/exclusive-worker 均 active。
+- 部署后先创建 `pf-codex-monitor-c318444-af628dc0.service`，每 30s 写 `/data/parkourforge/runtime/ops/monitor-2026-08-03-c318444-job_af628dc0.jsonl`，首条已记录旧 FAILED 状态，第二条已记录新 PROCESSING 状态与正确 release。
+- 通过 authenticated batch-action 只 start `job_af628dc0`（requested=1、changed=1、skipped/missing=0）；没有恢复 267 variants、没有启动最后一个 master、没有启动 Exclusive。重试从缓存的 V5/V7b 证据链继续，04:02 UTC heartbeat 正常、`error_message=null`。
+
+### 2026-08-03 04:06–04:50 UTC — V7c 真实 QA 的宽时间猜测被本地实渲拦下；V8 改为 dense 证据约束
+
+- `job_af628dc0` 的 V7c 在生产确实执行，原先 3 项 blocker 被修复；随后真实 V7c QA 又报出 7.9–9.0s `missing_material` 与 25.42–26.4s `background_leak`。任务于 04:06:19 UTC 保持 fail closed，children=0；CTA 无 finding，267 个已验收 variants 和 Exclusive 继续 paused。
+- 没有盲信该 QA 的宽时间范围：本地把它直接作为 V8 输入后，真实渲染会在 8.1–8.9s 贴回原跑酷背景，并在 25.4s 后过度删掉已经出现的下方命令面板。该不安全结果仅留在本地临时目录，未提交、未部署。
+- 独立 dense frame audit 证据证明正确边界：OFFLINE 素材仅到 8.06s，8.06–8.96s 应为空窗，router 从约 8.96s 开始；25.315s 应仅保留上方面板，25.58s 起保留上下两个面板。V8 因此只能在有 dense 证据时进入混合 material/geometry 修复，并由 dense 重定时；无证据的混合修复仍拒绝。原有纯 overtrim 精确修复保持兼容。
+- 使用生产原始 source/V7c plan+QA/dense 96 帧在本机通过实际 selector 代码重新生成 V8 plan 和 48.432288s、1080×1920、带音轨视频；输出与先前人工验收的 safe constrained render 字节级一致（SHA-256 相同），`hard_ad_retained=true`。抽帧确认 7.9–8.06s 仅贴 OFFLINE，中间空窗不贴原画，25.315/25.58s 两阶段面板时序正确。
+- 操作员再次锁定素材合同：原视频只提供完整音频和单独 B-roll；成片模板始终是 Minecraft + 我方 Peter/Stewie + 我方字幕。Hard ad 也只取原音频、2 段产品视频和 1 张 coupon 图，不取原广告 Peter/整帧/CTA 版式。合同定向测试 193/193 通过；继续跑 worker 全套后才允许部署。

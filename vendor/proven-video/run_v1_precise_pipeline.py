@@ -1032,6 +1032,292 @@ def precision_overtrim_repair_issues(
     return blockers
 
 
+def precision_material_repair_issues(
+    qa_payload: dict[str, object],
+    hard_ad_start_sec: float | None,
+) -> list[dict[str, object]]:
+    """Return the finite v8 set when every blocker has exact source geometry.
+
+    After v7c, a reviewer can reveal both sides of the same correction: a card
+    omitted too aggressively (``missing_material``) and a neighboring region
+    that starts too early (``background_leak``).  The existing v8 repair
+    script already supports temporal keyframes for both, but its entry gate
+    admitted only an all-``overtrimmed`` set.  Admit the ordinary geometry
+    classes only when every finding provides concrete keep/adjust keyframes
+    before the authored hard-ad boundary.
+
+    This cannot green/omit content, cannot run on identity/subtitle/character/
+    wrong-region/manual/fallback findings, and remains the single final v8
+    attempt followed by a real full-video review.
+    """
+
+    scoped = scope_dense_payload_to_source_timeline(qa_payload, hard_ad_start_sec)
+    blockers = blocking_broll_issues(scoped)
+    if not blockers:
+        return []
+    allowed_types = {
+        "background_leak",
+        "missing_material",
+        "overtrimmed",
+        "undertrimmed",
+    }
+    for issue in blockers:
+        issue_type = (
+            str(issue.get("type") or "")
+            .strip()
+            .casefold()
+            .replace("-", "_")
+            .replace(" ", "_")
+        )
+        action = (
+            str(issue.get("suggested_action") or "")
+            .strip()
+            .casefold()
+            .replace("-", "_")
+            .replace(" ", "_")
+        )
+        keyframes = [
+            keyframe
+            for keyframe in list(issue.get("suggested_regions_keyframes") or [])
+            if isinstance(keyframe, dict)
+            and list(keyframe.get("regions_norm") or [])
+        ]
+        if (
+            issue_type not in allowed_types
+            or action not in {"adjust_regions", "keep_regions"}
+            or not keyframes
+        ):
+            return []
+    return blockers
+
+
+def dense_constrained_precision_repair_payload(
+    qa_payload: dict[str, object],
+    dense_frame_payload: dict[str, object] | None,
+    hard_ad_start_sec: float | None,
+) -> dict[str, object]:
+    """Constrain broad final-QA geometry with independently sampled truth.
+
+    Full-video QA can correctly identify a bad neighborhood while inventing a
+    much broader timing interval.  Blindly applying that interval restored raw
+    gameplay for ``job_af628dc0``: the reviewer claimed an OFFLINE card stayed
+    visible through 9.0s, while dense samples proved it disappeared at 8.06s
+    and a different router card did not appear until 8.96s.
+
+    Use the earlier independent dense frame audit only to narrow timing and
+    replace temporal keyframes; never use it to invent a new issue.  A
+    missing-material restore ends at the first dense ``material_present=false``
+    sample after a positive sample.  A leaking temporal region may use two or
+    more explicit dense keep repairs near the reported interval.  All other
+    findings retain the final review unchanged and still pass through the
+    strict v8 eligibility gate.
+    """
+
+    payload = dict(qa_payload or {})
+    scoped = scope_dense_payload_to_source_timeline(payload, hard_ad_start_sec)
+    issues = [item for item in list(scoped.get("issues") or []) if isinstance(item, dict)]
+    dense_frames = [
+        item
+        for item in list((dense_frame_payload or {}).get("frames") or [])
+        if isinstance(item, dict)
+    ]
+    if not issues or not dense_frames:
+        return scoped
+
+    constrained: list[dict[str, object]] = []
+    events: list[dict[str, object]] = []
+    for issue in issues:
+        updated = dict(issue)
+        issue_type = (
+            str(issue.get("type") or "")
+            .strip()
+            .casefold()
+            .replace("-", "_")
+            .replace(" ", "_")
+        )
+        try:
+            start = float(issue.get("start") or 0.0)
+            end = float(issue.get("end") or start)
+        except (TypeError, ValueError):
+            constrained.append(updated)
+            continue
+        nearby = sorted(
+            (
+                frame
+                for frame in dense_frames
+                if start - 0.25 <= float(frame.get("time_sec") or 0.0) <= end + 0.25
+            ),
+            key=lambda frame: float(frame.get("time_sec") or 0.0),
+        )
+
+        if issue_type == "missing_material":
+            positive_times: list[float] = []
+            negative_times: list[float] = []
+            for frame in nearby:
+                repair = frame.get("repair") if isinstance(frame.get("repair"), dict) else {}
+                material_present = repair.get("material_present")
+                time_sec = float(frame.get("time_sec") or 0.0)
+                if material_present is True:
+                    positive_times.append(time_sec)
+                elif material_present is False:
+                    negative_times.append(time_sec)
+            if positive_times:
+                first_positive = min(positive_times)
+                following_negative = next(
+                    (time_sec for time_sec in negative_times if time_sec > first_positive),
+                    None,
+                )
+                if following_negative is not None:
+                    clipped_end = min(end, following_negative)
+                    suggested = [
+                        keyframe
+                        for keyframe in list(issue.get("suggested_regions_keyframes") or [])
+                        if isinstance(keyframe, dict)
+                        and list(keyframe.get("regions_norm") or [])
+                    ]
+                    if clipped_end - start >= 0.04 and suggested:
+                        regions = list(suggested[0].get("regions_norm") or [])
+                        updated["end"] = round(clipped_end, 3)
+                        updated["suggested_regions_keyframes"] = [
+                            {"t": round(start, 3), "regions_norm": regions},
+                            {"t": round(clipped_end, 3), "regions_norm": regions},
+                        ]
+                        events.append(
+                            {
+                                "type": issue_type,
+                                "original": [round(start, 3), round(end, 3)],
+                                "constrained": [round(start, 3), round(clipped_end, 3)],
+                                "reason": "dense_material_absent_boundary",
+                            }
+                        )
+
+        elif issue_type in {"background_leak", "undertrimmed", "overtrimmed"}:
+            dense_keyframes: list[dict[str, object]] = []
+            for frame in nearby:
+                repair = frame.get("repair") if isinstance(frame.get("repair"), dict) else {}
+                action = str(repair.get("action") or "").strip().casefold()
+                regions = [
+                    region
+                    for region in list(repair.get("regions_norm") or [])
+                    if isinstance(region, dict)
+                ]
+                if (
+                    repair.get("needed") is True
+                    and action in {"keep_regions", "adjust_regions"}
+                    and regions
+                    and repair.get("material_present") is True
+                ):
+                    dense_keyframes.append(
+                        {
+                            "t": round(float(frame.get("time_sec") or 0.0), 3),
+                            "regions_norm": regions,
+                        }
+                    )
+            if len(dense_keyframes) >= 2:
+                updated["start"] = round(min(start, float(dense_keyframes[0]["t"])), 3)
+                updated["suggested_action"] = "adjust_regions"
+                updated["suggested_regions_keyframes"] = dense_keyframes
+                events.append(
+                    {
+                        "type": issue_type,
+                        "original": [round(start, 3), round(end, 3)],
+                        "constrained": [updated["start"], round(end, 3)],
+                        "reason": "dense_temporal_keyframes",
+                        "keyframe_times": [item["t"] for item in dense_keyframes],
+                    }
+                )
+
+        constrained.append(updated)
+
+    result = dict(scoped)
+    result["issues"] = constrained
+    meta = dict(result.get("meta") or {})
+    meta["dense_constrained_precision_repair"] = {
+        "applied": bool(events),
+        "events": events,
+    }
+    result["meta"] = meta
+    return result
+
+
+def select_precision_repair_payload(
+    qa_payload: dict[str, object],
+    dense_frame_payload: dict[str, object] | None,
+    hard_ad_start_sec: float | None,
+) -> tuple[dict[str, object], list[dict[str, object]]]:
+    """Select v8 input; mixed material repairs require independent evidence."""
+
+    scoped = scope_dense_payload_to_source_timeline(qa_payload, hard_ad_start_sec)
+    legacy_overtrim = precision_overtrim_repair_issues(scoped, hard_ad_start_sec)
+    if legacy_overtrim:
+        return scoped, legacy_overtrim
+    if not dense_frame_payload:
+        return scoped, []
+    constrained = dense_constrained_precision_repair_payload(
+        scoped,
+        dense_frame_payload,
+        hard_ad_start_sec,
+    )
+    meta = (
+        constrained.get("meta")
+        if isinstance(constrained.get("meta"), dict)
+        else {}
+    )
+    evidence = (
+        meta.get("dense_constrained_precision_repair")
+        if isinstance(meta.get("dense_constrained_precision_repair"), dict)
+        else {}
+    )
+    events = [
+        event
+        for event in list(evidence.get("events") or [])
+        if isinstance(event, dict)
+    ]
+    material_issues = precision_material_repair_issues(
+        scoped,
+        hard_ad_start_sec,
+    )
+
+    def issue_evidence_key(issue: dict[str, object]) -> tuple[str, float, float]:
+        issue_type = (
+            str(issue.get("type") or "")
+            .strip()
+            .casefold()
+            .replace("-", "_")
+            .replace(" ", "_")
+        )
+        try:
+            start = round(float(issue.get("start") or 0.0), 3)
+            end = round(float(issue.get("end") or start), 3)
+        except (TypeError, ValueError):
+            start = 0.0
+            end = 0.0
+        return issue_type, start, end
+
+    event_keys = {
+        (
+            str(event.get("type") or "").strip().casefold(),
+            round(float(list(event.get("original") or [0.0, 0.0])[0]), 3),
+            round(float(list(event.get("original") or [0.0, 0.0])[1]), 3),
+        )
+        for event in events
+        if len(list(event.get("original") or [])) == 2
+    }
+    # One dense event on one finding must not unlock a neighboring raw QA
+    # guess. Every blocking material/geometry finding needs its own independent
+    # timing evidence before this mixed repair can run.
+    if (
+        not bool(evidence.get("applied"))
+        or not material_issues
+        or any(issue_evidence_key(issue) not in event_keys for issue in material_issues)
+    ):
+        return scoped, []
+    return constrained, precision_material_repair_issues(
+        constrained,
+        hard_ad_start_sec,
+    )
+
+
 def final_explicit_residual_cleanup_issues(
     qa_payload: dict[str, object],
     hard_ad_start_sec: float | None,
@@ -3451,20 +3737,28 @@ def main() -> int:
         }
 
     # ------------------------------------------------------------------
-    # v8 — one precision crop-expansion repair.
+    # v8 — one precision material/geometry repair.
     #
     # Residual cleanup is deliberately omission-oriented.  A final reviewer
-    # can instead find that a clean source panel was cropped too tightly (for
-    # example, only the right pane of Settings survived).  Reuse the normal QA
-    # repairer exactly once when every remaining blocker is an explicit
-    # overtrimmed/adjust-regions finding, then re-render and re-review.  This is
-    # not a generic forced-delivery path and cannot waive mixed leak classes.
+    # can instead find that a clean source panel was cropped too tightly or
+    # omitted next to a region whose activation timing is wrong. Reuse the
+    # normal QA repairer exactly once when every remaining blocker is an
+    # ordinary geometry/material finding with explicit keep/adjust keyframes,
+    # then re-render and re-review. This is not a generic forced-delivery path
+    # and cannot waive identity/subtitle/character/wrong-region classes.
     # ------------------------------------------------------------------
     overtrim_plan_path: Path | None = None
     overtrim_video_path: Path | None = None
     overtrim_qa_path: Path | None = None
-    overtrim_issues = precision_overtrim_repair_issues(
+    dense_frame_payload: dict[str, object] | None = None
+    dense_frame_path = Path(
+        str((repair_fallback.get("dense_keep_v5") or {}).get("frames") or "")
+    )
+    if dense_frame_path.is_file():
+        dense_frame_payload = read_json(dense_frame_path)
+    precision_repair_source_payload, overtrim_issues = select_precision_repair_payload(
         selected_final_qa_payload,
+        dense_frame_payload,
         args.hard_ad_start_sec,
     )
     if (
@@ -3480,6 +3774,10 @@ def main() -> int:
             overtrim_qa_dir
             / f"{overtrim_video_path.stem}_full_video_final_qa.json"
         )
+        overtrim_repair_source_path = (
+            run_dir / f"{stem}_full_video_v8_precision_repair_source.json"
+        )
+        write_json(overtrim_repair_source_path, precision_repair_source_payload)
         steps.append(
             run_step(
                 "apply_precision_overtrim_repairs_v8",
@@ -3489,7 +3787,7 @@ def main() -> int:
                     "--full-plan",
                     str(selected_plan),
                     "--qa",
-                    str(selected_final_qa_path),
+                    str(overtrim_repair_source_path),
                     "--negative-profile",
                     str(negative_profile_path),
                     "--output",
