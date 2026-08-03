@@ -94,6 +94,142 @@ def residual_non_fatal_qa() -> dict[str, object]:
 
 
 class ResidualCleanupHardAdScopeTests(unittest.TestCase):
+    def test_v7c_accepts_explicit_mixed_geometry_and_phantom_window_repairs(self) -> None:
+        """Production job_af628dc0 may spend its final bounded cleanup round."""
+
+        payload = {
+            "pass": False,
+            "issues": [
+                {
+                    "start": 2.0,
+                    "end": 2.4,
+                    "severity": "medium",
+                    "type": "overtrimmed",
+                    "suggested_action": "adjust_regions",
+                    "suggested_regions_keyframes": [
+                        {
+                            "t": 2.0,
+                            "regions_norm": [
+                                {"shape": "rect", "x": 0.035, "y": 0.1, "w": 0.93, "h": 0.28}
+                            ],
+                        }
+                    ],
+                },
+                {
+                    "start": 8.08,
+                    "end": 8.42,
+                    "severity": "high",
+                    "type": "background_leak",
+                    "suggested_action": "adjust_regions",
+                    "suggested_regions_keyframes": [
+                        {
+                            "t": 8.08,
+                            "regions_norm": [
+                                {"shape": "rect", "x": 0.19, "y": 0.05, "w": 0.62, "h": 0.35}
+                            ],
+                        }
+                    ],
+                },
+                {
+                    "start": 32.74,
+                    "end": 32.8,
+                    "severity": "high",
+                    "type": "background_leak",
+                    "suggested_action": "full_green",
+                    "suggested_regions_keyframes": [],
+                },
+            ],
+        }
+
+        issues = precise_v1.final_explicit_residual_cleanup_issues(payload, 39.271)
+
+        self.assertEqual(len(issues), 3)
+        recovered, events = precise_v1.build_production_safe_fallback_plan(
+            {
+                "frames": [
+                    keep_frame(0.0),
+                    keep_frame(2.0),
+                    keep_frame(2.4),
+                    keep_frame(8.08),
+                    keep_frame(8.42),
+                    keep_frame(32.74),
+                    keep_frame(32.8),
+                    keep_frame(39.271),
+                    keep_frame(40.0),
+                ]
+            },
+            issues,
+            39.271,
+        )
+        self.assertEqual(
+            [event["strategy"] for event in events],
+            ["restore_regions", "restore_regions", "omit"],
+        )
+        hard_ad_frame = next(
+            frame for frame in recovered["frames"] if frame["time_sec"] == 39.271
+        )
+        self.assertEqual(hard_ad_frame["action"], "keep_regions")
+
+    def test_v7c_mixed_cleanup_rejects_unsafe_or_implicit_findings(self) -> None:
+        base = {
+            "start": 2.0,
+            "end": 2.4,
+            "severity": "high",
+            "suggested_action": "adjust_regions",
+            "suggested_regions_keyframes": [
+                {
+                    "t": 2.0,
+                    "regions_norm": [
+                        {"shape": "rect", "x": 0.1, "y": 0.1, "w": 0.5, "h": 0.3}
+                    ],
+                }
+            ],
+        }
+        unsafe = (
+            {**base, "type": "subtitle_leak"},
+            {**base, "type": "character_leak"},
+            {**base, "type": "wrong_region"},
+            {**base, "type": "missing_material"},
+            {
+                **base,
+                "type": "background_leak",
+                "suggested_action": "manual_review",
+            },
+            {
+                **base,
+                "type": "overtrimmed",
+                "suggested_regions_keyframes": [],
+            },
+        )
+        for issue in unsafe:
+            with self.subTest(issue=issue):
+                self.assertEqual(
+                    precise_v1.final_explicit_residual_cleanup_issues(
+                        {"pass": False, "issues": [issue]},
+                        39.271,
+                    ),
+                    [],
+                )
+
+        # Findings wholly inside the authored CTA are outside this repair rung.
+        self.assertEqual(
+            precise_v1.final_explicit_residual_cleanup_issues(
+                {
+                    "pass": False,
+                    "issues": [
+                        {
+                            **base,
+                            "type": "background_leak",
+                            "start": 40.0,
+                            "end": 40.3,
+                        }
+                    ],
+                },
+                39.271,
+            ),
+            [],
+        )
+
     def test_v7c_accepts_only_repaired_single_card_edge_sliver(self) -> None:
         payload = {
             "overall_score": 40,

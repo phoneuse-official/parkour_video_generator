@@ -142,6 +142,12 @@ def broll_safe_fallback_strategy(issue: Any) -> str:
     }:
         action = normalize_extraction_issue_type(issue.get("suggested_action"))
         keyframes = issue.get("suggested_regions_keyframes")
+        # An explicit full_green/omit action means the source panel has
+        # disappeared. Turning that interval into a source card preserves the
+        # phantom keep the reviewer asked us to remove. Geometry-free leaks
+        # without this exact action keep the conservative card fallback below.
+        if issue_type == "background_leak" and action in {"full_green", "omit"}:
+            return "omit"
         if action in {"keep_regions", "adjust_regions"} and isinstance(keyframes, list) and keyframes:
             return "restore_regions"
     if not issue_blocks_broll_release(issue):

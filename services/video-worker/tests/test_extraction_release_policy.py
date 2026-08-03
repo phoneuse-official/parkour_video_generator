@@ -96,6 +96,15 @@ class ExtractionReleasePolicyTests(unittest.TestCase):
             "source_card",
         )
         self.assertEqual(
+            broll_safe_fallback_strategy(
+                {
+                    "type": "background_leak",
+                    "suggested_action": "full_green",
+                }
+            ),
+            "omit",
+        )
+        self.assertEqual(
             broll_safe_fallback_strategy({"type": "subtitle_leak"}),
             "omit",
         )

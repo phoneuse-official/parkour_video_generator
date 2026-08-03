@@ -954,3 +954,43 @@
 - 真实生产 fixture（V7b selected plan + 已污染 sidecar + negative profile）在本机回放：10.0s 保持 `full_green`、stabilizer filled=0；B-roll 分组从错误的 `[5,14]` 拆成 `[5,10]` 与 `[11,14]`，任何资产都不跨越 10–11s 空窗；完整正文分组为 `[0,2.72] / [5,10] / [11,14] / [18,21.55] / [36,41]`。定向 `41/41`、worker 全套 `770/770`、py_compile 与 diff check 通过；待提交、正常部署后重试同一 master。
 - 部署前本地真实渲染使用同一生产 source、V7b selected plan/case video、negative profile、speaker/subtitle track、Minecraft plate 与 hard-ad 三件独立素材；从修复后 sidecar 新生成 5 件正文 B-roll（3 video + 2 image）。真实合成片 55.6s、H.264 + AAC、51,344,306 bytes；debug 证明 `standalone_image_video_assets_no_chroma_key`、正文 580 独立资产帧、hard ad=`minecraft_plus_extracted_product_broll` 273/273 帧、我方人物 262 帧、source-region/safe-fallback=0、Peter 不镜像。
 - 本地 contact sheet 逐格人工复核：10.5s 只有 Minecraft + 我方 Interview Peter，不再跨空窗贴回原跑酷画面；正文只显示单独裁出的图/视频 B-roll；hard ad 按原音轨依次显示 2 段产品录屏 + 1 张 `interviewpeter20` 优惠图，画布仍是 Minecraft + 我方 Peter/Stewie。本地 compose proof、material-preservation 与 residue gate 全部通过（repair-grade residue=0）。
+
+### 2026-08-03 02:13–02:24 UTC — `60fea85` CI 与正常部署通过；同源 master 重试启动
+
+- 修复以 `60fea85ccfd3aff80c36073263c59b94ad3c306b` 推送 main；GitHub CI `30778764005` 的 release-governance（13s）与 verify（4m37s）全部成功。首次 git smart-HTTP push 遇 GitHub `429 / Retry-After: 300`，改用同一受权 GitHub Git Database API 原子创建 blob/tree/commit/ref；限流解除后正常 fetch 到本地，本地/远端树一致。
+- 部署前生产 live job=0，218 个未验收 variants 保持 PAUSED，Exclusive 继续暂停。正常 `scripts/deploy-vps.sh` 成功；locked deps、Next/TypeScript、20 pages、nginx、release identity 与 smoke 全过；pre-build/pre-activation 离机备份为 `/Users/abdullaababakre/.parkourforge/backups/20260803T021841Z-4f50542d` 与 `/Users/abdullaababakre/.parkourforge/backups/20260803T022049Z-4685486c`。线上 health 报告 current=`60fea85`，web/video-worker 活跃。
+- 部署后立即启动 `pf-codex-monitor-60fea85-12bc4453.service`，每 30s 写 `/data/parkourforge/runtime/ops/monitor-2026-08-03-60fea85-job_12bc4453.jsonl`。通过 authenticated batch-action 只重试同一 `job_12bc4453`（changed=1、skipped/missing=0）；不恢复 variants、不启动新 master，直到该 master 与前 3 个 variants 实物复验通过。
+
+### 2026-08-03 02:24–02:33 UTC — 第六个 master 生产通过；65 个 variants 原子 fanout
+
+- 同源 `job_12bc4453` 复用 V4→V7b 缓存后进入新管线；选中的 full plan 在 10.0–11.0s 继续为显式 `full_green`，重建 sidecar 与 stabilizer 没有再把它复活。本轮 residue/green-QA 减法又删除 36–41s 服务器错误/网络图组；最终 ledger 是 4 件独立素材（2 video + 2 image）、覆盖 14.27s，超过 6.967s 门槛，无任何资产跨越 10–11s。
+- 生产 Background Composite 第一次就通过；material-preservation ok，repair-grade residue=0（上版同源为 1）。master 于 02:30:59 UTC COMPLETED，quality proof=`ok=true`、retained=14.27s/required=6.967s、broll=4（2 video + 2 image）、product windows=3、Peter=`peter_interviewcoder`。成片 52,032,786 bytes；compose debug 为正文 standalone=430 frames、hard ad=`minecraft_plus_extracted_product_broll` 273/273、我方人物 262 frames、source-region/safe-fallback=0、Peter 不镜像。
+- 生产 master contact sheet 固化在 `/data/parkourforge/runtime/ops/job_12bc4453-review/master-contact.jpg` 并人工通过：10.5s 只有 Minecraft + 我方 Peter/字幕；正文只有独立 B-roll；CTA 是 2 段产品录屏 + 1 张优惠图，原音轨和我方 Peter/Stewie/字幕保持。fanout 同事务恰好创建 65 个唯一 variants；自动 claim v1–v3 后，其余 62 个用 authenticated batch-action 全部 pause（requested/changed=62/62，skipped/missing=0）。
+
+### 2026-08-03 02:31–02:45 UTC — 第六个 master 前三 variants 实物通过
+
+- `job_12bc4453_v1_90b228` / `v2_28e3e3` / `v3_ea17b2` 依次于 02:39:56 / 02:42:14 / 02:44:12 UTC COMPLETED，0 failed；其余 62 个继续 PAUSED。三份 content-addressed artifacts 分别为 `c8465b6...` / `9ae7ad8...` / `a63ead3...`，大小 49,978,743 / 60,101,362 / 47,328,409 bytes，全部 `availability=available`、无 supersede 且文件真实存在。
+- 直接从三份持久 artifact 生成 v1/v2/v3 正文 + CTA contact sheet，固化在 `/data/parkourforge/runtime/ops/job_12bc4453-review/`，合并版为 `variants-v1-v3-contact.jpg`。逐格人工通过：三支均只显示独立 Google/服务器/网络 B-roll + 各自 Minecraft/Roblox 背景 + 我方字幕/人物；10–11s 空窗无原画面；CTA 三件素材顺序正确。三支 Peter 均为黄色 `peter_interviewcoder`且无镜像；背景、Stewie 皮肤、人物位置与字幕样式存在真实变体差异。
+- 通过 authenticated batch-action 启动第七个预建 master `job_af628dc0`，并分批恢复 canary + 前五个已验收 master 剩余的 280 个 variants。恢复完成后聚合为 110 completed / 4 processing / 276 queued / 0 paused / 0 failed；新 master 在 Subtitle Analysis 72%。新增专用 monitor `pf-codex-monitor-60fea85-af628dc0.service`，每 30s 写 `/data/parkourforge/runtime/ops/monitor-2026-08-03-60fea85-job_af628dc0.jsonl`；进入最终合成前将再次暂停未开工 variants。
+
+### 2026-08-03 03:18–03:20 UTC — 第七个 master 进入 V5 修复；再次确认素材仓语义
+
+- 操作员再次强调：hard ad 的“提取”与正文完全同义，源视频只提供原始音频时间线和可单独贴回的 B-roll 素材；不是重制广告内容，也不是把 hard ad 原整段或原 Peter 接到末尾。InterviewCoder CTA 只能取源广告中的 2 段产品视频 + 1 张 coupon 图，再装进 Minecraft + 我方 `peter_interviewcoder`/Stewie + 我方字幕的固定模板。该定义继续作为 master/variant 实物验收的唯一标准。
+- `job_af628dc0` 初次 Final QA 后进入 `Precise Extract · V5 Repair`，03:18–03:20 UTC 持续每 12–16 秒刷新 heartbeat，`error_message=null`。修复样本目录持续从约 5.96s 推进到 7.32s，文件时间连续更新，证明不是停滞或死锁。
+- 同期已验收六批 variants 为 114 completed / 4 processing / 272 queued / 0 failed，磁盘可用约 49.4–50GB；Exclusive 两个 120 goal 继续暂停，未与 Remix 抢占产能。
+
+### 2026-08-03 03:27–03:40 UTC — 第七个 master 连续收敛至 V7b；建立 fanout 验收窗口
+
+- `job_af628dc0` 的 V5 dense repair 跑完 96 个采样点（末端约 48.35s）后进入 Final QA。V5 QA 发现 19–20s、29.17–29.58s、32.42–33s 三处正文背景漏点，均建议 `full_green`；hard-ad boundary=39.271s，CTA 无 issue。管线据此生成 V6 safe-fallback 视频。
+- V6 QA 继续检出 2.795–3.42s 裁切框过宽，以及 6.42–7s、19.278–19.795s、29.17–29.58s 三处正文空窗，全部仍在 CTA 前；管线生成 V7 residual-cleanup。V7 QA 再定位 2.715–6.96s、25–25.2s、29.3–33s 裁切框过宽和 29.09–29.3s 空窗，随即生成 V7b。三轮均为明确的正文独立 B-roll 减法/细裁，没有原整帧或 hard-ad 放宽。
+- V7b 全片与 QA review 文件已生成，专用 monitor 心跳连续、`error_message=null`。为避免 master 完成后的 65 个新 variants 被旧队列淹没，使用 authenticated batch-action 暂停已验收六批中 267 个尚未开工 variants；另外 4 个 processing 不强杀并继续自然完成。动作后聚合为 119 completed / 4 processing / 267 paused / 0 failed。
+- Exclusive 两个 120 goal 仍保持 paused；未启动任何未验收 master 或其 children。
+
+### 2026-08-03 03:40–03:50 UTC — 第七个 master 在 V7b 正确阻断；V7c 混合显式修复本地实物通过
+
+- `job_af628dc0` 的 V7b post-render QA 最终仍有 3 项：2.0–2.4s `overtrimmed + adjust_regions`（路由器面板被过早缩窄）、8.08–8.42s `background_leak + adjust_regions`（OFFLINE 面板框过宽）、32.74–32.8s `background_leak + full_green`（面板消失后的 60ms 幽灵框）。三项均在 hard-ad 39.271s 之前，CTA 无 issue；任务于 03:43:42 UTC 正确 FAILED、children=0，没有发布脏 master。
+- 根因不是恢复器不会修，而是 V7c 的入口仅允许“所有 blocker 都是 background_leak + adjust_regions”。这次三项都有明确安全动作，但属于 overtrimmed 调框 + background 调框 + background 空窗的混合集合，因此 V7c 被跳过，后面的生产 B-roll 必须保留合同又禁止 no-B-roll 诊断降级，任务直接失败。
+- 修复保持有限：新增 `final_explicit_residual_cleanup_issues`，V7c 只接受 CTA 前的 `background_leak/overtrimmed/undertrimmed`，且每项必须是带具体 keyframe 的 adjust/keep，或 background leak 的显式 `full_green/omit`。subtitle/character/identity/wrong-region/missing-material/manual/fallback/无坐标及 CTA 内 finding 全部拒绝；没有新增循环，仍只有 v7/v7b/v7c 三轮。
+- 同时修正一个真实策略洞：`background_leak + full_green/omit` 以前会退化成 source-card，可能保留幽灵框；现在只对这两个明确动作执行 omit。没有明确动作的 background leak 仍使用原 card 兜底。
+- 从生产拉回真实 source（22MB）、V7b plan/QA/case 到 `/tmp/remix-af628dc0-v7c.EiGmQM`。新规则精确产生 3 个事件：overtrim restore 2 units、background crop restore 3 units、phantom-window omit 3 units，`hard_ad_retained=true`。真实本地 V7c extraction render 为 48.432s/1080×1920；前后 contact sheet 人工确认：2.0–2.4s 路由器完整、8.08–8.42s OFFLINE 卡片收窄、32.74–32.8s 纯绿空窗、39.271s hard-ad 完整保留。
+- 定向测试 `75/75`，worker 全套 `772/772`，compileall 与 `git diff --check` 全过。Exclusive 与 267 paused variants 保持不动；待提交、CI、正常部署后只重试同一 master。

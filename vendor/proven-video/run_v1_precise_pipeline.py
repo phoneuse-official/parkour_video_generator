@@ -1032,6 +1032,64 @@ def precision_overtrim_repair_issues(
     return blockers
 
 
+def final_explicit_residual_cleanup_issues(
+    qa_payload: dict[str, object],
+    hard_ad_start_sec: float | None,
+) -> list[dict[str, object]]:
+    """Return the finite v7c set when every blocker has an explicit repair.
+
+    Production job ``job_af628dc0`` reached v7b with three individually
+    repairable findings: one overtrimmed rectangle with replacement geometry,
+    one leaking rectangle with replacement geometry, and one 60 ms phantom
+    rectangle explicitly marked ``full_green``.  The previous v7c predicate
+    only admitted an all-background-leak/all-adjust-regions set, so it skipped
+    this safe mixed repair and failed without attempting the actions the
+    reviewer supplied.
+
+    Keep this rung narrow and finite.  It may only tighten/restore ordinary
+    source-card geometry or omit an explicitly empty background-leak window,
+    all before the authored hard-ad boundary.  Missing material, identity,
+    person/character/subtitle, wrong-region, fallback/manual-review, and any
+    geometry-free crop request remain fail-closed.
+    """
+
+    blockers = residual_issues_before_hard_ad(qa_payload, hard_ad_start_sec)
+    if not blockers:
+        return []
+    geometry_types = {"background_leak", "overtrimmed", "undertrimmed"}
+    for issue in blockers:
+        issue_type = (
+            str(issue.get("type") or "")
+            .strip()
+            .casefold()
+            .replace("-", "_")
+            .replace(" ", "_")
+        )
+        action = (
+            str(issue.get("suggested_action") or "")
+            .strip()
+            .casefold()
+            .replace("-", "_")
+            .replace(" ", "_")
+        )
+        keyframes = [
+            keyframe
+            for keyframe in list(issue.get("suggested_regions_keyframes") or [])
+            if isinstance(keyframe, dict)
+            and list(keyframe.get("regions_norm") or [])
+        ]
+        if issue_type == "background_leak" and action in {"full_green", "omit"}:
+            continue
+        if (
+            issue_type in geometry_types
+            and action in {"adjust_regions", "keep_regions"}
+            and keyframes
+        ):
+            continue
+        return []
+    return blockers
+
+
 def accept_contextually_verified_rect_warning(
     qa_payload: dict[str, object],
     dense_payload: dict[str, object] | None,
@@ -3209,12 +3267,14 @@ def main() -> int:
             }
 
     # v7b can turn timing corrections into clean, stable panels and thereby
-    # expose the final crop edge at full-video scale. Allow one last bounded
-    # crop-only cleanup. This remains finite (v7/v7b/v7c), re-renders before
-    # review, never touches the protected hard-ad tail, and cannot waive fatal
-    # identity/subtitle/character/wrong-region classes.
+    # expose the final crop edge or a sub-frame phantom keep at full-video
+    # scale. Allow one last bounded cleanup only when *every* remaining blocker
+    # supplies an explicit geometry/empty-window repair. This remains finite
+    # (v7/v7b/v7c), re-renders before review, never touches the protected
+    # hard-ad tail, and cannot waive fatal identity/subtitle/character/
+    # wrong-region/missing-material classes.
     third_residual_cleanup: dict[str, object] = {}
-    final_crop_blockers = residual_issues_before_hard_ad(
+    final_crop_blockers = final_explicit_residual_cleanup_issues(
         selected_final_qa_payload,
         args.hard_ad_start_sec,
     )
@@ -3224,14 +3284,6 @@ def main() -> int:
         and not bool(gate_result.get("release_ready"))
         and not fatal_recovery_blocked
         and final_crop_blockers
-        and all(
-            str(issue.get("type") or "").strip().casefold().replace("-", "_")
-            == "background_leak"
-            and str(issue.get("suggested_action") or "").strip().casefold()
-            == "adjust_regions"
-            and bool(issue.get("suggested_regions_keyframes"))
-            for issue in final_crop_blockers
-        )
     ):
         third_residual_cleanup = run_bounded_residual_cleanup_round(
             original=original,
