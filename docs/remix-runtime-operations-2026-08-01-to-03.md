@@ -1273,3 +1273,15 @@
 - 第四批全量验收通过后，从五个仍有余量的来源各恢复 8 个精确 PAUSED variants：`job_4afb44d5` 25–32、`job_8a5fc315` 20–27、`job_12bc4453` 22–29、`job_af628dc0` 20–27、`job_e6103ade` 12–19。
 - authenticated batch-action 响应为 requested/changed=40/40、skipped=0、missing=0；启动后权威状态为 4 PROCESSING / 36 QUEUED。继续执行全局最多 4 processing、FAILED/PAUSED 或终态后 90 秒仍无 available artifact 即停止的门禁。
 - 本批独立有界监测已启动；Exclusive 不恢复，下一次扩量仍以本批 40/40 持久交付与跨来源实物质量通过为前提。
+
+### 2026-08-03 18:55–19:03 UTC — 第五批首波 4/40 与实物抽检通过
+
+- 首波 4 个 variants 全部 COMPLETED，0 FAILED / 0 PAUSED / 0 artifact overdue；四个槽位继续由队列自然补位，没有提高并发。
+- 从 artifact authority 直接取得 `job_4afb44d5` variant 25 的持久 MP4，生成全片与最后 16 秒 CTA contact sheets，证据固化在 `/data/parkourforge/runtime/ops/fifth-batch-visual/4afb-v25-*.jpg`。
+- 人工逐格通过：正文持续为 Minecraft + 我方正向 `peter_interviewcoder`/Stewie/字幕，来源 B-roll 以独立卡片出现；CTA 在相同模板里依次出现两段产品视频与 coupon 图。未见原片整帧、旧 Peter、绿幕布局、raw CTA 或 master-in-master。
+
+### 2026-08-03 19:24–19:25 UTC — 第五批 `job_4afb44d5` 8/8 收口
+
+- `job_4afb44d5` 本批 variant 25–32 精确 8/8 COMPLETED；第五批整体达到 10/40，仍为 0 FAILED / 0 PAUSED / 0 artifact overdue。
+- 对该来源 8 份终态交付逐条复核：每份恰好 1 条 available remix artifact，持久文件存在/尺寸、source key、group/delivery root 与 semantic alias 全部一致，0 errors。
+- `job_8a5fc315` 已接管释放的槽位；全局仍限制为最多 4 processing，没有把来源收口当成提高并发的理由。
