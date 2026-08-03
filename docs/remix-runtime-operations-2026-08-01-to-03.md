@@ -1241,3 +1241,10 @@
 - 第四批监测总数达到 10/40 时，没有直接把总数误当成 `job_10beb0a9` 收口；逐行权威检查当时仍显示 variant 65 PROCESSING，第 10 份实为来自 `job_4afb44d5`。
 - variant 65 真正进入 COMPLETED 且 artifact available 后重跑验收：本批 variant 58–65 精确 8/8 COMPLETED，每份都只有 1 条 available remix artifact，文件存在/尺寸、source key、group/delivery root 和 semantic alias 全部一致，0 errors。
 - `job_10beb0a9` 的 65 个 children 现在权威状态为 `COMPLETED: 65`，没有 PAUSED/FAILED/live 残留。第四批其他来源继续按原并发和 artifact 门禁运行。
+
+### 2026-08-03 17:10–17:43 UTC — 第四批 `job_4afb44d5` 8/8 收口，20/40 中点验收通过
+
+- `job_4afb44d5` 本批 variant 17–24 精确 8/8 COMPLETED；每份都只有 1 条 available remix artifact，文件存在/尺寸、source key、group/delivery root 和 semantic alias 全部一致，0 errors。
+- 第四批中点精确为 20 COMPLETED / 4 PROCESSING / 16 QUEUED / 0 FAILED / 0 artifact overdue；完成分布为 `job_10beb0a9` 8、`job_4afb44d5` 8、`job_8a5fc315` 4。
+- 20/20 持久交付独立复核通过，artifact 登记延迟为 2.680–25.887s，中位数 15.348s。
+- 从持久 artifact 抽检 `job_8a5fc315` variant 15 全片与 CTA，contact sheets 固化在 `/data/parkourforge/runtime/ops/fourth-batch-visual/`。逐格通过：正文保持跑酷画布 + 我方正向 Interview Peter/Stewie/字幕，CTA 是两段产品视频 + coupon 图，没有原片整帧、旧 Peter、raw CTA、绿幕式布局或 master-in-master。
