@@ -1201,3 +1201,8 @@
 - 前 4 个 variants 全部 COMPLETED，0 FAILED / 0 artifact overdue；前三份持久 artifact 在抽检时均已 available，文件可读。全局仍严格 4 processing，新任务只在旧任务终态后补位。
 - 从 artifact authority 直接取 `job_4afb44d5` variant 10 和 `job_8a5fc315` variant 4，分别生成全片 4×3 与 CTA 4×2 contact sheets，固化在 `/data/parkourforge/runtime/ops/third-batch-visual/`。
 - 人工逐格通过：正文画布是持续的跑酷背景 + 我方正向 `peter_interviewcoder` / Stewie + 我方字幕，来源内容只以独立 B-roll 卡片按时间线进入。CTA 都完整显示 live-interview 产品视频、DSA 产品视频和 coupon 图；没有旧 Peter、原片整帧/raw CTA、绿幕套娃或 master-in-master。
+
+### 2026-08-03 14:36–14:38 UTC — 第三批首个 master 8/8 持久交付收口
+
+- `job_4afb44d5` 本批 variant 9–16 全部 COMPLETED，第三批整体达到 10/40，仍为 0 FAILED / 0 artifact overdue。
+- 对该 master 的 8 条完成行做独立全量验证：8/8 各自恰好 1 条 remix artifact，availability、文件存在/尺寸、source key、group/delivery root 和 `remix:<job_id>` alias 全部一致，0 errors。
