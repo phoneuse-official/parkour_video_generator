@@ -73,3 +73,8 @@
 - `job_4afb44d5` 本批 variant 49–56 精确 8/8 COMPLETED；第八批达到 11/40，继续 0 FAILED / 0 PAUSED / 0 artifact overdue。
 - 8/8 来源级持久交付验收通过：每份恰好 1 条 available remix artifact，真实文件存在/尺寸、source key、group/delivery root 与 semantic alias 全部一致，0 errors。
 - 期间一份合成任务曾在 DB 停留 10% 约 5 分钟，但真实 mosaic 文件持续增长，随后自行推进到 68% 并正常完成；没有误重启或重复投放活任务。
+
+### 2026-08-04 03:23 UTC — 第八批 `job_8a5fc315` 8/8 收口
+
+- `job_8a5fc315` 本批 variant 44–51 精确 8/8 COMPLETED；第八批达到 18/40，继续 0 FAILED / 0 PAUSED / 0 artifact overdue。
+- 8/8 来源级持久交付验收通过：每份恰好 1 条 available remix artifact，真实文件存在/尺寸、source key、group/delivery root 与 semantic alias 全部一致，0 errors。
