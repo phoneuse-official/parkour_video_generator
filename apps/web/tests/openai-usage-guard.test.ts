@@ -383,7 +383,7 @@ describe("OpenAI cross-process usage guard", () => {
   it("keeps the OpenAI response deadline armed through body consumption", async () => {
     const attemptDir = path.join(generatedDir, "openai-body-timeout");
     const source = [
-      "globalThis.fetch = async (_input, init) => new Response(new ReadableStream({ start(controller) { init?.signal?.addEventListener('abort', () => controller.error(new DOMException('Aborted', 'AbortError')), { once: true }); } }), { status: 200, headers: { 'content-type': 'application/json' } });",
+      "globalThis.fetch = async () => new Response(new ReadableStream({ start() { /* deliberately ignore AbortSignal and never finish */ } }), { status: 200, headers: { 'content-type': 'application/json' } });",
       "const { openaiStructuredOutput } = await import('./lib/_node/openaiClient.ts');",
       "const startedAt = Date.now();",
       "try {",

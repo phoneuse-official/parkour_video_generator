@@ -949,57 +949,68 @@ export async function openaiStructuredOutput<T>({
     ? configuredTimeoutMs
     : Math.max(1, Math.min(configuredTimeoutMs, Math.floor(requestedTimeoutMs)));
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), timeoutMs);
-  let response: Response;
+  let timeout: ReturnType<typeof setTimeout> | null = null;
+  const deadline = new Promise<never>((_resolve, reject) => {
+    timeout = setTimeout(() => {
+      controller.abort();
+      // A gateway may ignore AbortSignal after returning response headers.
+      // Reject independently so both fetch and complete body consumption have
+      // a real wall-clock boundary on every supported Node runtime.
+      reject(new DOMException("OpenAI response deadline exceeded", "AbortError"));
+    }, timeoutMs);
+  });
   let payload: ResponseOutput;
   try {
-    response = await fetchWithRetry(`${openAIApiBase()}/responses`, {
-      method: "POST",
-      signal: controller.signal,
-      headers: {
-        Authorization: `Bearer ${getOpenAIApiKey()}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
-        model,
-        input: [
-          {
-            role: "user",
-            content,
-          },
-        ],
-        max_output_tokens: maxOutputTokens,
-        temperature,
-        ...(reasoningEffort ? { reasoning: { effort: reasoningEffort } } : {}),
-        text: {
-          format: {
-            type: "json_schema",
-            name: schemaName,
-            strict: true,
-            schema,
-          },
+    const request = (async (): Promise<ResponseOutput> => {
+      const response = await fetchWithRetry(`${openAIApiBase()}/responses`, {
+        method: "POST",
+        signal: controller.signal,
+        headers: {
+          Authorization: `Bearer ${getOpenAIApiKey()}`,
+          "Content-Type": "application/json",
         },
-      }),
-    }, Math.max(1, Math.min(4, Math.floor(requestAttempts))), () =>
-      claimOpenAIUsageBudget("responses", model));
+        body: JSON.stringify({
+          model,
+          input: [
+            {
+              role: "user",
+              content,
+            },
+          ],
+          max_output_tokens: maxOutputTokens,
+          temperature,
+          ...(reasoningEffort ? { reasoning: { effort: reasoningEffort } } : {}),
+          text: {
+            format: {
+              type: "json_schema",
+              name: schemaName,
+              strict: true,
+              schema,
+            },
+          },
+        }),
+      }, Math.max(1, Math.min(4, Math.floor(requestAttempts))), () =>
+        claimOpenAIUsageBudget("responses", model));
 
-    if (!response.ok) {
-      const body = await response.text();
-      rememberProviderUnavailable("responses", model, response.status, body);
-      await recordOpenAIUsage({
-        kind: "responses",
-        model,
-        status: "error",
-        schemaName,
-        note: body.slice(0, 500),
-      });
-      throw new Error(`OpenAI Responses API failed (${response.status}): ${body}`);
-    }
+      if (!response.ok) {
+        const body = await response.text();
+        rememberProviderUnavailable("responses", model, response.status, body);
+        await recordOpenAIUsage({
+          kind: "responses",
+          model,
+          status: "error",
+          schemaName,
+          note: body.slice(0, 500),
+        });
+        throw new Error(`OpenAI Responses API failed (${response.status}): ${body}`);
+      }
 
-    // fetch() resolves once headers arrive. Keep the same AbortController
-    // armed while the JSON body is consumed so a stalled gateway cannot leave
-    // a paid scheduler unit hanging indefinitely after a 200 response.
-    payload = (await response.json()) as ResponseOutput;
+      // fetch() resolves once headers arrive. Keep the independent deadline
+      // armed while the JSON body is consumed so a stalled gateway cannot
+      // leave a paid scheduler unit hanging indefinitely after a 200 response.
+      return (await response.json()) as ResponseOutput;
+    })();
+    payload = await Promise.race([request, deadline]);
   } catch (error) {
     if (isAbortError(error)) {
       throw new Error(
@@ -1008,7 +1019,7 @@ export async function openaiStructuredOutput<T>({
     }
     throw error;
   } finally {
-    clearTimeout(timeout);
+    if (timeout) clearTimeout(timeout);
   }
   const text = extractOutputText(payload);
   if (!text) {
