@@ -8,6 +8,7 @@ import {
 } from "../lib/exclusiveJobTypes";
 import {
   exclusiveAvoidHookLedgerEntries,
+  exclusiveHistoricalHookClash,
   exclusiveHookFamilyIndex,
   sourceFreeInventoryRetryGuidanceByAngle,
 } from "../lib/scriptGeneration";
@@ -63,9 +64,26 @@ describe("A7(a) hook-clash retry guidance", () => {
     );
     assert.match(guidance, /Bro your portfolio is a crime scene/);
     assert.match(guidance, /HOOK-DEDUP REJECTION/);
-    assert.match(guidance, /keep the receipted event and facts but change the entry point/i);
-    assert.match(guidance, /move those exact facts to later turns/i);
+    assert.match(guidance, /Rebuild line 1 around a genuinely different concrete situation/i);
+    assert.match(guidance, /moving its required explanation after line 2/i);
     assert.match(guidance, /Never fabricate a replacement subject/i);
+  });
+
+  it("keeps a topic card's exact factual opener and varies its comedy line", () => {
+    const guidance = sourceFreeInventoryRetryGuidanceByAngle(
+      "dapital",
+      [{ angle: "G21 — live news", reasons: [
+        'hook too close to an existing hook ("Stewie: South African lawmakers propose draft rules")',
+      ] }],
+      ["G21"],
+      ["ALPHA"],
+      { echoHookClashes: true, topicBoundAngleIds: ["G21"] },
+    );
+    assert.match(guidance, /requires the exact FACTS opener on line 1/i);
+    assert.match(guidance, /keep it there unchanged/i);
+    assert.match(guidance, /Make line 2 the new scroll-stopper/i);
+    assert.match(guidance, /Never move or weaken the factual opener/i);
+    assert.doesNotMatch(guidance, /move those exact facts to later turns/i);
   });
 
   it("turns a repeated Cluely notes hook into a mechanically distinct line 1", () => {
@@ -367,6 +385,22 @@ describe("A7(a) hook-clash retry guidance", () => {
       ["ALPHA"],
     );
     assert.doesNotMatch(guidance, /crime scene/);
+  });
+});
+
+describe("topic-card factual opener dedup", () => {
+  const script = [
+    "Stewie: South African lawmakers propose draft rules for offshore crypto transfers.",
+    "Peter: Imagine if I packed my toy wallet a tiny passport.",
+  ].join("\n");
+  const shipped = ["Stewie: South African lawmakers propose draft rules for offshore crypto transfers."];
+
+  it("does not reject a signed topic script solely for its required factual opener", () => {
+    assert.equal(exclusiveHistoricalHookClash(script, shipped, true), undefined);
+  });
+
+  it("retains first-line collision protection for evergreen scripts", () => {
+    assert.equal(exclusiveHistoricalHookClash(script, shipped, false), shipped[0]);
   });
 });
 

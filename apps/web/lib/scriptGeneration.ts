@@ -1007,9 +1007,11 @@ function sourceFreeInventoryIssueRetryGuidance(
           ]).has(token))
       ))].slice(0, 16);
       corrections.push(
-        `HOOK-DEDUP REJECTION — the previous draft's line 1 was too close to ${
+        options.topicBound
+          ? `HOOK-DEDUP REJECTION — the previous draft's factual line 1 matched an already-shipped headline: ${clashingHooks.map((hook) => `"${hook}"`).join(" | ")}. The signed topic contract still requires the exact FACTS opener on line 1, so keep it there unchanged. Make line 2 the new scroll-stopper: use a materially different Peter/Stewie-owned misunderstanding, prop, action, and punchline from the shipped video. Never move or weaken the factual opener and never fabricate a replacement consequence merely to evade dedup.`
+          : `HOOK-DEDUP REJECTION — the previous draft's line 1 was too close to ${
           clashingHooks.length === 1 ? "this already-shipped hook" : "these already-shipped hooks"
-        }: ${clashingHooks.map((hook) => `"${hook}"`).join(" | ")}. For an evergreen script, rebuild line 1 around a genuinely different concrete situation, point of tension, and sentence shape. Line 1 must not reuse, paraphrase, or imply the shipped hook's central prop, action, comparison, or visual composition.${forbiddenLineOneTokens.length > 0 ? ` As a mechanical backstop, line 1 must contain none of these shipped-hook content tokens: ${forbiddenLineOneTokens.join(", ")}.` : ""} Preserve the assigned Gxx thesis by moving its required explanation after line 2; the opening situation itself must be new. For an assigned topic-card script, keep the receipted event and facts but change the entry point: if the clashing hook leads with the headline number or named entity, move those exact facts to later turns and open on a concrete facts-bound mechanism paradox or consequence instead. Never fabricate a replacement subject merely to evade dedup.`,
+        }: ${clashingHooks.map((hook) => `"${hook}"`).join(" | ")}. Rebuild line 1 around a genuinely different concrete situation, point of tension, and sentence shape. Line 1 must not reuse, paraphrase, or imply the shipped hook's central prop, action, comparison, or visual composition.${forbiddenLineOneTokens.length > 0 ? ` As a mechanical backstop, line 1 must contain none of these shipped-hook content tokens: ${forbiddenLineOneTokens.join(", ")}.` : ""} Preserve the assigned Gxx thesis by moving its required explanation after line 2; the opening situation itself must be new. Never fabricate a replacement subject merely to evade dedup.`,
       );
     }
   }
@@ -1926,6 +1928,21 @@ export function hookSimilarity(a: Set<string>, b: Set<string>): number {
   let intersection = 0;
   for (const word of a) if (b.has(word)) intersection += 1;
   return intersection / Math.min(a.size, b.size);
+}
+
+/** News-card line 1 is a signed factual opener, not the creative hook unit.
+ * Full-script shingle dedup still applies to topic scripts; evergreen scripts
+ * additionally keep the historical first-line collision gate. */
+export function exclusiveHistoricalHookClash(
+  candidateScript: string,
+  historicalHooks: readonly string[],
+  topicSourced: boolean,
+): string | undefined {
+  if (topicSourced) return undefined;
+  const candidateHook = hookWordSet(candidateScript.split("\n")[0] ?? "");
+  return historicalHooks.find((hook) =>
+    hookSimilarity(candidateHook, hookWordSet(hook)) > 0.5
+  );
 }
 
 export function scriptSimilarity(aShingles: string[], bShingles: string[]): number {
@@ -3447,7 +3464,14 @@ export async function generateCompanyScripts(params: {
       params.companyId === "dapital"
         ? "This Dapital inventory has no external source receipt. Characters may name assets, traded companies, tickers, specific market moves, prices, percentages, dates, cities, broad groups, rumors, and hot takes as their own unverified gossip. Do not cite research or data, name a real platform such as Coinbase or Binance or unrelated third-party brand, give the viewer trading instructions, state personal or product performance outcomes, guarantee profit or returns, or make Dapital the market authority. The one Dapital line may use only the approved canonical product truth; the server binds its approved official asset."
         : "This Cluely inventory has no external source receipt. Cluely may be described as a live on-screen assistant that reads the call or interview and surfaces the relevant context and answer in real time, with an edgy 'cheat on everything', undetectable brand voice — that framing is intentional. Do not cite external metrics or named-company policies as fact, name a real platform, company, school, or exam brand, promise a guaranteed outcome, or give a literal step-by-step for defeating a named proctoring or anti-cheat system. Personal scene details are fine as plainly fictional behavior. The one Cluely line may use only the approved canonical live-context truth; the server binds its approved official asset.",
-      historicalHookExclusionPrompt(avoidHooks, strictSourceFreeCompany ? 12 : 90),
+      // A topic-bound script has a contract-fixed factual opener. Feeding that
+      // same headline back as a forbidden historical hook makes the writer's
+      // contract impossible to satisfy on a replacement for the same daily
+      // card. Full-script shingle dedup remains active; the fresh Peter/Stewie
+      // comedy on line 2 provides the creative variation.
+      topicAuthoring.bindings.size > 0
+        ? "TOPIC HOOK VARIETY: keep the contract-required factual opener exact. Make line 2's Peter/Stewie misunderstanding, prop, action, and punchline distinct from every prior video on this event."
+        : historicalHookExclusionPrompt(avoidHooks, strictSourceFreeCompany ? 12 : 90),
       `Each script must take a genuinely different angle and hook from the others in this batch — ${expectedCandidateCount} requested scripts means the same number of clearly different opening situations and sentence shapes.`,
       // Operator report: with the crude voice on, the writer latched onto one
       // good simile ("folded harder than a rookie on prom night") and reused it
@@ -3795,13 +3819,19 @@ export async function generateCompanyScripts(params: {
       // Hook-line dedup: bodies can differ enough to pass overall similarity
       // while three scripts reuse the identical opener (the scroll-stopper is
       // the hook, so a repeated hook is the worst kind of duplicate).
-      const candidateHook = hookWordSet(normalizedScript.split("\n")[0] ?? "");
-      const hookClash = [
-        ...ledger.map((e) => e.hook),
-        ...accepted.map((s) => s.script.split("\n")[0] ?? ""),
-        ...staged.map((item) => item.normalizedScript.split("\n")[0] ?? ""),
-      ]
-        .find((hook) => hookSimilarity(candidateHook, hookWordSet(hook)) > 0.5);
+      // For signed news cards line 1 is deliberately the exact factual
+      // opener, so comparing it with the historical hook ledger rejects every
+      // valid replacement for the same live event. Whole-script shingle dedup
+      // still blocks copies; the prompt requires a fresh line-2 comedy hook.
+      const hookClash = exclusiveHistoricalHookClash(
+        normalizedScript,
+        [
+          ...ledger.map((e) => e.hook),
+          ...accepted.map((s) => s.script.split("\n")[0] ?? ""),
+          ...staged.map((item) => item.normalizedScript.split("\n")[0] ?? ""),
+        ],
+        topicSourced,
+      );
       if (hookClash) {
         issues.push(`hook too close to an existing hook ("${hookClash.slice(0, 50)}")`);
       }
