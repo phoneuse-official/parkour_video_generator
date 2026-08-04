@@ -556,6 +556,8 @@ describe("topic-card assignment swap (L2/L3)", () => {
     assert.match(noNumberBrief, /FACTUAL HOOK PAIR/);
     assert.match(noNumberBrief, /line 1 must state the exact supported event cleanly/i);
     assert.match(noNumberBrief, /Do not invent a number, leak, ban, consequence, or stronger rule/i);
+    assert.match(noNumberBrief, /editorial comedy seed, not factual authority/i);
+    assert.match(noNumberBrief, /never authorizes an invented venue, official, institution, third party, enforcement action, or consequence/i);
     assert.doesNotMatch(noNumberBrief, /Open line 1 directly on this concrete number or paradox/);
     assert.match(noNumberBrief, /turn 9 is the only literal mechanism explanation/i);
     const golden = exclusiveGoldenBriefWithIntegrationStyle("G01: SCRIPT THESIS — x", "none");

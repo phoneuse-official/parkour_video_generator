@@ -338,6 +338,27 @@ describe("A7(a) hook-clash retry guidance", () => {
     assert.match(guidance, /people, users, companies, platforms, regulators, bad actors, the internet, the industry, and real participants may not acquire an invented behavior or outcome/i);
   });
 
+  it("bounds an offshore-suitcase comedy seed after a fabricated customs rejection", () => {
+    const guidance = sourceFreeInventoryRetryGuidanceByAngle(
+      "dapital",
+      [{
+        angle: "G12 — Offshore Crypto Draft Rules",
+        reasons: [
+          "semantic dialogue review failed: The draft invents TSA tasering, bribing customs, a customs dog, and a flagged package around a suitcase-smuggling premise.",
+        ],
+      }],
+      ["G12"],
+      ["ALPHA"],
+      { topicBoundAngleIds: ["G12"], contentOnlyAngleIds: ["G12"] },
+    );
+    assert.match(guidance, /only Peter's private, obviously fictional misunderstanding of the word offshore/i);
+    assert.match(guidance, /Keep the joke indoors and inside the two-character scene/i);
+    assert.match(guidance, /own toy coin or wallet in his own suitcase/i);
+    assert.match(guidance, /Do not introduce TSA, an airport, a border, customs officers/i);
+    assert.match(guidance, /dogs, bribes, searches, seizures, arrests, tasers, flagged packages/i);
+    assert.match(guidance, /reserve the literal authorized-provider and FinSurv mechanism for its fixed mechanism turn/i);
+  });
+
   it("keeps legacy guidance free of the new hook echo", () => {
     const guidance = sourceFreeInventoryRetryGuidanceByAngle(
       "dapital",

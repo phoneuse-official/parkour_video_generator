@@ -982,6 +982,15 @@ function sourceFreeInventoryIssueRetryGuidance(
   ) {
     corrections.push("Delete every event adjective, venue detail, relationship, motive, privacy/data claim, date, number, named action, capability, or consequence that is not literal authority in this Gxx FACTS block. State only the exact supported subject-verb-object relationship and preserve its modality: 'aim to make easier to identify' may not become must be labeled, illegal, flagged, a violation, enforced, fined, guaranteed identifiable, or effective at preventing deception. Do not convert 'a step toward decoupling apps from models' into model swapping, model independence, optional models, company lock-in, customer benefit, or any other downstream capability. Analogies may illustrate the supported relationship, but they may not add what the app, model, company, or participant can do next. Use Peter/Stewie reactions for color instead of decorating the event. For zero-ad scripts, convert generalized filler into an explicitly Peter/Stewie-owned counterfactual: use I'd, imagine if, or if Peter tried. A character may imagine being embarrassed or pranking a group chat; do not say the documented rule actually caused, exposed, outlawed, or punished that event. People, users, companies, platforms, regulators, bad actors, the internet, the industry, and real participants may not acquire an invented behavior or outcome.");
   }
+  if (
+    companyId === "dapital" &&
+    options?.topicBound &&
+    reasons.some((reason) =>
+      /customs|TSA|suitcase|smuggl|airport|border|brib|taser|customs dog|flagged package/i.test(reason)
+    )
+  ) {
+    corrections.push("The brief's physical-smuggling image is only Peter's private, obviously fictional misunderstanding of the word offshore; it is not a reported customs event. Keep the joke indoors and inside the two-character scene. Peter may imagine putting his own toy coin or wallet in his own suitcase, and Stewie may roast Peter for taking a digital-transfer term literally. Do not introduce TSA, an airport, a border, customs officers, police, dogs, bribes, searches, seizures, arrests, tasers, flagged packages, or any other third-party action or consequence. For turns 2-8, alternate only Peter doubling down on his own silly prop and Stewie roasting that misunderstanding; reserve the literal authorized-provider and FinSurv mechanism for its fixed mechanism turn.");
+  }
   if (options?.echoHookClashes) {
     const clashingHooks = [...new Set(reasons.flatMap((reason) => {
       const match = /hook too close to an existing hook \("(.+)"\)/.exec(reason);

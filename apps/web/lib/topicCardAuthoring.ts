@@ -901,7 +901,7 @@ export function buildExclusiveTopicAssignmentBrief(params: {
       ? `Open line 1 directly on this concrete number or paradox: ${curiositySeed}`
       : `FACTUAL HOOK PAIR: line 1 must state the exact supported event cleanly; line 2 must immediately turn that same event into an event-specific Peter/Stewie misunderstanding. Do not invent a number, leak, ban, consequence, or stronger rule merely to force line 1 into a numeric or standalone-paradox hook. Supported setup: ${curiositySeed}`}`,
     `EXPLANATORY ANGLE: explain exactly one mechanism concretely enough that a viewer could repeat it to a friend: ${mechanism}`,
-    `COMEDY AXIS: every joke must be ON this actual event — ${comedyAxis} A generic bit that could attach to any topic is a failure.`,
+    `COMEDY AXIS: every joke must be ON this actual event — ${comedyAxis} A generic bit that could attach to any topic is a failure. This is an editorial comedy seed, not factual authority: any object or misunderstanding named here may belong only to Peter, Stewie, I, or you inside an unmistakable hypothetical. It never authorizes an invented venue, official, institution, third party, enforcement action, or consequence.`,
     `CLOSER: ${params.integrationStyle === "none" ? "the final turn" : "the last pre-CTA beat"} must take a side or pose a two-sided question that provokes replies: ${closer} Preserve every mechanism qualifier from FACTS; never turn a narrow failure (for example weak seed generation) into a category-wide claim (for example all seeds or all cold wallets are unsafe).`,
     `PRODUCT ROLE IN THIS STORY (${params.integrationStyle} integration): ${integrationStyleGuidance(params.companyId ?? "dapital", params.integrationStyle)}`,
     ...((params.companyId ?? "dapital") === "cluely"
