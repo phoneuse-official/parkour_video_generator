@@ -64,9 +64,10 @@ describe("A7(a) hook-clash retry guidance", () => {
     );
     assert.match(guidance, /Bro your portfolio is a crime scene/);
     assert.match(guidance, /HOOK-DEDUP REJECTION/);
-    assert.match(guidance, /Rebuild line 1 around a genuinely different concrete situation/i);
-    assert.match(guidance, /moving its required explanation after line 2/i);
-    assert.match(guidance, /Never fabricate a replacement subject/i);
+    assert.match(guidance, /Temporarily override the Gxx brief's suggested opener/i);
+    assert.match(guidance, /begin with the exact dialogue prefix "Stewie: I"/i);
+    assert.match(guidance, /introduce the assigned thesis prop on line 3 or later/i);
+    assert.match(guidance, /Never fabricate a replacement third party or external outcome/i);
   });
 
   it("keeps a topic card's exact factual opener and varies its comedy line", () => {
@@ -100,13 +101,33 @@ describe("A7(a) hook-clash retry guidance", () => {
       ["ALPHA"],
       { echoHookClashes: true },
     );
-    assert.match(guidance, /must not reuse, paraphrase, or imply the shipped hook's central prop/i);
+    assert.match(guidance, /do not reuse or paraphrase the shipped hook's central prop/i);
     assert.match(guidance, /line 1 must contain none of these shipped-hook content tokens/i);
     assert.match(guidance, /interview, notes, stacked, collapsing, binder/i);
-    assert.match(guidance, /moving its required explanation after line 2/i);
+    assert.match(guidance, /first-person aftermath confession/i);
+    assert.match(guidance, /introduce the assigned thesis prop on line 3 or later/i);
+    assert.match(guidance, /Make line 2 Peter's savage or dirty reaction/i);
     assert.match(guidance, /Peter or Stewie's first-person uncertainty, choice, comparison, or direct observation/i);
     assert.match(guidance, /Do not make a panel, interviewer, recruiter, team, audience, people/i);
     assert.match(guidance, /question on my screen/i);
+  });
+
+  it("moves a repeated Dapital group-chat thesis out of the replacement hook", () => {
+    const guidance = sourceFreeInventoryRetryGuidanceByAngle(
+      "dapital",
+      [{
+        angle: "G25 — Mirror, Mirror",
+        reasons: [
+          'hook too close to an existing hook ("Stewie: My crypto group chat swears BTC\'s rocketing")',
+        ],
+      }],
+      ["G25"],
+      ["ALPHA"],
+      { echoHookClashes: true },
+    );
+    assert.match(guidance, /must not name or imply a source, post, group chat, screenshot/i);
+    assert.match(guidance, /introduce the assigned thesis prop on line 3 or later/i);
+    assert.match(guidance, /line 1 must contain none of these shipped-hook content tokens:.*crypto.*group.*chat/i);
   });
 
   it("removes invented named roast targets from evergreen retry drafts", () => {
