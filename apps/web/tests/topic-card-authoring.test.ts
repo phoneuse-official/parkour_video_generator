@@ -852,6 +852,17 @@ describe("topic-card receipt pass-through", () => {
     };
     assert.equal(schema.properties.scripts.properties.script_01.$ref, "#/$defs/strictScript");
     assert.equal(schema.properties.scripts.properties.script_02.$ref, "#/$defs/strictContentOnlyScript");
+    const schemaRecord = schema as unknown as {
+      $defs: Record<string, { properties: { text: { description: string } } }>;
+    };
+    assert.match(
+      schemaRecord.$defs.contentOnlyStewieTurn.properties.text.description,
+      /never mention the promoted brand or product/i,
+    );
+    assert.match(
+      schemaRecord.$defs.contentOnlyPeterTurn.properties.text.description,
+      /never include a comment, download, share, follow, send/i,
+    );
   });
 
   it("threads topic review options through reviewSourceFreeInventoryDialogue", async () => {

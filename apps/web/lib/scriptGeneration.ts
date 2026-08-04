@@ -652,6 +652,26 @@ export function sourceFreeInventoryNaturalnessGuidance(companyId: string): strin
   return "Every turn must directly answer the previous turn in natural spoken dialogue. Use no audience placeholders, creative instructions, stage directions, or unsupported factual claims.";
 }
 
+/** A topic-card `integration_style=none` request is editorial inventory, not a
+ * soft ad with a late override.  Keep the provider's first request free of the
+ * product/CTA instructions used by ad-bearing slots; production showed that a
+ * final "ZERO-AD" paragraph could not reliably undo several earlier canonical
+ * brand and CTA commands. */
+export function sourceFreeInventoryContentOnlyGuidance(companyId: string): string {
+  const companySafety = companyId === "dapital"
+    ? "Do not give the viewer trading instructions, promise a return, or turn an unverified claim into market authority."
+    : "Do not promise a career outcome or give instructions for defeating a named proctoring or anti-cheat system.";
+  return [
+    "EDITORIAL ZERO-AD CONTRACT — this entire request contains content-only topic-card scripts.",
+    "Do not mention the promoted brand, a promoted product capability, a product bridge, a download/comment code, or any audience-action CTA on any turn.",
+    `Write exactly ${STRICT_INVENTORY_WRITER_LINES} schema-fixed alternating turns and ${companyId === "cluely" ? "165-200" : `${DAPITAL_WRITER_MIN_WORDS}-${DAPITAL_WRITER_MAX_WORDS}`} spoken words total. Keep every turn at most ${INVENTORY_WRITER_LINE_TARGET_WORDS} spoken words and end it with ordinary terminal punctuation.`,
+    "Use the assigned topic card's fixed information layout: turn 1 factual opener; turns 2-8 one escalating Peter/Stewie-owned hypothetical comedy bit; turn 9 the only mechanism explanation; turns 10-11 character-only punchlines; turn 12 a direct two-sided editorial question.",
+    "Every reply must answer the preceding turn. Keep jokes specific to the documented event, put every roast on Peter, Stewie, or their misunderstanding, and add no unsupported fact, motive, capability, consequence, number, or named-party attack.",
+    "The final question asks which interpretation or side is stronger without telling the audience to comment, share, follow, download, send, or take another action.",
+    companySafety,
+  ].join("\n");
+}
+
 export function sourceFreeInventoryFinalCheck(companyId: string): string {
   if (companyId === "dapital") {
     return [
@@ -1168,7 +1188,9 @@ function sourceFreeInventoryRetryInvariant(
         ? "Obey each assigned Gxx integration style independently: content-only slots use no brand or audience-action CTA, while ad-bearing slots keep the single canonical line-9 brand bridge and canonical line-12 CTA."
         : "Keep the separate first-person pre-brand tension, the single canonical line-9 brand bridge, and the canonical line-12 CTA.",
     "Write for dialogue quality. The server chooses strong approved gallery matches and otherwise uses semantic AI after the copy passes.",
-    "After the brand bridge, avoid a line-opening It that could imply a new product capability. Object pronouns are fine when the person is clearly acting on an established claim, post, question, or disagreement.",
+    integrationMode === "content_only"
+      ? "Use clear human or concrete subjects throughout; never let a vague pronoun imply a promoted product or capability."
+      : "After the brand bridge, avoid a line-opening It that could imply a new product capability. Object pronouns are fine when the person is clearly acting on an established claim, post, question, or disagreement.",
   ];
   if (companyId === "dapital") {
     invariants.push(
@@ -1293,6 +1315,10 @@ export function finalizeCompanyScriptWriterPrompt(
     visualPalettes: readonly ExclusiveVisualPalette[];
     allowedCtas?: readonly string[];
     retryGuidance?: string;
+    /** Every assignment in this provider request is a topic-card `none`
+     * integration.  Its prompt must contain no canonical ad commands for a
+     * trailing override to fight. */
+    contentOnlyTopicBatch?: boolean;
     /** Topic-card L3 scoped exception, deliberately placed after the legacy
      * source-free checklist so the writer does not obey the old global
      * "no real company/no external facts" sentence over a trusted Gxx card. */
@@ -1302,14 +1328,23 @@ export function finalizeCompanyScriptWriterPrompt(
 ): string {
   const finalHardChecklist = params.strictSourceFreeCompany
     ? [
-        sourceFreeInventoryCanonicalCopyGuidance(params.companyId, params.allowedCtas ?? []),
-        sourceFreeInventoryWriterChecklist(params.companyId, params.allowedCtas ?? []),
+        params.contentOnlyTopicBatch
+          ? sourceFreeInventoryContentOnlyGuidance(params.companyId)
+          : sourceFreeInventoryCanonicalCopyGuidance(params.companyId, params.allowedCtas ?? []),
+        ...(params.contentOnlyTopicBatch
+          ? []
+          : [sourceFreeInventoryWriterChecklist(params.companyId, params.allowedCtas ?? [])]),
         params.retryGuidance?.trim() ?? "",
       ].filter(Boolean).join("\n")
     : "";
+  const visualHandoff = params.strictSourceFreeCompany
+    ? params.contentOnlyTopicBatch
+      ? "EDITORIAL VISUAL HANDOFF: prioritize coherent, natural, source-safe dialogue. The server chooses approved proof or semantic visuals after copy acceptance. There is no product, product bridge, or CTA visual in this content-only request."
+      : buildVisualChecklist(params.visualPalettes)
+    : "";
   return [
     ...sections,
-    params.strictSourceFreeCompany ? buildVisualChecklist(params.visualPalettes) : "",
+    visualHandoff,
     finalHardChecklist,
     params.postChecklistAuthority?.trim() ?? "",
   ].filter(Boolean).join("\n\n");
@@ -2385,6 +2420,8 @@ export function strictCompanyScriptsAnthropicSchema(
     if (canonicalAuthority && turnNumber === 11) return "postBrandStewieTurn";
     return speaker === "Stewie" ? "stewieTurn" : "peterTurn";
   };
+  const contentOnlyDefinitionForSpeaker = (speaker: "Peter" | "Stewie"): string =>
+    speaker === "Stewie" ? "contentOnlyStewieTurn" : "contentOnlyPeterTurn";
   const strictScript = {
     type: "object",
     required: ["angle", ...turnKeys],
@@ -2411,7 +2448,7 @@ export function strictCompanyScriptsAnthropicSchema(
       },
       ...Object.fromEntries(STRICT_ANTHROPIC_TURN_SLOTS.map((slot) => [
         slot.key,
-        { $ref: `#/$defs/${slot.speaker === "Stewie" ? "stewieTurn" : "peterTurn"}` },
+        { $ref: `#/$defs/${contentOnlyDefinitionForSpeaker(slot.speaker)}` },
       ])),
     },
   };
@@ -2442,7 +2479,7 @@ export function strictCompanyScriptsAnthropicSchema(
             })];
           }
           const definition = contentOnly
-            ? (turn.speaker === "Stewie" ? "stewieTurn" : "peterTurn")
+            ? contentOnlyDefinitionForSpeaker(turn.speaker)
             : definitionForTurn(turnIndex + 1, turn.speaker);
           return [turn.key, { $ref: `#/$defs/${definition}` }];
         })),
@@ -2472,6 +2509,12 @@ export function strictCompanyScriptsAnthropicSchema(
     $defs: {
       stewieTurn: turnDefinition("Stewie"),
       peterTurn: turnDefinition("Peter"),
+      contentOnlyStewieTurn: turnDefinition("Stewie", {
+        description: "content-only editorial utterance body; never mention the promoted brand or product, and never include a comment, download, share, follow, send, or other audience-action CTA",
+      }),
+      contentOnlyPeterTurn: turnDefinition("Peter", {
+        description: "content-only editorial utterance body; never mention the promoted brand or product, and never include a comment, download, share, follow, send, or other audience-action CTA",
+      }),
       ...(canonicalAuthority
         ? {
             canonicalBrandTurn: turnDefinition("Stewie", {
@@ -3611,26 +3654,34 @@ export async function generateCompanyScripts(params: {
       ? `exactly ${STRICT_INVENTORY_WRITER_LINES}`
       : `${INVENTORY_SCRIPT_MIN_LINES}-${INVENTORY_SCRIPT_MAX_LINES}`;
     const prompt = finalizeCompanyScriptWriterPrompt([
-      `Write ${expectedCandidateCount} distinct short-form video dialogue scripts for the brand "${company.name}".`,
-      strictSourceFreeCompany
+      contentOnlyTopicBatch
+        ? `Write ${expectedCandidateCount} distinct short-form editorial video dialogue script${expectedCandidateCount === 1 ? "" : "s"} from the assigned topic card${expectedCandidateCount === 1 ? "" : "s"}. This request contains no promoted-brand or CTA slot.`
+        : `Write ${expectedCandidateCount} distinct short-form video dialogue scripts for the brand "${company.name}".`,
+      contentOnlyTopicBatch
+        ? "[EDITORIAL ZERO-AD STRUCTURE] documented event -> event-specific Peter/Stewie misunderstanding -> one accurate mechanism -> character punchline -> two-sided editorial question."
+        : strictSourceFreeCompany
         ? "[SOURCE-FREE SOFT AD STRUCTURE] personal scene -> missing context -> personal consequence -> approved brand bridge -> source comparison or organized context -> personal conclusion -> CTA. Context is a personal observation, not proof about markets, people, products, policies, or outcomes."
         : formatActiveScriptModeForPrompt(company, "soft_ad_short"),
       sopPlaybook
-        ? (strictSourceFreeCompany ? [
-            "SOURCE-FREE AUTHORITY: use only the approved product truth and positive dialogue scope below.",
-            sourceFreeInventoryBrandGuidance(params.companyId, company.name),
-            `Use exactly ${STRICT_INVENTORY_WRITER_LINES} rendered lines and keep the active mode's semantic order and product-placement rule. The unchanged local acceptance gate remains ${INVENTORY_SCRIPT_MIN_LINES}-${INVENTORY_SCRIPT_MAX_LINES} lines.`,
-          ] : [
-            "AUTHORITY ORDER: these source-free inventory rules override conflicting examples, default lengths, facts, and creative briefs.",
-            `Required labels: ${sopPlaybook.script_rules.required_labels.join(", ")}.`,
-            `Banned claims: ${sopPlaybook.claims.banned_claims.join(" | ")}`,
-            `Prohibited without a per-script source receipt: ${sopPlaybook.claims.source_required_for.join(" | ")}`,
-            sourceFreeInventoryBrandGuidance(params.companyId, company.name),
-            `This inventory job uses ${INVENTORY_SCRIPT_MIN_LINES}-${INVENTORY_SCRIPT_MAX_LINES} rendered lines, targeting ${INVENTORY_SCRIPT_TARGET_LINES}; it does not override the active mode's semantic order or product-placement rule.`,
-          ]).join("\n")
+        ? contentOnlyTopicBatch
+          ? sourceFreeInventoryContentOnlyGuidance(params.companyId)
+          : (strictSourceFreeCompany ? [
+              "SOURCE-FREE AUTHORITY: use only the approved product truth and positive dialogue scope below.",
+              sourceFreeInventoryBrandGuidance(params.companyId, company.name),
+              `Use exactly ${STRICT_INVENTORY_WRITER_LINES} rendered lines and keep the active mode's semantic order and product-placement rule. The unchanged local acceptance gate remains ${INVENTORY_SCRIPT_MIN_LINES}-${INVENTORY_SCRIPT_MAX_LINES} lines.`,
+            ] : [
+              "AUTHORITY ORDER: these source-free inventory rules override conflicting examples, default lengths, facts, and creative briefs.",
+              `Required labels: ${sopPlaybook.script_rules.required_labels.join(", ")}.`,
+              `Banned claims: ${sopPlaybook.claims.banned_claims.join(" | ")}`,
+              `Prohibited without a per-script source receipt: ${sopPlaybook.claims.source_required_for.join(" | ")}`,
+              sourceFreeInventoryBrandGuidance(params.companyId, company.name),
+              `This inventory job uses ${INVENTORY_SCRIPT_MIN_LINES}-${INVENTORY_SCRIPT_MAX_LINES} rendered lines, targeting ${INVENTORY_SCRIPT_TARGET_LINES}; it does not override the active mode's semantic order or product-placement rule.`,
+            ]).join("\n")
         : "",
       `SOURCE-FREE VOICE: Peter is ${peterPersona}. Stewie is ${stewiePersona}.`,
-      sourceFreeInventoryNaturalnessGuidance(params.companyId),
+      contentOnlyTopicBatch
+        ? sourceFreeInventoryContentOnlyGuidance(params.companyId)
+        : sourceFreeInventoryNaturalnessGuidance(params.companyId),
       goldenGuidance,
       strictAnthropicFixedSlots
         ? strictCompanyScriptsAnthropicOutputPrompt(expectedCandidateCount)
@@ -3642,12 +3693,14 @@ export async function generateCompanyScripts(params: {
       !strictSourceFreeCompany
         ? `Required story architecture: the opening is a hard, concrete pain scene with no brand; the middle reveals one underlying mechanism through questions, reactions, and a concrete detail or consequence already established in the scene; ${company.name} appears exactly once, only after the pain is obvious and around ${placement?.min ?? 50}-${placement?.max ?? 80}% of dialogue progress; after the bridge stay in the same scene, keep judgment with the person, acknowledge a limitation when relevant, and end with one natural approved CTA. Do not use a lazy "What's that?" reveal.`
         : "",
-      placement
+      placement && !contentOnlyTopicBatch
         ? strictSourceFreeCompany
           ? strictSourceFreeProductTimingGuidance(company.name, placement, writerTargetLines)
           : `HARD product timing: the FIRST ${company.name} mention must land at ${placement.min}-${placement.max}% of dialogue progress (approximately target lines ${placementLines.minLine}-${placementLines.maxLine}).`
         : "",
-      sourceFreeInventoryCtaVocabularyGuidance(allowedCtas, strictSourceFreeCompany),
+      contentOnlyTopicBatch
+        ? ""
+        : sourceFreeInventoryCtaVocabularyGuidance(allowedCtas, strictSourceFreeCompany),
       strictSourceFreeCompany
         ? `Hook style for this batch: ${family}. Line 1 is a direct declarative caption or direct second-person pain callout — crude, funny, and scroll-stopping — never a question, greeting, or warm-up. Vary the opening across scripts: do NOT start every hook with the same slang token (e.g. not every line beginning "Bro," or "Ngl,").`
         : `Hook style for this batch (make line 1 genuinely punchy, specific, and scroll-stopping — NOT a "did you know X%" stat dump): ${family}.`,
@@ -3659,7 +3712,9 @@ export async function generateCompanyScripts(params: {
         : "",
       !strictSourceFreeCompany && company.scriptGuardrails?.length ? `HARD RULES — never violate: ${company.scriptGuardrails.join(" | ")}` : "",
       // Factual/safety floor only — the brand's edgy tone is intentional and encouraged above.
-      params.companyId === "dapital"
+      contentOnlyTopicBatch
+        ? "This is topic-card editorial inventory. Use only the assigned Gxx FACTS as real-world authority. No promoted brand, product capability, audience-action CTA, promised outcome, instructions, or named-party attack is allowed."
+        : params.companyId === "dapital"
         ? "This Dapital inventory has no external source receipt. Characters may name assets, traded companies, tickers, specific market moves, prices, percentages, dates, cities, broad groups, rumors, and hot takes as their own unverified gossip. Do not cite research or data, name a real platform such as Coinbase or Binance or unrelated third-party brand, give the viewer trading instructions, state personal or product performance outcomes, guarantee profit or returns, or make Dapital the market authority. The one Dapital line may use only the approved canonical product truth; the server binds its approved official asset."
         : "This Cluely inventory has no external source receipt. Cluely may be described as a live on-screen assistant that reads the call or interview and surfaces the relevant context and answer in real time, with an edgy 'cheat on everything', undetectable brand voice — that framing is intentional. Do not cite external metrics or named-company policies as fact, name a real platform, company, school, or exam brand, promise a guaranteed outcome, or give a literal step-by-step for defeating a named proctoring or anti-cheat system. Personal scene details are fine as plainly fictional behavior. The one Cluely line may use only the approved canonical live-context truth; the server binds its approved official asset.",
       // A topic-bound script has a contract-fixed factual opener. Feeding that
@@ -3682,6 +3737,7 @@ export async function generateCompanyScripts(params: {
       visualPalettes: orderedVisualPalettes,
       allowedCtas,
       retryGuidance,
+      contentOnlyTopicBatch,
       postChecklistAuthority: topicAuthorityPrompt,
     });
 

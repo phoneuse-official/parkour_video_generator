@@ -59,6 +59,7 @@ import {
   sourceFreeInventoryAngles,
   sourceFreeInventoryBrandGuidance,
   sourceFreeInventoryCanonicalCopyGuidance,
+  sourceFreeInventoryContentOnlyGuidance,
   sourceFreeInventoryCtaVocabularyGuidance,
   sourceFreeInventoryDialogueBlueprint,
   sourceFreeInventoryFinalCheck,
@@ -3126,6 +3127,35 @@ describe("script generation screening", () => {
       /gallery match|semantic AI|visual quota/i,
       "the compact copy check does not repeat the separate visual handoff",
     );
+
+    const contentOnlyPrompt = finalizeCompanyScriptWriterPrompt([
+      "EDITORIAL BASE REQUEST",
+      sourceFreeInventoryContentOnlyGuidance("cluely"),
+    ], {
+      companyId: "cluely",
+      strictSourceFreeCompany: true,
+      visualPalettes: palettes,
+      allowedCtas: CLUELY_CTAS,
+      contentOnlyTopicBatch: true,
+      retryGuidance: sourceFreeInventoryRetryGuidanceByAngle(
+        "cluely",
+        [{ angle: "G24 — zero ad", reasons: ["content-only writer draft must not mention the brand"] }],
+        ["G24"],
+        CLUELY_CTAS,
+        { contentOnlyAngleIds: ["G24"], topicBoundAngleIds: ["G24"] },
+      ),
+    }, () => "AD VISUAL HANDOFF MUST NOT RUN");
+    assert.match(contentOnlyPrompt, /EDITORIAL ZERO-AD CONTRACT/i);
+    assert.match(contentOnlyPrompt, /no promoted-brand or CTA slot|do not mention the promoted brand/i);
+    assert.match(contentOnlyPrompt, /turn 9 the only mechanism explanation/i);
+    assert.match(contentOnlyPrompt, /turn 12 a direct two-sided editorial question/i);
+    assert.doesNotMatch(contentOnlyPrompt, /CANONICAL COPY ENVELOPE/i);
+    assert.doesNotMatch(contentOnlyPrompt, /AD VISUAL HANDOFF MUST NOT RUN/i);
+    assert.doesNotMatch(contentOnlyPrompt, /approved canonical brand bridge/i);
+    assert.doesNotMatch(contentOnlyPrompt, /approved canonical CTA/i);
+    assert.doesNotMatch(contentOnlyPrompt, /after the brand bridge/i);
+    assert.doesNotMatch(contentOnlyPrompt, /live on-screen assistant/i);
+    assert.doesNotMatch(contentOnlyPrompt, /Comment CALL/i);
 
     let nonStrictChecklistCalls = 0;
     assert.equal(finalizeCompanyScriptWriterPrompt(["BASE"], {
