@@ -953,6 +953,12 @@ function sourceFreeInventoryIssueRetryGuidance(
   }
   if (
     companyId === "cluely" &&
+    reasons.some((reason) => /crude|dirty|savage|too mild|light teasing|clean process narration|polite observation/i.test(reason))
+  ) {
+    corrections.push("The front half failed the retention voice. Make line 2 an unmistakably savage roast or dirty double meaning about Peter's or Stewie's own answer, panic, or reasoning. Make turns 3-8 escalate that same embarrassment through slang, status loss, and adult double meaning instead of clean process narration. Keep every target and invented action inside Peter and Stewie: do not invent a panel, interviewer, recruiter, client, company, audience, policy, quote, or outcome just to make the joke harsher.");
+  }
+  if (
+    companyId === "cluely" &&
     options?.topicBound &&
     !options.contentOnly &&
     reasons.some((reason) => /semantic dialogue review|postmortem|live question|high-pressure interview|generic interview/i.test(reason))

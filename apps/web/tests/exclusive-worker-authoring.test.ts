@@ -259,6 +259,27 @@ describe("A7(a) hook-clash retry guidance", () => {
     assert.match(guidance, /not literal authority in this Gxx FACTS block/i);
   });
 
+  it("turns a mild Cluely semantic rejection into a bounded savage rewrite", () => {
+    const guidance = sourceFreeInventoryRetryGuidanceByAngle(
+      "cluely",
+      [{
+        angle: "G13 — Ambush Follow-Up",
+        reasons: [
+          "semantic dialogue review failed: Turns 1-2 do not deliver the required crude, dirty, or savage hook; dummy is too mild.",
+          "Turns 3-8 are mostly clean process narration and light teasing.",
+          "source-free inventory contains an external fact, measured claim, or named source that requires a receipt",
+        ],
+      }],
+      ["G13"],
+      ["CALL"],
+    );
+    assert.match(guidance, /front half failed the retention voice/i);
+    assert.match(guidance, /line 2 an unmistakably savage roast or dirty double meaning/i);
+    assert.match(guidance, /turns 3-8 escalate that same embarrassment/i);
+    assert.match(guidance, /do not invent a panel, interviewer, recruiter, client, company, audience, policy, quote, or outcome/i);
+    assert.match(guidance, /rewrite every rejected factual line as Peter or Stewie's first-person uncertainty/i);
+  });
+
   it("turns a topic semantic overreach into an exact FACTS-only third attempt", () => {
     const guidance = sourceFreeInventoryRetryGuidanceByAngle(
       "cluely",
