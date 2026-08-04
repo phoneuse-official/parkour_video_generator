@@ -292,13 +292,12 @@ export async function acquireExclusiveGenerationLock(params: {
       });
       if (!before) {
         acquired = await create();
-      } else if (Date.now() - before.heartbeatAtMs >= staleMs) {
-        // Heartbeat age alone is never authority to steal. A long provider
-        // request or a paused event loop can exceed staleMs while the exact
-        // process remains alive; only a proven-dead owner may be replaced.
-        if (await exactGenerationLockOwnerIsActive(before.owner)) {
-          acquired = false;
-        } else {
+      } else {
+        // Exact process identity, not heartbeat age, is the authority. A live
+        // provider request may exceed staleMs and must never be stolen, while
+        // a SIGKILLed owner is safe to replace immediately; making a proven-
+        // dead owner wait 45 minutes stalls the whole exclusive authoring lane.
+        if (!(await exactGenerationLockOwnerIsActive(before.owner))) {
           const staleDir = `${lockDir}.stale-${randomUUID()}`;
           try {
             await rename(lockDir, staleDir);

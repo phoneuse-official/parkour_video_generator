@@ -2478,6 +2478,19 @@ export function inventoryDialogueReviewPrompt(
                 .map((entry) => `(i) CLUELY ZERO-AD EDITORIAL OVERRIDE — script index ${entry.index}: direct Peter/Stewie discussion of the documented event is valid and overrides the evergreen live-interview requirement. Zero-ad prohibits the promoted Cluely brand and its product claims; it does NOT prohibit neutral mention of real companies, products, or platforms explicitly present in this script's FACTS. The first two turns are the 0-2s hook as a pair: an exact factual event setup on line 1 plus an immediate event-specific funny inversion or savage misunderstanding on line 2 satisfies curiosity; do not require line 1 alone to contain a number or paradox, and never demand a fabricated number or stronger claim. FAIL an invented interview or product-fit scene that pulls attention away from the event. ALLOW clearly fictional counterfactuals explicitly owned by I, you, Peter, or Stewie and marked with I'd, imagine if, or if Peter tried; a hypothetical reaction, prank, group-chat embarrassment, or personal consequence is comedy, not an external fact. FAIL it when phrased as something the documented event already caused, exposed, outlawed, punished, or changed. Still FAIL any invented behavior or outcome generalized to people, users, companies, platforms, regulators, bad actors, the internet, the industry, or attached to a real event participant. Preserve legal and causal modality: aims to make easier to identify does not authorize must be labeled, illegal, flagged, violation, enforcement, fines, prevention, or guaranteed identification.`),
             ]
           : []),
+        ...(companyId === "dapital"
+          ? topicBound.map((entry) => {
+              const contentOnly = contentOnlyIndexes.includes(entry.index);
+              const hasNumericFact = entry.factClaims.some((claim) => /\d/u.test(claim));
+              const curiosityRule = hasNumericFact
+                ? "Line 1 must use the exact supported number or a FACTS-bound mechanism paradox."
+                : "This rule OVERRIDES rubric (a): the first two turns are the 0-2s hook as a pair. An exact factual setup on line 1 plus an immediate event-specific Peter/Stewie inversion on line 2 satisfies curiosity; do not require line 1 alone to contain a number or standalone paradox, and never demand a fabricated number, leak, ban, consequence, or stronger rule.";
+              const layout = contentOnly
+                ? "Turn 1 is the exact FACTS opener; turns 2-8 are one escalating, unmistakably Peter/Stewie-owned hypothetical comedy bit; turn 9 is the only literal mechanism explanation; turns 10-11 are character-only punchlines; turn 12 is the two-sided editorial question."
+                : "Turn 1 is the exact FACTS opener; turns 2-7 are one escalating, unmistakably Peter/Stewie-owned hypothetical comedy bit; turn 8 is the only literal mechanism explanation; turn 9 is the fixed canonical Dapital bridge; turns 10-11 are character-only reactions or punchlines; turn 12 is the fixed canonical CTA.";
+              return `(i) DAPITAL TOPIC INFORMATION OVERRIDE — script index ${entry.index}: ${curiosityRule} ${layout} The hypothetical bit must stay specific to the documented event and use I'd, imagine if, or if Peter tried; generic crypto jokes still fail. Do not treat a hypothetical as an event fact, and FAIL any invented post, screenshot, translation, chat, customs scene, source chain, market reaction, or consequence.`;
+            })
+          : []),
       ].join("\n"),
       ...topicBound.map((entry) =>
         `[SCRIPT ${entry.index} FACTS]\n${

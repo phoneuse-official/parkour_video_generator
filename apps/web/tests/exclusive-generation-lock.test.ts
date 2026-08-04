@@ -7,14 +7,14 @@ import { describe, it } from "node:test";
 
 import { acquireExclusiveGenerationLock } from "../lib/exclusiveGenerationLock";
 
-async function writeDeadOwnerLock(lockDir: string): Promise<void> {
+async function writeDeadOwnerLock(lockDir: string, ageMs = 120_000): Promise<void> {
   const deadPid = 2_000_000_000;
   const owner: Record<string, unknown> = {
     version: 1,
     token: randomUUID(),
     pid: deadPid,
     hostname: hostname(),
-    createdAt: new Date(Date.now() - 120_000).toISOString(),
+    createdAt: new Date(Date.now() - ageMs).toISOString(),
   };
   if (process.platform === "linux") {
     owner.bootId = (await readFile("/proc/sys/kernel/random/boot_id", "utf8")).trim();
@@ -23,7 +23,7 @@ async function writeDeadOwnerLock(lockDir: string): Promise<void> {
   await mkdir(lockDir, { recursive: true });
   await writeFile(path.join(lockDir, "owner"), JSON.stringify(owner));
   await writeFile(path.join(lockDir, "heartbeat"), `${owner.token}\n`);
-  const old = new Date(Date.now() - 120_000);
+  const old = new Date(Date.now() - ageMs);
   await utimes(path.join(lockDir, "heartbeat"), old, old);
 }
 
@@ -53,6 +53,22 @@ describe("variant generation lock", () => {
         scopedVariantId: "cluely-xlsx-002",
         rootDir: root,
         staleMs: 60_000,
+      });
+      assert.equal(lock.acquired, true);
+      await lock.release();
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it("immediately replaces an exact dead owner even when its heartbeat is fresh", async () => {
+    const root = path.join(tmpdir(), `exclusive-generation-dead-fresh-${process.pid}-${Date.now()}`);
+    const lockDir = path.join(root, "dapital-xlsx-dead-fresh.lock");
+    try {
+      await writeDeadOwnerLock(lockDir, 0);
+      const lock = await acquireExclusiveGenerationLock({
+        scopedVariantId: "dapital-xlsx-dead-fresh",
+        rootDir: root,
       });
       assert.equal(lock.acquired, true);
       await lock.release();

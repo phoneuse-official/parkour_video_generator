@@ -686,6 +686,28 @@ describe("topic-card receipt pass-through", () => {
     assert.match(zeroAd, /aims to make easier to identify does not authorize must be labeled, illegal, flagged, violation, enforcement, fines, prevention, or guaranteed identification/i);
     assert.match(zeroAd, /FAIL any invented behavior or outcome generalized to people, users, companies, platforms, regulators, bad actors, the internet, the industry/i);
     assert.doesNotMatch(zeroAd, /CLUELY LIVE FIT — script index 0/i);
+    const dapitalNoNumber = inventoryDialogueReviewPrompt("dapital", scripts, {
+      topicBound: [{
+        index: 0,
+        factClaims: ["A draft rule proposes routing offshore crypto through an authorized provider"],
+      }],
+      contentOnlyIndexes: [0],
+    });
+    assert.match(dapitalNoNumber, /DAPITAL TOPIC INFORMATION OVERRIDE — script index 0/i);
+    assert.match(dapitalNoNumber, /OVERRIDES rubric \(a\)/i);
+    assert.match(dapitalNoNumber, /first two turns are the 0-2s hook as a pair/i);
+    assert.match(dapitalNoNumber, /do not require line 1 alone to contain a number or standalone paradox/i);
+    assert.match(dapitalNoNumber, /never demand a fabricated number, leak, ban, consequence, or stronger rule/i);
+    assert.match(dapitalNoNumber, /turn 9 is the only literal mechanism explanation/i);
+    assert.match(dapitalNoNumber, /turn 12 is the two-sided editorial question/i);
+    assert.match(dapitalNoNumber, /generic crypto jokes still fail/i);
+    const dapitalNumericAd = inventoryDialogueReviewPrompt("dapital", scripts, {
+      topicBound: [{ index: 1, factClaims: ["Bitcoin rose toward $64,000"] }],
+    });
+    assert.match(dapitalNumericAd, /Line 1 must use the exact supported number or a FACTS-bound mechanism paradox/i);
+    assert.match(dapitalNumericAd, /turn 8 is the only literal mechanism explanation/i);
+    assert.match(dapitalNumericAd, /turn 9 is the fixed canonical Dapital bridge/i);
+    assert.match(dapitalNumericAd, /turn 12 is the fixed canonical CTA/i);
   });
 
   it("keeps receipted company names while preserving the default source-free ban", () => {
