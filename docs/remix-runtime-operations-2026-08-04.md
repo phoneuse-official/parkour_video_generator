@@ -236,3 +236,10 @@
 - 定向选题卡/写手/新闻底线回归 160/160；Web 全套 1238/1238；TypeScript `tsc --noEmit` 干净，`git diff --check` 干净。
 - 生产只读复核仍为 Cluely 6 COMPLETED / 3 FAILED / 114 PAUSED、Dapital 28 COMPLETED / 18 FAILED / 92 PAUSED，全局 live=0；本节记录前没有部署或任务状态变更。
 - 下一步门槛固定为：提交并正常部署，先各启动 Cluely/Dapital 1 个探针；任何脚本审稿失败、异常暂停、成片门禁失败或 artifact overdue 都立即停住。只有双探针与交付物复核都通过，才按小批次有界恢复 206 个暂停任务。
+
+### 2026-08-04 13:32–13:40 UTC — `6a6811b` 提交、部署与配置复核
+
+- 修复以 `6a6811b662f430b7bfde0a99a7e7ae5d512dc1e7` 提交推送。第一次部署被 Vercel 身份硬门在任何 VPS 变更前拒绝（Production 仍为 `cb825c4`）；GitHub Vercel 状态转为 success 后重跑正常 `scripts/deploy-vps.sh`。
+- 正式部署成功：pre-build 备份 `/Users/abdullaababakre/.parkourforge/backups/20260804T133534Z-fe40bec5`、pre-activation 备份 `/Users/abdullaababakre/.parkourforge/backups/20260804T133739Z-c2755a69` 均离机验证；Next/TypeScript、20 个静态页、nginx、原子激活与 smoke 全过。
+- 新 release monitor `pf-codex-monitor-6a6811b-exclusive.service` 已先于探针挂载，写入 `/data/parkourforge/runtime/ops/monitor-2026-08-04-6a6811b-exclusive.jsonl`；首行 release 正确、无监测错误。核心 web/video/production/exclusive 服务 active，render scheduler timer active 且最近一次 result=success，jobs DB `quick_check=ok`，目标计数和 0 live 均未变化。
+- 部署后白名单配置复核发现 topic 模型没有显式生产值，会经 `OPENAI_SCRIPT_MODEL` 回退到旧 `gpt-4.1`。因此没有启动探针；将 distill=`gpt-5.4-mini`、fidelity=`gpt-5.6-terra` 写入受版本控制的 systemd runtime env，待配置提交和第二次正常部署后再开始真实采集/探针。
