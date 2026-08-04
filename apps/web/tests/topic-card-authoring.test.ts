@@ -90,7 +90,7 @@ function topicFixture(params: {
   const factCount = params.factCount ?? 2;
   return {
     topic_id: params.topicId,
-    headline: `Solana ETF filings tripled this week for ${params.topicId}.`,
+    headline: `Solana ETF filings entered the review clock for ${params.topicId}.`,
     score: 0.8,
     curiosity_seed: "three filings in five days while price went sideways",
     comedy_axis: "Stewie thinks filings pump price today; Peter drags him with the approval-lag mechanism.",
@@ -182,6 +182,45 @@ describe("topic-card authoring flag-off neutrality (L0)", () => {
 });
 
 describe("topic-card assignment swap (L2/L3)", () => {
+  it("quarantines a topic whose editorial seed changes a FACTS qualifier", async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), "topic-card-numeric-conflict-"));
+    try {
+      const conflicting = topicFixture({ topicId: "bad-topic", grade: "text_only" });
+      conflicting.headline = "SpaceX AI revenue triples to $2.6 billion.";
+      conflicting.curiosity_seed = "$2.6 billion: SpaceX AI revenue tripled from last year.";
+      conflicting.mechanism = "SpaceX AI revenue grew through compute deals.";
+      conflicting.facts = [{
+        fact_id: "bad-topic-f1",
+        claim: "SpaceX AI revenue grew more than three times to $2.6 billion.",
+        source_name: "The Verge",
+        source_url: "https://www.theverge.com/example",
+        excerpt: "Revenue grew more than three times to $2.6 billion from the year before.",
+        retrieved_at: new Date().toISOString(),
+        receipt_grade: "text_only",
+      }];
+      const usable = topicFixture({ topicId: "good-topic", grade: "text_only" });
+      await writeCard(dir, cardFixture("cluely", [conflicting, usable]));
+      await withTopicEnv(
+        {
+          PARKOURFORGE_TOPIC_CARDS: "1",
+          PARKOURFORGE_TOPIC_CARDS_DIR: dir,
+          PARKOURFORGE_NEWS_RATIO_CLUELY: "1",
+        },
+        async () => {
+          const result = await applyExclusiveTopicCardAssignments({
+            companyId: "cluely",
+            assignments: goldenAssignments(2),
+          });
+          assert.equal(result.bindings.get(1)?.topic?.topicId, "good-topic");
+          assert.equal(result.bindings.get(2)?.topic?.topicId, "good-topic");
+          assert.ok(!result.assignments.some((assignment) => assignment.brief.includes("tripled from last year")));
+        },
+      );
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
   it("swaps the deterministic ratio share round-robin over topics and binds receipts", async () => {
     const dir = await mkdtemp(path.join(os.tmpdir(), "topic-cards-"));
     try {

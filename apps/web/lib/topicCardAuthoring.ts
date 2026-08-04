@@ -800,6 +800,30 @@ export function validateTopicBoundScriptFacts(
   return issues;
 }
 
+function visibleTopicFactClaims(topic: TopicCard): string[] {
+  return topic.facts
+    .slice(0, TOPIC_BRIEF_MAX_FACTS)
+    .map((fact) => typeof fact.excerpt === "string" && fact.excerpt.trim()
+      ? `${fact.claim} SOURCE EXCERPT: ${fact.excerpt}`
+      : fact.claim)
+    .map((text) => text.normalize("NFKC").replace(/\s+/g, " ").trim());
+}
+
+/**
+ * The distiller's editorial fields are suggestions, not authority. Quarantine
+ * a topic before authoring when its headline/seed/mechanism/closer already
+ * changes a receipted number, unit, qualifier, direction, or counted object.
+ * Otherwise the writer receives mutually exclusive instructions (for example
+ * a headline saying "tripled" while FACTS say "more than three times") and
+ * every bounded retry is guaranteed to fail the deterministic fact rail.
+ */
+export function topicEditorialNumericIssues(topic: TopicCard): string[] {
+  return validateTopicBoundScriptFacts(
+    [topic.headline, topic.curiosity_seed, topic.mechanism, topic.closer].join("\n"),
+    visibleTopicFactClaims(topic),
+  );
+}
+
 /** Read the freshest valid card: today's UTC file, then yesterday's (an
  * evening harvest is still inside the 36h window). Missing, oversized,
  * unparseable, schema-invalid, company-mismatched, stale, or empty cards all
@@ -957,11 +981,21 @@ export async function applyExclusiveTopicCardAssignments(params: {
       );
     }
     const ratio = exclusiveNewsRatio(companyId);
+    const usableTopics = card?.topics.filter((topic) => {
+      const issues = topicEditorialNumericIssues(topic);
+      if (issues.length > 0) {
+        console.warn(
+          `[topic-cards:${companyId}] quarantined ${topic.topic_id}: editorial numerics conflict with FACTS: ${issues.join(" | ")}`,
+        );
+        return false;
+      }
+      return true;
+    }) ?? [];
     const bindings = new Map<number, ExclusiveTopicAssignmentBinding>();
     const mapped = assignments.map((assignment) => {
       const topicSlotRank = exclusiveTopicSlotRank(assignment.number, ratio);
-      const topic = card && topicSlotRank !== undefined
-        ? card.topics[topicSlotRank % card.topics.length]
+      const topic = topicSlotRank !== undefined && usableTopics.length > 0
+        ? usableTopics[topicSlotRank % usableTopics.length]
         : undefined;
       try {
         const resolvedWeights = resolveIntegrationStyleWeights({
@@ -986,7 +1020,7 @@ export async function applyExclusiveTopicCardAssignments(params: {
         if (!topic) {
           console.info(
             `[topic-cards:${companyId}] script #${assignment.number} selected golden_reference ` +
-            `(reason=${card ? "outside-news-ratio" : "no-valid-card"}, style=${integrationStyle})`,
+            `(reason=${card ? (usableTopics.length > 0 ? "outside-news-ratio" : "no-fact-consistent-topic") : "no-valid-card"}, style=${integrationStyle})`,
           );
           bindings.set(assignment.number, {
             integrationStyle,
@@ -1029,12 +1063,7 @@ export async function applyExclusiveTopicCardAssignments(params: {
             // claim + source excerpt shown in the writer's FACTS block. The
             // former claim-only binding rejected numbers the prompt explicitly
             // invited the writer to use from the excerpt.
-            factClaims: topic.facts
-              .slice(0, TOPIC_BRIEF_MAX_FACTS)
-              .map((fact) => typeof fact.excerpt === "string" && fact.excerpt.trim()
-                ? `${fact.claim} SOURCE EXCERPT: ${fact.excerpt}`
-                : fact.claim)
-              .map((text) => text.normalize("NFKC").replace(/\s+/g, " ").trim()),
+            factClaims: visibleTopicFactClaims(topic),
           },
         });
         return { ...assignment, brief };
