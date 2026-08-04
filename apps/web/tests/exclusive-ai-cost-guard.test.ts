@@ -53,14 +53,19 @@ describe("Exclusive contract AI cost guard", () => {
   });
 
   it("allows several contract-selected AI lines without turning one line into several calls", async () => {
-    const [dapital, playbook] = await Promise.all([
+    const [dapital, playbook, runtimeEnv] = await Promise.all([
       readFile(path.join(root, "lib/dapitalBeatBroll.ts"), "utf8"),
       readFile(path.join(root, "lib/playbookBeatBroll.ts"), "utf8"),
+      readFile(path.join(root, "../../deploy/systemd/parkourforge-runtime.env"), "utf8"),
     ]);
     assert.match(dapital, /const contractAiLineCount = \[\.\.\.contractLines\.values\(\)\]\.filter/);
     assert.match(dapital, /max: contractLines\.size > 0\s*\? contractAiLineCount/);
     assert.match(playbook, /if \(!params\.contractBound && params\.usedGeneratedCount >= beatConfig\.maxGeneratedImages\) return null/);
     assert.doesNotMatch(playbook, /\brequiredAiUsed\b/);
     assert.match(playbook, /panelCount = contractLine\.assetIds\.length === 0\s*\? 1/);
+    // Production raises the whole-video cap, not the per-line attempt count:
+    // six one-shot stills plus approved stock reaches the winner coverage
+    // band without turning one rejected prompt into several paid requests.
+    assert.match(runtimeEnv, /^PLAYBOOK_AI_BROLL_MAX_PER_RENDER=6$/m);
   });
 });
