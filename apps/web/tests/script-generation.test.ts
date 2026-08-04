@@ -43,6 +43,7 @@ import {
   sourceFreeInventoryMaxTokenFallback,
   sourceFreeInventoryRequestBatchSize,
   sourceFreeInventoryWriterMaxTokens,
+  sourceFreeInventoryWriterTimeoutMs,
   sourceFreeInventoryWriterSystemPrompt,
   sourceFreeInventoryWriterThinking,
   strictCompanyScriptsAnthropicOutputPrompt,
@@ -256,6 +257,15 @@ describe("script generation screening", () => {
     assert.equal(sourceFreeInventoryMaxAttempts("dapital", 4), 4);
     assert.equal(sourceFreeInventoryMaxAttempts("dapital", 60), 40);
     assert.equal(sourceFreeInventoryMaxAttempts("future-brand", 60), 96);
+    assert.equal(sourceFreeInventoryWriterTimeoutMs({}), 210_000);
+    assert.equal(
+      sourceFreeInventoryWriterTimeoutMs({ EXCLUSIVE_SCRIPT_WRITER_TIMEOUT_MS: "120000" }),
+      180_000,
+    );
+    assert.equal(
+      sourceFreeInventoryWriterTimeoutMs({ EXCLUSIVE_SCRIPT_WRITER_TIMEOUT_MS: "420000" }),
+      300_000,
+    );
     assert.equal(sourceFreeInventoryAttemptBudget(2, undefined, false), 2);
     assert.equal(sourceFreeInventoryAttemptBudget(2, undefined, true), 4);
     assert.equal(sourceFreeInventoryAttemptBudget(2, 2, true), 2);

@@ -255,6 +255,18 @@ export function sourceFreeInventoryRequestBatchSize(companyId: string): number {
   return Math.max(1, Math.min(3, Number.isFinite(configured) ? configured : 3));
 }
 
+/** A single paid writer request must be long enough for the frontier gateway's
+ * observed ~180s valid tail, but short enough that one degraded request cannot
+ * occupy an Exclusive slot for seven minutes. Timeouts are intentionally
+ * non-recoverable below, so this never starts a second ambiguous paid call. */
+export function sourceFreeInventoryWriterTimeoutMs(
+  env: Readonly<Record<string, string | undefined>> = process.env,
+): number {
+  const parsed = Number.parseInt(env.EXCLUSIVE_SCRIPT_WRITER_TIMEOUT_MS ?? "210000", 10);
+  const value = Number.isFinite(parsed) ? parsed : 210_000;
+  return Math.max(180_000, Math.min(300_000, value));
+}
+
 export function sourceFreeInventoryMaxAttempts(
   companyId: string,
   requested: number,
@@ -3466,10 +3478,11 @@ export async function generateCompanyScripts(params: {
               ? sourceFreeInventoryWriterMaxTokens(expectedCandidateCount)
               : 4_000,
             temperature,
-            // The gateway has returned valid Sonnet responses after 180s. A
-            // longer caller timeout avoids immediately issuing a second paid
-            // request while the first one is still completing upstream.
-            timeoutMs: 420_000,
+            // The gateway has returned valid Sonnet responses after 180s, but
+            // production also proved a seven-minute ceiling monopolizes a
+            // queue slot. This bounded value preserves that valid tail; a
+            // timeout is non-recoverable and never issues a second paid call.
+            timeoutMs: sourceFreeInventoryWriterTimeoutMs(),
             // Let the outer, quality-aware generation loop own retry spend.
             // One attempt here must correspond to one paid HTTP request.
             requestAttempts: 1,

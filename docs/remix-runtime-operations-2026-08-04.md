@@ -300,3 +300,15 @@
 - 媒体阶段真实日志显示 Whisper 三处 HTML 错误按既有均匀字幕 fallback，background combo 正常；随后 AI B-roll 在 165 秒外层超时。关键缺陷是外层 `Promise.race` 没有取消底层 transport：15:44:58 已返回 timeout 后，旧请求仍在 15:49:05、15:49:33、15:50:18、15:50:50、15:51:42 继续 moderation 1–5/10；管线同时可能开始同槽第二次付费尝试。任务 20+ 分钟仍在媒体 11%，不具备 120+120 放量吞吐。
 - 按 A3 不重放同一已花钱任务：先让 exclusive claimer 停止接新活；其 graceful SIGTERM 会等待无界请求，故最终 SIGKILL 主进程以终止本地调用。第一次正式 `/fail` 因漏传 schema 必填 `workerId` 返回 422，状态未变；补齐后一次成功将任务置 `FAILED / Operator bounded media timeout` 并原子孵化新替补，再用正式 batch-action 将替补暂停。重启 web 终止遗留 Next 请求，exclusive worker 恢复 active。最终 Cluely 9 COMPLETED / 5 FAILED / 111 PAUSED，Dapital 29 / 18 / 91，global live=0、DB `quick_check=ok`。
 - 修复候选把外层 AbortSignal 贯穿到图片 transport，超时会真正 abort fetch；speed mode 每合同槽只允许一次 transport、单 transport 60 秒、最多 2 次 moderation 决策、无模型 fallback；熔断打开后合同槽也走 speed-mode 已批准的 relevant-library fallback，不再绕过；同时只净化 AI 视觉 prompt 的粗俗/医疗/性暗示词，口播原文保持不变。定向 26/26 已通过，含真实 mock transport 被外层 abort 的断言。
+
+### 2026-08-04 16:00–16:09 UTC — `7a31d25` 媒体预算修复部署
+
+- 媒体预算修复以 `7a31d25d10b187a72d40531bd45b6d520264a13e` 提交推送；定向 26/26、Web 全套 1242/1242、TypeScript 和 diff 检查通过。Vercel Ready 后正常部署，pre-build `/Users/abdullaababakre/.parkourforge/backups/20260804T160438Z-12401f95` 与 pre-activation `/Users/abdullaababakre/.parkourforge/backups/20260804T160643Z-ddd6632f` 离机备份、full verify 和 smoke 全过。
+- 生产 release、六个核心服务/timer、jobs DB 和 0 live 复核通过；release monitor 切换为 `pf-codex-monitor-7a31d25-exclusive.service`，日志 `/data/parkourforge/runtime/ops/monitor-2026-08-04-7a31d25-exclusive.jsonl` 首行 release 正确。
+
+### 2026-08-04 16:09–16:22 UTC — content-only 替补 authoring 长尾止损
+
+- 正式启动前一失败行的新替补，精确 global live=1。它分配到 `#1391 / G11 / golden_reference / integrationStyle=none`；这是预设内容配比中的纯内容槽，故无 hard ad 是合同语义，不是广告丢失。
+- 任务在 script authoring 保持 30 秒心跳但超过 8 分钟仍无 script_json，仅见单一 Anthropic/Azure 上游连接。代码审计发现 strict writer 单请求墙钟硬编码为 420 秒；虽然 timeout 本身被标记为非 recoverable、不会自动发第二个含糊付费请求，但一个坏请求仍能独占 Exclusive 槽 7 分钟，连同前置/收尾足以把单片 authoring 拉到当前实测长度。
+- 在任何媒体/渲染花费前，通过正式 `/fail` 将当前行置 `FAILED / Operator bounded authoring timeout`，goal 原子创建的新替补立即以正式 batch-action 暂停；SIGKILL claimer 主进程只用于终止遗留上游连接，随后 reset/start，服务恢复 active。最终 global live=0、DB `quick_check=ok`，没有复活或重放该行。
+- 修复候选将 writer 单请求默认收至 210 秒，可配置但硬夹 180–300 秒：保留历史约 180 秒有效 Sonnet 尾部，又不允许七分钟占槽；既有 timeout 非 recoverable 语义不变。定向 script-generation 21/21 通过，TypeScript 修复后待全量复核。
