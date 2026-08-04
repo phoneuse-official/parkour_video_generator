@@ -173,7 +173,7 @@ if [ -n "$guard_source" ] || [ -n "$guard_script" ]; then
   fi
 fi
 
-units="parkourforge-render-scheduler.timer parkourforge-topic-harvester.timer parkourforge-sqlite-backup.timer parkourforge-cleanup.timer parkourforge-production-worker.service parkourforge-exclusive-worker.service parkourforge-render-scheduler.service parkourforge-topic-harvester.service parkourforge-sqlite-backup.service parkourforge-cleanup.service parkourforge-web.service parkourforge-video-worker.service parkourforge-projectx.service"
+units="parkourforge-render-scheduler.timer parkourforge-topic-harvester.timer parkourforge-sqlite-backup.timer parkourforge-cleanup.timer parkourforge-job-cache-reclaimer.timer parkourforge-production-worker.service parkourforge-exclusive-worker.service parkourforge-render-scheduler.service parkourforge-topic-harvester.service parkourforge-sqlite-backup.service parkourforge-cleanup.service parkourforge-job-cache-reclaimer.service parkourforge-web.service parkourforge-video-worker.service parkourforge-projectx.service"
 if [ -n "$backup" ] && [ -f "$backup/extra-units.txt" ]; then
   while IFS= read -r extra; do
     case "$extra" in parkourforge-*.service) units="$units $extra" ;; esac

@@ -1,0 +1,12 @@
+[Unit]
+Description=Check ParkourForge job-cache disk pressure every five minutes
+
+[Timer]
+OnBootSec=5m
+OnUnitActiveSec=5m
+AccuracySec=20s
+Persistent=true
+Unit=parkourforge-job-cache-reclaimer.service
+
+[Install]
+WantedBy=timers.target

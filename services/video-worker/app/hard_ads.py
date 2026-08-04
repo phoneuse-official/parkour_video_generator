@@ -26,6 +26,14 @@ HARD_AD_MAX_DIMENSION = 4096
 HARD_AD_MAX_PIXELS = 4096 * 2160
 INTERVIEWCODER_HARD_AD_REMIX_VERSION = 2
 INTERVIEWCODER_HARD_AD_BROLL_VERSION = 1
+# The crop rectangles below were frame-by-frame authored for exactly this
+# uploaded source. A cache key that merely includes an arbitrary new hash is
+# unsafe: it would faithfully run the old coordinates against different
+# pixels and produce three plausible-looking but wrong assets. Replacing the
+# ad therefore requires an explicit new spec/hash review.
+INTERVIEWCODER_HARD_AD_BROLL_SOURCE_SHA256 = (
+    "178b27866faf5f097f7f4c5895d7f2a876f100017005764d08dd2c24f84e1017"
+)
 INTERVIEWCODER_HARD_AD_BROLL_SPECS = (
     {
         "id": "live_interview_demo",
@@ -326,6 +334,8 @@ def _read_valid_interviewcoder_broll_package(
         return None
     if int(payload.get("version") or 0) != INTERVIEWCODER_HARD_AD_BROLL_VERSION:
         return None
+    if source_sha256 != INTERVIEWCODER_HARD_AD_BROLL_SOURCE_SHA256:
+        return None
     if str(payload.get("sourceAdSha256") or "") != source_sha256:
         return None
     try:
@@ -371,11 +381,16 @@ def _prepare_interviewcoder_broll_package(
 
     The raw upload mixes product visuals with Minecraft, burned captions, and
     characters.  Only the clean product rectangles are durable source assets.
-    The source hash is part of the cache key, so replacing the uploaded ad
-    automatically produces a fresh package without trusting stale crops.
+    The crop spec is explicitly bound to the reviewed source hash. Replacing
+    the upload fails loudly until a new crop spec and hash are reviewed.
     """
 
     source_sha256 = _sha256(source)
+    if source_sha256 != INTERVIEWCODER_HARD_AD_BROLL_SOURCE_SHA256:
+        raise RuntimeError(
+            "InterviewCoder hard-ad source changed; the reviewed three-window "
+            "crop spec does not apply. Author and verify a new crop spec before rendering."
+        )
     package_dir = _interviewcoder_broll_package_dir(
         ad_id=str(ad.get("id") or "interviewcoder"),
         source_sha256=source_sha256,
@@ -509,6 +524,11 @@ def validate_interviewcoder_hard_ad_remix_manifest(
             return {"ok": False, "reason": "InterviewCoder source hard-ad proof is stale."}
     except OSError:
         return {"ok": False, "reason": "InterviewCoder source hard ad is unavailable."}
+    if str(payload.get("sourceAdSha256") or "") != INTERVIEWCODER_HARD_AD_BROLL_SOURCE_SHA256:
+        return {
+            "ok": False,
+            "reason": "InterviewCoder source hard ad does not match the reviewed crop spec.",
+        }
 
     package_path = Path(str(payload.get("brollPackagePath") or ""))
     package_payload = _read_valid_interviewcoder_broll_package(

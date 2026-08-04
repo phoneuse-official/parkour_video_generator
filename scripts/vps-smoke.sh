@@ -71,7 +71,7 @@ for unit in parkourforge-web parkourforge-video-worker parkourforge-projectx; do
   if systemctl is-active --quiet "$unit"; then ok "unit $unit active"
   else bad "unit $unit NOT active"; fi
 done
-writer_units="parkourforge-production-worker parkourforge-render-scheduler.timer parkourforge-topic-harvester.timer parkourforge-sqlite-backup.timer parkourforge-cleanup.timer"
+writer_units="parkourforge-production-worker parkourforge-render-scheduler.timer parkourforge-topic-harvester.timer parkourforge-sqlite-backup.timer parkourforge-cleanup.timer parkourforge-job-cache-reclaimer.timer"
 if [ "$SMOKE_PHASE" = "activation" ]; then
   for unit in $writer_units; do
     if systemctl is-active --quiet "$unit"; then bad "activation phase writer $unit unexpectedly active"

@@ -41,6 +41,7 @@ PRESERVED_BATCH_MASTER_GLOBS = (
 )
 PRESERVED_BATCH_MASTER_DIRS = ("subtitle_frames", "broll_assets")
 AUTO_COMPLETED_CLEANUP_ENV = "CODEX_AUTO_CLEAN_COMPLETED_CACHE"
+JOB_CACHE_RECLAIM_MIN_FREE_PERCENT = 30.0
 
 
 def _env_int(name: str, default: int, minimum: int, maximum: int) -> int:
@@ -558,6 +559,105 @@ def cleanup_completed_job_caches(
         "dirsRemoved": sum(int(item.get("dirsRemoved") or 0) for item in cleaned),
         "details": details,
     }
+
+
+def reclaim_job_workdirs_under_pressure(
+    *,
+    dry_run: bool = False,
+    min_free_percent: float = JOB_CACHE_RECLAIM_MIN_FREE_PERCENT,
+) -> dict[str, Any]:
+    """Reclaim completed job caches without guessing whether inputs are live.
+
+    This is the repository-owned replacement for the operator-side janitor
+    that deleted completed growth masters based on lagging child/fanout state.
+    Every candidate is checked through ``job_dir_reclaim_verdict`` immediately
+    before cleanup.  The cleanup itself stays conservative: downloadable
+    finals and the complete batch-master input set remain preserved.
+    """
+
+    threshold = float(min_free_percent)
+    if not 0.0 < threshold < 100.0:
+        raise ValueError("min_free_percent must be between 0 and 100")
+
+    def disk_snapshot() -> tuple[int, int, float]:
+        usage = shutil.disk_usage(JOBS_DIR)
+        total = int(usage.total)
+        free = int(usage.free)
+        percent = (free / total * 100.0) if total > 0 else 0.0
+        return total, free, percent
+
+    total_bytes, initial_free_bytes, initial_free_percent = disk_snapshot()
+    result: dict[str, Any] = {
+        "action": "reclaim_job_workdirs_under_pressure",
+        "ok": True,
+        "dryRun": bool(dry_run),
+        "thresholdFreePercent": threshold,
+        "initialFreeBytes": initial_free_bytes,
+        "initialFreePercent": round(initial_free_percent, 3),
+        "finalFreeBytes": initial_free_bytes,
+        "finalFreePercent": round(initial_free_percent, 3),
+        "checked": 0,
+        "protected": 0,
+        "reclaimed": 0,
+        "bytesRemoved": 0,
+        "stoppedAtThreshold": initial_free_percent >= threshold,
+        "details": [],
+    }
+    if total_bytes <= 0 or initial_free_percent >= threshold:
+        return result
+
+    with connect() as conn:
+        rows = conn.execute(
+            "SELECT * FROM jobs WHERE status = 'COMPLETED' ORDER BY rowid ASC"
+        ).fetchall()
+
+    for row in rows:
+        if not dry_run:
+            _, current_free_bytes, current_free_percent = disk_snapshot()
+            if current_free_percent >= threshold:
+                result["stoppedAtThreshold"] = True
+                result["finalFreeBytes"] = current_free_bytes
+                result["finalFreePercent"] = round(current_free_percent, 3)
+                break
+
+        result["checked"] += 1
+        verdict = job_dir_reclaim_verdict(row)
+        if not bool(verdict.get("reclaimable")):
+            result["protected"] += 1
+            result["details"].append(
+                {
+                    "jobId": str(verdict.get("jobId") or ""),
+                    "reclaimed": False,
+                    "reason": str(verdict.get("reason") or "protected"),
+                }
+            )
+            continue
+
+        cleanup = cleanup_completed_job_cache(
+            row,
+            dry_run=dry_run,
+            ignore_root_grace=True,
+        )
+        removed = int(cleanup.get("bytesRemoved") or 0)
+        reclaimed = bool(cleanup.get("ok")) and not bool(cleanup.get("skipped"))
+        if reclaimed:
+            result["reclaimed"] += 1
+            result["bytesRemoved"] += removed
+        result["details"].append(
+            {
+                "jobId": str(verdict.get("jobId") or ""),
+                "reclaimed": reclaimed,
+                "reason": str(cleanup.get("reason") or verdict.get("reason") or ""),
+                "bytesRemoved": removed,
+            }
+        )
+
+    _, final_free_bytes, final_free_percent = disk_snapshot()
+    result["finalFreeBytes"] = final_free_bytes
+    result["finalFreePercent"] = round(final_free_percent, 3)
+    if final_free_percent >= threshold:
+        result["stoppedAtThreshold"] = True
+    return result
 
 
 def cleanup_runtime_storage(

@@ -309,7 +309,7 @@ install_persistent_guard() {
 
   # Remove an earlier per-unit implementation only after the prefix guard is
   # durable. The prefix hierarchy also covers future scale-out workers.
-  units="parkourforge-web.service parkourforge-production-worker.service parkourforge-exclusive-worker.service parkourforge-video-worker.service parkourforge-projectx.service parkourforge-render-scheduler.service parkourforge-topic-harvester.service parkourforge-sqlite-backup.service parkourforge-cleanup.service"
+  units="parkourforge-web.service parkourforge-production-worker.service parkourforge-exclusive-worker.service parkourforge-video-worker.service parkourforge-projectx.service parkourforge-render-scheduler.service parkourforge-topic-harvester.service parkourforge-sqlite-backup.service parkourforge-cleanup.service parkourforge-job-cache-reclaimer.service"
   while IFS= read -r extra; do [ -n "$extra" ] && units="$units $extra"; done < "$backup/extra-units.txt"
   for unit in $units; do
     rm -f "/etc/systemd/system/$unit.d/90-parkourforge-deploy-guard.conf"
@@ -449,7 +449,7 @@ finalize_activation() {
 
 install_units() {
   release="$1"; backup="$2"
-  for name in parkourforge-web parkourforge-production-worker parkourforge-exclusive-worker parkourforge-video-worker parkourforge-projectx parkourforge-render-scheduler parkourforge-topic-harvester parkourforge-sqlite-backup parkourforge-cleanup; do
+  for name in parkourforge-web parkourforge-production-worker parkourforge-exclusive-worker parkourforge-video-worker parkourforge-projectx parkourforge-render-scheduler parkourforge-topic-harvester parkourforge-sqlite-backup parkourforge-cleanup parkourforge-job-cache-reclaimer; do
     dropin_dir="/etc/systemd/system/$name.service.d"
     if [ -d "$dropin_dir" ] && [ ! -L "$dropin_dir" ]; then
       find "$dropin_dir" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
@@ -463,12 +463,13 @@ install_units() {
   install -m 0644 "$release/deploy/systemd/parkourforge-topic-harvester.timer" /etc/systemd/system/parkourforge-topic-harvester.timer
   install -m 0644 "$release/deploy/systemd/parkourforge-sqlite-backup.timer" /etc/systemd/system/parkourforge-sqlite-backup.timer
   install -m 0644 "$release/deploy/systemd/parkourforge-cleanup.timer" /etc/systemd/system/parkourforge-cleanup.timer
+  install -m 0644 "$release/deploy/systemd/parkourforge-job-cache-reclaimer.timer" /etc/systemd/system/parkourforge-job-cache-reclaimer.timer
   install -m 0755 "$release/deploy/systemd/parkourforge-deploy-guard.sh" /usr/local/libexec/parkourforge-deploy-guard
   prefix_guard=/etc/systemd/system/parkourforge-.service.d/90-parkourforge-deploy-guard.conf
   [ -f "$prefix_guard" ] || { echo "Persistent prefix guard vanished before unit install" >&2; exit 1; }
   install -m 0755 "$release/deploy/systemd/parkourforge-deploy-guard.sh" /usr/local/libexec/parkourforge-deploy-guard
   systemctl daemon-reload
-  systemctl enable parkourforge-web parkourforge-production-worker parkourforge-video-worker parkourforge-projectx parkourforge-render-scheduler.timer parkourforge-topic-harvester.timer parkourforge-sqlite-backup.timer parkourforge-cleanup.timer
+  systemctl enable parkourforge-web parkourforge-production-worker parkourforge-video-worker parkourforge-projectx parkourforge-render-scheduler.timer parkourforge-topic-harvester.timer parkourforge-sqlite-backup.timer parkourforge-cleanup.timer parkourforge-job-cache-reclaimer.timer
   # The exclusive queue worker ships flag-gated (CODEX_EXCLUSIVE_WORKERS in
   # /opt/parkourforge/.env.local). Preserve the operator's enablement instead
   # of force-enabling a lane the flag may hold off: the unit file is always
@@ -477,7 +478,7 @@ install_units() {
   case "$exclusive_expected_enabled" in
     enabled|enabled-runtime) systemctl enable parkourforge-exclusive-worker.service ;;
   esac
-  guarded="parkourforge-web.service parkourforge-production-worker.service parkourforge-exclusive-worker.service parkourforge-video-worker.service parkourforge-projectx.service parkourforge-render-scheduler.service parkourforge-topic-harvester.service parkourforge-sqlite-backup.service parkourforge-cleanup.service"
+  guarded="parkourforge-web.service parkourforge-production-worker.service parkourforge-exclusive-worker.service parkourforge-video-worker.service parkourforge-projectx.service parkourforge-render-scheduler.service parkourforge-topic-harvester.service parkourforge-sqlite-backup.service parkourforge-cleanup.service parkourforge-job-cache-reclaimer.service"
   while IFS= read -r extra; do [ -n "$extra" ] && guarded="$guarded $extra"; done < "$backup/extra-units.txt"
   for unit in $guarded; do
     systemctl cat "$unit" >/dev/null
@@ -528,8 +529,8 @@ maintenance_stop() {
     systemctl stop "$unit" >/dev/null 2>&1 || true
     require_unit_stopped "$unit" "$allow_missing" || { echo "$unit did not stop" >&2; exit 1; }
   }
-  for unit in parkourforge-render-scheduler.timer parkourforge-topic-harvester.timer parkourforge-sqlite-backup.timer parkourforge-cleanup.timer; do stop_and_confirm "$unit"; done
-  for unit in parkourforge-production-worker.service parkourforge-exclusive-worker.service parkourforge-render-scheduler.service parkourforge-topic-harvester.service parkourforge-web.service parkourforge-video-worker.service parkourforge-projectx.service parkourforge-sqlite-backup.service parkourforge-cleanup.service; do stop_and_confirm "$unit"; done
+  for unit in parkourforge-render-scheduler.timer parkourforge-topic-harvester.timer parkourforge-sqlite-backup.timer parkourforge-cleanup.timer parkourforge-job-cache-reclaimer.timer; do stop_and_confirm "$unit"; done
+  for unit in parkourforge-production-worker.service parkourforge-exclusive-worker.service parkourforge-render-scheduler.service parkourforge-topic-harvester.service parkourforge-web.service parkourforge-video-worker.service parkourforge-projectx.service parkourforge-sqlite-backup.service parkourforge-cleanup.service parkourforge-job-cache-reclaimer.service; do stop_and_confirm "$unit"; done
   while IFS= read -r extra; do [ -n "$extra" ] && stop_and_confirm "$extra"; done < "$backup/extra-units.txt"
   render_procs=$(python3 "$(dirname "$0")/count_render_processes.py")
   [ "$render_procs" -eq 0 ] || { echo "$render_procs render processes remain after maintenance stop" >&2; exit 1; }
@@ -610,11 +611,20 @@ start_writers() {
     attempt=$((attempt + 1)); sleep 1
   done
   systemctl is-active --quiet parkourforge-production-worker.service
-  systemctl start parkourforge-render-scheduler.timer parkourforge-topic-harvester.timer parkourforge-sqlite-backup.timer parkourforge-cleanup.timer
+  systemctl start parkourforge-render-scheduler.timer parkourforge-topic-harvester.timer parkourforge-sqlite-backup.timer parkourforge-cleanup.timer parkourforge-job-cache-reclaimer.timer
   systemctl is-active --quiet parkourforge-render-scheduler.timer
   systemctl is-active --quiet parkourforge-topic-harvester.timer
   systemctl is-active --quiet parkourforge-sqlite-backup.timer
   systemctl is-active --quiet parkourforge-cleanup.timer
+  systemctl is-active --quiet parkourforge-job-cache-reclaimer.timer
+  # Retire the unversioned operator janitor that caused the 07-29 and 08-01
+  # master-input losses. The tracked timer above is now the sole work-dir
+  # reclaimer and consults job_dir_reclaim_verdict for every candidate.
+  systemctl stop pf-janitor.service >/dev/null 2>&1 || true
+  if systemctl is-active --quiet pf-janitor.service; then
+    echo "Unsafe external pf-janitor remained active after replacement." >&2
+    exit 1
+  fi
   # Flag-gated exclusive queue claimer: only start it where the operator has
   # enabled it. With CODEX_EXCLUSIVE_WORKERS unset/0 the process exits cleanly
   # and the unit goes inactive without failing — only a 'failed' unit (crash
@@ -642,11 +652,13 @@ stop_writers() {
     parkourforge-topic-harvester.timer \
     parkourforge-sqlite-backup.timer \
     parkourforge-cleanup.timer \
+    parkourforge-job-cache-reclaimer.timer \
     parkourforge-production-worker.service \
     parkourforge-render-scheduler.service \
     parkourforge-topic-harvester.service \
     parkourforge-sqlite-backup.service \
-    parkourforge-cleanup.service; do
+    parkourforge-cleanup.service \
+    parkourforge-job-cache-reclaimer.service; do
     systemctl stop "$unit" >/dev/null 2>&1 || true
   done
   for unit in \
@@ -654,11 +666,13 @@ stop_writers() {
     parkourforge-topic-harvester.timer \
     parkourforge-sqlite-backup.timer \
     parkourforge-cleanup.timer \
+    parkourforge-job-cache-reclaimer.timer \
     parkourforge-production-worker.service \
     parkourforge-render-scheduler.service \
     parkourforge-topic-harvester.service \
     parkourforge-sqlite-backup.service \
-    parkourforge-cleanup.service; do
+    parkourforge-cleanup.service \
+    parkourforge-job-cache-reclaimer.service; do
     require_unit_stopped "$unit" 0 || failed=1
   done
   # The flag-gated exclusive queue claimer is a writer too. allow-missing: a
@@ -811,8 +825,8 @@ rollback_restore() {
   if [ ! -f "$lock/recovery-required" ] || [ -L "$lock/recovery-required" ]; then return 1; fi
   grep -Fq "token=$lock_token " "$lock/recovery-required"
 
-  timers="parkourforge-render-scheduler.timer parkourforge-topic-harvester.timer parkourforge-sqlite-backup.timer parkourforge-cleanup.timer"
-  rollback_services="parkourforge-production-worker.service parkourforge-exclusive-worker.service parkourforge-render-scheduler.service parkourforge-topic-harvester.service parkourforge-sqlite-backup.service parkourforge-cleanup.service parkourforge-web.service parkourforge-video-worker.service parkourforge-projectx.service"
+  timers="parkourforge-render-scheduler.timer parkourforge-topic-harvester.timer parkourforge-sqlite-backup.timer parkourforge-cleanup.timer parkourforge-job-cache-reclaimer.timer"
+  rollback_services="parkourforge-production-worker.service parkourforge-exclusive-worker.service parkourforge-render-scheduler.service parkourforge-topic-harvester.service parkourforge-sqlite-backup.service parkourforge-cleanup.service parkourforge-job-cache-reclaimer.service parkourforge-web.service parkourforge-video-worker.service parkourforge-projectx.service"
   while IFS= read -r extra; do
     case "$extra" in parkourforge-*.service) rollback_services="$rollback_services $extra" ;; esac
   done < "$backup/extra-units.txt"
@@ -862,7 +876,7 @@ rollback_restore() {
     systemctl disable "$unit" >/dev/null 2>&1 || true
   done < "$backup/unit-states.tsv"
 
-  for name in parkourforge-web parkourforge-production-worker parkourforge-exclusive-worker parkourforge-video-worker parkourforge-projectx parkourforge-render-scheduler parkourforge-topic-harvester parkourforge-sqlite-backup parkourforge-cleanup; do
+  for name in parkourforge-web parkourforge-production-worker parkourforge-exclusive-worker parkourforge-video-worker parkourforge-projectx parkourforge-render-scheduler parkourforge-topic-harvester parkourforge-sqlite-backup parkourforge-cleanup parkourforge-job-cache-reclaimer; do
     rm -f "/etc/systemd/system/$name.service" || failed=1
     dropin="/etc/systemd/system/$name.service.d"
     if [ -d "$dropin" ] && [ ! -L "$dropin" ]; then
@@ -943,7 +957,7 @@ rollback_restore() {
   while IFS= read -r extra; do
     case "$extra" in parkourforge-*.service) start_order="$start_order $extra" ;; esac
   done < "$backup/extra-units.txt"
-  start_order="$start_order parkourforge-web.service parkourforge-production-worker.service parkourforge-exclusive-worker.service parkourforge-render-scheduler.service parkourforge-topic-harvester.service parkourforge-sqlite-backup.service parkourforge-cleanup.service $timers"
+  start_order="$start_order parkourforge-web.service parkourforge-production-worker.service parkourforge-exclusive-worker.service parkourforge-render-scheduler.service parkourforge-topic-harvester.service parkourforge-sqlite-backup.service parkourforge-cleanup.service parkourforge-job-cache-reclaimer.service $timers"
   for unit in $start_order; do
     active=$(awk -F '\t' -v target="$unit" '$1 == target { print $3 }' "$backup/unit-states.tsv")
     case "$active" in active|activating) systemctl start "$unit" >/dev/null 2>&1 || failed=1 ;; esac

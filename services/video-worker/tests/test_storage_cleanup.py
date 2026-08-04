@@ -181,6 +181,83 @@ class StorageCleanupTests(unittest.TestCase):
             self.assertEqual(storage_cleanup.cleanup_after_job_completed("job_parent"), [])
         cleanup.assert_not_called()
 
+    def test_pressure_reclaimer_does_nothing_above_free_space_threshold(self) -> None:
+        usage = mock.Mock(total=1000, used=600, free=400)
+        with (
+            mock.patch.object(storage_cleanup.shutil, "disk_usage", return_value=usage),
+            mock.patch.object(
+                storage_cleanup,
+                "job_dir_reclaim_verdict",
+                side_effect=AssertionError("no candidate should be inspected"),
+            ),
+        ):
+            result = storage_cleanup.reclaim_job_workdirs_under_pressure(
+                min_free_percent=30.0
+            )
+
+        self.assertTrue(result["stoppedAtThreshold"])
+        self.assertEqual(result["checked"], 0)
+
+    def test_pressure_reclaimer_never_cleans_a_protected_master(self) -> None:
+        row = {"id": "job_master", "status": "COMPLETED"}
+        usage = mock.Mock(total=1000, used=800, free=200)
+        connection = mock.MagicMock()
+        connection.__enter__.return_value.execute.return_value.fetchall.return_value = [row]
+        with (
+            mock.patch.object(storage_cleanup.shutil, "disk_usage", return_value=usage),
+            mock.patch.object(storage_cleanup, "connect", return_value=connection),
+            mock.patch.object(
+                storage_cleanup,
+                "job_dir_reclaim_verdict",
+                return_value={
+                    "jobId": "job_master",
+                    "reclaimable": False,
+                    "reason": "completed growth master has not been fanned yet",
+                },
+            ),
+            mock.patch.object(storage_cleanup, "cleanup_completed_job_cache") as cleanup,
+        ):
+            result = storage_cleanup.reclaim_job_workdirs_under_pressure(
+                min_free_percent=30.0
+            )
+
+        cleanup.assert_not_called()
+        self.assertEqual(result["protected"], 1)
+        self.assertEqual(result["reclaimed"], 0)
+
+    def test_pressure_reclaimer_checks_verdict_immediately_before_cleanup(self) -> None:
+        row = {"id": "job_variant", "status": "COMPLETED"}
+        usage = mock.Mock(total=1000, used=800, free=200)
+        connection = mock.MagicMock()
+        connection.__enter__.return_value.execute.return_value.fetchall.return_value = [row]
+        calls: list[str] = []
+
+        def verdict(_row: object) -> dict[str, object]:
+            calls.append("verdict")
+            return {
+                "jobId": "job_variant",
+                "reclaimable": True,
+                "reason": "row is a variant",
+            }
+
+        def cleanup(_row: object, **_kwargs: object) -> dict[str, object]:
+            calls.append("cleanup")
+            return {"ok": True, "skipped": False, "bytesRemoved": 123}
+
+        with (
+            mock.patch.object(storage_cleanup.shutil, "disk_usage", return_value=usage),
+            mock.patch.object(storage_cleanup, "connect", return_value=connection),
+            mock.patch.object(storage_cleanup, "job_dir_reclaim_verdict", side_effect=verdict),
+            mock.patch.object(storage_cleanup, "cleanup_completed_job_cache", side_effect=cleanup),
+        ):
+            result = storage_cleanup.reclaim_job_workdirs_under_pressure(
+                min_free_percent=30.0
+            )
+
+        self.assertEqual(calls, ["verdict", "cleanup"])
+        self.assertEqual(result["reclaimed"], 1)
+        self.assertEqual(result["bytesRemoved"], 123)
+
 
 if __name__ == "__main__":
     unittest.main()

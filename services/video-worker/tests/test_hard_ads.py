@@ -38,6 +38,10 @@ class InterviewCoderExtractedBrollTests(unittest.TestCase):
         self.assertEqual([item["mediaType"] for item in specs], ["video", "video", "image"])
         self.assertEqual(specs[0]["crop"], {"x": 48, "y": 218, "width": 984, "height": 616})
         self.assertEqual(specs[2]["crop"], {"x": 104, "y": 265, "width": 864, "height": 575})
+        self.assertEqual(
+            hard_ads.INTERVIEWCODER_HARD_AD_BROLL_SOURCE_SHA256,
+            "178b27866faf5f097f7f4c5895d7f2a876f100017005764d08dd2c24f84e1017",
+        )
 
     def test_broll_package_is_source_hash_bound_and_extracted_only_once(self) -> None:
         from app import hard_ads
@@ -53,9 +57,16 @@ class InterviewCoderExtractedBrollTests(unittest.TestCase):
                 Path(command[-1]).write_bytes((Path(command[-1]).name.encode("utf-8") + b"x" * 4096))
                 return subprocess.CompletedProcess(command, 0, "", "")
 
+            real_sha256 = hard_ads._sha256
+
+            def reviewed_source_sha(path: Path) -> str:
+                if path == source:
+                    return hard_ads.INTERVIEWCODER_HARD_AD_BROLL_SOURCE_SHA256
+                return real_sha256(path)
+
             with mock.patch.object(hard_ads, "HARD_ADS_DIR", root), mock.patch.object(
                 hard_ads.subprocess, "run", side_effect=fake_run
-            ):
+            ), mock.patch.object(hard_ads, "_sha256", side_effect=reviewed_source_sha):
                 first = hard_ads._prepare_interviewcoder_broll_package(
                     ad={"id": "ad_demo"}, source=source
                 )
@@ -69,6 +80,23 @@ class InterviewCoderExtractedBrollTests(unittest.TestCase):
             self.assertTrue(all(Path(item["path"]).is_file() for item in first["items"]))
             self.assertIn("crop=984:616:48:218", " ".join(commands[0]))
             self.assertIn("crop=864:575:104:265", " ".join(commands[2]))
+
+    def test_changed_interviewcoder_source_fails_before_using_old_crops(self) -> None:
+        from app import hard_ads
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir)
+            source = root / "Interviewcoder-CTA.mov"
+            source.write_bytes(b"new-unreviewed-ad" * 512)
+            with mock.patch.object(hard_ads, "HARD_ADS_DIR", root), mock.patch.object(
+                hard_ads.subprocess, "run"
+            ) as run:
+                with self.assertRaisesRegex(RuntimeError, "source changed"):
+                    hard_ads._prepare_interviewcoder_broll_package(
+                        ad={"id": "ad_demo"}, source=source
+                    )
+
+            run.assert_not_called()
 
     def test_master_cta_uses_extracted_broll_original_audio_and_no_blurred_raw_bed(self) -> None:
         from app import hard_ads

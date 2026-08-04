@@ -4,6 +4,8 @@ from typing import Any
 
 
 MINOR_EDGE_LEAK_MAX_SEC = 0.3
+MINOR_EDGE_LEAK_TOTAL_MAX_SEC = 1.0
+_MINOR_EDGE_AGGREGATE_OVERFLOW = "_minor_edge_aggregate_overflow"
 
 
 HARD_BROLL_ISSUE_TYPES = frozenset(
@@ -75,10 +77,49 @@ def issue_is_minor_edge_background_leak(issue: Any) -> bool:
     return 0.0 < duration <= MINOR_EDGE_LEAK_MAX_SEC + 1e-9
 
 
+def _minor_edge_leak_total_sec(issues: list[Any]) -> float:
+    """Return union duration for individually waivable edge-leak windows.
+
+    Dense QA windows may overlap, so summing each duration would double-count
+    the same blemish.  Conversely, judging each 160ms window independently
+    lets a long sequence of disjoint findings tile across most of a video while
+    every individual row remains waivable.  Merge intervals first, then enforce
+    the per-video budget on their union.
+    """
+
+    intervals: list[tuple[float, float]] = []
+    for issue in issues:
+        if not issue_is_minor_edge_background_leak(issue):
+            continue
+        try:
+            start = float(issue["start"])
+            end = float(issue["end"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        intervals.append((start, end))
+    if not intervals:
+        return 0.0
+
+    intervals.sort()
+    merged_start, merged_end = intervals[0]
+    total = 0.0
+    for start, end in intervals[1:]:
+        if start <= merged_end + 1e-9:
+            merged_end = max(merged_end, end)
+            continue
+        total += merged_end - merged_start
+        merged_start, merged_end = start, end
+    return total + merged_end - merged_start
+
+
 def issue_blocks_broll_release(issue: Any) -> bool:
     if not isinstance(issue, dict):
         return False
     issue_type = normalize_extraction_issue_type(issue.get("type"))
+    if issue_type == "background_leak" and bool(
+        issue.get(_MINOR_EDGE_AGGREGATE_OVERFLOW)
+    ):
+        return True
     if issue_type == "background_leak" and issue_is_minor_edge_background_leak(issue):
         return False
     if issue_type in FATAL_BROLL_ISSUE_TYPES:
@@ -167,7 +208,24 @@ def blocking_broll_issues(payload: Any) -> list[dict[str, Any]]:
     issues = payload.get("issues")
     if not isinstance(issues, list):
         return []
-    return [issue for issue in issues if issue_blocks_broll_release(issue)]
+    minor_total_sec = _minor_edge_leak_total_sec(issues)
+    minor_overflow = minor_total_sec > MINOR_EDGE_LEAK_TOTAL_MAX_SEC + 1e-9
+    blockers: list[dict[str, Any]] = []
+    for issue in issues:
+        if not isinstance(issue, dict):
+            continue
+        if issue_is_minor_edge_background_leak(issue) and minor_overflow:
+            blockers.append(
+                {
+                    **issue,
+                    _MINOR_EDGE_AGGREGATE_OVERFLOW: True,
+                    "minor_edge_aggregate_total_sec": round(minor_total_sec, 6),
+                    "minor_edge_aggregate_limit_sec": MINOR_EDGE_LEAK_TOTAL_MAX_SEC,
+                }
+            )
+        elif issue_blocks_broll_release(issue):
+            blockers.append(issue)
+    return blockers
 
 
 def broll_quality_block_reason(payload: Any) -> str:

@@ -17,6 +17,7 @@ from app.broll_recovery import (  # noqa: E402
     plan_retains_hard_ad,
     preserve_hard_ad_full_frame,
 )
+from app.extraction_release_policy import blocking_broll_issues  # noqa: E402
 
 
 class BrollRecoveryTests(unittest.TestCase):
@@ -780,6 +781,63 @@ class BrollRecoveryTests(unittest.TestCase):
         self.assertEqual(len(delivery["issues"]), 1)
         self.assertNotEqual(events[-1]["id"], "broll-fallback-overflow")
         self.assertNotEqual(events[-1]["issue_type"], "safe_fallback_overflow")
+
+    def test_tiled_minor_edge_leaks_over_video_budget_recover_as_exact_spans(self) -> None:
+        plan = {
+            "segments": [
+                {
+                    "start": 0.0,
+                    "end": 6.0,
+                    "action": "keep_regions",
+                    "regions_norm": [
+                        {"shape": "rect", "x": 0.08, "y": 0.1, "w": 0.84, "h": 0.5}
+                    ],
+                }
+            ]
+        }
+        issues = [
+            {
+                "type": "background_leak",
+                "severity": "high",
+                "start": round(index * 0.59, 2),
+                "end": round(index * 0.59 + 0.16, 2),
+                "suggested_action": "adjust_regions",
+                "suggested_regions_keyframes": [
+                    {
+                        "t": round(index * 0.59, 2),
+                        "regions_norm": [
+                            {
+                                "shape": "rect",
+                                "x": 0.1,
+                                "y": 0.12,
+                                "w": 0.8,
+                                "h": 0.46,
+                            }
+                        ],
+                    }
+                ],
+            }
+            for index in range(9)
+        ]
+
+        blockers = blocking_broll_issues({"issues": issues})
+        recovered, events = build_safe_fallback_plan(plan, blockers)
+        delivery = delivery_qa_after_safe_fallback(
+            {"pass": False, "issues": issues},
+            events,
+        )
+
+        self.assertEqual(len(blockers), 9)
+        self.assertEqual(len(events), 9)
+        self.assertTrue(all(event["strategy"] == "restore_regions" for event in events))
+        self.assertTrue(delivery["pass"])
+        self.assertEqual(delivery["issues"], [])
+        self.assertTrue(
+            all(
+                segment.get("safe_fallback") == "restore_regions"
+                for segment in recovered["segments"]
+            )
+        )
 
     def test_post_render_missing_material_inside_omit_is_intentional(self) -> None:
         omitted_plan = {

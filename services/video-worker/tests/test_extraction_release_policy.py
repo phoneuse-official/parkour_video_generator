@@ -72,6 +72,52 @@ class ExtractionReleasePolicyTests(unittest.TestCase):
             )
         )
 
+    def test_tiled_minor_edge_leaks_exceeding_video_budget_block(self) -> None:
+        issues = [
+            {
+                "type": "background_leak",
+                "severity": "high",
+                "start": round(index * 0.59, 2),
+                "end": round(index * 0.59 + 0.16, 2),
+                "suggested_action": "adjust_regions",
+            }
+            for index in range(9)
+        ]
+        issues[0]["suggested_regions_keyframes"] = [
+            {
+                "t": issues[0]["start"],
+                "regions_norm": [
+                    {"shape": "rect", "x": 0.1, "y": 0.1, "w": 0.8, "h": 0.3}
+                ],
+            }
+        ]
+
+        self.assertTrue(all(not issue_blocks_broll_release(issue) for issue in issues))
+        blockers = blocking_broll_issues({"issues": issues})
+        self.assertEqual(len(blockers), 9)
+        self.assertTrue(all(issue_blocks_broll_release(issue) for issue in blockers))
+        self.assertAlmostEqual(blockers[0]["minor_edge_aggregate_total_sec"], 1.44)
+        self.assertEqual(broll_safe_fallback_strategy(blockers[0]), "restore_regions")
+        self.assertEqual(broll_safe_fallback_strategy(blockers[1]), "source_card")
+        self.assertEqual(
+            broll_quality_block_reason({"issues": issues}),
+            "B-roll extraction QA blocked release: background_leak.",
+        )
+
+    def test_overlapping_minor_edge_windows_count_union_once(self) -> None:
+        issues = [
+            {
+                "type": "background_leak",
+                "severity": "high",
+                "start": 4.92,
+                "end": 5.08,
+                "suggested_action": "adjust_regions",
+            }
+            for _ in range(20)
+        ]
+
+        self.assertEqual(blocking_broll_issues({"issues": issues}), [])
+
     def test_ignores_non_extraction_advisories(self) -> None:
         self.assertFalse(issue_blocks_broll_release({"type": "style_mismatch", "severity": "high"}))
 

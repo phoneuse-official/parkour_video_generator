@@ -1,0 +1,19 @@
+[Unit]
+Description=Reclaim ParkourForge job caches under disk pressure
+After=parkourforge-video-worker.service
+ConditionPathExists=/opt/parkourforge-current/services/video-worker/scripts/reclaim_job_workdirs.py
+
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/parkourforge-current
+EnvironmentFile=-/opt/parkourforge/.env.local
+EnvironmentFile=/opt/parkourforge-current/deploy/systemd/parkourforge-runtime.env
+Environment=VIDEO_WORKER_RUNTIME_DIR=/data/parkourforge/runtime/video-worker
+ExecStart=/opt/parkourforge-current/.runtime/python/bin/python /opt/parkourforge-current/services/video-worker/scripts/reclaim_job_workdirs.py --min-free-percent 30
+UMask=0077
+Nice=15
+IOSchedulingClass=idle
+NoNewPrivileges=true
+ProtectSystem=full
+ProtectHome=read-only
+ReadWritePaths=-/data/parkourforge/runtime/video-worker/jobs -/data/parkourforge/runtime/video-worker/remote_worker_uploads

@@ -96,3 +96,13 @@
 
 - `job_12bc4453` 本批 variant 46–53 精确 8/8 COMPLETED；第八批达到 27/40，继续 0 FAILED / 0 PAUSED / 0 artifact overdue。
 - 8/8 来源级持久交付验收通过：每份恰好 1 条 available remix artifact，真实文件存在/尺寸、source key、group/delivery root 与 semantic alias 全部一致，0 errors。
+
+### 2026-08-04 04:05–04:19 UTC — 自治窗口验收发现收口与部署前真实复验
+
+- 外部只读验收确认：`issue_is_minor_edge_background_leak` 对单个 ≤0.3 秒窗口的豁免没有单片总量帽，密集 160ms 发现可以平铺覆盖大段画面。修复按时间区间并集计数，单片累计最多允许 1.0 秒；超过后每个精确窗口重新进入既有安全恢复，而不是合并成会删除中间有效 B-roll 的宽区间。
+- 使用生产 `job_43380fc7` 的真实 dense QA 与 V5 plan 本地回放：35 个 blockers（其中 24 个短边漏）、短漏并集 3.965 秒；新链产生精确 35 个恢复事件（32 `restore_regions`、3 `omit`），0 uncovered、bookkeeping pass。当前恢复上限为 96 个精确区间，因此没有重现早期 12-action 预算耗尽。
+- 仓库内新增磁盘压力回收器与 5 分钟 systemd timer。每个候选在清理前必须实时通过 `job_dir_reclaim_verdict`；未铺片 master、正在渲染的 parent 和无快照输入保持保护。部署激活时会停掉仓库外 `/root/claude-batch/janitor.py` 对应的 `pf-janitor.service`，由受版本控制、可测试、受部署守卫覆盖的 timer 单独接管。
+- InterviewCoder hard-ad 三块固定裁剪坐标现在与生产素材 SHA-256 `178b2786…e1017` 绑定；上传内容更换会在 ffmpeg 前响亮失败，不能拿旧坐标对新像素生成“门禁全绿的垃圾三件套”。
+- 部署治理、systemd snapshot/rollback/finalizer、shell syntax、compileall 与 diff check 全通过；video-worker 全套为 794/794。
+- 部署前从生产快照拉回真实 `job_8a5fc315` 输入，在本机以当前代码完整重渲染：55.263 秒、1080×1920、30fps、H.264 + AAC 双声道、42,258,429 bytes。compose proof 通过：正文 252 帧只读独立 B-roll，hard-ad 273/273 帧按两视频 + coupon 重组、我方人物 264 帧，source-region/chroma fallback=0、Interview Peter 禁止镜像。正文及 CTA contact sheets 位于 `/tmp/remix-p0-local.MiIO0b/full-contact.jpg`、`cta-contact.jpg`，逐格确认 Minecraft/我方 Peter-Stewie/我方字幕持续存在，无原整帧、旧 Peter、绿幕套娃、raw CTA 或 master-in-master。
+- 第八批此时为 33 COMPLETED / 3 PROCESSING / 4 QUEUED / 0 FAILED / 0 PAUSED；三个活任务均保持秒级心跳。为避免活任务中部署，修复尚未发布，也没有启动第九批。
