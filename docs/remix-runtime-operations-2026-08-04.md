@@ -91,3 +91,8 @@
 - 第八批精确监测进程遇到一次 `sqlite3.OperationalError: unable to open database file` 后退出；任务队列没有失败或暂停。
 - 立即复核 jobs DB 与 artifact DB：文件/父目录存在且可读，两个 `pragma quick_check` 均为 `ok`；核心 worker/scheduler/release monitor 全 active，磁盘可用 50,950,979,584 字节。判定为监测侧瞬时打开失败，不对活任务做重启。
 - 新监测从同一精确范围恢复，使用 SQLite read-only URI、10 秒打开等待与最多 4 次连续错误重试；恢复快照仍为 20 COMPLETED / 4 PROCESSING / 16 QUEUED / 0 FAILED / 0 PAUSED / 0 artifact overdue。
+
+### 2026-08-04 03:56 UTC — 第八批 `job_12bc4453` 8/8 收口
+
+- `job_12bc4453` 本批 variant 46–53 精确 8/8 COMPLETED；第八批达到 27/40，继续 0 FAILED / 0 PAUSED / 0 artifact overdue。
+- 8/8 来源级持久交付验收通过：每份恰好 1 条 available remix artifact，真实文件存在/尺寸、source key、group/delivery root 与 semantic alias 全部一致，0 errors。
