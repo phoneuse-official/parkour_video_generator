@@ -1,0 +1,24 @@
+# Remix 生产运行日志（2026-08-04 UTC）
+
+本日志续接 [`remix-runtime-operations-2026-08-01-to-03.md`](./remix-runtime-operations-2026-08-01-to-03.md)。所有时间均为 UTC。
+
+## 固定生产合同与运行门禁
+
+- Remix 仅使用来源音频与独立提取的正文/Hard-ad B-roll；最终画布保持既有跑酷模板、我方 `peter_interviewcoder` / Stewie 与我方字幕。
+- Hard ad 在同一模板内重组为两段产品视频与一张 coupon 图；不允许原片整帧、旧 Peter、绿幕套娃、raw CTA 或 master-in-master。
+- 每批最多 40 个 variants；全局最多 4 processing，单一 parent 最多 3 processing。
+- 任一 FAILED、意外 PAUSED，或终态后 90 秒仍没有 available artifact，立即停止继续放量。
+- 每个来源 8/8 收口时核验 artifact/file/size/source key/group/delivery root/semantic alias；每批 40/40 后重做整批验收和跨来源完整文件读取。
+- Exclusive 在 Remix 全部 520 份完成并通过最终审计前继续 PAUSED。
+
+## 当前生产基线
+
+- 生产 release：`308aba375dd048b082a7ba799ba927b2a64f0956`；核心服务与 release monitor 均 active。
+- 前六个有界批次均为 40/40 COMPLETED、0 FAILED，并通过整批持久交付与视觉验收；累计 Remix 为 369/520 COMPLETED。
+- 第七批范围：`job_4afb44d5` 41–48、`job_8a5fc315` 36–43、`job_12bc4453` 38–45、`job_af628dc0` 36–43、`job_e6103ade` 28–35。
+
+### 2026-08-04 00:03 UTC — 第七批跨日运行快照
+
+- 第七批为 4 COMPLETED / 4 PROCESSING / 32 QUEUED / 0 FAILED / 0 PAUSED / 0 artifact overdue。
+- 四条活跃任务分别在 Subtitle Render 98% 与 Background Composite 60–68%，心跳更新至 00:03 UTC；没有假活或丢任务迹象。
+- 磁盘在本批启动阶段约 48.3GB 可用；继续保持既有并发和 artifact 门禁，不因 UTC 跨日重启或重排队列。
