@@ -47,3 +47,9 @@
 - `job_12bc4453` 本批 variant 38–45 精确 8/8 COMPLETED；该来源最后一份在 Subtitle Render 98% 保持秒级心跳后正常完成，没有重启或重复投放活任务。
 - 8/8 来源级持久交付验收通过：每份恰好 1 条 available remix artifact，真实文件存在/尺寸、source key、group/delivery root 与 `remix:<job_id>` semantic alias 全部一致，0 errors。
 - 第七批达到 28/40，继续 0 FAILED / 0 PAUSED / 0 artifact overdue；余下为 `job_af628dc0` 与 `job_e6103ade`。
+
+### 2026-08-04 01:38 UTC — 第七批 `job_af628dc0` 8/8 收口
+
+- `job_af628dc0` 本批 variant 36–43 精确 8/8 COMPLETED；第七批达到 32/40，继续 0 FAILED / 0 PAUSED / 0 artifact overdue。
+- 8/8 来源级持久交付验收通过：每份恰好 1 条 available remix artifact，真实文件存在/尺寸、source key、group/delivery root 与 semantic alias 全部一致，0 errors。
+- 第七批仅余 `job_e6103ade` variant 28–35；继续按 4 个全局并发上限收尾，不提前启动下一批。
