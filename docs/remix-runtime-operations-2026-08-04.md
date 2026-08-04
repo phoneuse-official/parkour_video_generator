@@ -22,3 +22,9 @@
 - 第七批为 4 COMPLETED / 4 PROCESSING / 32 QUEUED / 0 FAILED / 0 PAUSED / 0 artifact overdue。
 - 四条活跃任务分别在 Subtitle Render 98% 与 Background Composite 60–68%，心跳更新至 00:03 UTC；没有假活或丢任务迹象。
 - 磁盘在本批启动阶段约 48.3GB 可用；继续保持既有并发和 artifact 门禁，不因 UTC 跨日重启或重排队列。
+
+### 2026-08-04 00:24–00:25 UTC — 第七批 `job_4afb44d5` 8/8 收口
+
+- `job_4afb44d5` 本批 variant 41–48 精确 8/8 COMPLETED；第七批达到 10/40，继续 0 FAILED / 0 PAUSED / 0 artifact overdue。
+- 8/8 来源级持久交付验收通过：各自恰好 1 条 available remix artifact，真实文件存在/尺寸、source key、group/delivery root 与 semantic alias 全部一致，0 errors。
+- `job_8a5fc315` 已自然接管释放的槽位；保持既有 4/3 并发约束。
