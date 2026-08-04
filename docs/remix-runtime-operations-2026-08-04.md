@@ -78,3 +78,10 @@
 
 - `job_8a5fc315` 本批 variant 44–51 精确 8/8 COMPLETED；第八批达到 18/40，继续 0 FAILED / 0 PAUSED / 0 artifact overdue。
 - 8/8 来源级持久交付验收通过：每份恰好 1 条 available remix artifact，真实文件存在/尺寸、source key、group/delivery root 与 semantic alias 全部一致，0 errors。
+
+### 2026-08-04 03:31 UTC — 第八批 20/40 中点复核
+
+- 精确状态为 20 COMPLETED / 4 PROCESSING / 16 QUEUED / 0 FAILED / 0 PAUSED / 0 artifact overdue；来源分布为 `job_4afb44d5` 8、`job_8a5fc315` 8、`job_12bc4453` 4。
+- 20/20 独立持久交付复核通过，0 errors；artifact 登记延迟为 3.105–23.610 秒，中位数 11.066 秒。
+- 抽检 `job_12bc4453` variant 46 的完整时间线与 CTA：来源正文仅以独立 B-roll 卡片出现，跑酷模板、我方字幕和 `peter_interviewcoder` / Stewie 正常；Hard ad 保持两段产品视频与一张 coupon 图，没有原片整帧、旧 Peter、绿幕套娃、raw CTA 或 master-in-master。
+- 视觉证据保存在生产机 `/data/parkourforge/runtime/ops/eighth-batch-midpoint-visual/`；中点门禁通过，继续有界运行。
