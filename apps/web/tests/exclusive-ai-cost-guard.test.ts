@@ -64,8 +64,8 @@ describe("Exclusive contract AI cost guard", () => {
     assert.doesNotMatch(playbook, /\brequiredAiUsed\b/);
     assert.match(playbook, /panelCount = contractLine\.assetIds\.length === 0\s*\? 1/);
     // Production raises the whole-video cap, not the per-line attempt count:
-    // six one-shot stills plus approved stock reaches the winner coverage
+    // eight one-shot stills plus approved stock reaches the winner coverage
     // band without turning one rejected prompt into several paid requests.
-    assert.match(runtimeEnv, /^PLAYBOOK_AI_BROLL_MAX_PER_RENDER=6$/m);
+    assert.match(runtimeEnv, /^PLAYBOOK_AI_BROLL_MAX_PER_RENDER=8$/m);
   });
 });
