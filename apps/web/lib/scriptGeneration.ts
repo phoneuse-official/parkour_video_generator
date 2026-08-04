@@ -876,7 +876,7 @@ function sourceFreeInventoryIssueRetryGuidance(
   if (reasons.some((reason) => /external fact|measured claim|named source|literal.source/i.test(reason))) {
     corrections.push(companyId === "dapital"
       ? "Remove research, reports, studies, surveys, articles, according to, claim-bearing data citations, verified, timestamp, leaderboard, PnL, receipts, trade history, real platform names such as Coinbase or Binance, unrelated third-party brands, and product or personal performance outcomes. Named assets, traded companies, tickers, market prices, percentages, dated moves, broad group chatter, and rumors may stay when framed as the characters' unverified gossip. Do not introduce a new note, page, or prop solely to pass the tension gate."
-      : "Remove universal claims using nobody, no one, everyone, everybody, all, every, most, or many about external groups or outcomes; describe only what the speaker personally opened, saved, or compared. Remove named companies, assets, authorities, reports, studies, surveys, articles, data claims, according to, claim-bearing research, verified, timestamp, leaderboard, PnL, receipts, and trade history. Do not use measured time spans such as two days or attribute unverified real-world content, timing, performance, or outcomes to a post, screenshot, translation, chart, pattern, or source. Describe only the speaker's uncertainty using nouns already established in the scene; do not introduce a new note, page, or prop solely to pass the tension gate.");
+      : "Remove universal claims using nobody, no one, everyone, everybody, all, every, most, or many about external groups or outcomes; describe only what the speaker personally opened, saved, or compared. Remove named companies, assets, authorities, reports, studies, surveys, articles, data claims, according to, claim-bearing research, verified, timestamp, leaderboard, PnL, receipts, and trade history. Do not use measured time spans such as two days or attribute unverified real-world content, timing, performance, or outcomes to a post, screenshot, translation, chart, pattern, or source. Describe only the speaker's uncertainty using nouns already established in the scene; do not introduce a new note, page, or prop solely to pass the tension gate. On this retry, rewrite every rejected factual line as Peter or Stewie's first-person uncertainty, choice, comparison, or direct observation. Do not make a panel, interviewer, recruiter, team, audience, people, or another third party the grammatical source of something said, believed, wanted, noticed, proved, or caused. If the scene needs an interview prompt, call it only the question on my screen without quoting it or attributing a new claim to its author.");
   }
   if (companyId === "dapital" &&
     reasons.some((reason) => /trading advice|action language/i.test(reason))) {
@@ -976,10 +976,19 @@ function sourceFreeInventoryIssueRetryGuidance(
       return match?.[1]?.trim() ? [match[1].trim()] : [];
     }))];
     if (clashingHooks.length > 0) {
+      const forbiddenLineOneTokens = [...new Set(clashingHooks.flatMap((hook) =>
+        (hook.toLowerCase().match(/[a-z][a-z'-]{3,}/g) ?? [])
+          .filter((token) => !new Set([
+            "about", "after", "again", "been", "before", "being", "could", "does",
+            "from", "have", "into", "just", "like", "that", "their", "there", "these",
+            "they", "this", "those", "what", "when", "where", "which", "with", "would",
+            "your", "you're",
+          ]).has(token))
+      ))].slice(0, 16);
       corrections.push(
         `HOOK-DEDUP REJECTION — the previous draft's line 1 was too close to ${
           clashingHooks.length === 1 ? "this already-shipped hook" : "these already-shipped hooks"
-        }: ${clashingHooks.map((hook) => `"${hook}"`).join(" | ")}. For an evergreen script, rebuild line 1 around a genuinely different concrete situation, point of tension, and sentence shape. For an assigned topic-card script, keep the receipted event and facts but change the entry point: if the clashing hook leads with the headline number or named entity, move those exact facts to later turns and open on a concrete facts-bound mechanism paradox or consequence instead. Never fabricate a replacement subject merely to evade dedup.`,
+        }: ${clashingHooks.map((hook) => `"${hook}"`).join(" | ")}. For an evergreen script, rebuild line 1 around a genuinely different concrete situation, point of tension, and sentence shape. Line 1 must not reuse, paraphrase, or imply the shipped hook's central prop, action, comparison, or visual composition.${forbiddenLineOneTokens.length > 0 ? ` As a mechanical backstop, line 1 must contain none of these shipped-hook content tokens: ${forbiddenLineOneTokens.join(", ")}.` : ""} Preserve the assigned Gxx thesis by moving its required explanation after line 2; the opening situation itself must be new. For an assigned topic-card script, keep the receipted event and facts but change the entry point: if the clashing hook leads with the headline number or named entity, move those exact facts to later turns and open on a concrete facts-bound mechanism paradox or consequence instead. Never fabricate a replacement subject merely to evade dedup.`,
       );
     }
   }

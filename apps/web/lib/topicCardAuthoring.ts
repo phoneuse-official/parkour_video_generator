@@ -973,6 +973,10 @@ export async function applyExclusiveTopicCardAssignments(params: {
           weights: compatibleWeights,
         });
         if (!topic) {
+          console.info(
+            `[topic-cards:${companyId}] script #${assignment.number} selected golden_reference ` +
+            `(reason=${card ? "outside-news-ratio" : "no-valid-card"}, style=${integrationStyle})`,
+          );
           bindings.set(assignment.number, {
             integrationStyle,
             hookFamily: "golden_reference",
@@ -982,6 +986,10 @@ export async function applyExclusiveTopicCardAssignments(params: {
             brief: exclusiveGoldenBriefWithIntegrationStyle(assignment.brief, integrationStyle, companyId),
           };
         }
+        console.info(
+          `[topic-cards:${companyId}] script #${assignment.number} bound ${topic.topic_id} ` +
+          `(contract=${card?.semantic_fidelity_contract ?? "unknown"}, receipts=${topicReceiptIds(topic).length}, style=${integrationStyle})`,
+        );
         const brief = buildExclusiveTopicAssignmentBrief({
           referenceId: assignment.referenceId,
           topic,

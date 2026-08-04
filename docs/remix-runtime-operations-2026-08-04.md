@@ -251,3 +251,38 @@
 - 手动启动一次正式 `parkourforge-topic-harvester.service`。五个 Dapital 源抓到 68 个新候选、三个 Cluely 源抓到 37 个新候选；两家公司均没有写入不合格卡，服务 0 退出并保持生产回落能力。
 - 真实运行同时暴露旧的 30 秒单请求超时不适合新模型：Dapital fidelity judge 超时，Cluely distill 在两次有界尝试中均超时。这个状态安全但会让新闻路线永久空转，因此暂不启动 1+1 探针；将单请求默认改为 90 秒、环境可调且硬夹在 30–180 秒，仍受 systemd 15 分钟总墙钟保护，待回归和部署后重跑同一正式采集。
 - Playwright Chromium 在 VPS 尚未安装，截图 receipt 按既有设计降级为 `text_only`；这不会伪造截图，也不会阻塞卡片或常青产线。当前修复范围只处理已实证的模型超时，截图依赖另行有界处理。
+
+### 2026-08-04 13:54–14:03 UTC — `c4296fb` 有界超时部署与真实采集复验
+
+- 默认 topic LLM 单请求上限改为 90 秒，环境可调但硬夹在 30–180 秒；定向回归 161/161、TypeScript 干净。提交 `c4296fba7ddf4c27973f902ef4b4ae2328d22a5b` 经 Vercel Ready 后正常部署，pre-build `/Users/abdullaababakre/.parkourforge/backups/20260804T135653Z-2549d284`、pre-activation `/Users/abdullaababakre/.parkourforge/backups/20260804T135855Z-097ed377` 离机备份和 smoke 均通过。
+- release monitor 切换为 `pf-codex-monitor-c4296fb-exclusive.service`，写入 `/data/parkourforge/runtime/ops/monitor-2026-08-04-c4296fb-exclusive.jsonl`；启动正式采集前 release、DB、核心服务和 0 live 均复核通过。
+- 同一正式采集不再触发 30 秒超时：Dapital 从 68 个候选中产出 2 个 schema=2 / semantic contract=3 的 text-only 合格题；三条看似可用但添加了杠杆/还款风险、未披露资助者或“已锁定电力”等事实的题被 fidelity judge 明确丢弃。Cluely 从 38 个候选中没有留下题，原因均为来源只给标题/互动数、却不足以证明可讲的过程机制；旧 schema=1 文件因合同版本失效，消费端安全回落常青。
+
+### 2026-08-04 14:04–14:41 UTC — Exclusive 1+1 生产探针与逐帧验收
+
+- 精确恢复 Cluely 目标内 `9/120` 与 Dapital `24/120` 两行，API changed=2、0 skipped/0 missing；其余 204 行继续暂停。两支在脚本、媒体、渲染全阶段保持 30 秒心跳，未扩并发。
+- Cluely 常青回落脚本 writer attempt=2、Luna reviewer attempt=1/pass；Dapital writer attempt=5、reviewer attempt=1/pass。媒体阶段虽然 UI 百分比长期停在 11，但文件持续落地：两家公司各生成多组 PNG + motion MP4；没有把正常供应商等待误判为 worker lost。
+- 两个非阻断降级均有记录：Whisper 端返回 HTML 时字幕时间使用既有均匀分布 fallback；Dapital LLM B-roll director 一次 abort 后使用确定性 library scoring。它们没有导致任务失败，人工联系表验收字幕布局与 B-roll 仍可用。
+- Dapital 14:29:54 UTC 完成，Cluely 14:33:29 UTC 完成；文件分别 90,743,179 / 84,234,198 bytes，48.233 / 43.300 秒，均为 1080×1920 H.264 + AAC，完整文件 SHA-256 前缀 `358ad0055470a0ba` / `1cd2c4f46a4ed956`。每支在 artifact DB 恰好 1 条 available 文件，路径和 size 精确一致。
+- 两支 4 秒间隔联系表人工通过：Minecraft、Peter/Stewie、我方字幕与上方独立 B-roll 卡片持续；Dapital 后段含产品 feed + logo CTA，Cluely 含品牌 CTA，没有空白主画面或绿幕套娃。证据位于生产 `/data/parkourforge/runtime/ops/exclusive-canary-c4296fb/`，本地副本 `/tmp/exclusive-canary-c4296fb/`。
+- 重要纠正：Dapital 虽选中预期新闻槽，最终合同仍为 `hookFamily=golden_reference`，脚本是 G06 常青题，未携带 topicId；因此这次证明了常青回落和双品牌完整交付，**不能算新闻消费链通过**。当前 release 上对同一 script number 的只读函数复现能正确得到 `curiosity_gap` + topicId，说明卡片本身与加载器当前有效；下一小波必须包含下一个确定 topic slot，并以最终合同 topicId 为门槛，若仍降为 golden 就立即停止并定位，不能靠成片完成掩盖 attribution 缺失。
+
+### 2026-08-04 14:42–14:52 UTC — Exclusive 5+5 attribution 小波启动
+
+- 启动前 allocator counter 为 Cluely 1384、Dapital 1146；因此这波 Dapital 五个新分配号覆盖 1147–1151，最后一个 1151 必然属于默认 60% news slot。只读调用当前生产加载器验证 1151 应绑定 schema-v2/contract-v3 卡片；最终接受合同仍必须独立携带 `topicId`/`curiosity_gap` 才算实证。
+- 精确选择两个目标各 5 个 PAUSED 行，ID 集合原子记录在生产 `/data/parkourforge/runtime/ops/exclusive-wave-c4296fb-5x5.json`；正式 batch-action start 返回 changed=10、0 skipped、0 missing。启动快照为 3 PROCESSING / 7 QUEUED，其余目标任务保持暂停。
+- Cluely 三个先获得槽位；从 1 个媒体 + 2 个脚本逐步推进为 3 个全部进入媒体生成，两个仍排队。到 14:52 UTC 为止 0 FAILED / 0 unexpected PAUSED，所有 PROCESSING 行保持 30 秒心跳；Dapital 五个继续等待槽位，没有提前扩大并发或抢占。
+- 15:05 UTC 左右首个 Cluely 完成并释放槽位，下一行自动进入脚本阶段；首片为 47.333 秒 / 89,696,266 bytes、1080×1920 H.264 + AAC，artifact DB 恰好 1 条 available 且 size/path 一致，合同为预期 `golden_reference`。4 秒间隔联系表人工通过：Minecraft、Peter/Stewie、我方字幕和独立上方 B-roll 卡片持续，结尾 Cluely 品牌/视频通话素材与我方 Peter 完整；证据位于生产 `/data/parkourforge/runtime/ops/exclusive-wave-c4296fb-5x5/first-cluely-contact.jpg`，本地副本 `/tmp/exclusive-wave-c4296fb-5x5/`。
+
+### 2026-08-04 15:05–15:11 UTC — 5+5 小波脚本拒绝与全局正式止损
+
+- 小波在第二支 Cluely 完成后出现 1 个脚本阶段失败：`job_44029cce`、目标序号 13/120、分配脚本号 `#1388`，五次有界 writer/reviewer 尝试均未 accepted。主要拒绝族为 G08 常青钩子与历史已发钩子过近，以及把没有凭证的第三方判断写成外部事实；这不是供应商超时或媒体/渲染失败。
+- 第一时间通过正式 worker-proxy `batch-action pause` 对原始 5+5 ID 集合止损，返回 7 changed / 3 skipped；随后发现 goal 协调器已为失败行原子创建 1 个集合外替补，又通过同一正式接口将该替补暂停。最终全局 live 精确为 0，没有直接写 jobs DB，也没有重放失败的付费任务。
+- 停线后的权威目标状态：Cluely 9 COMPLETED / 4 FAILED / 111 PAUSED（124 total），Dapital 29 COMPLETED / 18 FAILED / 91 PAUSED（138 total）；jobs DB `quick_check=ok`。本轮 Dapital 五行尚未获得脚本槽，因此没有消耗其新闻验证位，`#1151` topicId 实证仍待后续恢复。
+
+### 2026-08-04 15:11–15:24 UTC — `#1388` 隔离回放与收敛修复候选
+
+- 在生产 release `c4296fb` 上复制权威 ledger 到 `/data/parkourforge/runtime/ops/debug-cluely-1388-c4296fb/`，以临时 systemd 单元、同一脚本号和 5 次上限隔离回放；正式 ledger 与 jobs DB 均未修改。运行 4 分 16 秒、0 accepted，确认失败可重复且不是瞬态 API 故障。
+- 根因是固定 G08 thesis 在每次重试仍把模型拉回“笔记/文件堆叠”同一视觉语义；现有 A7 会轮换 hook family 并回显碰撞句，但没有禁止碰撞句的核心物件/动作。外部事实纠错同样只要求“个人且有界”，仍给模型留下把 panel/interviewer 的说法包装成现场事实的空间。
+- 修复候选不放宽任何验收门、不提高尝试数：hook 碰撞时从已发句提取内容词作为 line 1 的机械禁用集，并要求 line 1 连同中心物件、动作、比喻和画面构成都不可复述，Gxx thesis 延后解释；Cluely 外部事实重试则把被拒行限定为 Peter/Stewie 的第一人称不确定、选择、比较或亲眼观察，第三方不得作为 reported claim 的语法来源。
+- 针对 G08 重复笔记钩子和第三方外部事实的回归已加入；Web 全套独立运行 1240/1240 通过，TypeScript `tsc --noEmit` 与 `git diff --check` 干净。此时生产仍为 0 live，修复尚未提交、部署或恢复任务。

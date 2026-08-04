@@ -68,6 +68,29 @@ describe("A7(a) hook-clash retry guidance", () => {
     assert.match(guidance, /Never fabricate a replacement subject/i);
   });
 
+  it("turns a repeated Cluely notes hook into a mechanically distinct line 1", () => {
+    const guidance = sourceFreeInventoryRetryGuidanceByAngle(
+      "cluely",
+      [{
+        angle: "G08 — live-context clutter",
+        reasons: [
+          'hook too close to an existing hook ("Your interview notes are stacked like a collapsing binder")',
+          "source-free inventory contains an external fact, measured claim, or named source that requires a receipt",
+        ],
+      }],
+      ["G08"],
+      ["ALPHA"],
+      { echoHookClashes: true },
+    );
+    assert.match(guidance, /must not reuse, paraphrase, or imply the shipped hook's central prop/i);
+    assert.match(guidance, /line 1 must contain none of these shipped-hook content tokens/i);
+    assert.match(guidance, /interview, notes, stacked, collapsing, binder/i);
+    assert.match(guidance, /moving its required explanation after line 2/i);
+    assert.match(guidance, /Peter or Stewie's first-person uncertainty, choice, comparison, or direct observation/i);
+    assert.match(guidance, /Do not make a panel, interviewer, recruiter, team, audience, people/i);
+    assert.match(guidance, /question on my screen/i);
+  });
+
   it("removes invented named roast targets from evergreen retry drafts", () => {
     const guidance = sourceFreeInventoryRetryGuidanceByAngle(
       "dapital",
