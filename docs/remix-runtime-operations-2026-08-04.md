@@ -243,3 +243,11 @@
 - 正式部署成功：pre-build 备份 `/Users/abdullaababakre/.parkourforge/backups/20260804T133534Z-fe40bec5`、pre-activation 备份 `/Users/abdullaababakre/.parkourforge/backups/20260804T133739Z-c2755a69` 均离机验证；Next/TypeScript、20 个静态页、nginx、原子激活与 smoke 全过。
 - 新 release monitor `pf-codex-monitor-6a6811b-exclusive.service` 已先于探针挂载，写入 `/data/parkourforge/runtime/ops/monitor-2026-08-04-6a6811b-exclusive.jsonl`；首行 release 正确、无监测错误。核心 web/video/production/exclusive 服务 active，render scheduler timer active 且最近一次 result=success，jobs DB `quick_check=ok`，目标计数和 0 live 均未变化。
 - 部署后白名单配置复核发现 topic 模型没有显式生产值，会经 `OPENAI_SCRIPT_MODEL` 回退到旧 `gpt-4.1`。因此没有启动探针；将 distill=`gpt-5.4-mini`、fidelity=`gpt-5.6-terra` 写入受版本控制的 systemd runtime env，待配置提交和第二次正常部署后再开始真实采集/探针。
+
+### 2026-08-04 13:43–13:54 UTC — `8b46528` 模型配置部署与生产采集超时
+
+- 模型配置以 `8b465280ec5a042864e05b683952827c63c931fa` 提交，Vercel Ready 后按正常流程完成第二次部署；pre-build `/Users/abdullaababakre/.parkourforge/backups/20260804T134610Z-5f681301`、pre-activation `/Users/abdullaababakre/.parkourforge/backups/20260804T134811Z-4c097d69` 两份离机备份验证通过，release smoke 通过。
+- release 专用监测切换为 `pf-codex-monitor-8b46528-exclusive.service`，首行正常；核心服务、render scheduler timer、topic harvester timer、jobs DB 均健康。实际 runtime env 复核为 distill=`gpt-5.4-mini`、fidelity=`gpt-5.6-terra`，不再依赖旧模型回退。
+- 手动启动一次正式 `parkourforge-topic-harvester.service`。五个 Dapital 源抓到 68 个新候选、三个 Cluely 源抓到 37 个新候选；两家公司均没有写入不合格卡，服务 0 退出并保持生产回落能力。
+- 真实运行同时暴露旧的 30 秒单请求超时不适合新模型：Dapital fidelity judge 超时，Cluely distill 在两次有界尝试中均超时。这个状态安全但会让新闻路线永久空转，因此暂不启动 1+1 探针；将单请求默认改为 90 秒、环境可调且硬夹在 30–180 秒，仍受 systemd 15 分钟总墙钟保护，待回归和部署后重跑同一正式采集。
+- Playwright Chromium 在 VPS 尚未安装，截图 receipt 按既有设计降级为 `text_only`；这不会伪造截图，也不会阻塞卡片或常青产线。当前修复范围只处理已实证的模型超时，截图依赖另行有界处理。

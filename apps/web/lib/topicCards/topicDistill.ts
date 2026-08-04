@@ -30,6 +30,13 @@ import {
 export const TOPICS_PER_CARD = 6;
 export const DISTILL_CANDIDATE_LIMIT = 12;
 export const DISTILL_TEMPERATURE = 0.4;
+export const DEFAULT_TOPIC_LLM_TIMEOUT_MS = 90_000;
+
+export function topicLlmTimeoutMs(raw = process.env.PARKOURFORGE_TOPIC_LLM_TIMEOUT_MS): number {
+  const parsed = Number.parseInt(String(raw ?? ""), 10);
+  if (!Number.isFinite(parsed)) return DEFAULT_TOPIC_LLM_TIMEOUT_MS;
+  return Math.max(30_000, Math.min(180_000, parsed));
+}
 
 /** Matches the design example; authoring may override via env at draw time. */
 export const DEFAULT_INTEGRATION_STYLE_WEIGHTS: TopicIntegrationStyleWeights = {

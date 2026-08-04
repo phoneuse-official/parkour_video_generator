@@ -48,6 +48,7 @@ import {
   distillTopicsResponseSchema,
   rankCandidatesForDistillation,
   topicFidelityReviewResponseSchema,
+  topicLlmTimeoutMs,
   validateDistillTopicsResponse,
   validateTopicFidelityReviewResponse,
   DISTILL_TEMPERATURE,
@@ -165,7 +166,7 @@ async function distillWithRetry(prompt: string, candidateCount: number): Promise
       schema: distillTopicsResponseSchema(candidateCount),
       temperature: DISTILL_TEMPERATURE,
       maxOutputTokens: 4_000,
-      timeoutMs: 30_000,
+      timeoutMs: topicLlmTimeoutMs(),
       ...(model ? { model } : {}),
       // One paid request per attempt; the retry budget lives here, not in the
       // transport's internal fan-out.
@@ -192,7 +193,7 @@ async function reviewTopicFidelity(prompt: string, topicCount: number): Promise<
     maxOutputTokens: 3_000,
     ...(model ? { model } : {}),
     requestAttempts: 1,
-    timeoutMs: 30_000,
+    timeoutMs: topicLlmTimeoutMs(),
   });
 }
 

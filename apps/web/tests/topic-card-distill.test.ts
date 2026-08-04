@@ -5,6 +5,7 @@ import { validateTopicCardFile } from "../lib/topicCards/topicCardSchema";
 import {
   DEFAULT_INTEGRATION_STYLE_WEIGHTS,
   CLUELY_AI_TECH_EDITORIAL_WEIGHTS,
+  DEFAULT_TOPIC_LLM_TIMEOUT_MS,
   DISTILL_CANDIDATE_LIMIT,
   TOPIC_HARD_FLOOR_PROMPT,
   buildDistillPrompt,
@@ -16,6 +17,7 @@ import {
   preScoreCandidate,
   rankCandidatesForDistillation,
   topicFidelityReviewResponseSchema,
+  topicLlmTimeoutMs,
   validateDistillTopicsResponse,
   validateTopicFidelityReviewResponse,
   type DistillTopicDraft,
@@ -31,6 +33,16 @@ import {
 import type { TopicCandidate } from "../lib/topicCards/topicSources";
 
 const NOW = new Date("2026-07-31T12:00:00.000Z");
+
+describe("topic-card LLM timeout", () => {
+  it("gives frontier models bounded production headroom", () => {
+    assert.equal(topicLlmTimeoutMs(undefined), DEFAULT_TOPIC_LLM_TIMEOUT_MS);
+    assert.equal(topicLlmTimeoutMs("120000"), 120_000);
+    assert.equal(topicLlmTimeoutMs("1000"), 30_000);
+    assert.equal(topicLlmTimeoutMs("999999"), 180_000);
+    assert.equal(topicLlmTimeoutMs("not-a-number"), DEFAULT_TOPIC_LLM_TIMEOUT_MS);
+  });
+});
 
 function candidate(overrides: Partial<TopicCandidate> = {}): TopicCandidate {
   const url = overrides.url ?? "https://www.coindesk.com/markets/2026/07/30/etf-inflows/";
