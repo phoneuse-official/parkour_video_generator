@@ -374,9 +374,9 @@ export function exclusiveDapitalContractSemanticAiPrompt(spokenText: string): st
   const scene = spokenText.replace(/\s+/g, " ").trim();
   return [
     "Create a realistic cinematic 16:9 B-roll still for a fast dialogue video.",
-    `Spoken line: "${scene}"`,
+    `Situation to depict visually, never to transcribe or quote inside the image: ${scene}`,
     "Depict the specific scene the line describes — its literal people, objects, actions, setting, and emotion — as a clear real-world scene or one restrained, immediately readable visual metaphor. Do not default to a person at a desk with charts unless the line is about that.",
-    "Keep it brand-neutral and source-free: no logos, no readable text, no software UI, no charts, no invented claims.",
+    "Keep it brand-neutral and source-free, and make it completely picture-only. The final pixels must contain zero words, letters, numbers, subtitles, captions, labels, signs, documents with writing, software UI, charts, logos, or watermarks. Never render any part of the supplied situation as on-screen text.",
   ].join("\n");
 }
 

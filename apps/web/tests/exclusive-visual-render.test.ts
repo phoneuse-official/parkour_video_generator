@@ -539,6 +539,9 @@ test("Dapital contract AI prompt supports a restrained metaphor while staying so
   assert.match(prompt, /real-world scene or one restrained, immediately readable visual metaphor/i);
   assert.doesNotMatch(prompt, /Dapital|products?|answers?|overlays?|Nearby context|surrounding lines/i);
   assert.match(prompt, /brand-neutral and source-free/i);
+  assert.match(prompt, /never to transcribe or quote/i);
+  assert.match(prompt, /zero words, letters, numbers, subtitles, captions/i);
+  assert.doesNotMatch(prompt, /Spoken line:\s*"/i);
 });
 
 test("contract AI prompts use the complete line after beat compilation splits it", () => {
