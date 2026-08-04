@@ -85,3 +85,9 @@
 - 20/20 独立持久交付复核通过，0 errors；artifact 登记延迟为 3.105–23.610 秒，中位数 11.066 秒。
 - 抽检 `job_12bc4453` variant 46 的完整时间线与 CTA：来源正文仅以独立 B-roll 卡片出现，跑酷模板、我方字幕和 `peter_interviewcoder` / Stewie 正常；Hard ad 保持两段产品视频与一张 coupon 图，没有原片整帧、旧 Peter、绿幕套娃、raw CTA 或 master-in-master。
 - 视觉证据保存在生产机 `/data/parkourforge/runtime/ops/eighth-batch-midpoint-visual/`；中点门禁通过，继续有界运行。
+
+### 2026-08-04 03:33 UTC — 精确监测瞬时 DB 打开失败与恢复
+
+- 第八批精确监测进程遇到一次 `sqlite3.OperationalError: unable to open database file` 后退出；任务队列没有失败或暂停。
+- 立即复核 jobs DB 与 artifact DB：文件/父目录存在且可读，两个 `pragma quick_check` 均为 `ok`；核心 worker/scheduler/release monitor 全 active，磁盘可用 50,950,979,584 字节。判定为监测侧瞬时打开失败，不对活任务做重启。
+- 新监测从同一精确范围恢复，使用 SQLite read-only URI、10 秒打开等待与最多 4 次连续错误重试；恢复快照仍为 20 COMPLETED / 4 PROCESSING / 16 QUEUED / 0 FAILED / 0 PAUSED / 0 artifact overdue。
