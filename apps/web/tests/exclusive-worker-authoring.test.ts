@@ -102,6 +102,10 @@ describe("A7(a) hook-clash retry guidance", () => {
     );
     assert.match(guidance, /Keep every named third party neutral/i);
     assert.match(guidance, /Joke about the documented event/i);
+    assert.match(guidance, /short literal FACTS clauses/i);
+    assert.match(guidance, /Put its name only/i);
+    assert.match(guidance, /Peter, Stewie, or their misunderstanding/i);
+    assert.match(guidance, /Do not speculate about motives/i);
     assert.doesNotMatch(guidance, /do not invent or name any third-party/i);
   });
 
@@ -178,6 +182,137 @@ describe("A7(a) hook-clash retry guidance", () => {
     assert.match(guidance, /integration style independently/i);
     assert.match(guidance, /content-only slots use no brand or audience-action CTA/i);
     assert.match(guidance, /Apply prompt-listed canonical brand and CTA bodies only to the ad-bearing Gxx/i);
+  });
+
+  it("turns the production Cluely news-scene rejection into a live event-answer rewrite", () => {
+    const guidance = sourceFreeInventoryRetryGuidanceByAngle(
+      "cluely",
+      [{
+        angle: "G01 — Brand Trip Cred vs Backlash Substance",
+        reasons: [
+          "semantic dialogue review failed: The scene is a postmortem about yesterday's interview rather than an active high-pressure interview or live question.",
+          "The script introduces a private influencer trip, but the provided facts support only a luxury trip. That unsupported event detail is a material factual fabrication.",
+        ],
+      }],
+      ["G01"],
+      ["CALL"],
+      { topicBoundAngleIds: ["G01"] },
+    );
+    assert.match(guidance, /documented event inside one active live call, interview, meeting, or negotiation/i);
+    assert.match(guidance, /Turn 1 must plainly say the other person just asked about the documented event/i);
+    assert.match(guidance, /never leave the live question implicit/i);
+    assert.match(guidance, /Turn 2 must directly roast words or reasoning actually present in turn 1/i);
+    assert.match(guidance, /Turn 1 may be a clean, sharp factual setup/i);
+    assert.match(guidance, /directly roast words or reasoning actually present in turn 1/i);
+    assert.match(guidance, /never invent a comparison Stewie did not make/i);
+    assert.match(guidance, /aimed at Stewie's answer, panic, or reasoning/i);
+    assert.match(guidance, /never target the real people in the report/i);
+    assert.match(guidance, /invented favor, payment, invitation term, venue, motive, relationship, or conduct/i);
+    assert.match(guidance, /Treat the brief's mechanism, comedy axis, and closer as editorial lenses/i);
+    assert.match(guidance, /extra interpretation explicitly in Peter's or Stewie's opinion/i);
+    assert.match(guidance, /use no digits, spelled-out counts, ordinals, or personal scene counts/i);
+    assert.match(guidance, /cause-to-reaction chain before the product appears/i);
+    assert.match(guidance, /lines 10-11 for Stewie to finish that same answer/i);
+    assert.match(guidance, /Do not retreat into yesterday's interview, a postmortem, generic composure advice/i);
+    assert.match(guidance, /Delete every event adjective, venue detail, relationship, motive, privacy\/data claim/i);
+    assert.match(guidance, /not literal authority in this Gxx FACTS block/i);
+  });
+
+  it("turns a topic semantic overreach into an exact FACTS-only third attempt", () => {
+    const guidance = sourceFreeInventoryRetryGuidanceByAngle(
+      "cluely",
+      [{
+        angle: "G01 — Superblocks moves out",
+        reasons: [
+          "semantic dialogue review failed: Line 1 materially misstates the event; line 7 claims the app can hop between models, a broader consequence than the supplied facts establish and an unestablished premise",
+        ],
+      }],
+      ["G01"],
+      ["CALL"],
+      { topicBoundAngleIds: ["G01"], contentOnlyAngleIds: ["G01"] },
+    );
+    assert.match(guidance, /State only the exact supported subject-verb-object relationship/i);
+    assert.match(guidance, /Do not convert 'a step toward decoupling apps from models' into model swapping/i);
+    assert.match(guidance, /model independence, optional models, company lock-in, customer benefit/i);
+    assert.match(guidance, /Analogies may illustrate the supported relationship/i);
+    assert.match(guidance, /may not add what the app, model, company, or participant can do next/i);
+  });
+
+  it("echoes the zero-number Cluely failure as a factual-count deletion", () => {
+    const guidance = sourceFreeInventoryRetryGuidanceByAngle(
+      "cluely",
+      [{
+        angle: "G01 — App Freedom or Cloud Chains",
+        reasons: ["topic-bound Cluely script uses counts absent from its FACTS receipts: cardinal:1, cardinal:2"],
+      }],
+      ["G01"],
+      ["CALL"],
+      { topicBoundAngleIds: ["G01"] },
+    );
+    assert.match(guidance, /FACTS contain no authorized count/i);
+    assert.match(guidance, /including character jokes/i);
+    assert.match(guidance, /do not swap one count for another/i);
+    assert.match(guidance, /make the comedy nonnumeric/i);
+  });
+
+  it("keeps a Cluely zero-ad topic editorial instead of inventing product-fit pressure", () => {
+    const guidance = sourceFreeInventoryRetryGuidanceByAngle(
+      "cluely",
+      [{
+        angle: "G09 — Editorial event",
+        reasons: ["semantic dialogue review failed: no active high-pressure interview"],
+      }],
+      ["G09"],
+      ["CALL"],
+      { topicBoundAngleIds: ["G09"], contentOnlyAngleIds: ["G09"] },
+    );
+    assert.match(guidance, /zero-ad editorial content/i);
+    assert.match(guidance, /fixed information layout/i);
+    assert.match(guidance, /Turns 2-8 are one escalating Peter\/Stewie-owned hypothetical comedy bit/i);
+    assert.match(guidance, /Turn 9 is the only mechanism explanation/i);
+    assert.match(guidance, /Turns 10-11 are character-only punchlines/i);
+    assert.match(guidance, /do not invent a live interview, call, meeting, or product-fit scene/i);
+    assert.match(guidance, /I, you, Peter, or Stewie/i);
+    assert.match(guidance, /I'd, imagine if, or if Peter tried/i);
+    assert.match(guidance, /hypothetical reaction, prank, group-chat embarrassment, or personal consequence/i);
+    assert.match(guidance, /every analogy or comedy line.*Peter, Stewie, I, or you the grammatical subject/i);
+    assert.match(guidance, /AWS snuck an app in.*Superblocks is squatting.*Amazon holds every key/i);
+    assert.match(guidance, /If Peter tried to move an app into his basement/i);
+    assert.match(guidance, /do not write it as something the rule already caused, changed, exposed, outlawed, or punished/i);
+    assert.match(guidance, /Do not turn that filler into a claim about people, users, companies, platforms, regulators, bad actors, the internet, the industry/i);
+    assert.doesNotMatch(guidance, /Turn 1 must plainly say the other person just asked about the documented event/i);
+  });
+
+  it("uses a factual line 1 plus an event-specific line 2 as the zero-ad hook", () => {
+    const guidance = sourceFreeInventoryRetryGuidanceByAngle(
+      "cluely",
+      [{
+        angle: "G02 — EU labels",
+        reasons: ["semantic dialogue review failed: Line 1 lacks the concrete number or paradox curiosity requirement and is a number-free summary"],
+      }],
+      ["G02"],
+      ["CALL"],
+      { topicBoundAngleIds: ["G02"], contentOnlyAngleIds: ["G02"] },
+    );
+    assert.match(guidance, /first two turns form the 0-2s curiosity hook together/i);
+    assert.match(guidance, /line 1 may state the exact supported event cleanly/i);
+    assert.match(guidance, /line 2 must immediately deliver a specific funny inversion/i);
+    assert.match(guidance, /Do not fabricate a number, consequence, or stronger legal\/technical claim/i);
+  });
+
+  it("converts unsupported zero-ad generalizations into character-owned fiction", () => {
+    const guidance = sourceFreeInventoryRetryGuidanceByAngle(
+      "cluely",
+      [{ angle: "G02 — EU labels", reasons: ["semantic dialogue review failed: users will stop getting duped is unsupported by FACTS"] }],
+      ["G02"],
+      ["CALL"],
+      { topicBoundAngleIds: ["G02"], contentOnlyAngleIds: ["G02"] },
+    );
+    assert.match(guidance, /convert generalized filler into an explicitly Peter\/Stewie-owned counterfactual/i);
+    assert.match(guidance, /use I'd, imagine if, or if Peter tried/i);
+    assert.match(guidance, /do not say the documented rule actually caused, exposed, outlawed, or punished that event/i);
+    assert.match(guidance, /aim to make easier to identify.*must be labeled, illegal, flagged, a violation, enforced, fined, guaranteed identifiable/i);
+    assert.match(guidance, /people, users, companies, platforms, regulators, bad actors, the internet, the industry, and real participants may not acquire an invented behavior or outcome/i);
   });
 
   it("keeps legacy guidance free of the new hook echo", () => {

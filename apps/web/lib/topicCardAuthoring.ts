@@ -60,6 +60,16 @@ export type ExclusiveTopicAssignmentBinding = {
     receipts: readonly ExclusiveTopicReceiptBinding[];
     /** Claims for the reviewer's per-script FACTS block. */
     factClaims: readonly string[];
+    /** Semantic-review-approved 0-2s factual opener. Content-only scripts use
+     * this exact sentence so the writer cannot strengthen legal or causal
+     * modality while trying to make the hook punchier. */
+    openingClaim: string;
+    /** Semantic-review-approved mechanism. Content-only scripts use this
+     * exact sentence on turn 9 so a thin receipt cannot be expanded into a
+     * stronger completed outcome late in the dialogue. */
+    mechanismClaim: string;
+    /** Semantic-review-approved editorial closer for zero-ad scripts. */
+    closingClaim: string;
   };
 };
 
@@ -252,6 +262,13 @@ const MULTIPLIER_VALUES: Readonly<Record<string, string>> = {
 };
 
 const WORD_NUMBER_SOURCE = Object.keys(WORD_NUMBER_VALUES).join("|");
+const ORDINAL_WORD_VALUES: Readonly<Record<string, string>> = {
+  first: "1", second: "2", third: "3", fourth: "4", fifth: "5", sixth: "6",
+  seventh: "7", eighth: "8", ninth: "9", tenth: "10", eleventh: "11", twelfth: "12",
+  thirteenth: "13", fourteenth: "14", fifteenth: "15", sixteenth: "16",
+  seventeenth: "17", eighteenth: "18", nineteenth: "19", twentieth: "20",
+};
+const ORDINAL_WORD_SOURCE = Object.keys(ORDINAL_WORD_VALUES).join("|");
 const MAGNITUDE_SOURCE = Object.keys(NUMERIC_MAGNITUDES).join("|");
 const DECIMAL_DIGIT_WORD_SOURCE = "zero|one|two|three|four|five|six|seven|eight|nine";
 const WORD_NUMBER_PHRASE_SOURCE =
@@ -620,16 +637,92 @@ function numericClaims(text: string): NumericClaim[] {
 export function validateTopicBoundScriptFacts(
   script: string,
   factClaims: readonly string[],
+  options: { forbidUnreceiptedPlainCounts?: boolean } = {},
 ): string[] {
   const factNumerics = factClaims.flatMap(numericClaims);
   const allowedValues = new Set(factNumerics.map((claim) => claim.value));
   const issues: string[] = [];
+  const factualCountNouns = new Set([
+    "act", "app", "business", "businesse", "candidate", "chatbot", "company", "companie", "customer",
+    "deepfake", "employee", "enterprise", "executive", "interview", "job", "lab",
+    "label", "law", "model", "obligation", "organization", "person", "people",
+    "platform", "recruiter", "report", "rule", "study", "survey", "tool", "user", "worker",
+  ]);
+  if (options.forbidUnreceiptedPlainCounts) {
+    const plainCountTokens = (text: string): Array<{ key: string; countedNouns: readonly string[] }> => {
+      const normalized = text
+        .normalize("NFKC")
+        .replace(ZERO_WIDTH_MARKS, "")
+        .replace(/[\u2010-\u2015-]+/g, " ");
+      const tokens: Array<{ key: string; countedNouns: readonly string[] }> = [];
+      for (const match of normalized.matchAll(/\b\d[\d,]*(?:\.\d+)?(?:st|nd|rd|th)?\b/gi)) {
+        const raw = match[0].toLowerCase();
+        const ordinal = /^(.*?)(st|nd|rd|th)$/.exec(raw);
+        const end = (match.index ?? 0) + match[0].length;
+        tokens.push({
+          key: ordinal
+            ? `ordinal:${normalizedNumberValue(ordinal[1])}`
+            : `cardinal:${normalizedNumberValue(raw)}`,
+          countedNouns: forwardQuantifiedTokens(normalized, end, true),
+        });
+      }
+      const wordPattern = new RegExp(`\\b(${WORD_NUMBER_SOURCE}|${ORDINAL_WORD_SOURCE})\\b`, "gi");
+      for (const match of normalized.matchAll(wordPattern)) {
+        const word = match[1].toLowerCase();
+        const start = match.index ?? 0;
+        // "the second she asks" means "as soon as she asks", not an ordinal
+        // or a fabricated scene count. Keep that idiom available while still
+        // rejecting "my second interview" and "two seconds later".
+        if (
+          word === "second" &&
+          /\bthe\s*$/i.test(normalized.slice(Math.max(0, start - 8), start)) &&
+          /^\s+(?:i|you|he|she|we|they|it|someone|somebody|anyone|anybody)\b/i.test(
+            normalized.slice(start + match[0].length),
+          )
+        ) {
+          continue;
+        }
+        const ordinalValue = ORDINAL_WORD_VALUES[word];
+        const end = start + match[0].length;
+        tokens.push({
+          key: ordinalValue
+            ? `ordinal:${ordinalValue}`
+            : `cardinal:${WORD_NUMBER_VALUES[word]}`,
+          countedNouns: forwardQuantifiedTokens(normalized, end, true),
+        });
+      }
+      return tokens;
+    };
+    const allowedCounts = new Set(factClaims.flatMap(plainCountTokens).map((token) => token.key));
+    // With no receipted count, block simple word-counts only when they quantify
+    // a real topic object. Bare cardinal one is grammatically equivalent to an
+    // indefinite article ("a model") and does not create a metric; amounts,
+    // ratios, multipliers, and digit claims still run through the richer
+    // numeric rail below. Fictional Peter/Stewie texture ("my one bad idea",
+    // "four tabs") must not deadlock an otherwise factual script either.
+    const unreceiptedCounts = allowedCounts.size === 0
+      ? [...new Set(plainCountTokens(script)
+          .filter((token) => token.key !== "cardinal:1")
+          .filter((token) => token.countedNouns.some((noun) => factualCountNouns.has(noun)))
+          .map((token) => token.key))]
+      : [];
+    if (unreceiptedCounts.length > 0) {
+      issues.push(
+        `topic-bound Cluely script uses counts absent from its FACTS receipts: ${unreceiptedCounts.join(", ")}`,
+      );
+    }
+  }
   const invented: string[] = [];
   const remagnituded: string[] = [];
   const requantified: string[] = [];
   const redirected: string[] = [];
   const misattached: string[] = [];
-  for (const claim of numericClaims(script)) {
+  for (const claim of numericClaims(script).filter((candidate) =>
+    factNumerics.length > 0 ||
+    Boolean(candidate.magnitude) ||
+    /^(?:ratio:|fraction:)/.test(candidate.value) ||
+    candidate.nouns.some((noun) => factualCountNouns.has(noun))
+  )) {
     if (!allowedValues.has(claim.value)) {
       if (!invented.includes(claim.label)) invented.push(claim.label);
       continue;
@@ -687,6 +780,22 @@ export function validateTopicBoundScriptFacts(
     issues.push(
       `topic-bound script attaches a FACTS number to something the FACTS never counted: ${misattached.join(", ")}`,
     );
+  }
+  const factText = factClaims.join("\n");
+  if (/\b(?:another|a|one)\s+step\s+toward(?:s)?\b[^.\n]{0,100}\bdecoupl/i.test(factText)) {
+    const completedDecoupling = script.split(/\n+/).filter((line) => {
+      if (/\bstep\s+toward(?:s)?\b/i.test(line)) return false;
+      return /\bapps?\b[^.\n]{0,60}\bstop(?:s|ped)?\s+(?:being\s+)?(?:married|tied|locked|glued)\s+to\s+(?:one|a\s+single)\s+models?\b/i.test(line) ||
+        /\bapps?\b[^.\n]{0,60}\b(?:is|are|becomes?|became|now)\s+(?:fully\s+)?(?:decoupled|independent|separated)\b/i.test(line) ||
+        /\bapps?\b[^.\n]{0,60}\b(?:can|could|may|will)\s+(?:now\s+)?(?:swap|switch|hop|move)\b[^.\n]{0,30}\bmodels?\b/i.test(line) ||
+        /\bapps?\b[^.\n]{0,60}\b(?:no\s+longer|doesn'?t|do\s+not)\b[^.\n]{0,40}\b(?:one|single)\b[^.\n]{0,15}\bmodels?\b/i.test(line) ||
+        /\b(?:separate|decouple|untangle|pull)(?:s|d|ed|ing)?\s+(?:the\s+)?apps?\b[^.\n]{0,35}\bfrom\b[^.\n]{0,20}\bmodels?\b/i.test(line);
+    });
+    if (completedDecoupling.length > 0) {
+      issues.push(
+        "topic-bound script overstates a FACTS 'step toward decoupling' as completed app/model separation",
+      );
+    }
   }
   return issues;
 }
@@ -790,6 +899,11 @@ export function buildExclusiveTopicAssignmentBrief(params: {
     `COMEDY AXIS: every joke must be ON this actual event — ${comedyAxis} A generic bit that could attach to any topic is a failure.`,
     `CLOSER: ${params.integrationStyle === "none" ? "the final turn" : "the last pre-CTA beat"} must take a side or pose a two-sided question that provokes replies: ${closer} Preserve every mechanism qualifier from FACTS; never turn a narrow failure (for example weak seed generation) into a category-wide claim (for example all seeds or all cold wallets are unsafe).`,
     `PRODUCT ROLE IN THIS STORY (${params.integrationStyle} integration): ${integrationStyleGuidance(params.companyId ?? "dapital", params.integrationStyle)}`,
+    ...((params.companyId ?? "dapital") === "cluely"
+      ? [params.integrationStyle === "none"
+          ? "CLUELY TOPIC SCENE OVERRIDE: this is an editorial zero-ad script. Peter and Stewie may discuss the documented event directly; do not invent an interview, meeting, or call merely to satisfy the evergreen Cluely grammar. Keep every joke and all twelve turns on the event and its mechanism."
+          : "CLUELY LIVE-SCENE FIT: make the documented event the exact question Stewie is being asked right now inside one active interview, meeting, negotiation, or call. Turn 1 must plainly say that the other person just asked about the documented event, or give Stewie's direct answer while naming that event; the live question may not be implied. Turn 1 may be a clean, sharp factual setup when turn 2 immediately supplies the savage scroll-stopper. Turn 2 must directly roast words or reasoning actually present in turn 1, aimed at Stewie's answer, panic, or reasoning — never invent a comparison Stewie did not make, and never target the real people in the report. Do not invent a favor, payment, invitation term, venue, motive, relationship, or conduct for an event participant merely to make the roast dirtier. By turn 8, explain one cause-to-reaction chain before the product appears, but keep factual assertions inside FACTS: treat the card's mechanism/comedy/closer as an editorial lens and put any extra interpretation explicitly in Peter's or Stewie's opinion, not as reported reality. When FACTS contain no number, use no digits, spelled-out counts, ordinals, or personal scene counts. Turn 9 stays the fixed canonical brand bridge; turns 10-11 show Stewie using the surfaced context to finish that same live answer, without adding another product capability or external fact. Do not write a postmortem about yesterday's interview, generic composure advice, or a separate workplace story." ]
+      : []),
     // Both grades now authorize the literal fact. The old narrative-grade line
     // told the writer NOT to state numbers, dates, or named sources, which
     // contradicted the SCRIPT THESIS's own "open on this concrete number"
@@ -889,6 +1003,9 @@ export async function applyExclusiveTopicCardAssignments(params: {
             receiptGrade: receiptIds.length > 0 ? "screenshot" : "text_only",
             receiptIds,
             receipts,
+            openingClaim: topic.curiosity_seed.normalize("NFKC").replace(/\s+/g, " ").trim(),
+            mechanismClaim: topic.mechanism.normalize("NFKC").replace(/\s+/g, " ").trim(),
+            closingClaim: topic.closer.normalize("NFKC").replace(/\s+/g, " ").trim(),
             // Keep the deterministic numeric rail byte-for-byte scoped to the
             // claim + source excerpt shown in the writer's FACTS block. The
             // former claim-only binding rejected numbers the prompt explicitly

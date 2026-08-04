@@ -119,3 +119,120 @@
 - 只读验收发现新回收 timer 在当前约 22% 空闲磁盘上会立即触发；原实现每 5 分钟遍历全部 COMPLETED 行并把逐行详情写入 journal，若保守清理无法恢复到 30% 会形成无界扫描与巨型日志。
 - 回收器改为每 tick 最多检查 200 个候选、最多记录 40 条逐行详情，并以原子持久游标按 SQLite rowid 轮转；不会因为最老的已清理/受保护行而永久饿死后续候选。每个候选仍在实际清理前实时调用 `job_dir_reclaim_verdict`，安全语义未放松。
 - 新增有界 tick、详情截断与游标绕回回归；相关 82/82、video-worker 全套 796/796、compileall、shell syntax、release governance/systemd snapshot/deploy guard/finalizer/release-link 全部通过。第九批仍未启动，等待提交、正常部署与生产 smoke。
+
+### 2026-08-04 04:52–04:57 UTC — `cb825c4` 正式部署与新回收器接管
+
+- 第一次部署尝试被版本硬门在任何 VPS 变更前正确拒绝：Vercel Production CDN 仍返回上一提交 `0082e67`。确认新的 Vercel Production deployment Ready 且无缓存端点返回 `cb825c4` 后才重跑正常 `scripts/deploy-vps.sh`。
+- 正式部署完成：pre-build 备份 `/Users/abdullaababakre/.parkourforge/backups/20260804T045303Z-eb70aadb`、pre-activation 备份 `/Users/abdullaababakre/.parkourforge/backups/20260804T045506Z-902b4ae4` 均离机验证；Next/TypeScript、20 个静态页、nginx、原子激活、release identity 与 smoke 全过，生产 release 为 `cb825c4b1b94dbd844e41eb7441f27725154ca4c`。
+- web/video/production/exclusive worker、scheduler 与新 `parkourforge-job-cache-reclaimer.timer` active；仓库外 `pf-janitor.service` 已 inactive。jobs DB `quick_check=ok`，全局 live=0，Exclusive 精确 206 PAUSED。
+- 五个仍有暂停 variants 的 master 5/5 都有可用快照，0 个暂停 parent 缺快照；当前生产 hard-ad 源哈希与新固定 SHA 一致，五份 snapshot hard-ad manifest 5/5 通过三资产/来源绑定校验。
+- 新回收器 dry-run 验证候选/详情上限；正式 oneshot 成功检查精确 200 行、日志保留 40/省略 160、游标从 764 前进到 964，service Result=success。执行后 DB 仍 `quick_check=ok`、live=0、5/5 暂停 parent 快照仍在。
+- 新 release 专用监测 `pf-codex-monitor-cb825c4-e6103ade.service` 已挂载，写入 `/data/parkourforge/runtime/ops/monitor-2026-08-04-cb825c4-job_e6103ade.jsonl`；首个快照 release 正确、无 monitor error。旧 release 的六个过期监测单元已停止，历史 JSONL 保留。
+
+### 2026-08-04 05:00–05:01 UTC — 第九批精确启动
+
+- 启动前仍为 449 COMPLETED / 71 PAUSED、全局 live=0；精确选择 `job_4afb44d5` 57–64、`job_8a5fc315` 52–59、`job_12bc4453` 54–61、`job_af628dc0` 52–59、`job_e6103ade` 44–51，共 40 个且全部 PAUSED、hard ad=`ad_c0594f3c`、角色包含 `peter_interviewcoder`。
+- 通过正式 worker-proxy 鉴权 `batch-action start` 启动；权威 DB 三秒后为 4 PROCESSING / 36 QUEUED，Exclusive live=0。保持全局 4、单 parent 3 的并发上限和 FAILED/意外 PAUSED/artifact overdue 立即停止门禁。
+- 新 release monitor 已先于任务启动并持续写 JSONL；第十批最后 31 个继续 PAUSED，不与本批混跑。
+
+### 2026-08-04 05:35–05:46 UTC — 第九批 `job_4afb44d5` 8/8 收口
+
+- `job_4afb44d5` variant 57–64 精确 8/8 COMPLETED；第九批达到 10/40，继续 0 FAILED / 0 unexpected PAUSED / 0 artifact overdue。
+- 8/8 authority 验收通过：每份恰好 1 条 available、未 supersede 的 Remix artifact，真实文件/尺寸、source key、delivery group/root 与 `remix:<job_id>` alias 全部一致；落库延迟 4.480–21.957 秒。
+- 完整读取一份 48,154,628 字节成片并计算 SHA-256，内容哈希与 content-addressed 文件名一致；时长 56.205 秒。
+- 本次 release 的 full/CTA 联系表人工通过：正文仅独立 B-roll 卡片，Minecraft/我方字幕/Peter-Stewie 持续；CTA 是两段产品视频加 coupon 图，黄色 Interview Peter 未镜像，无原片整帧、旧 Peter、绿幕套娃、raw CTA 或 master-in-master。证据位于生产 `/data/parkourforge/runtime/ops/batch9-first-source-visual/`，本地副本 `/tmp/remix-batch9-first-source/`。
+
+### 2026-08-04 06:08–06:12 UTC — 第九批 `job_8a5fc315` 8/8 收口
+
+- `job_8a5fc315` variant 52–59 精确 8/8 COMPLETED；第九批达到 17/40，继续 0 FAILED / 0 unexpected PAUSED / 0 artifact overdue。
+- 8/8 authority 验收全部通过；artifact 落库延迟 6.716–24.702 秒。完整读取一份 52,481,169 字节、55.537 秒成片并计算 SHA-256，内容哈希与文件名一致。
+- 新生成的 full/CTA 联系表人工通过：正文来源仅作为独立 B-roll 卡片，跑酷/Peter-Stewie/我方字幕持续；CTA 两段产品视频与 coupon 图均在模板内重组，无原片整帧、旧 Peter、绿幕套娃、raw CTA 或 master-in-master。证据位于生产 `/data/parkourforge/runtime/ops/batch9-second-source-visual/`，本地副本 `/tmp/remix-batch9-second-source/`。
+
+### 2026-08-04 06:21–06:23 UTC — 第九批中点 authority 复核
+
+- 批次连续越过 20 并达到 21 COMPLETED / 4 PROCESSING / 15 QUEUED / 0 FAILED / 0 unexpected PAUSED。
+- 对当前 21 个完成行重做全量 authority 校验：21/21 持久文件真实存在，累计 1,003,856,107 字节；artifact count/availability/supersede、size、source key、delivery group/root 与 semantic alias 全一致，0 errors。
+- artifact 登记延迟 4.480–24.702 秒，中位数 12.948 秒，没有随持续运行放大。video/production worker、scheduler、release monitor 与安全回收 timer 全 active；磁盘约 48.4GB 可用，继续既有 4/3 并发。
+
+### 2026-08-04 06:38–06:42 UTC — 第九批 `job_12bc4453` 8/8 收口
+
+- `job_12bc4453` variant 54–61 精确 8/8 COMPLETED；第九批达到 26/40，继续 0 FAILED / 0 unexpected PAUSED / 0 artifact overdue。
+- 8/8 authority 验收通过，artifact 落库延迟 6.387–21.995 秒。完整读取一份 46,148,216 字节、56.487 秒成片并计算 SHA-256，内容哈希与文件名一致。
+- full/CTA 联系表人工通过：Google/服务器等正文来源仅作为独立卡片，跑酷/Peter-Stewie/我方字幕持续；CTA 三资产完整，无原片整帧、旧 Peter、绿幕套娃、raw CTA 或 master-in-master。证据位于生产 `/data/parkourforge/runtime/ops/batch9-third-source-visual/`，本地副本 `/tmp/remix-batch9-third-source/`。
+
+### 2026-08-04 07:03–07:07 UTC — 第九批 `job_af628dc0` 8/8 收口
+
+- `job_af628dc0` variant 52–59 精确 8/8 COMPLETED；第九批达到 33/40，继续 0 FAILED / 0 unexpected PAUSED / 0 artifact overdue。余下 7 个全部属于最后一个 parent，因此单 parent=3 的上限按预期把全局 processing 限制在 3。
+- 8/8 authority 验收通过，artifact 落库延迟 7.342–25.753 秒。完整读取一份 44,567,528 字节、48.753 秒成片并计算 SHA-256，内容哈希与文件名一致。
+- full/CTA 联系表人工通过：Wi‑Fi/命令等正文素材只以独立卡片出现，CTA 三资产完整，模板人物/字幕一致；无原片整帧、旧 Peter、绿幕套娃、raw CTA 或 master-in-master。证据位于生产 `/data/parkourforge/runtime/ops/batch9-fourth-source-visual/`，本地副本 `/tmp/remix-batch9-fourth-source/`。
+
+### 2026-08-04 07:15–07:33 UTC — 第九批 `job_e6103ade` 8/8 与全批收口
+
+- `job_e6103ade` variant 44–51 精确 8/8 COMPLETED；最后一个 68 秒样本在 Subtitle Render 98% 持续编码期间保持秒级心跳与高 CPU 活动，没有将正常长编码误判为卡死或重启。
+- 来源样本完整读取 59,075,821 字节，SHA-256 与 content-addressed 文件名一致；full/CTA 联系表人工通过：正文 GPU/应用录屏仅以独立卡片按时间线进入 Minecraft 模板，CTA 为两段产品视频 + coupon 图，黄色 `peter_interviewcoder` 正向，无旧 Peter、原片整帧、绿幕套娃、raw CTA 或 master-in-master。证据位于生产 `/data/parkourforge/runtime/ops/batch9-fifth-source-visual/`，本地副本 `/tmp/remix-batch9-fifth-source/`。
+- 第九批最终精确 40/40 COMPLETED、0 FAILED、0 live、0 PAUSED。全量 artifact authority 复核 40/40 通过：available/unsuperseded 唯一性、真实文件与尺寸、source key、delivery group/root 和 semantic alias 全一致，累计 1,962,701,827 字节，0 errors；登记延迟 4.480–25.753 秒，中位数 13.449 秒。
+- 五个来源各完整 SHA 读取一份，共 250,427,362 字节，5/5 内容哈希与文件名一致。jobs/artifact DB `quick_check=ok`；web/video/production/exclusive worker、render scheduler、安全回收 timer 和 release monitor 全 active，磁盘可用 47,788,191,744 字节。
+- 八个已验 master 的 Remix 总计达到 489/520 COMPLETED，最后 31 个仍精确 PAUSED。启动前预检确认 31/31 hard ad=`ad_c0594f3c` 且角色均含 `peter_interviewcoder`；Exclusive 继续不放量。
+
+### 2026-08-04 07:34 UTC — 第十批最后 31 个精确启动
+
+- 精确范围为 `job_4afb44d5` v65、`job_8a5fc315` v60–65、`job_12bc4453` v62–65、`job_af628dc0` v60–65、`job_e6103ade` v52–65，共 31 个；启动前 31/31 均为 PAUSED，hard ad 与 Interview Peter 合同全部通过。
+- 通过正式 worker-proxy 鉴权 `batch-action start` 启动，没有扩大目标集合；权威 DB 随即为 4 PROCESSING / 27 QUEUED。继续保持全局 4、单 parent 3，并沿用 FAILED、意外 PAUSED 或 artifact overdue 立即停止门禁。
+- 启动时八个 master 总计 489/520 COMPLETED；Exclusive 仍精确 206 PAUSED、0 live，不与 Remix 混跑。
+
+### 2026-08-04 07:45–07:47 UTC — 第十批首个来源闭合
+
+- 首两个完成项的 artifact authority 即时复核为 2/2 通过、0 errors；槽位随后按并发上限补入新任务。
+- `job_4afb44d5` v65 完成，使该 parent 的 65/65 全部闭合。v65 为 55.863 秒；新生成 full/CTA 联系表人工通过：正文课程/简历等素材仅以独立卡片出现，模板持续为跑酷 + 我方人物/字幕；CTA 为两产品视频 + coupon，Interview Peter 正向，无原整帧、旧 Peter、绿幕套娃、raw CTA 或 master-in-master。证据位于生产 `/data/parkourforge/runtime/ops/batch10-first-source-visual/`，本地副本 `/tmp/remix-batch10-first-source/`。
+
+### 2026-08-04 08:07–08:09 UTC — 第十批 `job_8a5fc315` 6/6 收口
+
+- `job_8a5fc315` v60–65 精确 6/6 COMPLETED，使该 parent 达到 65/65。六份 artifact authority 全通过，真实文件累计 308,437,383 字节，0 errors。
+- 完整读取 v65 的 55,759,461 字节并计算 SHA-256，内容哈希与文件名一致；时长 56.254 秒。full/CTA 联系表人工通过：正文新闻卡等来源只作独立媒体卡，模板人物/字幕/跑酷持续；CTA 两段产品录屏和 coupon 均存在，Interview Peter 正向，无原片整帧、旧 Peter、绿幕套娃或 raw CTA。证据位于生产 `/data/parkourforge/runtime/ops/batch10-second-source-visual/`，本地副本 `/tmp/remix-batch10-second-source/`。
+
+### 2026-08-04 08:18–08:20 UTC — 第十批 `job_12bc4453` 4/4 收口
+
+- `job_12bc4453` v62–65 精确 4/4 COMPLETED，使该 parent 达到 65/65；四份 artifact authority 全通过，真实文件累计 192,510,655 字节，0 errors。
+- 完整读取 v65 的 47,780,180 字节并计算 SHA-256，内容哈希与文件名一致；时长 56.439 秒。full/CTA 联系表人工通过：正文 Google/服务器素材按时间线作为独立卡片，跑酷/我方人物字幕持续；CTA 三资产完整，Interview Peter 正向，无原片整帧、旧 Peter、绿幕套娃或 raw CTA。证据位于生产 `/data/parkourforge/runtime/ops/batch10-third-source-visual/`，本地副本 `/tmp/remix-batch10-third-source/`。
+
+### 2026-08-04 08:39–08:42 UTC — 第十批 `job_af628dc0` 6/6 收口
+
+- `job_af628dc0` v60–65 精确 6/6 COMPLETED，使该 parent 达到 65/65；六份 artifact authority 全通过，真实文件累计 263,120,492 字节，0 errors。
+- 完整读取 v65 的 41,258,226 字节并计算 SHA-256，内容哈希与文件名一致；时长 49.030 秒。full/CTA 联系表人工通过：正文 Wi‑Fi/命令素材只以独立卡片出现，跑酷/我方人物字幕持续；CTA 三资产完整，Interview Peter 正向，无原片整帧、旧 Peter、绿幕套娃或 raw CTA。证据位于生产 `/data/parkourforge/runtime/ops/batch10-fourth-source-visual/`，本地副本 `/tmp/remix-batch10-fourth-source/`。
+- 本来源闭合后仅剩 `job_e6103ade`，因此 processing 从全局 4 自动降为单 parent 上限 3；这属于预设隔离门槛，不作临时放宽。
+
+### 2026-08-04 09:34–09:38 UTC — 第十批 31/31 与 Remix 520/520 总体验收
+
+- 第十批最终精确 31/31 COMPLETED、0 FAILED、0 PAUSED、0 live；最后单 parent 段保持并发 3，未临时放宽。`job_e6103ade` v52–65 精确 14/14 authority 通过，真实文件累计 823,108,320 字节，0 errors。
+- `job_e6103ade` v65 为 53,840,860 字节 / 67.763 秒；full/CTA 联系表人工通过：GPU/应用素材仅作为独立媒体卡按时间线进入 Minecraft 模板，CTA 为两段产品视频 + coupon，Interview Peter 正向，无原整帧、旧 Peter、绿幕套娃、raw CTA 或 master-in-master。证据位于生产 `/data/parkourforge/runtime/ops/batch10-fifth-source-visual/`，本地副本 `/tmp/remix-batch10-fifth-source/`。
+- 八个已验 master 的 children 总计精确 520 行、520 COMPLETED；每个 parent 的 variant index 都是无缺口的 1–65，0 个重复 parent/index，全部 hard ad=`ad_c0594f3c` 且角色包含 `peter_interviewcoder`。
+- 对 520 行逐一复核 artifact authority：每份恰好 1 条 available、未 supersede 的 Remix variant artifact；真实文件/尺寸、source key、delivery group/root 与 `remix:<job_id>` alias 全一致，累计 27,247,548,863 字节，0 errors。登记延迟中位 14.722 秒；旧批个别行因历史状态刷新显示较大表面间隔，不影响唯一 artifact 与真实文件权威链。
+- 八个 parent 各完整读取 v65 一份，共 408,737,550 字节，8/8 SHA-256 与 content-addressed 文件名一致。jobs/artifact DB `quick_check=ok`；web/video/production/exclusive worker、render scheduler、安全回收 timer 和 release monitor 全 active，磁盘可用 47,541,403,648 字节。
+- 结论：Remix 生产合同与 520/520 交付验收通过，可以进入下一阶段的 Exclusive 受控恢复；Exclusive 在此结论前始终保持 Cluely 114 PAUSED + Dapital 92 PAUSED、0 live。
+
+### 2026-08-04 09:39 UTC — Exclusive 双目标受控恢复首批
+
+- 恢复前两个目标均为 `goal_status=active`、无 circuit reason；Cluely 为 6 COMPLETED / 2 FAILED / 114 PAUSED，Dapital 为 28 COMPLETED / 18 FAILED / 92 PAUSED。jobs DB `quick_check=ok`、全局 live=0、exclusive worker 与既有 release monitor active、磁盘可用约 47.5GB。
+- 没有一次性解冻 206 个任务。精确选择 Cluely 3 个 + Dapital 3 个 PAUSED 探针，通过正式 worker-proxy 鉴权 `batch-action start` 启动；API changed=6、skipped=0、missing=0。
+- 权威 DB 随即为 Cluely 3 PROCESSING / 111 PAUSED，Dapital 3 QUEUED / 89 PAUSED；exclusive 全局并发保持 3。先以脚本通过率、成片质量和 goal 补位语义验证这一波，再决定下一档放量。
+
+### 2026-08-04 09:41–09:49 UTC — 首批立即止损与失败证据固定
+
+- Cluely 探针 `#1381` 在脚本审稿阶段失败；没有继续等待其余五个探针花钱，立即通过正式 worker-proxy 将本轮所有仍活任务暂停。补位语义创建的新行也保持暂停，没有扩大目标集合。
+- 停线后目标精确状态为：Cluely 6 COMPLETED / 3 FAILED / 114 PAUSED，Dapital 28 COMPLETED / 18 FAILED / 92 PAUSED；全局 live=0。后续整个本地修复窗口都没有恢复生产任务或部署代码。
+- 失败证据显示新闻卡虽然携带来源凭证，但蒸馏结果会把“朝某结果迈出一步”写成“结果已经完成”，把没有过程信息的目标句误当机制，并可能把另一题的结尾复用到当前题。审稿器因此在真实调用中正确拒绝；问题位于上游选题卡语义合同，而不是简单增加脚本重试次数可以解决。
+
+### 2026-08-04 09:50–13:24 UTC — 真实网络回放驱动的选题卡 v3 收敛
+
+- 在临时目录进行多轮真实新闻采集、蒸馏、写手和审稿回放；每次失败都先固定原始 receipt、卡片与审稿理由，再修改确定性合同。没有将本地探针卡写入生产，也没有恢复线上队列。
+- 选题卡语义合同升级到 v3：进度/情态必须保持（`step toward` 不得写成已经完成），结尾必须与当前题共享实质概念，机制限制为可口播的 24 词以内，curiosity seed 必须点名来源标题的核心实体。旧合同卡在读取时失效，避免缓存继续喂给写手。
+- Cluely 选题范围改为一般 AI/科技新闻，不再强行把每条新闻套成求职场景；写手的无广告模式明确为“不推广 Cluely/Dapital”，并不禁止脚本提及新闻本身的真实公司或产品。
+- 内容型新闻脚本改成三处确定性事实锚：第 1 行是经审卡的 curiosity seed，第 9 行是机制，第 12 行是结尾；其余段落只允许 Peter/Stewie 明确拥有的假设性喜剧。真实实体不能被拿来做诈骗、犯罪或敌意比喻，新闻中的数字、单位、对象、限定词和方向必须与 FACTS 一致。
+- 对真实回放中出现的“完成解耦”“虚构计数”“没有过程的机制”“跨题结尾”“零广告误解”等分别增加确定性拦截或提示。话题脚本尝试上限从 3 增至 4；付费重试仍有界，常青 flag-off 路径保持原行为。
+- 最终网络采集在当前来源上没有产生合格卡：候选要么 receipt 不足以说明机制，要么 fidelity 审查失败。系统按设计返回空卡并回落到常青 brief，而不是把薄新闻强塞进写手造成整批失败。这证明当前新闻荒/弱 receipt 场景可以安全降级；后续遇到信息充分的新来源才重新启用新闻占比。
+
+### 2026-08-04 13:25–13:32 UTC — 部署前最终回归与生产静止复核
+
+- 定向选题卡/写手/新闻底线回归 160/160；Web 全套 1238/1238；TypeScript `tsc --noEmit` 干净，`git diff --check` 干净。
+- 生产只读复核仍为 Cluely 6 COMPLETED / 3 FAILED / 114 PAUSED、Dapital 28 COMPLETED / 18 FAILED / 92 PAUSED，全局 live=0；本节记录前没有部署或任务状态变更。
+- 下一步门槛固定为：提交并正常部署，先各启动 Cluely/Dapital 1 个探针；任何脚本审稿失败、异常暂停、成片门禁失败或 artifact overdue 都立即停住。只有双探针与交付物复核都通过，才按小批次有界恢复 206 个暂停任务。

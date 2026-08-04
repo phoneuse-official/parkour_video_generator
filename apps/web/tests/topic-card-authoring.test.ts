@@ -32,7 +32,12 @@ import {
   topicReceiptBindings,
   validateTopicBoundScriptFacts,
 } from "@/lib/topicCardAuthoring";
-import type { TopicCard, TopicCardFile } from "@/lib/topicCards/topicCardSchema";
+import {
+  TOPIC_CARD_SCHEMA_VERSION,
+  TOPIC_SEMANTIC_FIDELITY_CONTRACT_VERSION,
+  type TopicCard,
+  type TopicCardFile,
+} from "@/lib/topicCards/topicCardSchema";
 
 const TOPIC_ENV_KEYS = [
   "PARKOURFORGE_TOPIC_CARDS",
@@ -111,7 +116,13 @@ function cardFixture(
   topics: TopicCard[],
   harvestedAt = new Date().toISOString(),
 ): TopicCardFile {
-  return { schema: 1, companyId, harvestedAt, topics };
+  return {
+    schema: TOPIC_CARD_SCHEMA_VERSION,
+    semantic_fidelity_contract: TOPIC_SEMANTIC_FIDELITY_CONTRACT_VERSION,
+    companyId,
+    harvestedAt,
+    topics,
+  };
 }
 
 async function writeCard(dir: string, card: TopicCardFile): Promise<void> {
@@ -202,6 +213,8 @@ describe("topic-card assignment swap (L2/L3)", () => {
             if (isExclusiveTopicSlot(assignment.number, 0.5)) {
               assert.equal(binding.hookFamily, "curiosity_gap");
               assert.ok(binding.topic);
+              assert.equal(binding.topic.openingClaim, "three filings in five days while price went sideways");
+              assert.equal(binding.topic.closingClaim, "Filing week is either the last cheap week or pure bait — pick a side.");
               assert.match(assignment.brief, /^G\d{2}: SCRIPT THESIS — Solana ETF filings/);
               assert.ok(assignment.brief.includes("EXPLANATORY ANGLE:"));
               assert.ok(assignment.brief.includes("COMEDY AXIS:"));
@@ -533,7 +546,31 @@ describe("topic-card assignment swap (L2/L3)", () => {
       integrationStyle: "receipt",
     });
     assert.ok(cluelyReceipt.includes("Cluely is not the news source"));
+    assert.ok(cluelyReceipt.includes("CLUELY LIVE-SCENE FIT"));
+    assert.match(cluelyReceipt, /Turn 1 must plainly say that the other person just asked about the documented event/i);
+    assert.match(cluelyReceipt, /live question may not be implied/i);
+    assert.match(cluelyReceipt, /Turn 2 must directly roast words or reasoning actually present in turn 1/i);
+    assert.match(cluelyReceipt, /Turn 1 may be a clean, sharp factual setup/i);
+    assert.match(cluelyReceipt, /directly roast words or reasoning actually present in turn 1/i);
+    assert.match(cluelyReceipt, /never invent a comparison Stewie did not make/i);
+    assert.match(cluelyReceipt, /aimed at Stewie's answer, panic, or reasoning/i);
+    assert.match(cluelyReceipt, /never target the real people in the report/i);
+    assert.match(cluelyReceipt, /invent a favor, payment, invitation term, venue, motive, relationship, or conduct/i);
+    assert.match(cluelyReceipt, /mechanism\/comedy\/closer as an editorial lens/i);
+    assert.match(cluelyReceipt, /no digits, spelled-out counts, ordinals, or personal scene counts/i);
+    assert.match(cluelyReceipt, /cause-to-reaction chain before the product appears/i);
+    assert.match(cluelyReceipt, /turns 10-11 show Stewie using the surfaced context/i);
+    assert.match(cluelyReceipt, /Do not write a postmortem about yesterday's interview/i);
     assert.ok(!cluelyReceipt.includes("product feed"));
+    const cluelyNone = buildExclusiveTopicAssignmentBrief({
+      companyId: "cluely",
+      referenceId: "G09",
+      topic: topicFixture({ topicId: "cluely-none", grade: "text_only" }),
+      integrationStyle: "none",
+    });
+    assert.ok(cluelyNone.includes("CLUELY TOPIC SCENE OVERRIDE"));
+    assert.match(cluelyNone, /may discuss the documented event directly/i);
+    assert.match(cluelyNone, /do not invent an interview, meeting, or call/i);
   });
 });
 
@@ -582,7 +619,25 @@ describe("topic-card receipt pass-through", () => {
     assert.ok(prompt.includes("- Filing count reached 3 on Tuesday"));
     assert.ok(prompt.includes("(a) CURIOSITY:"));
     assert.ok(prompt.includes("(e) FACTS ONLY:"));
+    assert.match(prompt, /participant attribute, motive, behavior, customer\/data claim/i);
     assert.ok(prompt.includes("(h) FACT PRECISION:"));
+    assert.match(prompt, /ANY insult, accusation, hostile analogy, mocking epithet/i);
+    assert.match(prompt, /Resolve pronouns and consecutive-turn references/i);
+    assert.match(prompt, /Named parties belong only in neutral literal FACTS clauses/i);
+    assert.ok(prompt.includes("TOPIC-BOUND AUTHORITY OVERRIDE"));
+    assert.match(prompt, /CLUELY LIVE FIT — script index 1/i);
+    assert.match(prompt, /Line 1 must plainly say the other person just asked about that event/i);
+    assert.match(prompt, /an implied live question fails/i);
+    assert.match(prompt, /do not demand crude wording in both lines/i);
+    assert.match(prompt, /directly roast words or reasoning actually present in line 1/i);
+    assert.match(prompt, /never at the real people in the report/i);
+    assert.match(prompt, /invented favor, payment, invitation term, venue, motive, relationship, or conduct/i);
+    assert.match(prompt, /explicitly character-owned opinion or interpretation/i);
+    assert.match(prompt, /FAIL any digit, spelled-out count, ordinal, or personal scene count/i);
+    assert.match(prompt, /live-fit rule OVERRIDES rubric \(a\)/i);
+    assert.match(prompt, /do NOT fail that pair merely because line 1 lacks a separate number or standalone paradox/i);
+    assert.match(prompt, /cause-to-reaction mechanism must be concrete by line 8/i);
+    assert.match(prompt, /do not demand another product capability/i);
     assert.ok(prompt.includes("exact 1,200 when FACTS says nearly 1,200"));
     // Out-of-range indexes are dropped, restoring the byte-identical prompt.
     assert.equal(
@@ -592,10 +647,23 @@ describe("topic-card receipt pass-through", () => {
       inventoryDialogueReviewPrompt("cluely", scripts),
     );
     const zeroAd = inventoryDialogueReviewPrompt("cluely", scripts, {
+      topicBound: [{ index: 0, factClaims: ["Filing count reached 3 on Tuesday"] }],
       contentOnlyIndexes: [0],
     });
     assert.ok(zeroAd.includes("ZERO-AD REVIEW OVERRIDE"));
     assert.ok(zeroAd.includes("script index 0 intentionally"));
+    assert.match(zeroAd, /CLUELY ZERO-AD EDITORIAL OVERRIDE — script index 0/i);
+    assert.match(zeroAd, /does NOT prohibit neutral mention of real companies, products, or platforms explicitly present.*FACTS/i);
+    assert.match(zeroAd, /direct Peter\/Stewie discussion of the documented event is valid/i);
+    assert.match(zeroAd, /first two turns are the 0-2s hook as a pair/i);
+    assert.match(zeroAd, /do not require line 1 alone to contain a number or paradox/i);
+    assert.match(zeroAd, /never demand a fabricated number or stronger claim/i);
+    assert.match(zeroAd, /ALLOW clearly fictional counterfactuals explicitly owned by I, you, Peter, or Stewie/i);
+    assert.match(zeroAd, /I'd, imagine if, or if Peter tried/i);
+    assert.match(zeroAd, /FAIL it when phrased as something the documented event already caused, exposed, outlawed, punished, or changed/i);
+    assert.match(zeroAd, /aims to make easier to identify does not authorize must be labeled, illegal, flagged, violation, enforcement, fines, prevention, or guaranteed identification/i);
+    assert.match(zeroAd, /FAIL any invented behavior or outcome generalized to people, users, companies, platforms, regulators, bad actors, the internet, the industry/i);
+    assert.doesNotMatch(zeroAd, /CLUELY LIVE FIT — script index 0/i);
   });
 
   it("keeps receipted company names while preserving the default source-free ban", () => {
@@ -644,6 +712,26 @@ describe("topic-card receipt pass-through", () => {
         ["The filing count reached 3 on Tuesday"],
       )[0] ?? "",
       /absent from its FACTS receipts: 30/,
+    );
+  });
+
+  it("rejects a completed-decoupling claim when FACTS only say step toward", () => {
+    const facts = [
+      "AWS allows Superblocks in customer private clouds. SOURCE EXCERPT: It's another step toward decoupling apps from models.",
+    ];
+    assert.match(
+      validateTopicBoundScriptFacts(
+        "Stewie: The point is apps stop being married to one model.",
+        facts,
+      )[0] ?? "",
+      /overstates.*step toward decoupling.*completed app\/model separation/i,
+    );
+    assert.deepEqual(
+      validateTopicBoundScriptFacts(
+        "Stewie: This is another step toward decoupling apps from models.",
+        facts,
+      ),
+      [],
     );
   });
 

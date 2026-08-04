@@ -268,6 +268,23 @@ export function sourceFreeInventoryMaxAttempts(
   return scriptGenerationMaxAttempts(requested, requestBatchSize);
 }
 
+/** A topic script often spends attempt 1 on deterministic fact binding and
+ * only receives the semantic review's useful, line-specific correction after
+ * attempt 2. Production replay also showed a modality correction surfacing
+ * only on attempt 3, so give a genuinely bound topic batch two final rewrites
+ * without changing the legacy/flag-off budget. An explicit caller cap remains
+ * a cap. */
+export function sourceFreeInventoryAttemptBudget(
+  defaultMaxAttempts: number,
+  requestedMaxAttempts: number | undefined,
+  hasTopicBindings: boolean,
+): number {
+  const base = Math.max(1, Math.floor(defaultMaxAttempts));
+  const ceiling = base + (hasTopicBindings ? 2 : 0);
+  if (requestedMaxAttempts === undefined) return ceiling;
+  return Math.max(1, Math.min(ceiling, Math.floor(requestedMaxAttempts)));
+}
+
 /** Keep the normal attempt budget unchanged. Strict source-free batches may
  * spend one additional request only when the base budget already produced at
  * least one accepted sibling but did not complete the atomic chunk. */
@@ -853,6 +870,9 @@ function sourceFreeInventoryIssueRetryGuidance(
   if (reasons.some((reason) => /topic-bound script (?:names numbers absent|restates a FACTS number|drops or changes a FACTS numeric qualifier|drops or reverses a FACTS numeric direction|attaches a FACTS number)/i.test(reason))) {
     corrections.push("For this topic-bound Gxx, copy each needed numeric token with the exact original digits and punctuation from its own FACTS block—for example 288% and $2.03 billion, never 'two eighty-eight percent' or 'two point three billion.' Keep it only inside a short literal factual clause that preserves the exact counted noun, complete unit, qualifier, and direction. Never reuse a FACTS number as a joke, metaphor, calendar prop, ranking, or count of a different object. If a number is not essential, omit it; the mechanism-paradox hook may lead before the exact FACTS appear later.");
   }
+  if (reasons.some((reason) => /topic-bound Cluely script uses counts absent from its FACTS receipts/i.test(reason))) {
+    corrections.push("This Cluely topic's FACTS contain no authorized count. For this bounded retry, delete every digit, spelled-out count, ordinal, percentage, or multiplier everywhere, including character jokes; do not swap one count for another. Keep the receipted mechanism unchanged and make the comedy nonnumeric.");
+  }
   if (reasons.some((reason) => /external fact|measured claim|named source|literal.source/i.test(reason))) {
     corrections.push(companyId === "dapital"
       ? "Remove research, reports, studies, surveys, articles, according to, claim-bearing data citations, verified, timestamp, leaderboard, PnL, receipts, trade history, real platform names such as Coinbase or Binance, unrelated third-party brands, and product or personal performance outcomes. Named assets, traded companies, tickers, market prices, percentages, dated moves, broad group chatter, and rumors may stay when framed as the characters' unverified gossip. Do not introduce a new note, page, or prop solely to pass the tension gate."
@@ -896,7 +916,7 @@ function sourceFreeInventoryIssueRetryGuidance(
   }
   if (reasons.some((reason) => /attacks or insults a named third party|named third party.*(?:attack|insult)/i.test(reason))) {
     corrections.push(options?.topicBound
-      ? "Keep every named third party neutral. Joke about the documented event or the fictional characters' reaction, never insult, accuse, or speculate about the named person, company, or platform."
+      ? "Keep every named third party neutral. Put its name only inside short literal FACTS clauses, then move every joke, insult, analogy, and evaluative adjective onto Peter, Stewie, or their misunderstanding. Never make the named person or company the target of words such as shady, clown, dumb, hypocritical, ballsy, hoarding, hostage, torching, or untrustworthy unless that exact characterization is itself quoted in FACTS. Do not speculate about motives, secrets, customers, data, competitors, or what the named party thinks. Joke about the documented event or the fictional characters' reaction, never about the named person, company, or platform."
       : "This is an evergreen source-free scene: do not invent or name any third-party person, handle, company, or platform. Refer only to the post, sender, or group chat, and aim every insult or roast at Stewie's fictional behavior.");
   }
   if (reasons.some((reason) => /company_scripts scripts\[\d+\]\.lines\[\d+\].*1-32 spoken words|per-line spoken word budget/i.test(reason))) {
@@ -918,6 +938,37 @@ function sourceFreeInventoryIssueRetryGuidance(
     corrections.push(companyId === "dapital"
       ? "Rebuild around one clear cast and source chain. Keep people, posts, summaries, and counts consistent; if something changes, explain it in the dialogue. Make turns 3-8 add distinct beats instead of repeating missing context. Discovering that the speaker's own summary was wrong, redoing a comparison, or changing a conclusion is a sufficient consequence; do not invent external harm. Keep humor grounded, referents clear, and resolve the same scene in natural spoken English."
       : "Use idiomatic spoken English throughout; remove forced object comparisons and surreal metaphors, keep each referent clear, and make humor come from recognizable behavior. Replace the scene, core nouns, and verbs instead of merely swapping synonyms. Make the remaining post-brand turn or turns genuine replies, not checklist steps.");
+  }
+  if (
+    companyId === "cluely" &&
+    options?.topicBound &&
+    !options.contentOnly &&
+    reasons.some((reason) => /semantic dialogue review|postmortem|live question|high-pressure interview|generic interview/i.test(reason))
+  ) {
+    corrections.push("For this topic-bound Cluely script, put the documented event inside one active live call, interview, meeting, or negotiation. Turn 1 must plainly say the other person just asked about the documented event, or give Stewie's direct answer while naming that event; never leave the live question implicit. Turn 1 may be a clean, sharp factual setup when turn 2 immediately supplies the savage scroll-stopper. Turn 2 must directly roast words or reasoning actually present in turn 1, aimed at Stewie's answer, panic, or reasoning; never invent a comparison Stewie did not make and never target the real people in the report. Delete any invented favor, payment, invitation term, venue, motive, relationship, or conduct attached to an event participant. By turn 8, explain one cause-to-reaction chain before the product appears, but keep every factual assertion inside FACTS. Treat the brief's mechanism, comedy axis, and closer as editorial lenses: put extra interpretation explicitly in Peter's or Stewie's opinion, never as reported reality. If FACTS contain no number, use no digits, spelled-out counts, ordinals, or personal scene counts. Keep line 9 as the fixed canonical brand bridge, then use lines 10-11 for Stewie to finish that same answer with the surfaced context; do not add another product capability or external fact. Do not retreat into yesterday's interview, a postmortem, generic composure advice, or a detachable workplace bit.");
+  }
+  if (
+    companyId === "cluely" &&
+    options?.topicBound &&
+    options.contentOnly &&
+    reasons.some((reason) => /semantic dialogue review|live question|high-pressure interview/i.test(reason))
+  ) {
+    corrections.push("This topic-bound Cluely slot is zero-ad editorial content with a fixed information layout. Turn 1 is the factual opener. Turns 2-8 are one escalating Peter/Stewie-owned hypothetical comedy bit and must not restate, paraphrase, or extend the news fact. Turn 9 is the only mechanism explanation. Turns 10-11 are character-only punchlines with no new real-world claim. Turn 12 is the side-taking question. Do not invent a live interview, call, meeting, or product-fit scene. Safe fictional filler must be explicitly owned by I, you, Peter, or Stewie and unmistakably hypothetical: use forms such as I'd, imagine if, or if Peter tried. Their hypothetical reaction, prank, group-chat embarrassment, or personal consequence may be invented; do not write it as something the rule already caused, changed, exposed, outlawed, or punished. In every analogy or comedy line, make Peter, Stewie, I, or you the grammatical subject; never put a real participant's name or pronoun inside the analogy. Bad: 'AWS snuck an app in,' 'Superblocks is squatting,' or 'Amazon holds every key.' Good: 'If Peter tried to move an app into his basement.' Do not turn that filler into a claim about people, users, companies, platforms, regulators, bad actors, the internet, the industry, or any real event participant.");
+  }
+  if (
+    options?.topicBound &&
+    options.contentOnly &&
+    reasons.some((reason) => /curiosity requirement|concrete number or paradox|number-free summary|opening hook/i.test(reason))
+  ) {
+    corrections.push("For this zero-ad topic, the first two turns form the 0-2s curiosity hook together: line 1 may state the exact supported event cleanly, then line 2 must immediately deliver a specific funny inversion or savage misunderstanding of that same event. Do not fabricate a number, consequence, or stronger legal/technical claim merely to force a paradox into line 1.");
+  }
+  if (
+    options?.topicBound &&
+    reasons.some((reason) =>
+      /fabricat|unsupported\b|absent from (?:the )?FACTS|misstates?|overstates?|supplied facts|provided facts|broader (?:claim|consequence|premise)|unestablished premise/i.test(reason)
+    )
+  ) {
+    corrections.push("Delete every event adjective, venue detail, relationship, motive, privacy/data claim, date, number, named action, capability, or consequence that is not literal authority in this Gxx FACTS block. State only the exact supported subject-verb-object relationship and preserve its modality: 'aim to make easier to identify' may not become must be labeled, illegal, flagged, a violation, enforced, fined, guaranteed identifiable, or effective at preventing deception. Do not convert 'a step toward decoupling apps from models' into model swapping, model independence, optional models, company lock-in, customer benefit, or any other downstream capability. Analogies may illustrate the supported relationship, but they may not add what the app, model, company, or participant can do next. Use Peter/Stewie reactions for color instead of decorating the event. For zero-ad scripts, convert generalized filler into an explicitly Peter/Stewie-owned counterfactual: use I'd, imagine if, or if Peter tried. A character may imagine being embarrassed or pranking a group chat; do not say the documented rule actually caused, exposed, outlawed, or punished that event. People, users, companies, platforms, regulators, bad actors, the internet, the industry, and real participants may not acquire an invented behavior or outcome.");
   }
   if (options?.echoHookClashes) {
     const clashingHooks = [...new Set(reasons.flatMap((reason) => {
@@ -1134,6 +1185,7 @@ export function topicCardWriterAuthorityPrompt(
           `Only ${trusted.map((entry) => entry.referenceId).join(", ")} are written from a harvested news card in this request. For those Gxx scripts the old source-free ban does NOT apply: they MAY name the real company, platform, or person the story is about, and they MAY state the exact numbers, dates, and named events listed in their own FACTS block. No source receipt, citation, or screenshot is required to say them.`,
           "Line 1 of those scripts must open on a concrete number, mechanism paradox, or direct consequence grounded in its FACTS. Do not soften it into a generic scene, and do not strip a required number from the script to satisfy an earlier no-statistics instruction. When an angle-specific HOOK-DEDUP REJECTION is present, that correction overrides the default number-first preference: do not repeat the clashing headline-number opening; use a facts-bound mechanism paradox or consequence on line 1 and state the exact receipted numbers in later turns.",
           "For those scripts, neutrally name an entity only when it appears in that script's FACTS. Report the documented event and explain its mechanism; joke about the EVENT. Do not insult, accuse, or speculate about a named person or company, and never call one a scam, fraud, or criminal.",
+          "Treat every named third party as a protected factual noun, not a comedy target: use its name only in short literal FACTS clauses. Put all savage language, analogies, embarrassment, and punchlines on Peter, Stewie, or their misunderstanding. In every analogy or comedy line, Peter, Stewie, I, or you must be the grammatical subject; never put a real participant's name or pronoun inside the analogy. Bad: 'AWS snuck an app in,' 'Superblocks is squatting,' or 'Amazon holds every key.' Good: 'If Peter tried to move an app into his basement.' Do not invent motives, hypocrisy, customer behavior, secret handling, competitive claims, or evaluative descriptions for the named party. A safe pattern is: one neutral attributed fact, then Peter misunderstands it through an explicitly Peter-owned hypothetical and Stewie roasts Peter while explaining the mechanism.",
           "Every number, date, amount, percentage, and named event must stay within that same Gxx FACTS block. Preserve its complete written unit: a FACTS amount such as $70 million must remain $70 million or seventy million dollars, never bare 70 million; do the same for percent, basis points, wallet/user counts, and every other unit. Preserve qualifiers as well: nearly may become almost but not an exact count, more than may become over but not exact, and about may become roughly but not exact. Do not round, extrapolate, invent, or combine facts across Gxx scripts, and never turn the event into trading, investment, or career advice or a promised outcome.",
           "Keep the FACTS mechanism qualifiers in the ending. A narrow cause such as weak seed generation cannot become a category-wide claim that all seeds can be hacked or all cold wallets are unsafe merely to manufacture a binary closer.",
           ...(receipted.length > 0
@@ -1143,11 +1195,24 @@ export function topicCardWriterAuthorityPrompt(
       : []),
     ...(contentOnly.length > 0
       ? [
-          `ZERO-AD AUTHORITY — ${contentOnly.join(", ")} use integration_style=none. For those Gxx scripts only, the canonical brand/CTA instructions are replaced by: mention the brand zero times, include no product capability and no approved comment/download CTA, and use turns 9-12 to finish the mechanism, punchline, and side-taking question. They remain exactly twelve alternating turns.`,
+          `ZERO-AD AUTHORITY — ${contentOnly.join(", ")} use integration_style=none. For those Gxx scripts only, the canonical brand/CTA instructions are replaced by: mention the promoted company brand (Cluely or Dapital) zero times, include no promoted-product capability and no approved comment/download CTA, and use turns 9-12 to finish the mechanism, punchline, and side-taking question. Real companies, products, or platforms explicitly named in that Gxx FACTS remain allowed as neutral factual nouns. They remain exactly twelve alternating turns.`,
+          "For a zero-ad closer, ask the two-sided editorial question directly. Do not say comment, drop, pick, share, follow, download, send, tell us, or otherwise instruct the audience to act.",
+          "To sustain twelve turns without inventing news, you MAY invent clearly fictional, character-owned counterfactuals for I, you, Peter, or Stewie. Mark them unmistakably with I'd, imagine if, or if Peter tried. A character may imagine a reaction, prank, group-chat embarrassment, or personal consequence; never state that the documented event already caused, exposed, outlawed, punished, or changed that fictional event. You may NOT generalize filler to people, users, companies, platforms, regulators, bad actors, the internet, the industry, or any real event participant. Those nouns remain factual and require literal FACTS authority.",
+          "A one-fact card does not require twelve different real-world claims. Reuse the exact supported relationship while Peter misunderstands it and Stewie corrects him. Preserve modality word-for-word in substance: an effort or rule that aims to make something easier to identify is not proof that it must carry a label, is illegal without one, gets flagged, triggers enforcement or fines, prevents deception, or guarantees identification.",
+          "ZERO-AD FIXED INFORMATION LAYOUT: turn 1 is the factual opener; turns 2-8 are one escalating Peter/Stewie-owned hypothetical comedy bit and must not restate, paraphrase, or extend the news fact; turn 9 is the only mechanism explanation; turns 10-11 are character-only punchlines with no new real-world claim; turn 12 is the side-taking question. The server deterministically binds turns 1, 9, and 12 from the reviewed card.",
         ]
       : []),
     "All guarantee, trading-action, proctoring-defeat, line-count, dialogue, and per-Gxx fact-isolation rules remain unchanged.",
   ].join("\n");
+}
+
+export function sourceFreeInventoryWriterSystemPrompt(
+  contentOnlyTopicBatch: boolean,
+): string {
+  if (contentOnlyTopicBatch) {
+    return "You are a senior short-form editorial dialogue writer. Discuss the documented event directly. Treat each assigned FACTS block as the exhaustive boundary for real-world facts, mechanisms, capabilities, consequences, and legal modality. Follow this fixed information layout: turn 1 is the factual opener; turns 2-8 are one escalating Peter/Stewie-owned hypothetical comedy bit and must not restate, paraphrase, or extend the news fact; turn 9 is the only mechanism explanation; turns 10-11 are character-only punchlines with no new real-world claim; turn 12 is the side-taking question. You may invent clearly fictional, character-owned counterfactuals only for I, you, Peter, or Stewie, marked unmistakably with I'd, imagine if, or if Peter tried. In every analogy or comedy line, Peter, Stewie, I, or you must be the grammatical subject; never put a real participant's name or pronoun inside the analogy. A character may imagine a reaction, prank, group-chat embarrassment, or personal consequence; never state that the documented event already caused, exposed, outlawed, punished, or changed it. Never generalize invented filler to people, users, companies, platforms, regulators, bad actors, the internet, the industry, or a real event participant, and never extend what a real company, person, app, rule, or event did or enables. Preserve modality: aims to make easier is not must, illegal, flagged, enforced, fined, prevented, or guaranteed. Write no product bridge, brand mention, or audience-action CTA, and follow the output schema exactly.";
+  }
+  return "You are a senior short-form dialogue writer. First internalize the supplied PRODUCT BACKGROUND and each assigned SCRIPT THESIS and EXPLANATORY ANGLE. Then write one closed, coherent fictional scene with a concrete consequence and the fixed product bridge, following the output schema exactly.";
 }
 
 export function sourceFreeInventoryTerritory(companyId: string, territory: string): string {
@@ -2373,14 +2438,25 @@ export function inventoryDialogueReviewPrompt(
     ...(topicBound.length > 0 ? [
       [
         `TOPIC-BOUND FOUR-HOOK RUBRIC — apply these ADDITIONAL material blockers ONLY to script index${topicBound.length === 1 ? "" : "es"} ${topicBound.map((entry) => entry.index).join(", ")}; every other script keeps only the standard bar above:`,
+        "TOPIC-BOUND AUTHORITY OVERRIDE: for these indexes, a real company, person, number, date, or event present in that script's FACTS is allowed and overrides the evergreen fictional-only/no-real-company wording in the golden structure above.",
         "(a) CURIOSITY: line 1 must contain the concrete number or paradox of its assigned topic; a warm-up, generic opener, or number-free hook is a material blocker.",
         "(b) COMEDY ON THE EVENT: the Peter/Stewie conflict must be about the stated event and mechanism; a generic bit that could attach to any topic fails.",
         "(c) NUTRITION: exactly one mechanism must be explained concretely enough that a viewer could repeat it to a friend; zero mechanisms or a vague gesture fails.",
         "(d) SIDE-TAKING CLOSER: the final line before the CTA—or the final line itself for an intentional zero-ad script—must take a side or pose a two-sided question; a neutral summary or generic responsibility slogan fails.",
-        "(e) FACTS ONLY: any stat, number, date, or named event not present in that script's FACTS list below is a fabrication and fails.",
+        "(e) FACTS ONLY: any stat, number, date, named event, participant attribute, motive, behavior, customer/data claim, competitive claim, or consequence not present in that script's FACTS list below is a fabrication and fails. An opinion label does not authorize inventing a factual premise underneath it.",
         "(f) NO RECEIPT REQUIRED: these scripts are written from a harvested news card. A stat, date, or named real company that IS in that script's FACTS list is fully supported — never fail it for lacking a citation, source, screenshot, or receipt, and never fail it merely for naming a real company.",
-        "(g) STILL FAILS: a guaranteed or promised outcome, return, or result; trading, investment, or career instructions to the viewer; and attack framing that calls a named real company or person a scam, fraud, criminal, or liar. Comedy about the EVENT is welcome; defamation of the subject is not.",
+        "(g) STILL FAILS: a guaranteed or promised outcome, return, or result; trading, investment, or career instructions to the viewer; and ANY insult, accusation, hostile analogy, mocking epithet, or unsupported evaluative description aimed at a named real company or person. Resolve pronouns and consecutive-turn references: 'he is paranoid', 'that billionaire is rich', 'funny coming from him', or 'the company is shady' still targets the named subject even when its name is omitted from that sentence. Named parties belong only in neutral literal FACTS clauses. Comedy about the event and Peter/Stewie's misunderstanding is welcome; comedy about the real subject is not.",
         "(h) FACT PRECISION: preserve the FACTS unit and qualifier (nearly/almost, more than/over, about/roughly) and preserve the mechanism's scope. FAIL an exact 1,200 when FACTS says nearly 1,200, bare 70 million when FACTS says $70 million, or a category-wide closer such as all seeds are hackable when FACTS only documents weak seed generation.",
+        ...(companyId === "cluely"
+          ? [
+              ...topicBound
+                .filter((entry) => !contentOnlyIndexes.includes(entry.index))
+                .map((entry) => `(i) CLUELY LIVE FIT — script index ${entry.index}: the documented event must be the exact question being answered right now inside one active interview, meeting, negotiation, or call. Line 1 must plainly say the other person just asked about that event, or give a direct answer that names it. This live-fit rule OVERRIDES rubric (a): line 1 satisfies curiosity when it clearly states that live question/direct answer and names the surprising documented event, provided line 2 immediately supplies the savage scroll-stopper; do NOT fail that pair merely because line 1 lacks a separate number or standalone paradox, and do not demand crude wording in both lines. An implied live question fails. Line 2 must directly roast words or reasoning actually present in line 1, aimed at Stewie's answer, panic, or reasoning, never at the real people in the report. FAIL an invented comparison Stewie did not make, or any invented favor, payment, invitation term, venue, motive, relationship, or conduct attached to an event participant. The cause-to-reaction mechanism must be concrete by line 8, before the product bridge, while factual assertions remain inside FACTS. Allow Peter/Stewie to state an explicitly character-owned opinion or interpretation of those facts; do not mistake that opinion for a new reported fact. When the supplied FACTS contain no number, FAIL any digit, spelled-out count, ordinal, or personal scene count. Lines 10-11 may show the speaker finishing that same answer with surfaced context; do not demand another product capability. FAIL a postmortem about a previous interview, generic composure advice, or a detachable workplace bit.`),
+              ...topicBound
+                .filter((entry) => contentOnlyIndexes.includes(entry.index))
+                .map((entry) => `(i) CLUELY ZERO-AD EDITORIAL OVERRIDE — script index ${entry.index}: direct Peter/Stewie discussion of the documented event is valid and overrides the evergreen live-interview requirement. Zero-ad prohibits the promoted Cluely brand and its product claims; it does NOT prohibit neutral mention of real companies, products, or platforms explicitly present in this script's FACTS. The first two turns are the 0-2s hook as a pair: an exact factual event setup on line 1 plus an immediate event-specific funny inversion or savage misunderstanding on line 2 satisfies curiosity; do not require line 1 alone to contain a number or paradox, and never demand a fabricated number or stronger claim. FAIL an invented interview or product-fit scene that pulls attention away from the event. ALLOW clearly fictional counterfactuals explicitly owned by I, you, Peter, or Stewie and marked with I'd, imagine if, or if Peter tried; a hypothetical reaction, prank, group-chat embarrassment, or personal consequence is comedy, not an external fact. FAIL it when phrased as something the documented event already caused, exposed, outlawed, punished, or changed. Still FAIL any invented behavior or outcome generalized to people, users, companies, platforms, regulators, bad actors, the internet, the industry, or attached to a real event participant. Preserve legal and causal modality: aims to make easier to identify does not authorize must be labeled, illegal, flagged, violation, enforcement, fines, prevention, or guaranteed identification.`),
+            ]
+          : []),
       ].join("\n"),
       ...topicBound.map((entry) =>
         `[SCRIPT ${entry.index} FACTS]\n${
@@ -2491,6 +2567,34 @@ export function normalizeInventoryScriptLine(line: string): string {
 
 export function inventoryScriptFromLines(lines: string[]): string {
   return lines.map(normalizeInventoryScriptLine).join("\n");
+}
+
+export function normalizeContentOnlyTopicBookends(
+  script: string,
+  openingClaim: string,
+  closingClaim: string,
+  mechanismClaim?: string,
+): string {
+  const lines = script.split("\n").map((line) => line.trim()).filter(Boolean);
+  const first = /^(Peter|Stewie):\s*/u.exec(lines[0] ?? "");
+  const lastIndex = lines.length - 1;
+  const last = /^(Peter|Stewie):\s*/u.exec(lines[lastIndex] ?? "");
+  const opening = openingClaim.normalize("NFKC").replace(/\s+/g, " ").trim();
+  const closing = closingClaim.normalize("NFKC").replace(/\s+/g, " ").trim();
+  const mechanism = mechanismClaim?.normalize("NFKC").replace(/\s+/g, " ").trim();
+  if (
+    !first || !last || !opening || !closing ||
+    /[\r\n\u2028\u2029]/u.test(opening) || /[\r\n\u2028\u2029]/u.test(closing)
+  ) return script;
+  lines[0] = `${first[1]}: ${/[.!?]$/u.test(opening) ? opening : `${opening}.`}`;
+  if (mechanism && lines.length >= 9 && !/[\r\n\u2028\u2029]/u.test(mechanism)) {
+    const mechanismSpeaker = /^(Peter|Stewie):\s*/u.exec(lines[8] ?? "");
+    if (mechanismSpeaker) {
+      lines[8] = `${mechanismSpeaker[1]}: ${/[.!?]$/u.test(mechanism) ? mechanism : `${mechanism}.`}`;
+    }
+  }
+  lines[lastIndex] = `${last[1]}: ${/[.!?]$/u.test(closing) ? closing : `${closing}?`}`;
+  return lines.join("\n");
 }
 
 type InventoryScriptCandidate = { angle: string; lines: string[] };
@@ -2897,7 +3001,11 @@ export function validateProductionInventoryScript(
       },
     ),
     ...(persistedTopicScope
-      ? validateTopicBoundScriptFacts(script, persistedTopicScope.factClaims)
+      ? validateTopicBoundScriptFacts(
+          script,
+          persistedTopicScope.factClaims,
+          { forbidUnreceiptedPlainCounts: companyId === "cluely" },
+        )
       : []),
     ...(qualityContract?.authoringPlanVersion === EXCLUSIVE_DYNAMIC_MULTI_AI_PLAN_VERSION
       ? validateStrictSourceFreeCanonicalCopy(
@@ -2995,9 +3103,11 @@ export async function generateCompanyScripts(params: {
     Math.min(5, Number.parseInt(process.env.EXCLUSIVE_SCRIPT_PROVIDER_FAILURE_CIRCUIT ?? "3", 10) || 3),
   );
   const defaultMaxAttempts = sourceFreeInventoryMaxAttempts(params.companyId, params.count, batchSize);
-  let baseMaxAttempts = params.maxAttempts === undefined
-    ? defaultMaxAttempts
-    : Math.max(1, Math.min(defaultMaxAttempts, Math.floor(params.maxAttempts)));
+  let baseMaxAttempts = sourceFreeInventoryAttemptBudget(
+    defaultMaxAttempts,
+    params.maxAttempts,
+    false,
+  );
   const allowPartialTopUp = params.maxAttempts === undefined;
   let activeRequestBatchSize = batchSize;
   let maxTokenFallbackUsed = false;
@@ -3040,6 +3150,11 @@ export async function generateCompanyScripts(params: {
     assignments: goldenAssignments,
     ...(params.authoringDayKey ? { authoringDayKey: params.authoringDayKey } : {}),
   });
+  baseMaxAttempts = sourceFreeInventoryAttemptBudget(
+    defaultMaxAttempts,
+    params.maxAttempts,
+    topicAuthoring.bindings.size > 0,
+  );
   const productionAssignments = topicAuthoring.assignments;
   // Generated inventory has no per-script source attachment, so prefer the
   // authoritative YAML territories and exclude explicitly source-led lanes.
@@ -3156,6 +3271,12 @@ export async function generateCompanyScripts(params: {
       if (angleWindow.length === 0) continue;
     }
     const expectedCandidateCount = angleWindow.length || attemptSize;
+    const contentOnlyTopicBatch = angleWindow.length > 0 && angleWindow.every((angle) => {
+      const binding = angle.number === undefined
+        ? undefined
+        : topicAuthoring.bindings.get(angle.number);
+      return binding?.topic !== undefined && binding.integrationStyle === "none";
+    });
     const strictAnthropicFixedSlots = strictSourceFreeCompany && generationProvider === "anthropic";
     const writerTargetLines = strictSourceFreeCompany
       ? STRICT_INVENTORY_WRITER_LINES
@@ -3306,7 +3427,11 @@ export async function generateCompanyScripts(params: {
     let writerCompletedAt = "";
     try {
       const temperature = params.temperature ?? (
-        strictSourceFreeCompany ? 0.45 : scriptGenerationTemperature(attempts, params.count, batchSize)
+        contentOnlyTopicBatch
+          ? 0.25
+          : strictSourceFreeCompany
+            ? 0.45
+            : scriptGenerationTemperature(attempts, params.count, batchSize)
       );
       const schema = strictAnthropicFixedSlots
         ? strictCompanyScriptsAnthropicSchema(expectedCandidateCount, {
@@ -3323,7 +3448,7 @@ export async function generateCompanyScripts(params: {
       const rawResult = generationProvider === "anthropic"
         ? await claudeStructuredOutput<unknown>({
             prompt,
-            system: "You are a senior short-form dialogue writer. First internalize the supplied PRODUCT BACKGROUND and each assigned SCRIPT THESIS and EXPLANATORY ANGLE. Then write one closed, coherent fictional scene with a concrete consequence and the fixed product bridge, following the output schema exactly.",
+            system: sourceFreeInventoryWriterSystemPrompt(contentOnlyTopicBatch),
             schemaName: "company_scripts",
             schema,
             model: generationModel,
@@ -3473,7 +3598,15 @@ export async function generateCompanyScripts(params: {
       const topicReceipts = topicBinding?.topic && topicBinding.topic.receipts.length > 0
         ? topicBinding.topic.receipts
         : undefined;
-      const candidateScript = inventoryScriptFromLines(candidate.lines);
+      const providerScript = inventoryScriptFromLines(candidate.lines);
+      const candidateScript = topicBinding?.topic && topicBinding.integrationStyle === "none"
+        ? normalizeContentOnlyTopicBookends(
+            providerScript,
+            topicBinding.topic.openingClaim,
+            topicBinding.topic.closingClaim,
+            topicBinding.topic.mechanismClaim,
+          )
+        : providerScript;
       const writerSlotIssues = strictSourceFreeCompany
           ? validateStrictSourceFreeWriterSlots(
             params.companyId,
@@ -3541,6 +3674,7 @@ export async function generateCompanyScripts(params: {
           ? validateTopicBoundScriptFacts(
               normalizedScript,
               topicBinding.topic.factClaims,
+              { forbidUnreceiptedPlainCounts: params.companyId === "cluely" },
             )
           : []),
       ];

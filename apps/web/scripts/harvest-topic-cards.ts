@@ -43,10 +43,13 @@ import { harvestCompanyCandidates } from "@/lib/topicCards/topicHarvest";
 import {
   buildDistillPrompt,
   buildTopicCardFile,
+  buildTopicFidelityReviewPrompt,
   deterministicTopicPostCheck,
   distillTopicsResponseSchema,
   rankCandidatesForDistillation,
+  topicFidelityReviewResponseSchema,
   validateDistillTopicsResponse,
+  validateTopicFidelityReviewResponse,
   DISTILL_TEMPERATURE,
   type AcceptedTopic,
   type FactProofResolution,
@@ -162,6 +165,7 @@ async function distillWithRetry(prompt: string, candidateCount: number): Promise
       schema: distillTopicsResponseSchema(candidateCount),
       temperature: DISTILL_TEMPERATURE,
       maxOutputTokens: 4_000,
+      timeoutMs: 30_000,
       ...(model ? { model } : {}),
       // One paid request per attempt; the retry budget lives here, not in the
       // transport's internal fan-out.
@@ -172,6 +176,24 @@ async function distillWithRetry(prompt: string, candidateCount: number): Promise
   } catch {
     return await request();
   }
+}
+
+async function reviewTopicFidelity(prompt: string, topicCount: number): Promise<unknown> {
+  const model = process.env.PARKOURFORGE_TOPIC_FIDELITY_MODEL?.trim() ||
+    process.env.PARKOURFORGE_TOPIC_DISTILL_MODEL?.trim() ||
+    process.env.OPENAI_SCRIPT_MODEL?.trim() ||
+    process.env.OPENAI_STRUCTURED_MODEL?.trim() ||
+    undefined;
+  return openaiStructuredOutput<unknown>({
+    prompt,
+    schemaName: "topic_card_fidelity",
+    schema: topicFidelityReviewResponseSchema(topicCount),
+    temperature: 0,
+    maxOutputTokens: 3_000,
+    ...(model ? { model } : {}),
+    requestAttempts: 1,
+    timeoutMs: 30_000,
+  });
 }
 
 async function harvestCompany(params: {
@@ -236,11 +258,36 @@ async function harvestCompany(params: {
     console.warn(`[topic-cards] ${companyId}: distillation output invalid; no card this run: ${error instanceof Error ? error.message : String(error)}`);
     return;
   }
-  accepted = accepted.sort((a, b) => b.draft.meme_score - a.draft.meme_score);
   if (accepted.length === 0) {
     console.warn(`[topic-cards] ${companyId}: every distilled topic failed the deterministic post-check; no card this run`);
     return;
   }
+  try {
+    const fidelity = validateTopicFidelityReviewResponse(
+      await reviewTopicFidelity(buildTopicFidelityReviewPrompt({ companyId, accepted }), accepted.length),
+      accepted.length,
+    );
+    accepted = accepted.filter((topic, index) => {
+      const verdict = fidelity[index];
+      if (verdict.pass) return true;
+      console.warn(
+        `[topic-cards] ${companyId}: dropping semantically unsupported "${topic.draft.headline}": ` +
+          verdict.issues.join("; "),
+      );
+      return false;
+    });
+  } catch (error) {
+    console.warn(
+      `[topic-cards] ${companyId}: semantic fidelity review failed; no card this run: ` +
+        `${error instanceof Error ? error.message : String(error)}`,
+    );
+    return;
+  }
+  if (accepted.length === 0) {
+    console.warn(`[topic-cards] ${companyId}: every distilled topic failed semantic fidelity; no card this run`);
+    return;
+  }
+  accepted = accepted.sort((a, b) => b.draft.meme_score - a.draft.meme_score);
 
   const dateKey = utcDateKey(now);
   const proofByFactId = new Map<string, FactProofResolution>();

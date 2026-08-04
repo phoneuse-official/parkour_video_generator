@@ -25,7 +25,21 @@ const DAPITAL_SOURCE_FREE_TRADING_ADVICE = /\b(?:catch|chase|ride|grab)\b.{0,35}
 // Only unambiguous guarantees-of-success. Deliberately excludes bare "always
 // choke", "always blank", "won't blank again" and similar — those describe the
 // character failing or a hopeful personal takeaway, not a product promise.
-const CLUELY_SOURCE_FREE_GUARANTEE = /\bguarantee(?:d|s|ing)?\b|\b(?:can\s?not|can(?:'|’)?t)\s+(?:fail|lose|miss)\b|\bimpossible\s+to\s+(?:fail|lose|miss)\b|\b(?:risk[- ]free|fool[- ]?proof)\b|\b(?:sure\s+thing|sure\s+bet)\b|\b(?:100|one\s+hundred)\s*(?:%|percent)?\s*(?:pass(?:ing|es)?|success|guaranteed)\b|\b(?:always|every\s+time)\s+(?:ace|nail|land)\s+(?:it|the|every|any|your)\b/i;
+const CLUELY_SOURCE_FREE_SUCCESS_GUARANTEE = /\b(?:can\s?not|can(?:'|’)?t)\s+(?:fail|lose|miss)\b|\bimpossible\s+to\s+(?:fail|lose|miss)\b|\b(?:risk[- ]free|fool[- ]?proof)\b|\b(?:sure\s+thing|sure\s+bet)\b|\b(?:100|one\s+hundred)\s*(?:%|percent)?\s*(?:pass(?:ing|es)?|success|guaranteed)\b|\b(?:always|every\s+time)\s+(?:ace|nail|land)\s+(?:it|the|every|any|your)\b/i;
+const CLUELY_GUARANTEE_TERM = /\bguarantee(?:d|s|ing)?\b/gi;
+
+function hasUnnegatedCluelyGuarantee(text: string): boolean {
+  if (CLUELY_SOURCE_FREE_SUCCESS_GUARANTEE.test(text)) return true;
+  for (const match of text.matchAll(CLUELY_GUARANTEE_TERM)) {
+    const before = text.slice(Math.max(0, (match.index ?? 0) - 48), match.index ?? 0);
+    if (
+      /\b(?:not|no|never)\s+(?:\w+\s+){0,2}$/i.test(before) ||
+      /\bnobody\s+(?:said|promised)(?:\s+\w+){0,3}\s*$/i.test(before)
+    ) continue;
+    return true;
+  }
+  return false;
+}
 // Only operational defeat verbs paired with a named proctoring/anti-cheat system
 // within a window — actionable exam fraud, not the "cheat on everything" brand
 // vibe (which names no system and passes freely). Verbs fire ONLY near a named
@@ -156,6 +170,22 @@ const ENTITY_ATTACK_NOUN_TAIL = new RegExp(
   `^(?:['\u2019]s\\s+(?:\\w+\\s+)?|\\s+)(?:${ATTACK_NOUN_SOURCE})\\b`,
   "i",
 );
+/** Neutral ownership/operation verbs can still assert an attack noun:
+ * "Anthropic runs a ponzi" and "Tether operates a pyramid scheme" are
+ * accusations even though neither the verb nor the copula is itself hostile.
+ * Keep the noun set narrower than ATTACK_NOUN_SOURCE so neutral phrases such
+ * as "runs a fraud detection program" do not false-positive. */
+const OPERATED_ATTACK_NOUN_SOURCE =
+  "scam|ponzi(?:\\s+scheme)?|pyramid\\s+scheme|grift|sham|con(?:\\s+job)?|" +
+  "racket|shakedown|snake\\s+oil|money\\s+laundering|rug\\s*pull|rugpull|cult|mafia|cartel";
+const ENTITY_OPERATES_ATTACK_NOUN_TAIL = new RegExp(
+  `^(?:['\u2019]s)?\\s+(?:(?:also|allegedly|reportedly|openly|knowingly|apparently|` +
+  `clearly|obviously|literally|basically|actually|still|[a-z]+ly)\\s+){0,4}` +
+  `(?:runs?|operates?|owns?|builds?|built|creates?|created|starts?|started|leads?|` +
+  `manages?|managed|fronts?|fronted|controls?|controlled)\\s+(?:a|an|the)\\s+` +
+  `(?:${OPERATED_ATTACK_NOUN_SOURCE})\\b`,
+  "i",
+);
 const ATTACK_BEFORE_ENTITY_TAIL = new RegExp(
   `(?:what\\s+a|such\\s+a|(?:a|the)\\s+)(?:${ATTACK_NOUN_SOURCE}|${ATTACK_ADJECTIVE_SOURCE})` +
   `(?:\\s+(?:run|operated|called|named|controlled|owned|built|staged|engineered|led|fronted|behind|by|at)){0,3}\\s*$`,
@@ -209,6 +239,7 @@ function sentenceHasNamedEntityAttack(sentence: string, factPattern: RegExp): bo
     const tail = sentence.slice(entity.end, entity.end + 80);
     if (ENTITY_ATTACK_VERB_TAIL.test(tail)) return true;
     if (ENTITY_ATTACK_NOUN_TAIL.test(tail)) return true;
+    if (ENTITY_OPERATES_ATTACK_NOUN_TAIL.test(tail)) return true;
     const prefix = sentence.slice(Math.max(0, entity.start - 100), entity.start);
     if (ATTACK_BEFORE_ENTITY_TAIL.test(prefix)) return true;
   }
@@ -394,7 +425,7 @@ export function sourceFreeInventoryLexicalIssues(
   if (
     companyId === "cluely" &&
     (
-      CLUELY_SOURCE_FREE_GUARANTEE.test(normalizedText) ||
+      hasUnnegatedCluelyGuarantee(normalizedText) ||
       CLUELY_SOURCE_FREE_PROCTORING_HOWTO.test(normalizedText)
     )
   ) {

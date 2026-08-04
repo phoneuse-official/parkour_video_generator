@@ -268,7 +268,11 @@ export async function rebuildExclusiveRenderQualityContract(params: {
         : {},
     ),
     ...(topicScopeAuthority
-      ? validateTopicBoundScriptFacts(params.script, topicScopeAuthority.factClaims)
+      ? validateTopicBoundScriptFacts(
+          params.script,
+          topicScopeAuthority.factClaims,
+          { forbidUnreceiptedPlainCounts: params.companyId === "cluely" },
+        )
       : []),
     ...validateStrictSourceFreeCanonicalCopy(
       params.companyId,

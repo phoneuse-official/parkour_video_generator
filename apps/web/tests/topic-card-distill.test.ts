@@ -4,16 +4,20 @@ import { describe, it } from "node:test";
 import { validateTopicCardFile } from "../lib/topicCards/topicCardSchema";
 import {
   DEFAULT_INTEGRATION_STYLE_WEIGHTS,
+  CLUELY_AI_TECH_EDITORIAL_WEIGHTS,
   DISTILL_CANDIDATE_LIMIT,
   TOPIC_HARD_FLOOR_PROMPT,
   buildDistillPrompt,
   buildTopicCardFile,
+  buildTopicFidelityReviewPrompt,
   deterministicTopicPostCheck,
   distillTopicsResponseSchema,
   nicheFitScore,
   preScoreCandidate,
   rankCandidatesForDistillation,
+  topicFidelityReviewResponseSchema,
   validateDistillTopicsResponse,
+  validateTopicFidelityReviewResponse,
   type DistillTopicDraft,
 } from "../lib/topicCards/topicDistill";
 import {
@@ -174,8 +178,14 @@ describe("topic distill: prompt + schema", () => {
     assert.ok(prompt.includes(TOPIC_HARD_FLOOR_PROMPT));
     assert.ok(prompt.includes("fact_id: f-aaaaaaaaaa"));
     assert.ok(prompt.includes("crypto"));
+    assert.match(prompt, /direct side-taking QUESTION/i);
+    assert.match(prompt, /clearly subjective viewer labels/i);
+    assert.match(prompt, /may not assert a new concrete effect, actor, mechanism, or outcome/i);
+    assert.match(prompt, /question mark does not make an invented factual premise safe/i);
+    assert.match(prompt, /report only a provocative quote or outcome.*SKIP that candidate/i);
+    assert.match(prompt, /Never instruct the audience to comment, pick, drop, share, follow, download, send/i);
     const cluelyPrompt = buildDistillPrompt({ companyId: "cluely", selected });
-    assert.match(cluelyPrompt, /interviews, jobs, or AI tools/);
+    assert.match(cluelyPrompt, /NEVER manufacture a hiring, interview, job-security, or career consequence/);
   });
 
   it("builds a strict structured-output schema", () => {
@@ -186,6 +196,64 @@ describe("topic distill: prompt + schema", () => {
       ["candidate_index", "cited_fact_ids", "closer", "comedy_axis", "curiosity_seed", "headline", "mechanism", "meme_score", "niche_frame"].sort(),
     );
     assert.equal((schema.properties.topics.items.properties.candidate_index as { maximum: number }).maximum, 4);
+  });
+});
+
+describe("topic distill: semantic fidelity review", () => {
+  const accepted = [{
+    draft: draft(),
+    candidate: candidate(),
+    preScore: 0.7,
+    topicKey: ["bitcoin etf"],
+  }];
+
+  it("provides every draft field and exact receipt while forbidding topical leaps", () => {
+    const prompt = buildTopicFidelityReviewPrompt({ companyId: "cluely", accepted });
+    assert.match(prompt, /an AI story does not automatically imply hiring, interviews, job security, or career credibility/);
+    assert.match(prompt, /5\.3 million people use it.*does NOT support.*5\.3 million agree/);
+    assert.match(prompt, /A provocative quote is not an explanation/i);
+    assert.match(prompt, /A goal is not a mechanism/i);
+    assert.match(prompt, /transparency obligations aim to make chatbots easier to identify.*is not enough/i);
+    assert.match(prompt, /does NOT support adding data control, privacy, competitors, customers, motives, hypocrisy/i);
+    assert.match(prompt, /A question mark does not launder a fabricated factual premise/i);
+    assert.match(prompt, /helpful transparency or bureaucratic overkill/i);
+    assert.match(prompt, /FAIL only when a side asserts a new concrete effect, actor, mechanism, outcome/i);
+    assert.match(prompt, /control-versus-sharing, capitalist-versus-commune, or trust-versus-openness/i);
+    assert.match(prompt, /fictional misunderstanding, prank, analogy, or opinion/i);
+    assert.match(prompt, /Resolve pronouns and epithets back to named participants/i);
+    assert.match(prompt, /ai-career niche_frame itself fails unless a cited receipt explicitly mentions jobs/);
+    assert.match(prompt, /Another step toward decoupling.*does NOT support.*separates/i);
+    assert.match(prompt, /generic closer copied from another story/i);
+    assert.match(prompt, /Bitcoin ETF inflows hit \$1\.2B in a single day/);
+    assert.match(prompt, /verbatim excerpt:/);
+    const schema = topicFidelityReviewResponseSchema(2) as {
+      properties: { reviews: { minItems: number; maxItems: number; items: { properties: { draft_position: { maximum: number } } } } };
+    };
+    assert.equal(schema.properties.reviews.minItems, 2);
+    assert.equal(schema.properties.reviews.maxItems, 2);
+    assert.equal(schema.properties.reviews.items.properties.draft_position.maximum, 1);
+  });
+
+  it("requires exact coverage and consistent pass/issues semantics", () => {
+    assert.deepEqual(
+      validateTopicFidelityReviewResponse({ reviews: [{ draft_position: 0, pass: true, issues: [] }] }, 1),
+      [{ draft_position: 0, pass: true, issues: [] }],
+    );
+    assert.throws(
+      () => validateTopicFidelityReviewResponse({ reviews: [{ draft_position: 0, pass: true, issues: [] }] }, 2),
+      /exactly 2 reviews/,
+    );
+    assert.throws(
+      () => validateTopicFidelityReviewResponse({ reviews: [
+        { draft_position: 0, pass: true, issues: [] },
+        { draft_position: 0, pass: false, issues: ["unsupported hiring implication"] },
+      ] }, 2),
+      /uniquely cover/,
+    );
+    assert.throws(
+      () => validateTopicFidelityReviewResponse({ reviews: [{ draft_position: 0, pass: false, issues: [] }] }, 1),
+      /fails without an issue/,
+    );
   });
 });
 
@@ -239,6 +307,132 @@ describe("topic distill: deterministic post-check (fabricated-stats rail)", () =
     assert.ok(violations.some((violation) => violation.includes("guaranteed outcome")));
   });
 
+  it("drops clickbait superlatives absent from the cited receipt", () => {
+    const violations = deterministicTopicPostCheck(
+      draft({ mechanism: "The company posted record profit before the CEO made the claim" }),
+      candidate(),
+    );
+    assert.ok(violations.some((violation) => /unsupported factual qualifier "record"/.test(violation)));
+    const supported = candidate({
+      facts: [{ ...candidate().facts[0], excerpt: "The company reported record inflows of $1.2B." }],
+    });
+    assert.deepEqual(
+      deterministicTopicPostCheck(
+        draft({ mechanism: "The company reported record inflows of $1.2B" }),
+        supported,
+      ),
+      [],
+    );
+  });
+
+  it("drops interrogative premises and unsupported plural-actor generalizations", () => {
+    const questionCandidate = candidate({
+      title: "Can Reddit fend off AI spam?",
+      facts: [{
+        ...candidate().facts[0],
+        claim: "The Verge asks: Can Reddit fend off AI spam?",
+        excerpt: "Can Reddit fend off AI spam? — A user asked a skincare question and received dozens of responses.",
+      }],
+    });
+    assert.ok(deterministicTopicPostCheck(
+      draft({ mechanism: "AI spam floods Reddit communities" }),
+      questionCandidate,
+    ).some((violation) => /interrogative/.test(violation)));
+    assert.ok(deterministicTopicPostCheck(
+      draft({ mechanism: "AI industry leaders question frontier labs" }),
+      candidate({
+        facts: [{ ...candidate().facts[0], excerpt: "Palantir CEO Alex Karp questioned frontier labs." }],
+      }),
+    ).some((violation) => /unsupported plural actors "leaders"/.test(violation)));
+  });
+
+  it("preserves an unfinished step-toward qualifier instead of claiming completed separation", () => {
+    const awsCandidate = candidate({
+      companyId: "cluely",
+      title: "AWS embeds Superblocks in customer private clouds",
+      facts: [{
+        ...candidate().facts[0],
+        claim: "AWS allows Superblocks to be embedded into customer private clouds",
+        excerpt: "AWS now allows vibe-coding tool Superblocks to be embedded into the private clouds of AWS customers. It's another step toward decoupling apps from models.",
+      }],
+    });
+    const overstated = deterministicTopicPostCheck(
+      draft({
+        headline: "AWS made vibe-coding apps less tied to one model",
+        curiosity_seed: "Superblocks can now run inside AWS customer private clouds",
+        mechanism: "Embedding Superblocks separates the app layer from the underlying model",
+        closer: "Private-cloud flexibility or deployment complexity?",
+        niche_frame: "ai-tech deployment architecture",
+      }),
+      awsCandidate,
+    );
+    assert.ok(overstated.some((violation) => /drops the receipt progress qualifier/.test(violation)));
+    assert.ok(overstated.some((violation) => /headline overstates.*completed decoupling/.test(violation)));
+
+    assert.deepEqual(
+      deterministicTopicPostCheck(
+        draft({
+          headline: "AWS embeds Superblocks in customer private clouds",
+          curiosity_seed: "Superblocks can now run inside AWS customer private clouds",
+          mechanism: "Embedding Superblocks is another step toward decoupling apps from models",
+          closer: "Private-cloud flexibility or deployment complexity?",
+          niche_frame: "ai-tech deployment architecture",
+        }),
+        awsCandidate,
+      ),
+      [],
+    );
+  });
+
+  it("drops a closer copied from an unrelated story", () => {
+    const awsCandidate = candidate({
+      companyId: "cluely",
+      title: "AWS embeds Superblocks in customer private clouds",
+      facts: [{
+        ...candidate().facts[0],
+        claim: "AWS allows Superblocks to be embedded into customer private clouds",
+        excerpt: "AWS allows Superblocks to be embedded into customer private clouds as another step toward decoupling apps from models.",
+      }],
+    });
+    const violations = deterministicTopicPostCheck(
+      draft({
+        headline: "AWS lets Superblocks embed inside private clouds",
+        curiosity_seed: "another step toward decoupling apps from models",
+        comedy_axis: "Peter mistakes cloud embedding for putting an app in the sky",
+        mechanism: "Embedding Superblocks is another step toward decoupling apps from models",
+        closer: "Helpful transparency or bureaucratic overkill?",
+        niche_frame: "ai-tech private-cloud deployment",
+      }),
+      awsCandidate,
+    );
+    assert.ok(violations.some((violation) => /no substantive concept/.test(violation)));
+  });
+
+  it("drops an out-of-context opener that omits every headline entity", () => {
+    const awsCandidate = candidate({
+      companyId: "cluely",
+      title: "AWS helps Superblocks move into private clouds",
+      facts: [{
+        ...candidate().facts[0],
+        claim: "AWS allows Superblocks in customer private clouds",
+        excerpt: "AWS allows Superblocks to be embedded in customer private clouds.",
+      }],
+    });
+    const violations = deterministicTopicPostCheck(
+      draft({ curiosity_seed: "Another step toward decoupling apps from models" }),
+      awsCandidate,
+    );
+    assert.ok(violations.some((violation) => /omits every primary source-headline entity: AWS, Superblocks/.test(violation)));
+  });
+
+  it("drops a mechanism too long to serve as the deterministic dialogue anchor", () => {
+    const violations = deterministicTopicPostCheck(
+      draft({ mechanism: "This deliberately overlong mechanism keeps adding unnecessary words until it exceeds the exact spoken line budget that the content-only dialogue authority can safely preserve without truncation or paraphrase" }),
+      candidate(),
+    );
+    assert.ok(violations.some((violation) => /24-spoken-word authority anchor/.test(violation)));
+  });
+
   it("normalizes comma and trailing-zero number formats before matching", () => {
     const withFormattedNumber = candidate({
       facts: [{
@@ -248,7 +442,7 @@ describe("topic distill: deterministic post-check (fabricated-stats rail)", () =
       }],
     });
     const violations = deterministicTopicPostCheck(
-      draft({ curiosity_seed: "1200 million dollars walked into bitcoin", headline: "no numbers here", closer: "Side A or side B?" }),
+      draft({ curiosity_seed: "1200 million dollars walked into bitcoin", headline: "no numbers here", closer: "Bitcoin suits or bitcoin degens?" }),
       withFormattedNumber,
     );
     assert.deepEqual(violations, []);
@@ -304,8 +498,35 @@ describe("topic distill: card assembly", () => {
     assert.equal(card.topics[0].facts[0].proof_asset_id, undefined);
   });
 
+  it("keeps general Cluely ai-tech news editorial instead of forcing a product scene", () => {
+    const card = buildTopicCardFile({
+      companyId: "cluely",
+      harvestedAt: NOW.toISOString(),
+      accepted: [{
+        draft: draft({ niche_frame: "ai-tech — cloud app-model separation" }),
+        candidate: candidate({ companyId: "cluely" }),
+        preScore: 0.5,
+        topicKey: ["cloud"],
+      }],
+      now: NOW,
+    });
+    assert.deepEqual(card.topics[0].integration_style_weights, CLUELY_AI_TECH_EDITORIAL_WEIGHTS);
+    const careerCard = buildTopicCardFile({
+      companyId: "cluely",
+      harvestedAt: NOW.toISOString(),
+      accepted: [{
+        draft: draft({ niche_frame: "ai-career — interview workflow" }),
+        candidate: candidate({ companyId: "cluely" }),
+        preScore: 0.5,
+        topicKey: ["career"],
+      }],
+      now: NOW,
+    });
+    assert.deepEqual(careerCard.topics[0].integration_style_weights, DEFAULT_INTEGRATION_STYLE_WEIGHTS);
+  });
+
   it("rejects malformed cards via the schema validator (invalid card == no card)", () => {
-    assert.notDeepEqual(validateTopicCardFile({ schema: 2, companyId: "dapital", harvestedAt: NOW.toISOString(), topics: [] }), []);
+    assert.notDeepEqual(validateTopicCardFile({ schema: 1, companyId: "dapital", harvestedAt: NOW.toISOString(), topics: [] }), []);
     assert.notDeepEqual(validateTopicCardFile({ schema: 1, companyId: "acme", harvestedAt: NOW.toISOString(), topics: [] }), []);
     const good = buildTopicCardFile({
       companyId: "cluely",

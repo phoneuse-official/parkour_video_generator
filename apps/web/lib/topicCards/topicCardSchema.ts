@@ -12,7 +12,8 @@
  */
 import path from "node:path";
 
-export const TOPIC_CARD_SCHEMA_VERSION = 1;
+export const TOPIC_CARD_SCHEMA_VERSION = 2;
+export const TOPIC_SEMANTIC_FIDELITY_CONTRACT_VERSION = 3;
 export const TOPIC_COMPANY_IDS = ["dapital", "cluely"] as const;
 export type TopicCompanyId = (typeof TOPIC_COMPANY_IDS)[number];
 
@@ -64,6 +65,10 @@ export type TopicCard = {
 
 export type TopicCardFile = {
   schema: typeof TOPIC_CARD_SCHEMA_VERSION;
+  /** Proves the file was produced after source-entailment review became
+   * mandatory. Schema-v1 files are deliberately invalidated on deploy so an
+   * already-written, semantically stretched card cannot survive the fix. */
+  semantic_fidelity_contract: typeof TOPIC_SEMANTIC_FIDELITY_CONTRACT_VERSION;
   companyId: TopicCompanyId;
   harvestedAt: string;
   topics: TopicCard[];
@@ -100,6 +105,10 @@ function isHttpUrl(value: unknown): value is string {
 
 function nonEmptyString(value: unknown): value is string {
   return typeof value === "string" && value.trim().length > 0;
+}
+
+function spokenWordCount(value: string): number {
+  return value.match(/[\p{L}\p{N}]+(?:['’][\p{L}\p{N}]+)*/gu)?.length ?? 0;
 }
 
 function validateFact(fact: unknown, label: string): string[] {
@@ -161,6 +170,9 @@ function validateTopic(topic: unknown, label: string): string[] {
   for (const key of ["topic_id", "headline", "curiosity_seed", "comedy_axis", "mechanism", "closer", "niche_frame"] as const) {
     if (!nonEmptyString(record[key])) errors.push(`${label}.${key} must be a non-empty string`);
   }
+  if (typeof record.mechanism === "string" && spokenWordCount(record.mechanism) > 24) {
+    errors.push(`${label}.mechanism exceeds 24 spoken words`);
+  }
   if (typeof record.score !== "number" || !Number.isFinite(record.score) || record.score < 0 || record.score > 1) {
     errors.push(`${label}.score must be a number in [0, 1]`);
   }
@@ -188,6 +200,9 @@ export function validateTopicCardFile(value: unknown): string[] {
   const errors: string[] = [];
   if (record.schema !== TOPIC_CARD_SCHEMA_VERSION) {
     errors.push(`schema must be ${TOPIC_CARD_SCHEMA_VERSION}`);
+  }
+  if (record.semantic_fidelity_contract !== TOPIC_SEMANTIC_FIDELITY_CONTRACT_VERSION) {
+    errors.push(`semantic_fidelity_contract must be ${TOPIC_SEMANTIC_FIDELITY_CONTRACT_VERSION}`);
   }
   if (typeof record.companyId !== "string" || !isTopicCompanyId(record.companyId)) {
     errors.push(`companyId must be one of: ${TOPIC_COMPANY_IDS.join(", ")}`);

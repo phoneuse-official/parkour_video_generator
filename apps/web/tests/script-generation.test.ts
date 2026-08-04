@@ -18,6 +18,7 @@ import {
   inventoryBrandBridgeTemplates,
   inventoryCtaTemplates,
   inventoryScriptFromLines,
+  normalizeContentOnlyTopicBookends,
   normalizeInventoryBrandBridge,
   normalizeInventoryScriptLine,
   normalizeInventoryScriptProviderEnvelope,
@@ -38,9 +39,11 @@ import {
   scriptGenerationAttemptSize,
   scriptGenerationMaxAttempts,
   sourceFreeInventoryMaxAttempts,
+  sourceFreeInventoryAttemptBudget,
   sourceFreeInventoryMaxTokenFallback,
   sourceFreeInventoryRequestBatchSize,
   sourceFreeInventoryWriterMaxTokens,
+  sourceFreeInventoryWriterSystemPrompt,
   sourceFreeInventoryWriterThinking,
   strictCompanyScriptsAnthropicOutputPrompt,
   strictCompanyScriptsAnthropicSchema,
@@ -191,6 +194,32 @@ describe("script generation screening", () => {
   it("requests only the remaining scripts and maps SOP percentages without an off-by-one", () => {
     assert.equal(inventoryScriptFromLines(INVENTORY_SHAPE_SCRIPT.split("\n")), INVENTORY_SHAPE_SCRIPT);
     assert.equal(
+      normalizeContentOnlyTopicBookends(
+        INVENTORY_SHAPE_SCRIPT,
+        "Rules that make AI chatbots easier to identify are now in effect",
+        "Are AI labels helpful transparency or bureaucratic overkill?",
+      ).split("\n")[0],
+      "Stewie: Rules that make AI chatbots easier to identify are now in effect.",
+    );
+    assert.equal(
+      normalizeContentOnlyTopicBookends(
+        INVENTORY_SHAPE_SCRIPT,
+        "Rules that make AI chatbots easier to identify are now in effect",
+        "Are AI labels helpful transparency or bureaucratic overkill?",
+        "The rules aim to make chatbots and deepfakes easier to identify",
+      ).split("\n").at(-1),
+      "Stewie: Are AI labels helpful transparency or bureaucratic overkill?",
+    );
+    assert.equal(
+      normalizeContentOnlyTopicBookends(
+        INVENTORY_SHAPE_SCRIPT,
+        "Rules that make AI chatbots easier to identify are now in effect",
+        "Are AI labels helpful transparency or bureaucratic overkill?",
+        "The rules aim to make chatbots and deepfakes easier to identify",
+      ).split("\n")[8],
+      "Stewie: The rules aim to make chatbots and deepfakes easier to identify.",
+    );
+    assert.equal(
       normalizeInventoryScriptLine("Peter:  Your heart runs  𝘧𝘢𝘴𝘵𝘦𝘳  𝘵𝘩𝘢𝘯  𝘵𝘩𝘦  𝘤𝘢𝘯𝘥𝘭𝘦𝘴."),
       "Peter: Your heart runs faster than the candles.",
     );
@@ -227,6 +256,12 @@ describe("script generation screening", () => {
     assert.equal(sourceFreeInventoryMaxAttempts("dapital", 4), 4);
     assert.equal(sourceFreeInventoryMaxAttempts("dapital", 60), 40);
     assert.equal(sourceFreeInventoryMaxAttempts("future-brand", 60), 96);
+    assert.equal(sourceFreeInventoryAttemptBudget(2, undefined, false), 2);
+    assert.equal(sourceFreeInventoryAttemptBudget(2, undefined, true), 4);
+    assert.equal(sourceFreeInventoryAttemptBudget(2, 2, true), 2);
+    assert.equal(sourceFreeInventoryAttemptBudget(2, 3, true), 3);
+    assert.equal(sourceFreeInventoryAttemptBudget(2, 4, true), 4);
+    assert.equal(sourceFreeInventoryAttemptBudget(2, 99, false), 2);
     const continuation = (overrides: Partial<Parameters<typeof shouldContinueSourceFreeInventoryGeneration>[0]> = {}) =>
       shouldContinueSourceFreeInventoryGeneration({
         companyId: "dapital",
@@ -1596,6 +1631,20 @@ describe("script generation screening", () => {
     assert.doesNotMatch(cluely, /ownership/i);
     assert.match(sourceFreeInventoryNaturalnessGuidance("cluely"), /each turn directly answers/i);
     assert.match(sourceFreeInventoryNaturalnessGuidance("cluely"), /not a workflow or generic moral slogan/i);
+    assert.match(sourceFreeInventoryWriterSystemPrompt(true), /senior short-form editorial dialogue writer/i);
+    assert.match(sourceFreeInventoryWriterSystemPrompt(true), /FACTS block as the exhaustive boundary/i);
+    assert.match(sourceFreeInventoryWriterSystemPrompt(true), /fixed information layout/i);
+    assert.match(sourceFreeInventoryWriterSystemPrompt(true), /turns 2-8 are one escalating Peter\/Stewie-owned hypothetical comedy bit/i);
+    assert.match(sourceFreeInventoryWriterSystemPrompt(true), /turn 9 is the only mechanism explanation/i);
+    assert.match(sourceFreeInventoryWriterSystemPrompt(true), /I, you, Peter, or Stewie/i);
+    assert.match(sourceFreeInventoryWriterSystemPrompt(true), /counterfactuals only for I, you, Peter, or Stewie/i);
+    assert.match(sourceFreeInventoryWriterSystemPrompt(true), /every analogy or comedy line.*Peter, Stewie, I, or you must be the grammatical subject/i);
+    assert.match(sourceFreeInventoryWriterSystemPrompt(true), /never put a real participant's name or pronoun inside the analogy/i);
+    assert.match(sourceFreeInventoryWriterSystemPrompt(true), /I'd, imagine if, or if Peter tried/i);
+    assert.match(sourceFreeInventoryWriterSystemPrompt(true), /aims to make easier is not must, illegal, flagged, enforced, fined, prevented, or guaranteed/i);
+    assert.match(sourceFreeInventoryWriterSystemPrompt(true), /Never generalize invented filler to people, users, companies, platforms, regulators, bad actors, the internet, the industry/i);
+    assert.match(sourceFreeInventoryWriterSystemPrompt(true), /Write no product bridge, brand mention, or audience-action CTA/i);
+    assert.match(sourceFreeInventoryWriterSystemPrompt(false), /fixed product bridge/i);
     assert.doesNotMatch(
       `${sourceFreeInventoryDialogueBlueprint("dapital")} ${sourceFreeInventoryDialogueBlueprint("cluely")}`,
       /hidden mechanism|visual example|physical behavior/i,

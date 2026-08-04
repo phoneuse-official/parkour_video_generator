@@ -429,6 +429,28 @@ describe("topic-card news gates", () => {
     );
   });
 
+  it("distinguishes a negated guarantee from a promised Cluely outcome", () => {
+    for (const line of [
+      "Stewie: The rule aims to make identification easier, not guaranteed.",
+      "Stewie: Nobody said identification was guaranteed.",
+      "Stewie: This is no guaranteed force field against deception.",
+    ]) {
+      const issues = validateProductionInventoryScript("cluely", line, undefined, {
+        topicSourced: true,
+      });
+      assert.ok(
+        !issues.some((issue) => /guaranteed outcome/i.test(issue)),
+        `${line}: ${issues.join(" | ")}`,
+      );
+    }
+    assert.ok(
+      validateProductionInventoryScript(
+        "cluely",
+        "Stewie: You are guaranteed to pass every interview.",
+      ).some((issue) => /guaranteed outcome/i.test(issue)),
+    );
+  });
+
   it("still fails attack framing and a product capability claim on a card-sourced script", () => {
     const attack = DAPITAL_NEWS_SCRIPT.replace(
       "Peter: A screenshot crops the part that explains what the sentence actually meant.",
@@ -550,6 +572,9 @@ describe("topic-card news gates", () => {
       receiptIds: [],
       receipts: [],
       factClaims: CLUELY_NEWS_FACTS,
+      openingClaim: "OpenAI reports that live-video interview loops changed by 40 percent",
+      mechanismClaim: "OpenAI reports a measured change in live-video interview loops",
+      closingClaim: "Are live-video interviews useful or exhausting?",
     };
     const bindings = new Map<number, ExclusiveTopicAssignmentBinding>([
       [3, { integrationStyle: "receipt", hookFamily: "curiosity_gap", topic }],
@@ -850,6 +875,50 @@ describe("news floors: fabricated numbers", () => {
     assert.deepEqual(validateTopicBoundScriptFacts(CLUELY_NEWS_SCRIPT, CLUELY_NEWS_FACTS), []);
     assert.deepEqual(validateTopicBoundScriptFacts(DAPITAL_NEWS_SCRIPT, DAPITAL_NEWS_FACTS), []);
   });
+
+  it("forbids unreceipted factual counts without blocking fictional character texture", () => {
+    const noNumberFacts = ["AWS allows Superblocks to run inside customers' private clouds."];
+    for (const line of [
+      "Peter: Three companies changed their policy.",
+      "Peter: The app requires two models.",
+      "Stewie: The second interview used another rule.",
+      "Stewie: 4 users opened the chatbot.",
+    ]) {
+      assert.ok(validateTopicBoundScriptFacts(
+        line,
+        noNumberFacts,
+        { forbidUnreceiptedPlainCounts: true },
+      ).some((issue) => /counts absent from its FACTS/.test(issue)));
+    }
+    for (const line of [
+      "Peter: You did that to your last three relationships.",
+      "Stewie: This is my second bad answer.",
+      "Stewie: I opened 4 tabs before the call.",
+      "Peter: Somehow I am the one sweating.",
+      "Peter: The app separates from one underlying model.",
+    ]) {
+      assert.deepEqual(validateTopicBoundScriptFacts(
+        line,
+        noNumberFacts,
+        { forbidUnreceiptedPlainCounts: true },
+      ), []);
+    }
+    assert.deepEqual(validateTopicBoundScriptFacts(
+      "Stewie: The source says this was the first trip.",
+      ["The source reports the first-ever brand trip."],
+      { forbidUnreceiptedPlainCounts: true },
+    ), []);
+    assert.deepEqual(validateTopicBoundScriptFacts(
+      "Peter: The second she asks, your screen has the context ready.",
+      noNumberFacts,
+      { forbidUnreceiptedPlainCounts: true },
+    ), []);
+    assert.deepEqual(validateTopicBoundScriptFacts(
+      "Peter: You fold the second someone says AWS.",
+      noNumberFacts,
+      { forbidUnreceiptedPlainCounts: true },
+    ), []);
+  });
 });
 
 describe("news floors: named-entity defamation", () => {
@@ -891,6 +960,9 @@ describe("news floors: named-entity defamation", () => {
     "Peter: Tether falsified its reserve figures before the report landed.",
     "Peter: Tether misled every investor who read the filing.",
     "Peter: What a scam Tether turned out to be.",
+    "Peter: Anthropic runs a ponzi behind the press release.",
+    "Peter: Tether operates a pyramid scheme through that filing.",
+    "Peter: Hyperliquid allegedly manages a scam from the trading desk.",
   ];
 
   for (const line of [...OFF_ALLOWLIST_SCAM_CALLS, ...MISSING_VOCABULARY]) {
@@ -913,6 +985,7 @@ describe("news floors: named-entity defamation", () => {
       "Stewie: The lawsuit accuses the exchange of misreporting reserves.",
       "Stewie: Tether published a new attestation on Tuesday morning.",
       "Stewie: OpenAI told recruiters that 40 percent of its interview loops happen on live video.",
+      "Stewie: Coinbase runs a fraud detection program for customer accounts.",
       // Comedy about the EVENT, and cast banter, both stay legal.
       "Peter: Panic travels faster than context, and your screenshots are panic with better resolution.",
       "Peter: A screenshot crops the part that explains what the sentence actually meant.",
