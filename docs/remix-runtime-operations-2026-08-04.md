@@ -286,3 +286,17 @@
 - 根因是固定 G08 thesis 在每次重试仍把模型拉回“笔记/文件堆叠”同一视觉语义；现有 A7 会轮换 hook family 并回显碰撞句，但没有禁止碰撞句的核心物件/动作。外部事实纠错同样只要求“个人且有界”，仍给模型留下把 panel/interviewer 的说法包装成现场事实的空间。
 - 修复候选不放宽任何验收门、不提高尝试数：hook 碰撞时从已发句提取内容词作为 line 1 的机械禁用集，并要求 line 1 连同中心物件、动作、比喻和画面构成都不可复述，Gxx thesis 延后解释；Cluely 外部事实重试则把被拒行限定为 Peter/Stewie 的第一人称不确定、选择、比较或亲眼观察，第三方不得作为 reported claim 的语法来源。
 - 针对 G08 重复笔记钩子和第三方外部事实的回归已加入；Web 全套独立运行 1240/1240 通过，TypeScript `tsc --noEmit` 与 `git diff --check` 干净。此时生产仍为 0 live，修复尚未提交、部署或恢复任务。
+
+### 2026-08-04 15:24–15:32 UTC — `f54fa65` 正常部署与 release 监测切换
+
+- 重试收敛与 topic attribution 运行日志以 `f54fa656cc2c4f4894c3465faa67457e2f398695` 提交推送。第一次部署被 Vercel identity 门在 VPS 变更前正确拒绝；Vercel Ready 后重跑正常 `scripts/deploy-vps.sh`。
+- pre-build `/Users/abdullaababakre/.parkourforge/backups/20260804T152646Z-ac5e13bc` 与 pre-activation `/Users/abdullaababakre/.parkourforge/backups/20260804T152905Z-0b3c448f` 两份离机 SQLite 备份验证通过；依赖锁、Next build、systemd 原子激活、full verify 与 smoke 全过。生产 current 精确指向 `f54fa65`，web/video/production/exclusive worker 与两个 timer 均 active，jobs DB `quick_check=ok`、global live=0。
+- release 监测切换为 `pf-codex-monitor-f54fa65-exclusive.service`，每 30 秒写 `/data/parkourforge/runtime/ops/monitor-2026-08-04-f54fa65-exclusive.jsonl`；首行 release/goal/live/ffmpeg/disk 字段齐全。旧 c429 monitor 正常停止，没有并行写两份权威日志。
+
+### 2026-08-04 15:32–16:00 UTC — 单替补脚本通过，但媒体累计超时主动止损
+
+- 只通过正式 `batch-action start` 恢复 `job_44029cce` 的一个新替补；API 动作已成功但返回体过大，最初用 argv 解析时触发 `Argument list too long`。没有重发这个含糊写操作，而是只读 DB 对账：精确 1 PROCESSING / global live=1，未双启动。
+- 新替补分配到 `#1390 / G10`，明确记录 `golden_reference`（Cluely 当前无有效新闻卡）。脚本约 84 秒内通过 writer/reviewer 并进入媒体阶段，证明新 release 的一般脚本路径健康；但它不是原 G08 `#1388`，因此不冒充同题隔离复验通过。
+- 媒体阶段真实日志显示 Whisper 三处 HTML 错误按既有均匀字幕 fallback，background combo 正常；随后 AI B-roll 在 165 秒外层超时。关键缺陷是外层 `Promise.race` 没有取消底层 transport：15:44:58 已返回 timeout 后，旧请求仍在 15:49:05、15:49:33、15:50:18、15:50:50、15:51:42 继续 moderation 1–5/10；管线同时可能开始同槽第二次付费尝试。任务 20+ 分钟仍在媒体 11%，不具备 120+120 放量吞吐。
+- 按 A3 不重放同一已花钱任务：先让 exclusive claimer 停止接新活；其 graceful SIGTERM 会等待无界请求，故最终 SIGKILL 主进程以终止本地调用。第一次正式 `/fail` 因漏传 schema 必填 `workerId` 返回 422，状态未变；补齐后一次成功将任务置 `FAILED / Operator bounded media timeout` 并原子孵化新替补，再用正式 batch-action 将替补暂停。重启 web 终止遗留 Next 请求，exclusive worker 恢复 active。最终 Cluely 9 COMPLETED / 5 FAILED / 111 PAUSED，Dapital 29 / 18 / 91，global live=0、DB `quick_check=ok`。
+- 修复候选把外层 AbortSignal 贯穿到图片 transport，超时会真正 abort fetch；speed mode 每合同槽只允许一次 transport、单 transport 60 秒、最多 2 次 moderation 决策、无模型 fallback；熔断打开后合同槽也走 speed-mode 已批准的 relevant-library fallback，不再绕过；同时只净化 AI 视觉 prompt 的粗俗/医疗/性暗示词，口播原文保持不变。定向 26/26 已通过，含真实 mock transport 被外层 abort 的断言。

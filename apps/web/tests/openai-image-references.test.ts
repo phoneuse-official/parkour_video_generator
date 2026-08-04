@@ -231,6 +231,43 @@ describe("OpenAI reference image generation", { concurrency: false }, () => {
     }
   });
 
+  it("aborts text image transport when the caller cancels its outer budget", async () => {
+    let requests = 0;
+    let transportAborted = false;
+    globalThis.fetch = ((_input, init) => {
+      requests += 1;
+      return new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener(
+          "abort",
+          () => {
+            transportAborted = true;
+            reject(new DOMException("Aborted", "AbortError"));
+          },
+          { once: true },
+        );
+      });
+    }) as typeof fetch;
+    const controller = new AbortController();
+    const abortTimer = setTimeout(() => controller.abort(), 25);
+
+    try {
+      await assert.rejects(
+        client.generateImageWithOpenAI("This mocked paid request must be cancelled.", {
+          signal: controller.signal,
+          timeoutMs: 5_000,
+          requestAttempts: 1,
+          allowModelFallback: false,
+        }),
+        /image generation timed out/i,
+      );
+      assert.equal(requests, 1);
+      assert.equal(transportAborted, true);
+    } finally {
+      clearTimeout(abortTimer);
+      globalThis.fetch = originalFetch;
+    }
+  });
+
   it("keeps the legacy empty-reference fallback to text image generation", async () => {
     const generated = Buffer.from("mock fallback image");
     globalThis.fetch = (async (input, init) => {

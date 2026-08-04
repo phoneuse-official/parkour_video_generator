@@ -521,6 +521,17 @@ test("Cluely contract AI prompt supports a restrained metaphor without adding pr
   assert.doesNotMatch(prompt, /Nearby context/i);
 });
 
+test("Cluely keeps edgy spoken copy but sends a moderation-safe visual prompt", () => {
+  const prompt = playbookModule.exclusiveContractSemanticAiPrompt(
+    "I blanked like a lobotomy patient, raw-dogged the answer, and sounded full of shit while my ex gave me in bed that look.",
+  );
+  assert.match(prompt, /person suddenly forgetting what to say/i);
+  assert.match(prompt, /improvised without preparation/i);
+  assert.match(prompt, /nonsense/i);
+  assert.match(prompt, /awkward conversation/i);
+  assert.doesNotMatch(prompt, /lobotomy|raw-dogg|\bshit\b|\bin bed\b/i);
+});
+
 test("Dapital contract AI prompt supports a restrained metaphor while staying source-free", () => {
   const scene = "That was the moment my confidence disappeared.";
   const prompt = dapitalModule.exclusiveDapitalContractSemanticAiPrompt(scene);

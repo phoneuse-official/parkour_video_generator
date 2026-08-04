@@ -136,6 +136,10 @@ type ImageGenerationOptions = {
   size?: OpenAIImageSize;
   quality?: OpenAIImageQuality;
   timeoutMs?: number;
+  /** Optional caller-owned cancellation. The provider timeout remains armed;
+   * either boundary aborts the same transport instead of leaving a detached
+   * paid request running after the caller has moved on. */
+  signal?: AbortSignal;
   /** A contract-owned paid attempt must never be multiplied by transport
    * retries or an automatic second model. Legacy callers retain fallback. */
   requestAttempts?: number;
@@ -1194,6 +1198,12 @@ export async function generateImageWithOpenAI(
       continue;
     }
     const controller = new AbortController();
+    const abortFromCaller = () => controller.abort();
+    if (options.signal?.aborted) {
+      controller.abort();
+    } else {
+      options.signal?.addEventListener("abort", abortFromCaller, { once: true });
+    }
     const timeout = setTimeout(() => controller.abort(), timeoutMs);
     let response: Response;
     try {
@@ -1222,6 +1232,7 @@ export async function generateImageWithOpenAI(
       throw error;
     } finally {
       clearTimeout(timeout);
+      options.signal?.removeEventListener("abort", abortFromCaller);
     }
 
     if (!response.ok) {

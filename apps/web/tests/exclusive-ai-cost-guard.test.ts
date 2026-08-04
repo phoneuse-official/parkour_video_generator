@@ -15,14 +15,17 @@ describe("Exclusive contract AI cost guard", () => {
     ]);
     assert.match(openai, /requestAttempts\?: number/);
     assert.match(openai, /allowModelFallback\?: boolean/);
+    assert.match(openai, /signal\?: AbortSignal/);
+    assert.match(openai, /options\.signal\?\.addEventListener\("abort"/);
     assert.match(openai, /options\.allowModelFallback !== false &&\s*model !== fallbackModel/);
     assert.match(openai, /params\.allowModelFallback !== false &&\s*model !== fallbackModel/);
-    // Operator 2026-07-19: the single-paid-attempt transport restriction is
-    // REMOVED — contract lines use the full transport retry chain + model
-    // fallback. Guard that it stays removed while the animation and
-    // source-free discipline remain.
+    // Dapital retains its legacy path. Playbook speed mode is deliberately
+    // bounded after the 2026-08-04 production trace proved the outer timeout
+    // left its underlying moderation retries alive.
     assert.doesNotMatch(dapital, /requestAttempts: 1, allowModelFallback: false/);
-    assert.doesNotMatch(playbook, /requestAttempts: 1, allowModelFallback: false/);
+    assert.match(playbook, /requestAttempts: 1/);
+    assert.match(playbook, /allowModelFallback: false/);
+    assert.match(playbook, /signal,/);
     assert.doesNotMatch(dapital, /stillOnly: true, singlePaidAttempt: true/);
     assert.match(dapital, /sourceFreeContract: true/);
     assert.match(dapital, /options\.sourceFreeContract \? \[\] : await dapitalAiReferenceImages\(\)/);
@@ -32,16 +35,17 @@ describe("Exclusive contract AI cost guard", () => {
     assert.match(brollLayer, /const kenBurnsZoom = isStillBroll/);
   });
 
-  it("does not run a paid Cluely span probe or retry a failed contract line", async () => {
+  it("does not run a paid Cluely span probe or retry a failed speed-mode contract line", async () => {
     const playbook = await readFile(path.join(root, "lib/playbookBeatBroll.ts"), "utf8");
     assert.match(playbook, /const spanCandidate = contractBound \? null : await brollForSegment/);
-    assert.match(playbook, /Each contract-selected AI line owns one paid still attempt/);
+    assert.match(playbook, /contract AI line exhausted its one bounded speed-mode attempt/);
     assert.match(playbook, /const secondAttempt = await generatedBrollForSegment\([\s\S]*?contractBound: true/);
-    // The second paid attempt remains the LAST paid call for a contract line:
-    // outside operator speed mode its outcome (including failure) is returned
-    // as-is, and the speed-mode branch only unlocks an unpaid library search.
-    assert.match(playbook, /if \(secondAttempt \|\| process\.env\.PARKOURFORGE_SKIP_FINAL_GATE !== "1"\) \{\s*return secondAttempt;/);
+    assert.match(playbook, /if \(process\.env\.PARKOURFORGE_SKIP_FINAL_GATE === "1"\)[\s\S]*?speedModeAiLibraryFallback = true;[\s\S]*?else \{[\s\S]*?const secondAttempt/);
+    // Outside operator speed mode the legacy second attempt remains the last
+    // paid call; speed mode branches to an unpaid library search first.
+    assert.match(playbook, /const secondAttempt = await generatedBrollForSegment\([\s\S]*?return secondAttempt;/);
     assert.match(playbook, /speedModeAiLibraryFallback = true/);
+    assert.match(playbook, /aiBrollCircuitOpen\(\) && \(!params\.contractBound \|\| speedMode\)/);
   });
 
   it("allows several contract-selected AI lines without turning one line into several calls", async () => {

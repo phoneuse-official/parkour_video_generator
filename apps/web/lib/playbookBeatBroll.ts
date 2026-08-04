@@ -89,9 +89,17 @@ function slotForText(
 }
 
 export function exclusiveContractSemanticAiPrompt(spokenText: string): string {
+  const moderationSafeScene = spokenText
+    .replace(/\b(?:lobotomy patient|lobotomized person)\b/gi, "person suddenly forgetting what to say")
+    .replace(/\braw[- ]?dogg(?:ed|ing)?\b/gi, "improvised without preparation")
+    .replace(/\b(?:shit|bullshit|fuck(?:ed|ing)?|bitch|asshole)\b/gi, "nonsense")
+    .replace(/\b(?:my|your|his|her|their) ex gave (?:me|you|him|her|them) in bed\b/gi, "someone showed during an awkward conversation")
+    .replace(/\bdead eyes\b/gi, "a disappointed expression")
+    .replace(/\bsilent prayer for it to end\b/gi, "quietly wishing the awkward moment would end")
+    .replace(/\bfaked? (?:my|your|his|her|their) resume\b/gi, "felt unprepared in the interview");
   return [
     "Create a realistic cinematic horizontal 16:9 B-roll still for a fast dialogue video.",
-    `Illustrate this spoken line as a clear real-world scene or one restrained, immediately readable visual metaphor: ${spokenText}`,
+    `Illustrate this spoken line as a clear real-world scene or one restrained, immediately readable visual metaphor: ${moderationSafeScene}`,
     "Prefer literal people, objects, actions, settings, and emotion when the line provides them. For an abstract line, use one simple visual metaphor without inventing an event or fact.",
     "No logos, readable text, captions, subtitles, watermarks, floating panels, software interfaces, assistant suggestions, or invented claims.",
     "Do not add any capability or event that is absent from the supplied scene.",
@@ -316,9 +324,8 @@ function isAiBrollTimeout(error: unknown): boolean {
 }
 
 /** How many image attempts a contract-bound AI line may spend on moderation
- * blocks. Blocked requests are rejected before generation (fast and unpaid),
- * so retrying is cheap; at the observed 60-70% per-attempt block rate under a
- * degraded filter, two attempts mathematically guarantee mass batch failure. */
+ * blocks outside operator speed mode. The relay may take tens of seconds to
+ * return a moderation decision, so speed mode applies its own lower cap. */
 const PLAYBOOK_CONTRACT_MODERATION_MAX_ATTEMPTS = positiveEnvNumber(
   "PLAYBOOK_CONTRACT_MODERATION_MAX_ATTEMPTS",
   6,
@@ -334,10 +341,15 @@ const MODERATION_RETRY_RIDERS = [
   "Bright optimistic advertising photography, universally appropriate subject matter.",
 ];
 
-async function withAiBrollTimeout<T>(promise: Promise<T>, label: string): Promise<T> {
+async function withAiBrollTimeout<T>(
+  run: (signal: AbortSignal) => Promise<T>,
+  label: string,
+): Promise<T> {
+  const controller = new AbortController();
   let timeout: ReturnType<typeof setTimeout> | null = null;
   const timeoutPromise = new Promise<never>((_, reject) => {
     timeout = setTimeout(() => {
+      controller.abort();
       reject(
         new Error(
           `${label} timed out after ${Math.round(PLAYBOOK_AI_BROLL_TIMEOUT_MS / 1000)}s`,
@@ -347,7 +359,7 @@ async function withAiBrollTimeout<T>(promise: Promise<T>, label: string): Promis
     timeout.unref?.();
   });
   try {
-    return await Promise.race([promise, timeoutPromise]);
+    return await Promise.race([run(controller.signal), timeoutPromise]);
   } finally {
     if (timeout) clearTimeout(timeout);
   }
@@ -401,7 +413,9 @@ async function generateAiBroll(params: {
   // request: stop shipping static AI stills when the video model is connected),
   // gated by the playbook's aiVideo config so cost posture stays configurable.
   // Animation failure keeps the still.
-  const animateContractStill = async (): Promise<AiBrollResult | null> => {
+  const speedMode = process.env.PARKOURFORGE_SKIP_FINAL_GATE === "1";
+  const animateContractStill = async (signal: AbortSignal): Promise<AiBrollResult | null> => {
+    if (signal.aborted) throw new Error("AI b-roll generation aborted by its bounded deadline.");
     if (!params.contractBound) return null;
     if (!params.playbook.beatBroll?.aiVideo?.enabled) return null;
     try {
@@ -414,6 +428,7 @@ async function generateAiBroll(params: {
         prompt: contractStillMotionPrompt(params.spokenText),
         durationSec: 5,
       });
+      if (signal.aborted) throw new Error("AI b-roll animation finished after its bounded deadline.");
       await writeFile(videoPath, clip);
       if (await cachedGeneratedFileUsable(videoPath, 50_000)) {
         return { url: generatedAssetUrl("broll", videoFilename), mediaType: "video", sourceDurationSec: animatedSec };
@@ -428,27 +443,38 @@ async function generateAiBroll(params: {
     }
   };
 
-  const generate = async (): Promise<AiBrollResult | null> => {
+  const generate = async (signal: AbortSignal): Promise<AiBrollResult | null> => {
     if (await cachedGeneratedFileUsable(outputPath, 1_000)) {
-      const animated = await animateContractStill();
+      const animated = await animateContractStill(signal);
       if (animated) return animated;
       return { url: generatedAssetUrl("broll", filename), mediaType: "image" };
     }
     const requestBytes = async (): Promise<Buffer> => {
-      const maxAttempts = params.contractBound ? PLAYBOOK_CONTRACT_MODERATION_MAX_ATTEMPTS : 1;
+      const maxAttempts = params.contractBound
+        ? (speedMode ? Math.min(2, PLAYBOOK_CONTRACT_MODERATION_MAX_ATTEMPTS) : PLAYBOOK_CONTRACT_MODERATION_MAX_ATTEMPTS)
+        : 1;
       let lastError: unknown = null;
       for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+        if (signal.aborted) throw new Error("AI b-roll generation aborted by its bounded deadline.");
         // First two attempts keep the exact prompt (identical retries clear a
         // stochastic filter surprisingly often); later ones add a style rider.
         const attemptPrompt = attempt < 2
           ? prompt
           : `${prompt} ${MODERATION_RETRY_RIDERS[(attempt - 2) % MODERATION_RETRY_RIDERS.length]}`;
         try {
-          // Operator 2026-07-19: the single-paid-attempt transport restriction
-          // is removed — contract lines get the full transport retry chain
-          // and model fallback like every other generation.
+          // Outside speed mode contract lines retain the full transport retry
+          // chain. Speed mode uses one transport/model and an abortable 60s
+          // ceiling, then lets the verified library fallback carry the line.
           return await generateImageWithOpenAI(attemptPrompt, {
             size: "1536x1024",
+            signal,
+            ...(params.contractBound && speedMode
+              ? {
+                  timeoutMs: Math.min(60_000, PLAYBOOK_AI_BROLL_TIMEOUT_MS),
+                  requestAttempts: 1,
+                  allowModelFallback: false,
+                }
+              : {}),
           });
         } catch (error) {
           lastError = error;
@@ -469,7 +495,7 @@ async function generateAiBroll(params: {
       if ((await validateLocalImageFile(outputPath)) === false) {
         return null;
       }
-      const animated = await animateContractStill();
+      const animated = await animateContractStill(signal);
       if (animated) return animated;
       return { url: generatedAssetUrl("broll", filename), mediaType: "image" };
     } catch (error) {
@@ -481,19 +507,18 @@ async function generateAiBroll(params: {
     }
   };
 
-  // Contract-bound lines (source-free contract) BYPASS an open breaker: their
-  // assetIds:[] slot can only be satisfied by a generated visual, so a library
-  // fallback is contractually invalid and skipping would fail the render's
-  // binding audit (dapital's rule, ported).
+  // Outside speed mode, contract-bound lines bypass an open breaker because
+  // their empty assetIds slot requires generation. Speed mode's binding audit
+  // explicitly accepts a relevant library clip, so it obeys the breaker too.
   const label = `${params.playbook.companyId} AI b-roll (${params.slot.name} line)`;
-  if (!params.contractBound && aiBrollCircuitOpen()) {
+  if (aiBrollCircuitOpen() && (!params.contractBound || speedMode)) {
     console.warn(
       `[playbookBeatBroll:${params.playbook.companyId}] AI b-roll circuit open; using library fallback for ${label}`,
     );
     return null;
   }
   try {
-    const result = await withAiBrollTimeout(generate(), label);
+    const result = await withAiBrollTimeout(generate, label);
     if (result) {
       noteAiBrollSuccess();
     }
@@ -937,10 +962,9 @@ async function brollForSegment(params: {
         }
       }
     }
-    // Each contract-selected AI line owns one paid still attempt plus at most
-    // one same-seed retry. Return the outcome, including failure, so this same
-    // line cannot fall through to any other visual path. Every other selected
-    // AI line, including an adjacent one, retains its own independent attempt.
+    // Each contract-selected AI line owns one paid still attempt in speed
+    // mode. Strict mode retains the historical same-seed retry because it
+    // cannot use the library fallback accepted by the speed-mode audit.
     const contractText = exclusiveContractAiSpokenText(params.contractLine, text);
     const firstAttempt = await generatedBrollForSegment({
       ...params,
@@ -953,31 +977,24 @@ async function brollForSegment(params: {
     if (firstAttempt) {
       return firstAttempt;
     }
-    // A failed contract-bound still leaves the line visually empty and the
-    // whole render fails its binding audit. Retry once (dapital's rule,
-    // ported): the abandoned first request usually finishes past the guard
-    // and lands in the deterministic disk cache (same seed/spec → same path),
-    // so this is cheap or free.
-    const secondAttempt = await generatedBrollForSegment({
-      ...params,
-      slot,
-      text: contractText,
-      startFrame,
-      durationFrames,
-      contractBound: true,
-    });
-    if (secondAttempt || process.env.PARKOURFORGE_SKIP_FINAL_GATE !== "1") {
+    if (process.env.PARKOURFORGE_SKIP_FINAL_GATE === "1") {
+      console.warn(
+        `[playbookBeatBroll:${playbook.companyId}] contract AI line exhausted its one bounded speed-mode attempt; falling back to library`,
+      );
+      speedModeAiLibraryFallback = true;
+    } else {
+      // A strict-mode failed contract still leaves the line visually empty,
+      // so retain its historical same-seed retry and return its outcome.
+      const secondAttempt = await generatedBrollForSegment({
+        ...params,
+        slot,
+        text: contractText,
+        startFrame,
+        durationFrames,
+        contractBound: true,
+      });
       return secondAttempt;
     }
-    // Operator speed mode: the upstream content filter can flap and block
-    // every retry. Rather than leaving the line empty (and failing the whole
-    // row), fall through to the library paths below — the operator's broll
-    // hierarchy ranks library footage above AI anyway, and the speed-mode
-    // binding audit accepts a library clip on an ai-concept line.
-    console.warn(
-      `[playbookBeatBroll:${playbook.companyId}] contract AI line blocked after all attempts; falling back to library (speed mode)`,
-    );
-    speedModeAiLibraryFallback = true;
   }
   if (
     !params.contractLine && params.preferGeneratedConcept &&
