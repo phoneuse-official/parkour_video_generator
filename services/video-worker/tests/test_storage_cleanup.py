@@ -258,6 +258,76 @@ class StorageCleanupTests(unittest.TestCase):
         self.assertEqual(result["reclaimed"], 1)
         self.assertEqual(result["bytesRemoved"], 123)
 
+    def test_pressure_reclaimer_bounds_each_tick_and_journal_details(self) -> None:
+        rows = [
+            {"id": f"job_{index}", "status": "COMPLETED", "_reclaim_rowid": index}
+            for index in range(11, 14)
+        ]
+        usage = mock.Mock(total=1000, used=800, free=200)
+        connection = mock.MagicMock()
+        connection.__enter__.return_value.execute.return_value.fetchall.return_value = rows
+
+        def verdict(row: dict[str, object]) -> dict[str, object]:
+            return {
+                "jobId": row["id"],
+                "reclaimable": False,
+                "reason": "protected",
+            }
+
+        with (
+            mock.patch.object(storage_cleanup.shutil, "disk_usage", return_value=usage),
+            mock.patch.object(storage_cleanup, "connect", return_value=connection),
+            mock.patch.object(storage_cleanup, "job_dir_reclaim_verdict", side_effect=verdict),
+        ):
+            result = storage_cleanup.reclaim_job_workdirs_under_pressure(
+                min_free_percent=30.0,
+                after_rowid=10,
+                max_candidates=3,
+                max_details=1,
+            )
+
+        execute = connection.__enter__.return_value.execute
+        self.assertEqual(execute.call_args.args[1], (10, 3))
+        self.assertEqual(result["checked"], 3)
+        self.assertEqual(result["lastRowId"], 13)
+        self.assertEqual(len(result["details"]), 1)
+        self.assertEqual(result["detailsOmitted"], 2)
+
+    def test_pressure_reclaimer_wraps_cursor_after_end_of_table(self) -> None:
+        row = {"id": "job_wrapped", "status": "COMPLETED", "_reclaim_rowid": 4}
+        usage = mock.Mock(total=1000, used=800, free=200)
+        first_connection = mock.MagicMock()
+        first_connection.__enter__.return_value.execute.return_value.fetchall.return_value = []
+        wrapped_connection = mock.MagicMock()
+        wrapped_connection.__enter__.return_value.execute.return_value.fetchall.return_value = [row]
+
+        with (
+            mock.patch.object(storage_cleanup.shutil, "disk_usage", return_value=usage),
+            mock.patch.object(
+                storage_cleanup,
+                "connect",
+                side_effect=[first_connection, wrapped_connection],
+            ),
+            mock.patch.object(
+                storage_cleanup,
+                "job_dir_reclaim_verdict",
+                return_value={
+                    "jobId": "job_wrapped",
+                    "reclaimable": False,
+                    "reason": "protected",
+                },
+            ),
+        ):
+            result = storage_cleanup.reclaim_job_workdirs_under_pressure(
+                min_free_percent=30.0,
+                after_rowid=999,
+                max_candidates=5,
+            )
+
+        self.assertTrue(result["wrapped"])
+        self.assertEqual(result["checked"], 1)
+        self.assertEqual(result["lastRowId"], 4)
+
 
 if __name__ == "__main__":
     unittest.main()

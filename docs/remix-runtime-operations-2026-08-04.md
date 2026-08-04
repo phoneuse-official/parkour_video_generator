@@ -106,3 +106,16 @@
 - 部署治理、systemd snapshot/rollback/finalizer、shell syntax、compileall 与 diff check 全通过；video-worker 全套为 794/794。
 - 部署前从生产快照拉回真实 `job_8a5fc315` 输入，在本机以当前代码完整重渲染：55.263 秒、1080×1920、30fps、H.264 + AAC 双声道、42,258,429 bytes。compose proof 通过：正文 252 帧只读独立 B-roll，hard-ad 273/273 帧按两视频 + coupon 重组、我方人物 264 帧，source-region/chroma fallback=0、Interview Peter 禁止镜像。正文及 CTA contact sheets 位于 `/tmp/remix-p0-local.MiIO0b/full-contact.jpg`、`cta-contact.jpg`，逐格确认 Minecraft/我方 Peter-Stewie/我方字幕持续存在，无原整帧、旧 Peter、绿幕套娃、raw CTA 或 master-in-master。
 - 第八批此时为 33 COMPLETED / 3 PROCESSING / 4 QUEUED / 0 FAILED / 0 PAUSED；三个活任务均保持秒级心跳。为避免活任务中部署，修复尚未发布，也没有启动第九批。
+
+### 2026-08-04 04:40–04:46 UTC — 第八批 40/40 完整收口
+
+- 第八批最终为 40 COMPLETED / 0 FAILED / 0 live / 0 PAUSED；五个来源各精确 8 份，累计 Remix 达到 449/520 COMPLETED，余 71 PAUSED。
+- 从 jobs DB 与 artifact authority 独立复核 40 行：40/40 各自恰好 1 条 available、未 supersede 的 Remix artifact；真实文件存在且尺寸、source key、group/delivery root、semantic alias 全部一致，0 errors。artifact 落库延迟为 2.779–23.932 秒，中位数 12.701 秒。
+- 五个来源各完整读取一份交付文件并计算 SHA-256，共 242,739,257 字节；五个内容哈希全部与 content-addressed 文件名一致。生产 web/video/production/exclusive worker、scheduler 与旧 release monitor 均 active，队列 idle。
+- 人工逐张检查五来源 full + CTA 共 10 张联系表：Minecraft/我方字幕/Peter-Stewie 画布稳定，正文来源仅作为独立 B-roll 卡片；CTA 均为两段产品视频与一张 coupon 图，黄色 `peter_interviewcoder` 未镜像，没有旧 Peter、原片整帧、绿幕套娃、raw CTA 或 master-in-master。证据位于生产 `/data/parkourforge/runtime/ops/eighth-batch-final-visual/`，本地副本 `/tmp/remix-batch8-final-visual/`。
+
+### 2026-08-04 04:46–04:50 UTC — 磁盘压力回收器部署前负载收口
+
+- 只读验收发现新回收 timer 在当前约 22% 空闲磁盘上会立即触发；原实现每 5 分钟遍历全部 COMPLETED 行并把逐行详情写入 journal，若保守清理无法恢复到 30% 会形成无界扫描与巨型日志。
+- 回收器改为每 tick 最多检查 200 个候选、最多记录 40 条逐行详情，并以原子持久游标按 SQLite rowid 轮转；不会因为最老的已清理/受保护行而永久饿死后续候选。每个候选仍在实际清理前实时调用 `job_dir_reclaim_verdict`，安全语义未放松。
+- 新增有界 tick、详情截断与游标绕回回归；相关 82/82、video-worker 全套 796/796、compileall、shell syntax、release governance/systemd snapshot/deploy guard/finalizer/release-link 全部通过。第九批仍未启动，等待提交、正常部署与生产 smoke。

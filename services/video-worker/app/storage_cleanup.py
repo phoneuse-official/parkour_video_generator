@@ -42,6 +42,8 @@ PRESERVED_BATCH_MASTER_GLOBS = (
 PRESERVED_BATCH_MASTER_DIRS = ("subtitle_frames", "broll_assets")
 AUTO_COMPLETED_CLEANUP_ENV = "CODEX_AUTO_CLEAN_COMPLETED_CACHE"
 JOB_CACHE_RECLAIM_MIN_FREE_PERCENT = 30.0
+JOB_CACHE_RECLAIM_MAX_CANDIDATES = 200
+JOB_CACHE_RECLAIM_MAX_DETAILS = 40
 
 
 def _env_int(name: str, default: int, minimum: int, maximum: int) -> int:
@@ -565,6 +567,9 @@ def reclaim_job_workdirs_under_pressure(
     *,
     dry_run: bool = False,
     min_free_percent: float = JOB_CACHE_RECLAIM_MIN_FREE_PERCENT,
+    after_rowid: int = 0,
+    max_candidates: int = JOB_CACHE_RECLAIM_MAX_CANDIDATES,
+    max_details: int = JOB_CACHE_RECLAIM_MAX_DETAILS,
 ) -> dict[str, Any]:
     """Reclaim completed job caches without guessing whether inputs are live.
 
@@ -578,6 +583,13 @@ def reclaim_job_workdirs_under_pressure(
     threshold = float(min_free_percent)
     if not 0.0 < threshold < 100.0:
         raise ValueError("min_free_percent must be between 0 and 100")
+    cursor = max(0, int(after_rowid))
+    candidate_limit = int(max_candidates)
+    detail_limit = int(max_details)
+    if candidate_limit <= 0:
+        raise ValueError("max_candidates must be positive")
+    if detail_limit < 0:
+        raise ValueError("max_details must be non-negative")
 
     def disk_snapshot() -> tuple[int, int, float]:
         usage = shutil.disk_usage(JOBS_DIR)
@@ -601,15 +613,33 @@ def reclaim_job_workdirs_under_pressure(
         "reclaimed": 0,
         "bytesRemoved": 0,
         "stoppedAtThreshold": initial_free_percent >= threshold,
+        "afterRowId": cursor,
+        "lastRowId": cursor,
+        "wrapped": False,
+        "maxCandidates": candidate_limit,
+        "detailsOmitted": 0,
         "details": [],
     }
     if total_bytes <= 0 or initial_free_percent >= threshold:
         return result
 
-    with connect() as conn:
-        rows = conn.execute(
-            "SELECT * FROM jobs WHERE status = 'COMPLETED' ORDER BY rowid ASC"
-        ).fetchall()
+    def candidate_rows(start_after: int) -> list[Any]:
+        with connect() as conn:
+            return conn.execute(
+                """
+                SELECT rowid AS _reclaim_rowid, *
+                  FROM jobs
+                 WHERE status = 'COMPLETED' AND rowid > ?
+                 ORDER BY rowid ASC
+                 LIMIT ?
+                """,
+                (start_after, candidate_limit),
+            ).fetchall()
+
+    rows = candidate_rows(cursor)
+    if not rows and cursor > 0:
+        result["wrapped"] = True
+        rows = candidate_rows(0)
 
     for row in rows:
         if not dry_run:
@@ -621,16 +651,20 @@ def reclaim_job_workdirs_under_pressure(
                 break
 
         result["checked"] += 1
+        result["lastRowId"] = int(_row_value(row, "_reclaim_rowid", cursor) or cursor)
         verdict = job_dir_reclaim_verdict(row)
         if not bool(verdict.get("reclaimable")):
             result["protected"] += 1
-            result["details"].append(
-                {
-                    "jobId": str(verdict.get("jobId") or ""),
-                    "reclaimed": False,
-                    "reason": str(verdict.get("reason") or "protected"),
-                }
-            )
+            if len(result["details"]) < detail_limit:
+                result["details"].append(
+                    {
+                        "jobId": str(verdict.get("jobId") or ""),
+                        "reclaimed": False,
+                        "reason": str(verdict.get("reason") or "protected"),
+                    }
+                )
+            else:
+                result["detailsOmitted"] += 1
             continue
 
         cleanup = cleanup_completed_job_cache(
@@ -643,14 +677,17 @@ def reclaim_job_workdirs_under_pressure(
         if reclaimed:
             result["reclaimed"] += 1
             result["bytesRemoved"] += removed
-        result["details"].append(
-            {
-                "jobId": str(verdict.get("jobId") or ""),
-                "reclaimed": reclaimed,
-                "reason": str(cleanup.get("reason") or verdict.get("reason") or ""),
-                "bytesRemoved": removed,
-            }
-        )
+        if len(result["details"]) < detail_limit:
+            result["details"].append(
+                {
+                    "jobId": str(verdict.get("jobId") or ""),
+                    "reclaimed": reclaimed,
+                    "reason": str(cleanup.get("reason") or verdict.get("reason") or ""),
+                    "bytesRemoved": removed,
+                }
+            )
+        else:
+            result["detailsOmitted"] += 1
 
     _, final_free_bytes, final_free_percent = disk_snapshot()
     result["finalFreeBytes"] = final_free_bytes
