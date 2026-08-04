@@ -61,3 +61,9 @@
 - artifact 登记延迟为 2.378–27.993 秒，中位数 13.764 秒。五个来源各完整读取 1 个成片并计算 SHA-256，共读取 279,982,386 字节；五个内容哈希均与其 content-addressed 文件名一致。
 - 五来源正文与 CTA 联系表人工复核通过：最终画布持续为跑酷模板，来源正文仅作为独立 B-roll 卡片；我方 Peter/Stewie 与字幕正常，`peter_interviewcoder` 未镜像。Hard ad 均在模板内按时间线使用两段产品视频与一张 coupon 图，没有原片整帧、旧 Peter、绿幕套娃、raw CTA 或 master-in-master。
 - 视觉证据保存在生产机 `/data/parkourforge/runtime/ops/seventh-batch-final-visual/`。web、video worker、production worker、exclusive worker、scheduler 与 release monitor 全 active；磁盘可用 51,636,576,256 字节。
+
+### 2026-08-04 02:13 UTC — 第八批精确启动
+
+- 启动前全局基线为 409 COMPLETED / 111 PAUSED；精确选择 `job_4afb44d5` 49–56、`job_8a5fc315` 44–51、`job_12bc4453` 46–53、`job_af628dc0` 44–51、`job_e6103ade` 36–43，共 40 个且全部 PAUSED、无重复。
+- 通过正式鉴权 `batch-action start` 启动 40/40，0 skipped / 0 missing；启动快照为 4 PROCESSING / 36 QUEUED / 0 FAILED / 0 PAUSED / 0 artifact overdue。
+- 新的精确批次监测已挂载，保持全局最多 4、单一 parent 最多 3 的有界并发。Exclusive 继续 PAUSED。
