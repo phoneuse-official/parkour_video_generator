@@ -41,3 +41,9 @@
 - 20/20 独立持久交付验收通过；artifact 相对任务终态的落库延迟为 2.430–26.924 秒，中位数 13.566 秒。
 - 抽检 `job_12bc4453_v41_939049` 的正文与 CTA 联系表：最终画布持续为跑酷模板，正文来源画面仅作为独立 B-roll 卡片回贴；`peter_interviewcoder` 未镜像；Hard ad 在同一模板内使用产品素材与 coupon 图，未出现原片整帧、旧 Peter、绿幕套娃、raw CTA 或 master-in-master。
 - 视觉证据保存在生产机 `/data/parkourforge/runtime/ops/seventh-batch-visual/12bc-v41-full.jpg` 与 `/data/parkourforge/runtime/ops/seventh-batch-visual/12bc-v41-cta.jpg`；中点门禁通过，继续既有有界并发。
+
+### 2026-08-04 01:25 UTC — 第七批 `job_12bc4453` 8/8 收口
+
+- `job_12bc4453` 本批 variant 38–45 精确 8/8 COMPLETED；该来源最后一份在 Subtitle Render 98% 保持秒级心跳后正常完成，没有重启或重复投放活任务。
+- 8/8 来源级持久交付验收通过：每份恰好 1 条 available remix artifact，真实文件存在/尺寸、source key、group/delivery root 与 `remix:<job_id>` semantic alias 全部一致，0 errors。
+- 第七批达到 28/40，继续 0 FAILED / 0 PAUSED / 0 artifact overdue；余下为 `job_af628dc0` 与 `job_e6103ade`。
