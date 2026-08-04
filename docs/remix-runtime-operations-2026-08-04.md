@@ -53,3 +53,11 @@
 - `job_af628dc0` 本批 variant 36–43 精确 8/8 COMPLETED；第七批达到 32/40，继续 0 FAILED / 0 PAUSED / 0 artifact overdue。
 - 8/8 来源级持久交付验收通过：每份恰好 1 条 available remix artifact，真实文件存在/尺寸、source key、group/delivery root 与 semantic alias 全部一致，0 errors。
 - 第七批仅余 `job_e6103ade` variant 28–35；继续按 4 个全局并发上限收尾，不提前启动下一批。
+
+### 2026-08-04 02:10 UTC — 第七批 40/40 完整收口
+
+- 第七批最终为 40 COMPLETED / 0 FAILED / 0 live / 0 artifact overdue；五个来源各精确 8 份，累计 Remix 达到 409/520 COMPLETED，余 111 PAUSED。
+- 独立从 jobs DB 与 artifact authority 重新读取 40 行：40/40 各自恰好 1 条 available remix artifact，真实文件存在且尺寸匹配，source key、group/delivery root 与 semantic alias 全部一致，0 errors。
+- artifact 登记延迟为 2.378–27.993 秒，中位数 13.764 秒。五个来源各完整读取 1 个成片并计算 SHA-256，共读取 279,982,386 字节；五个内容哈希均与其 content-addressed 文件名一致。
+- 五来源正文与 CTA 联系表人工复核通过：最终画布持续为跑酷模板，来源正文仅作为独立 B-roll 卡片；我方 Peter/Stewie 与字幕正常，`peter_interviewcoder` 未镜像。Hard ad 均在模板内按时间线使用两段产品视频与一张 coupon 图，没有原片整帧、旧 Peter、绿幕套娃、raw CTA 或 master-in-master。
+- 视觉证据保存在生产机 `/data/parkourforge/runtime/ops/seventh-batch-final-visual/`。web、video worker、production worker、exclusive worker、scheduler 与 release monitor 全 active；磁盘可用 51,636,576,256 字节。
