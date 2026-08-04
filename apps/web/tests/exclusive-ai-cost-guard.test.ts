@@ -27,6 +27,8 @@ describe("Exclusive contract AI cost guard", () => {
     assert.match(playbook, /allowModelFallback: false/);
     assert.match(playbook, /signal,/);
     assert.match(playbook, /if \(speedMode\) return null;/);
+    assert.match(dapital, /const speedMode = process\.env\.PARKOURFORGE_SKIP_FINAL_GATE === "1"/);
+    assert.match(dapital, /if \(speedMode\) return null;/);
     assert.match(brollLayer, /const kenBurnsZoom = isStillBroll/);
     assert.doesNotMatch(dapital, /stillOnly: true, singlePaidAttempt: true/);
     assert.match(dapital, /sourceFreeContract: true/);

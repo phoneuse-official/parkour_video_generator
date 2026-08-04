@@ -546,10 +546,17 @@ async function generateDynamicDapitalAiBroll(
   const videoFilename = `${baseName}-motion.mp4`;
   const videoPath = path.join(GENERATED_BROLL_DIR, videoFilename);
   const animatedSec = deliveredDurationSec(undefined, 5);
+  const speedMode = process.env.PARKOURFORGE_SKIP_FINAL_GATE === "1";
 
   const animateCached = async (): Promise<DynamicAiBrollResult | null> => {
     if (options.stillOnly) return null;
     if (!aiVideoBrollEnabled()) return null;
+    // The shared B-roll layer already gives stills a restrained Ken Burns
+    // treatment. In production speed mode, keep the accepted source-free
+    // still instead of adding one optional PixVerse job per semantic line;
+    // those jobs are independently billed and can dominate a 120-row batch.
+    // Strict mode keeps the operator-requested image-to-video enhancement.
+    if (speedMode) return null;
     try {
       const { readFile, stat } = await import("node:fs/promises");
       try {
