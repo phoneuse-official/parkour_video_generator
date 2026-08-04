@@ -67,3 +67,9 @@
 - 启动前全局基线为 409 COMPLETED / 111 PAUSED；精确选择 `job_4afb44d5` 49–56、`job_8a5fc315` 44–51、`job_12bc4453` 46–53、`job_af628dc0` 44–51、`job_e6103ade` 36–43，共 40 个且全部 PAUSED、无重复。
 - 通过正式鉴权 `batch-action start` 启动 40/40，0 skipped / 0 missing；启动快照为 4 PROCESSING / 36 QUEUED / 0 FAILED / 0 PAUSED / 0 artifact overdue。
 - 新的精确批次监测已挂载，保持全局最多 4、单一 parent 最多 3 的有界并发。Exclusive 继续 PAUSED。
+
+### 2026-08-04 03:00 UTC — 第八批 `job_4afb44d5` 8/8 收口
+
+- `job_4afb44d5` 本批 variant 49–56 精确 8/8 COMPLETED；第八批达到 11/40，继续 0 FAILED / 0 PAUSED / 0 artifact overdue。
+- 8/8 来源级持久交付验收通过：每份恰好 1 条 available remix artifact，真实文件存在/尺寸、source key、group/delivery root 与 semantic alias 全部一致，0 errors。
+- 期间一份合成任务曾在 DB 停留 10% 约 5 分钟，但真实 mosaic 文件持续增长，随后自行推进到 68% 并正常完成；没有误重启或重复投放活任务。
