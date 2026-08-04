@@ -841,6 +841,128 @@ type SourceFreeInventoryRetryGuidanceOptions = {
   topicBound?: boolean;
 };
 
+export type ExclusiveEvergreenRetryHookPair = {
+  stewie: string;
+  peter: string;
+};
+
+function buildEvergreenRetryHookPairs(
+  entries: readonly string[],
+  consequences: readonly string[],
+  peterRoasts: readonly string[],
+): ExclusiveEvergreenRetryHookPair[] {
+  return entries.flatMap((entry, entryIndex) =>
+    consequences.map((consequence, consequenceIndex) => ({
+      stewie: `I ${entry} and ${consequence}.`,
+      peter: peterRoasts[((entryIndex * consequences.length) + consequenceIndex) % peterRoasts.length],
+    })),
+  );
+}
+
+const CLUELY_EVERGREEN_RETRY_HOOK_PAIRS = buildEvergreenRetryHookPairs(
+  [
+    "walked in swinging confidence", "acted bulletproof", "came in hot",
+    "flexed like a legend", "served executive confidence", "opened with swagger",
+    "tried to sound dangerous", "brought championship confidence", "strutted in polished",
+    "let my ego drive", "started my victory lap early", "showed up wearing fake authority",
+  ],
+  [
+    "punched my own dignity in the throat", "left my brain naked in public",
+    "sent my competence crawling under the table", "pulled my dignity's hamstring",
+    "plated cafeteria competence", "put my dignity in airplane mode",
+    "turned my self-respect into store credit", "delivered clearance-rack competence",
+    "left me emotionally repossessed", "parked my judgment in a ditch",
+    "set my composure on fire", "made my confidence file for divorce",
+  ],
+  [
+    "Your swagger had premium packaging and clearance-bin performance.",
+    "That confidence was panic wearing cologne and lying about its résumé.",
+    "You brought main-character energy with unpaid-extra execution.",
+    "That wasn't swagger, it was insecurity wearing fake abs.",
+    "Your mouth ordered steak while your brain microwaved regret.",
+    "Your brain saw pressure and activated the decorative setting.",
+    "Your confidence had tattoos while your competence needed a permission slip.",
+    "Your ego arrived first class and your reasoning missed the flight.",
+    "You sold the trailer while your brain forgot to film the movie.",
+    "Your confidence wore a crown made from expired coupons.",
+    "Your mouth brought fireworks and your logic brought wet matches.",
+    "Your ego wrote checks your vocabulary couldn't cash.",
+  ],
+);
+
+const DAPITAL_EVERGREEN_RETRY_HOOK_PAIRS = buildEvergreenRetryHookPairs(
+  [
+    "strutted in certain", "brought whale-sized confidence", "flexed like a genius",
+    "entered smug", "treated confidence like collateral", "came in bullish",
+    "wore conviction like armor", "acted premium", "priced my ego like a trophy asset",
+    "carried diamond-handed swagger", "opened with maximum conviction", "launched my own victory parade",
+  ],
+  [
+    "watched my dignity liquidate itself before my mouth cooled down",
+    "dragged minnow-sized judgment into my own disaster", "watched certainty rug-pull my dignity",
+    "left with my ego marked down to pocket change", "watched judgment trade at a discount",
+    "sent my dignity deeply underwater", "discovered my reasoning was painted cardboard",
+    "put my logic behind the discount rack", "turned my confidence into exit liquidity",
+    "made my ego miss the closing bell", "parked my reasoning below support",
+    "converted my swagger into a clearance sale",
+  ],
+  [
+    "Your confidence pumped, dumped, and left your brain holding the bag.",
+    "Your ego breached resistance while your reasoning stayed below support.",
+    "Your swagger had liquidity until one follow-up question drained the pool.",
+    "Your conviction opened premium and closed behind the discount rack.",
+    "Your mouth took leverage while your brain skipped risk management.",
+    "Your confidence drew a rocket while your reasoning packed a parachute.",
+    "Your certainty looked expensive until the stitching touched daylight.",
+    "Your ego rang the opening bell and your logic missed the session.",
+    "Your confidence printed candles while your judgment forgot the chart.",
+    "Your swagger found liquidity and your reasoning found the exit.",
+    "Your ego called the top while your logic slept through the move.",
+    "Your mouth went all-in while your brain stayed in demo mode.",
+  ],
+);
+
+/** A prompt-only dedup correction proved too soft in production: the writer
+ * returned the same Gxx opener three times even after seeing the exact clash.
+ * Select a fresh, source-free two-turn cold open that the strict provider
+ * schema can pin verbatim on the next bounded attempt. The unchanged local
+ * hook and full-script gates still decide whether the resulting script ships. */
+export function exclusiveEvergreenRetryHookPair(
+  companyId: string,
+  angleId: string,
+  rejected: readonly Pick<RejectedInventoryScript, "angle" | "reasons">[],
+  historicalHooks: readonly string[],
+): ExclusiveEvergreenRetryHookPair | undefined {
+  const escapedAngleId = angleId.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const recentClashes = rejected
+    .filter((item) => new RegExp(`^${escapedAngleId}(?:\\b|\\s|[-—:])`, "i").test(item.angle.trim()))
+    .slice(-2)
+    .flatMap((item) => item.reasons)
+    .filter((reason) => /hook too close to an existing hook/i.test(reason));
+  if (recentClashes.length === 0) return undefined;
+  const pairs = companyId === "cluely"
+    ? CLUELY_EVERGREEN_RETRY_HOOK_PAIRS
+    : companyId === "dapital"
+      ? DAPITAL_EVERGREEN_RETRY_HOOK_PAIRS
+      : [];
+  if (pairs.length === 0) return undefined;
+  let seed = 0;
+  for (const character of `${companyId}:${angleId}:${recentClashes.join("|")}`) {
+    seed = ((seed * 31) + character.charCodeAt(0)) >>> 0;
+  }
+  for (let offset = 0; offset < pairs.length; offset += 1) {
+    const pair = pairs[(seed + offset) % pairs.length];
+    const pairScript = `Stewie: ${pair.stewie}\nPeter: ${pair.peter}`;
+    if (
+      sourceFreeInventoryLexicalIssues(companyId, pairScript).length === 0 &&
+      !exclusiveHistoricalHookClash(pairScript, historicalHooks, false)
+    ) {
+      return pair;
+    }
+  }
+  return undefined;
+}
+
 function sourceFreeInventoryIssueRetryGuidance(
   companyId: string,
   reasons: readonly string[],
@@ -2210,11 +2332,15 @@ export function strictCompanyScriptsAnthropicSchema(
     allowedCtas: readonly string[];
     /** Zero-based script slots whose integration_style is none. */
     contentOnlyIndexes?: readonly number[];
+    /** A bounded evergreen dedup retry may pin the first two bodies so the
+     * provider cannot spend every retry repeating the rejected Gxx opener. */
+    forcedHookPairsByIndex?: readonly (ExclusiveEvergreenRetryHookPair | undefined)[];
   },
 ): Record<string, unknown> {
   const scriptSlots = strictAnthropicScriptSlotKeys(expectedCount);
   const turnKeys = STRICT_ANTHROPIC_TURN_SLOTS.map((slot) => slot.key);
   const contentOnlyIndexes = new Set(canonicalAuthority?.contentOnlyIndexes ?? []);
+  const forcedHookPairsByIndex = canonicalAuthority?.forcedHookPairsByIndex ?? [];
   const canonicalBrandBodies = canonicalAuthority
     ? inventoryBrandBridgeTemplates(canonicalAuthority.companyId)
     : [];
@@ -2289,6 +2415,40 @@ export function strictCompanyScriptsAnthropicSchema(
       ])),
     },
   };
+  const forcedScriptDefinitions = Object.fromEntries(scriptSlots.flatMap((slot, scriptIndex) => {
+    const forcedPair = forcedHookPairsByIndex[scriptIndex];
+    if (!forcedPair) return [];
+    const contentOnly = contentOnlyIndexes.has(scriptIndex);
+    return [[`forcedHookScript_${slot}`, {
+      type: "object",
+      required: ["angle", ...turnKeys],
+      additionalProperties: false,
+      properties: {
+        angle: {
+          type: "string",
+          description: "the assigned Gxx ID followed by a 3-8 word content angle title",
+        },
+        ...Object.fromEntries(STRICT_ANTHROPIC_TURN_SLOTS.map((turn, turnIndex) => {
+          if (turnIndex === 0) {
+            return [turn.key, turnDefinition("Stewie", {
+              exactBodies: [forcedPair.stewie],
+              description: "turn 1 dedup-recovery cold open; emit this exact first-person Stewie body verbatim",
+            })];
+          }
+          if (turnIndex === 1) {
+            return [turn.key, turnDefinition("Peter", {
+              exactBodies: [forcedPair.peter],
+              description: "turn 2 dedup-recovery roast; emit this exact Peter reply verbatim",
+            })];
+          }
+          const definition = contentOnly
+            ? (turn.speaker === "Stewie" ? "stewieTurn" : "peterTurn")
+            : definitionForTurn(turnIndex + 1, turn.speaker);
+          return [turn.key, { $ref: `#/$defs/${definition}` }];
+        })),
+      },
+    }]];
+  }));
   return {
     type: "object",
     required: ["scripts"],
@@ -2301,9 +2461,11 @@ export function strictCompanyScriptsAnthropicSchema(
         description: `exactly ${expectedCount} scripts in assignment order, with no extras or omissions`,
         properties: Object.fromEntries(scriptSlots.map((slot, index) => [
           slot,
-          { $ref: contentOnlyIndexes.has(index)
-            ? "#/$defs/strictContentOnlyScript"
-            : "#/$defs/strictScript" },
+          { $ref: forcedHookPairsByIndex[index]
+            ? `#/$defs/forcedHookScript_${slot}`
+            : contentOnlyIndexes.has(index)
+              ? "#/$defs/strictContentOnlyScript"
+              : "#/$defs/strictScript" },
         ])),
       },
     },
@@ -2330,6 +2492,7 @@ export function strictCompanyScriptsAnthropicSchema(
         : {}),
       strictScript,
       strictContentOnlyScript,
+      ...forcedScriptDefinitions,
     },
   };
 }
@@ -3363,7 +3526,20 @@ export async function generateCompanyScripts(params: {
         .map((entry) => entry.hook),
       ...accepted.map((s) => s.script.split("\n")[0] ?? ""),
     ].slice(-90);
-    const retryGuidance = strictSourceFreeCompany
+    const retryHookPairsByIndex = strictSourceFreeCompany
+      ? angleWindow.map((angle) => {
+          const topicBound = angle.number !== undefined && topicAuthoring.bindings.has(angle.number);
+          return topicBound
+            ? undefined
+            : exclusiveEvergreenRetryHookPair(
+                params.companyId,
+                angle.id,
+                rejected.filter((item) => !item.reasons.some(isCompanyScriptsTransportRejectionReason)),
+                avoidHooks,
+              );
+        })
+      : [];
+    const issueRetryGuidance = strictSourceFreeCompany
       ? sourceFreeInventoryRetryGuidanceByAngle(
           params.companyId,
           rejected.filter((item) => item.reasons.some((reason) =>
@@ -3389,6 +3565,15 @@ export async function generateCompanyScripts(params: {
             : undefined,
         )
       : "";
+    const forcedHookGuidance = retryHookPairsByIndex.flatMap((pair, index) => {
+      const angleId = angleWindow[index]?.id;
+      return pair && angleId
+        ? [`${angleId} DEDUP COLD OPEN IS SCHEMA-FIXED — turn 1 is exactly ${JSON.stringify(pair.stewie)} and turn 2 is exactly ${JSON.stringify(pair.peter)}. Continue the assigned thesis from turn 3; do not restate the rejected suggested opener.`]
+        : [];
+    }).join("\n");
+    const retryGuidance = [issueRetryGuidance, forcedHookGuidance]
+      .filter(Boolean)
+      .join("\n");
     const acceptedHookGuidance = strictSourceFreeCompany && accepted.length > 0
       ? `APPROVED-HOOK VARIETY: use a clearly different opening situation and sentence shape from these already accepted hooks:\n${accepted
           .slice(-12)
@@ -3523,6 +3708,9 @@ export async function generateCompanyScripts(params: {
                 ? [index]
                 : []
             ),
+            ...(retryHookPairsByIndex.some(Boolean)
+              ? { forcedHookPairsByIndex: retryHookPairsByIndex }
+              : {}),
           })
         : companyScriptsSchema(expectedCandidateCount, { strictSourceFreeCompany });
       const rawResult = generationProvider === "anthropic"

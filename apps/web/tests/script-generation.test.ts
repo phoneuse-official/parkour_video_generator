@@ -1089,6 +1089,47 @@ describe("script generation screening", () => {
       /No canonical CTA body/i,
     );
 
+    const forcedPair = {
+      stewie: "I flexed so hard my dignity pulled a hamstring before I finished talking.",
+      peter: "That wasn't swagger, it was insecurity wearing fake abs.",
+    };
+    const forcedTransport = anthropicStructuredOutputTransportSchema(
+      strictCompanyScriptsAnthropicSchema(2, {
+        companyId: "cluely",
+        allowedCtas: CLUELY_CTAS,
+        forcedHookPairsByIndex: [forcedPair, undefined],
+      }),
+    );
+    const forcedRoot = asRecord(forcedTransport);
+    const forcedScripts = asRecord(asRecord(forcedRoot.properties).scripts);
+    assert.equal(
+      asRecord(asRecord(forcedScripts.properties).script_01).$ref,
+      "#/$defs/forcedHookScript_script_01",
+    );
+    assert.equal(
+      asRecord(asRecord(forcedScripts.properties).script_02).$ref,
+      "#/$defs/strictScript",
+    );
+    const forcedDefinitions = asRecord(forcedRoot.$defs);
+    const forcedScript = asRecord(forcedDefinitions.forcedHookScript_script_01);
+    const forcedProperties = asRecord(forcedScript.properties);
+    assert.deepEqual(
+      asRecord(asRecord(asRecord(forcedProperties.turn_01_stewie).properties).text).enum,
+      [forcedPair.stewie],
+    );
+    assert.deepEqual(
+      asRecord(asRecord(asRecord(forcedProperties.turn_02_peter).properties).text).enum,
+      [forcedPair.peter],
+    );
+    assert.equal(
+      asRecord(forcedProperties.turn_09_stewie).$ref,
+      "#/$defs/canonicalBrandTurn",
+    );
+    assert.equal(
+      asRecord(forcedProperties.turn_12_peter).$ref,
+      "#/$defs/canonicalCtaTurn",
+    );
+
     const makeScript = (angle: string): Record<string, unknown> => ({
       angle,
       ...Object.fromEntries(Array.from({ length: 12 }, (_, index) => {

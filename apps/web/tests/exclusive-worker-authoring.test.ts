@@ -8,10 +8,12 @@ import {
 } from "../lib/exclusiveJobTypes";
 import {
   exclusiveAvoidHookLedgerEntries,
+  exclusiveEvergreenRetryHookPair,
   exclusiveHistoricalHookClash,
   exclusiveHookFamilyIndex,
   sourceFreeInventoryRetryGuidanceByAngle,
 } from "../lib/scriptGeneration";
+import { sourceFreeInventoryLexicalIssues } from "../lib/exclusiveSourceFreeLexical";
 
 describe("A7(c) hook family seeding", () => {
   it("preserves the legacy attempt-index rotation without a seed", () => {
@@ -128,6 +130,50 @@ describe("A7(a) hook-clash retry guidance", () => {
     assert.match(guidance, /must not name or imply a source, post, group chat, screenshot/i);
     assert.match(guidance, /introduce the assigned thesis prop on line 3 or later/i);
     assert.match(guidance, /line 1 must contain none of these shipped-hook content tokens:.*crypto.*group.*chat/i);
+  });
+
+  it("selects a schema-pinnable Cluely cold open after the production G20 notes clash", () => {
+    const historicalHooks = ["Stewie: My notes doc for this meeting is twelve pages long."];
+    const pair = exclusiveEvergreenRetryHookPair(
+      "cluely",
+      "G20",
+      [{
+        angle: "G20 — twelve pages, zero answers",
+        reasons: [
+          'hook too close to an existing hook ("Stewie: My notes doc for this meeting is twelve pa")',
+        ],
+      }],
+      historicalHooks,
+    );
+    assert.ok(pair);
+    assert.match(pair.stewie, /^I\b/);
+    assert.doesNotMatch(pair.stewie, /notes?|meeting|twelve|pages?/i);
+    assert.equal(
+      exclusiveHistoricalHookClash(`Stewie: ${pair.stewie}`, historicalHooks, false),
+      undefined,
+    );
+  });
+
+  it("never selects a schema-pinned Dapital pair that fails the unchanged lexical floor", () => {
+    for (let index = 0; index < 64; index += 1) {
+      const pair = exclusiveEvergreenRetryHookPair(
+        "dapital",
+        "G25",
+        [{
+          angle: "G25 — retry",
+          reasons: [`hook too close to an existing hook ("old hook ${index}")`],
+        }],
+        [],
+      );
+      assert.ok(pair);
+      assert.deepEqual(
+        sourceFreeInventoryLexicalIssues(
+          "dapital",
+          `Stewie: ${pair.stewie}\nPeter: ${pair.peter}`,
+        ),
+        [],
+      );
+    }
   });
 
   it("removes invented named roast targets from evergreen retry drafts", () => {
