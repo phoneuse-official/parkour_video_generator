@@ -28,3 +28,9 @@
 - `job_4afb44d5` 本批 variant 41–48 精确 8/8 COMPLETED；第七批达到 10/40，继续 0 FAILED / 0 PAUSED / 0 artifact overdue。
 - 8/8 来源级持久交付验收通过：各自恰好 1 条 available remix artifact，真实文件存在/尺寸、source key、group/delivery root 与 semantic alias 全部一致，0 errors。
 - `job_8a5fc315` 已自然接管释放的槽位；保持既有 4/3 并发约束。
+
+### 2026-08-04 00:46–00:47 UTC — 第七批 `job_8a5fc315` 8/8 收口
+
+- `job_8a5fc315` 本批 variant 36–43 精确 8/8 COMPLETED；第七批达到 17/40，继续 0 FAILED / 0 PAUSED / 0 artifact overdue。
+- 8/8 来源级持久交付验收通过：每份恰好 1 条 available remix artifact，持久文件存在/尺寸、source key、group/delivery root 与 semantic alias 全部一致，0 errors。
+- `job_12bc4453` 已形成 1 COMPLETED / 3 PROCESSING / 4 QUEUED；未改变并发或队列顺序。
