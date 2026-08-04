@@ -2575,9 +2575,16 @@ export function shouldRetryInventoryDialogueReview(error: unknown): boolean {
  * scripts the writer had already produced. Observed in production on
  * 2026-07-25, where "returned no structured text output" killed every
  * generation round for both brands. */
-export function exclusiveScriptReviewMaxAttempts(): number {
-  const parsed = Number(process.env.EXCLUSIVE_SCRIPT_REVIEW_ATTEMPTS ?? 4);
-  return Number.isFinite(parsed) ? Math.max(1, Math.min(8, Math.trunc(parsed))) : 4;
+export function exclusiveScriptReviewMaxAttempts(
+  env: Readonly<Record<string, string | undefined>> = process.env,
+): number {
+  // Production already gives each semantic review a long end-to-end response
+  // deadline. Four serial transport retries can therefore hold the single
+  // script-authoring lock for sixteen minutes after the writer has succeeded.
+  // Two attempts preserve one transient-failure recovery without multiplying
+  // the queue tail beyond a bounded eight minutes at today's 240s ceiling.
+  const parsed = Number(env.EXCLUSIVE_SCRIPT_REVIEW_ATTEMPTS ?? 2);
+  return Number.isFinite(parsed) ? Math.max(1, Math.min(4, Math.trunc(parsed))) : 2;
 }
 
 async function reviewSourceFreeInventoryDialogueWithRetry(

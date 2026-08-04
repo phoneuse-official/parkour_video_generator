@@ -9,6 +9,7 @@ import {
   bindExclusiveGoldenCandidateAssignment,
   companyScriptsSchema,
   ensureExclusiveScriptLedgerEntries,
+  exclusiveScriptReviewMaxAttempts,
   finalizeCompanyScriptWriterPrompt,
   formatInventoryAngleAssignment,
   generateCompanyScripts,
@@ -1287,6 +1288,13 @@ describe("script generation screening", () => {
     assert.equal(seenModel, "gpt-5.6-luna");
     assert.equal(seenRequestAttempts, 1);
     assert.deepEqual(reviews, [{ index: 0, pass: true, issues: [] }]);
+  });
+
+  it("bounds semantic review recovery to one retry by default", () => {
+    assert.equal(exclusiveScriptReviewMaxAttempts({}), 2);
+    assert.equal(exclusiveScriptReviewMaxAttempts({ EXCLUSIVE_SCRIPT_REVIEW_ATTEMPTS: "1" }), 1);
+    assert.equal(exclusiveScriptReviewMaxAttempts({ EXCLUSIVE_SCRIPT_REVIEW_ATTEMPTS: "99" }), 4);
+    assert.equal(exclusiveScriptReviewMaxAttempts({ EXCLUSIVE_SCRIPT_REVIEW_ATTEMPTS: "bad" }), 2);
   });
 
   it("retries only transient semantic review failures", () => {
