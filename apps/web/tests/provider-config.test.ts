@@ -391,6 +391,37 @@ describe("provider config", () => {
     assert.ok(Date.now() - startedAt < 1_000);
   });
 
+  it("hard-rejects at the deadline when a gateway body ignores abort", async () => {
+    const fakeFetch: typeof fetch = async () => new Response(new ReadableStream({
+      start() {
+        // Production replay: headers arrived, but the gateway body neither
+        // completed nor reacted to the request AbortSignal.
+      },
+    }), {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    });
+    const startedAt = Date.now();
+    await assert.rejects(
+      claudeStructuredOutput({
+        prompt: "Return ok.",
+        schemaName: "probe",
+        schema: { type: "object" },
+        model: "claude-sonnet-5",
+        timeoutMs: 25,
+        requestAttempts: 1,
+        deps: {
+          apiKey: "test-key",
+          messagesUrl: "https://example.test/v1/messages",
+          fetch: fakeFetch,
+          claimUsage: async () => undefined,
+        },
+      }),
+      /timed out using claude-sonnet-5 for probe/,
+    );
+    assert.ok(Date.now() - startedAt < 1_000);
+  });
+
   it("uses gateway base URLs for xAI-compatible fallbacks", () => {
     assert.equal(
       resolveXaiBaseUrl({ XAI_BASE_URL: "https://vectorengine.ai/v1/" }),

@@ -603,63 +603,76 @@ async function claudeMessage({
   // needs the whole max_tokens budget for a bounded final response.
   const exactSonnet5 = model === "claude-sonnet-5";
   const controller = timeoutMs && timeoutMs > 0 ? new AbortController() : null;
-  const timeout = controller
-    ? setTimeout(() => controller.abort(), timeoutMs)
+  let timeout: ReturnType<typeof setTimeout> | null = null;
+  const deadline = controller && timeoutMs
+    ? new Promise<never>((_resolve, reject) => {
+        timeout = setTimeout(() => {
+          controller.abort();
+          // Some gateway response bodies have ignored AbortSignal after
+          // fetch() resolved with headers. Reject the caller independently so
+          // a paid request has a real wall-clock boundary even when the
+          // transport fails to close its socket promptly.
+          reject(new DOMException("Anthropic request deadline exceeded", "AbortError"));
+        }, timeoutMs);
+      })
     : null;
   try {
-    const response = await fetchWithRetry(deps?.messagesUrl ?? resolveAnthropicMessagesUrl(), {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${apiKey}`,
-        "x-api-key": apiKey,
-        "anthropic-version": "2023-06-01",
-        "content-type": "application/json",
-      },
-      signal: controller?.signal,
-      body: JSON.stringify({
-        model,
-        max_tokens: maxTokens,
-        ...(thinking ? { thinking } : {}),
-        ...(!exactSonnet5 ? { temperature } : {}),
-        system,
-        messages: [
-          {
-            role: "user",
-            content: prompt,
-          },
-        ],
-        ...(outputSchema ? {
-          output_config: {
-            format: {
-              type: "json_schema",
-              schema: outputSchema,
+    const request = (async (): Promise<AnthropicMessageResult> => {
+      const response = await fetchWithRetry(deps?.messagesUrl ?? resolveAnthropicMessagesUrl(), {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${apiKey}`,
+          "x-api-key": apiKey,
+          "anthropic-version": "2023-06-01",
+          "content-type": "application/json",
+        },
+        signal: controller?.signal,
+        body: JSON.stringify({
+          model,
+          max_tokens: maxTokens,
+          ...(thinking ? { thinking } : {}),
+          ...(!exactSonnet5 ? { temperature } : {}),
+          system,
+          messages: [
+            {
+              role: "user",
+              content: prompt,
             },
-          },
-        } : {}),
-      }),
-    }, Math.max(1, Math.floor(requestAttempts)), deps?.fetch ?? fetch, () =>
-      (deps?.claimUsage ?? claimOpenAIUsageBudget)("responses", model));
+          ],
+          ...(outputSchema ? {
+            output_config: {
+              format: {
+                type: "json_schema",
+                schema: outputSchema,
+              },
+            },
+          } : {}),
+        }),
+      }, Math.max(1, Math.floor(requestAttempts)), deps?.fetch ?? fetch, () =>
+        (deps?.claimUsage ?? claimOpenAIUsageBudget)("responses", model));
 
-    if (!response.ok) {
-      const body = await response.text();
-      throw new Error(`Anthropic Messages API failed (${response.status}): ${body}`);
-    }
+      if (!response.ok) {
+        const body = await response.text();
+        throw new Error(`Anthropic Messages API failed (${response.status}): ${body}`);
+      }
 
-    // Keep the deadline armed until the entire body has been consumed. A
-    // gateway can send headers and then stall; clearing at fetch() resolution
-    // would leave a paid transient unit hung without an execution deadline.
-    const payload = (await response.json()) as AnthropicMessagesResponse;
-    const text =
-      payload.content
-        ?.filter((part): part is AnthropicTextBlock => part.type === "text")
-        .map((part) => part.text)
-        .join("")
-        .trim() ?? "";
+      // Keep the deadline armed until the entire body has been consumed. A
+      // gateway can send headers and then stall; clearing at fetch() resolution
+      // would leave a paid transient unit hung without an execution deadline.
+      const payload = (await response.json()) as AnthropicMessagesResponse;
+      const text =
+        payload.content
+          ?.filter((part): part is AnthropicTextBlock => part.type === "text")
+          .map((part) => part.text)
+          .join("")
+          .trim() ?? "";
 
-    return {
-      text,
-      stopReason: typeof payload.stop_reason === "string" ? payload.stop_reason : null,
-    };
+      return {
+        text,
+        stopReason: typeof payload.stop_reason === "string" ? payload.stop_reason : null,
+      };
+    })();
+    return deadline ? await Promise.race([request, deadline]) : await request;
   } finally {
     if (timeout) {
       clearTimeout(timeout);
