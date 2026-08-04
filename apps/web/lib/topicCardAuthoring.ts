@@ -884,6 +884,9 @@ export function buildExclusiveTopicAssignmentBrief(params: {
   const closer = topicPromptText(topic.closer, 300, "closer");
   const receipted = topicReceiptIds(topic).length > 0;
   const visibleFacts = topic.facts.slice(0, TOPIC_BRIEF_MAX_FACTS);
+  const hasNumericFact = visibleFacts.some((fact) =>
+    /\d/u.test(`${fact.claim} ${fact.excerpt ?? ""}`),
+  );
   const factLines = visibleFacts.map((fact) => {
     const claim = topicPromptText(fact.claim, 300, `facts.${fact.fact_id}.claim`);
     const excerpt = typeof fact.excerpt === "string" && fact.excerpt.trim()
@@ -894,7 +897,9 @@ export function buildExclusiveTopicAssignmentBrief(params: {
     return receipted ? `- ${authority} [receipt:${factId}]` : `- ${authority}`;
   });
   return [
-    `${params.referenceId}: SCRIPT THESIS — ${headline} Open line 1 directly on this concrete number or paradox: ${curiositySeed}`,
+    `${params.referenceId}: SCRIPT THESIS — ${headline} ${hasNumericFact
+      ? `Open line 1 directly on this concrete number or paradox: ${curiositySeed}`
+      : `FACTUAL HOOK PAIR: line 1 must state the exact supported event cleanly; line 2 must immediately turn that same event into an event-specific Peter/Stewie misunderstanding. Do not invent a number, leak, ban, consequence, or stronger rule merely to force line 1 into a numeric or standalone-paradox hook. Supported setup: ${curiositySeed}`}`,
     `EXPLANATORY ANGLE: explain exactly one mechanism concretely enough that a viewer could repeat it to a friend: ${mechanism}`,
     `COMEDY AXIS: every joke must be ON this actual event — ${comedyAxis} A generic bit that could attach to any topic is a failure.`,
     `CLOSER: ${params.integrationStyle === "none" ? "the final turn" : "the last pre-CTA beat"} must take a side or pose a two-sided question that provokes replies: ${closer} Preserve every mechanism qualifier from FACTS; never turn a narrow failure (for example weak seed generation) into a category-wide claim (for example all seeds or all cold wallets are unsafe).`,
@@ -903,6 +908,12 @@ export function buildExclusiveTopicAssignmentBrief(params: {
       ? [params.integrationStyle === "none"
           ? "CLUELY TOPIC SCENE OVERRIDE: this is an editorial zero-ad script. Peter and Stewie may discuss the documented event directly; do not invent an interview, meeting, or call merely to satisfy the evergreen Cluely grammar. Keep every joke and all twelve turns on the event and its mechanism."
           : "CLUELY LIVE-SCENE FIT: make the documented event the exact question Stewie is being asked right now inside one active interview, meeting, negotiation, or call. Turn 1 must plainly say that the other person just asked about the documented event, or give Stewie's direct answer while naming that event; the live question may not be implied. Turn 1 may be a clean, sharp factual setup when turn 2 immediately supplies the savage scroll-stopper. Turn 2 must directly roast words or reasoning actually present in turn 1, aimed at Stewie's answer, panic, or reasoning — never invent a comparison Stewie did not make, and never target the real people in the report. Do not invent a favor, payment, invitation term, venue, motive, relationship, or conduct for an event participant merely to make the roast dirtier. By turn 8, explain one cause-to-reaction chain before the product appears, but keep factual assertions inside FACTS: treat the card's mechanism/comedy/closer as an editorial lens and put any extra interpretation explicitly in Peter's or Stewie's opinion, not as reported reality. When FACTS contain no number, use no digits, spelled-out counts, ordinals, or personal scene counts. Turn 9 stays the fixed canonical brand bridge; turns 10-11 show Stewie using the surfaced context to finish that same live answer, without adding another product capability or external fact. Do not write a postmortem about yesterday's interview, generic composure advice, or a separate workplace story." ]
+      : []),
+    ...((params.companyId ?? "dapital") === "dapital"
+      ? [params.integrationStyle === "none"
+          ? "DAPITAL TOPIC INFORMATION LAYOUT: turn 1 is the exact FACTS opener; turns 2-8 are one escalating, unmistakably Peter/Stewie-owned hypothetical comedy bit and add no real-world detail; turn 9 is the only literal mechanism explanation; turns 10-11 are character-only punchlines; turn 12 is the two-sided editorial question. Hypotheticals must say I'd, imagine if, or if Peter tried. Do not invent a post, screenshot, translation, chat, customs scene, source chain, market reaction, or event consequence."
+          : "DAPITAL TOPIC INFORMATION LAYOUT: turn 1 is the exact FACTS opener; turns 2-7 are one escalating, unmistakably Peter/Stewie-owned hypothetical comedy bit and add no real-world detail; turn 8 is the only literal mechanism explanation; turn 9 is the fixed canonical Dapital bridge; turns 10-11 are character-only reactions or punchlines; turn 12 is the fixed canonical CTA. Hypotheticals must say I'd, imagine if, or if Peter tried. Do not invent a post, screenshot, translation, chat, customs scene, source chain, market reaction, or event consequence."
+        ]
       : []),
     // Both grades now authorize the literal fact. The old narrative-grade line
     // told the writer NOT to state numbers, dates, or named sources, which

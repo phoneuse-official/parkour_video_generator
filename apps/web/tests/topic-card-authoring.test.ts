@@ -536,6 +536,28 @@ describe("topic-card assignment swap (L2/L3)", () => {
     });
     assert.match(brief, /^G07: SCRIPT THESIS — /);
     assert.ok(brief.includes("PRODUCT ROLE IN THIS STORY (punchline integration):"));
+    assert.match(brief, /DAPITAL TOPIC INFORMATION LAYOUT/);
+    assert.match(brief, /turn 8 is the only literal mechanism explanation/i);
+    assert.match(brief, /turn 9 is the fixed canonical Dapital bridge/i);
+    const noNumberTopic = topicFixture({ topicId: "no-number", grade: "text_only", factCount: 1 });
+    noNumberTopic.headline = "Draft rules route offshore crypto through authorized providers";
+    noNumberTopic.curiosity_seed = "A proposed rule adds an authorized-provider checkpoint";
+    noNumberTopic.facts[0] = {
+      ...noNumberTopic.facts[0]!,
+      claim: "A draft rule proposes routing offshore crypto through an authorized provider",
+      excerpt: "The draft also proposes reporting the transfer to FinSurv",
+    };
+    const noNumberBrief = buildExclusiveTopicAssignmentBrief({
+      companyId: "dapital",
+      referenceId: "G08",
+      topic: noNumberTopic,
+      integrationStyle: "none",
+    });
+    assert.match(noNumberBrief, /FACTUAL HOOK PAIR/);
+    assert.match(noNumberBrief, /line 1 must state the exact supported event cleanly/i);
+    assert.match(noNumberBrief, /Do not invent a number, leak, ban, consequence, or stronger rule/i);
+    assert.doesNotMatch(noNumberBrief, /Open line 1 directly on this concrete number or paradox/);
+    assert.match(noNumberBrief, /turn 9 is the only literal mechanism explanation/i);
     const golden = exclusiveGoldenBriefWithIntegrationStyle("G01: SCRIPT THESIS — x", "none");
     assert.ok(golden.startsWith("G01: SCRIPT THESIS — x\n"));
     assert.ok(golden.includes("PRODUCT INTEGRATION STYLE (none):"));
