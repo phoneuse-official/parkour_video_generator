@@ -26,6 +26,8 @@ describe("Exclusive contract AI cost guard", () => {
     assert.match(playbook, /requestAttempts: 1/);
     assert.match(playbook, /allowModelFallback: false/);
     assert.match(playbook, /signal,/);
+    assert.match(playbook, /if \(speedMode\) return null;/);
+    assert.match(brollLayer, /const kenBurnsZoom = isStillBroll/);
     assert.doesNotMatch(dapital, /stillOnly: true, singlePaidAttempt: true/);
     assert.match(dapital, /sourceFreeContract: true/);
     assert.match(dapital, /options\.sourceFreeContract \? \[\] : await dapitalAiReferenceImages\(\)/);

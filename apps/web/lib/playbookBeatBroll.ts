@@ -418,6 +418,13 @@ async function generateAiBroll(params: {
     if (signal.aborted) throw new Error("AI b-roll generation aborted by its bounded deadline.");
     if (!params.contractBound) return null;
     if (!params.playbook.beatBroll?.aiVideo?.enabled) return null;
+    // Production speed mode already gives still B-roll a restrained Ken Burns
+    // treatment in BRollLayer. Do not turn an accepted still into a second
+    // paid provider wait: the image-to-video client has its own multi-minute
+    // poll lifecycle and cannot currently inherit this caller's AbortSignal.
+    // Strict mode retains animation; speed mode keeps the real still instead
+    // of holding the whole exclusive row for an optional embellishment.
+    if (speedMode) return null;
     try {
       if (await cachedGeneratedFileUsable(videoPath, 50_000)) {
         return { url: generatedAssetUrl("broll", videoFilename), mediaType: "video", sourceDurationSec: animatedSec };

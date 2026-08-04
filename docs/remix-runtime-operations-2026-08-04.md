@@ -312,3 +312,19 @@
 - 任务在 script authoring 保持 30 秒心跳但超过 8 分钟仍无 script_json，仅见单一 Anthropic/Azure 上游连接。代码审计发现 strict writer 单请求墙钟硬编码为 420 秒；虽然 timeout 本身被标记为非 recoverable、不会自动发第二个含糊付费请求，但一个坏请求仍能独占 Exclusive 槽 7 分钟，连同前置/收尾足以把单片 authoring 拉到当前实测长度。
 - 在任何媒体/渲染花费前，通过正式 `/fail` 将当前行置 `FAILED / Operator bounded authoring timeout`，goal 原子创建的新替补立即以正式 batch-action 暂停；SIGKILL claimer 主进程只用于终止遗留上游连接，随后 reset/start，服务恢复 active。最终 global live=0、DB `quick_check=ok`，没有复活或重放该行。
 - 修复候选将 writer 单请求默认收至 210 秒，可配置但硬夹 180–300 秒：保留历史约 180 秒有效 Sonnet 尾部，又不允许七分钟占槽；既有 timeout 非 recoverable 语义不变。定向 script-generation 21/21 通过，TypeScript 修复后待全量复核。
+
+## 16:25–16:32 UTC — `574a493` bounded writer timeout deployed
+
+- Activated immutable release `574a4936b84b80ff8ac5999a65de73e6225e4dc9` with the normal guarded deployment flow while the global queue was empty.
+- Post-activation evidence: web `/api/health/version` reports `574a4936`, video-worker `/api/health` reports `ok`, and the production jobs database returns `PRAGMA quick_check = ok`.
+- Deployment backups present under `/opt/parkourforge-state-backups/20260804T162530Z` and the verified database snapshot sequence `/opt/parkourforge-db-backups/20260804T162558Z-d2619e67`, `20260804T162806Z-e50cd22d`, `20260804T162941Z-2652efda`.
+- Replaced the previous release monitor with `pf-codex-monitor-574a493-exclusive.service`. It appends a snapshot every 30 seconds to `/data/parkourforge/runtime/ops/monitor-2026-08-04-574a493-exclusive.jsonl`; its first record confirms the new release, zero live jobs, Cluely `9 completed / 6 failed / 111 paused`, and Dapital `29 completed / 18 failed / 91 paused`.
+- Next gate remains a single Cluely replacement canary. No wave is authorized until the 210-second authoring boundary and the abortable media boundary both hold in production.
+
+## 16:33–16:46 UTC — one-row Cluely canary exposes optional animation tail
+
+- Started only replacement `job_bdda45f87118` through the authenticated batch-action API. It claimed as Cluely script `1392`, reference `G12`, integration style `receipt`.
+- Writer authoring reached an accepted contract in about 44 seconds (`16:33:35` → `16:34:19`), proving the new 210-second writer wall is not clipping the healthy tail.
+- The still-image transport is now bounded and moderation retries show `1/2`, never the old `x/10`; accepted stills landed in roughly 20–30 seconds and blocked slots fell through to the library.
+- The canary nevertheless remained in media generation because every accepted contract still then entered the optional image-to-video path. Two independent lines hit the unchanged 165-second outer B-roll wall, and the animation client cannot inherit the caller's AbortSignal. With six AI semantic lines in this contract, this optional second provider pass dominates total latency.
+- Local follow-up keeps the accepted still and its existing Remotion Ken Burns treatment in production speed mode, while strict mode retains image-to-video animation. It removes no B-roll and changes no dialogue or contract binding; it removes only the optional second paid provider wait. Focused tests are `26/26`, web tests `1242/1242`, and TypeScript is clean.
