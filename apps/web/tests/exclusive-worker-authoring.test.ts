@@ -256,10 +256,38 @@ describe("A7(a) hook-clash retry guidance", () => {
     assert.match(guidance, /Do not infer or calculate a multiplier from a ratio, consolidation, split, reverse split/i);
     assert.match(guidance, /every three shares become one.*does not authorize triple, tripled, triples, tripling, three times, 3x/i);
     assert.match(guidance, /per-share NAV increases.*separate qualitative clause/i);
+    assert.match(guidance, /keep authorized numbers exclusively in the exact factual opener and the one contract-designated literal mechanism turn/i);
+    assert.match(guidance, /Turns 2-7.*no digit, spelled-out number, ordinal, fraction, ratio, multiplier word/i);
+    assert.match(guidance, /even as a negation such as 'not tripling\.?'/i);
+    assert.doesNotMatch(guidance, /Rebuild around one clear cast and source chain/i);
     assert.match(guidance, /do not invent a post, screenshot, message, group chat, source artifact/i);
     assert.match(guidance, /Open with the direct FACTS event/i);
-    assert.match(guidance, /Peter privately misunderstanding that event and Stewie correcting Peter/i);
+    assert.match(guidance, /Peter privately misunderstanding that event and Stewie roasting Peter's private metaphor/i);
+    assert.match(guidance, /reserve the full factual correction for the single contract-designated mechanism turn/i);
+    assert.match(guidance, /character-only reactions must mention no named event participant/i);
+    assert.match(guidance, /must not attribute a motive, attitude, flex, trick/i);
     assert.match(guidance, /Never claim that an invented group, source, or artifact reported, discussed, copied, misunderstood, or reacted/i);
+  });
+
+  it("keeps an early numeric correction alive through the full five-attempt envelope", () => {
+    const guidance = sourceFreeInventoryRetryGuidanceByAngle(
+      "dapital",
+      [
+        {
+          angle: "G31 — first",
+          reasons: ["topic-bound script restates a FACTS number with a unit or magnitude the FACTS never used: tripling"],
+        },
+        ...["second", "third", "fourth", "fifth"].map((name) => ({
+          angle: `G31 — ${name}`,
+          reasons: [`semantic dialogue review failed: ${name} structural issue`],
+        })),
+      ],
+      ["G31"],
+      ["ALPHA"],
+      { topicBoundAngleIds: ["G31"] },
+    );
+    assert.match(guidance, /does not authorize triple, tripled, triples, tripling/i);
+    assert.match(guidance, /not tripling/i);
   });
 
   it("preserves an evergreen fictional scene while removing unsupported product outcomes", () => {

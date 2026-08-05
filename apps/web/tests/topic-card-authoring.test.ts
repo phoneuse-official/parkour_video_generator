@@ -749,6 +749,8 @@ describe("topic-card receipt pass-through", () => {
     assert.match(dapitalNumericAd, /turn 8 is the only literal mechanism explanation/i);
     assert.match(dapitalNumericAd, /turn 9 is the fixed canonical Dapital bridge/i);
     assert.match(dapitalNumericAd, /turn 12 is the fixed canonical CTA/i);
+    assert.match(dapitalNumericAd, /fixed canonical CTA phrase 'best way to hop on' means the approved Dapital onboarding\/download resource/i);
+    assert.match(dapitalNumericAd, /Never reinterpret that fixed line as a trade, investment instruction, or promise/i);
   });
 
   it("keeps receipted company names while preserving the default source-free ban", () => {

@@ -1029,7 +1029,7 @@ function sourceFreeInventoryIssueRetryGuidance(
     options?.topicBound &&
     reasons.some((reason) => /topic-bound script (?:names numbers absent|restates a FACTS number|drops or changes a FACTS numeric qualifier|drops or reverses a FACTS numeric direction|attaches a FACTS number)/i.test(reason))
   ) {
-    corrections.push("Do not infer or calculate a multiplier from a ratio, consolidation, split, reverse split, percentage, or before-and-after quantity. In particular, 'every three shares become one' does not authorize triple, tripled, triples, tripling, three times, 3x, or a claim that value, price, NAV, ownership, or returns tripled. If the FACTS literally say every three shares become one, repeat only that relationship; if they separately say per-share NAV increases, keep that as a separate qualitative clause. Use multiplier wording only when that exact multiplier word is literal authority in FACTS.");
+    corrections.push("Do not infer or calculate a multiplier from a ratio, consolidation, split, reverse split, percentage, or before-and-after quantity. In particular, 'every three shares become one' does not authorize triple, tripled, triples, tripling, three times, 3x, or a claim that value, price, NAV, ownership, or returns tripled. If the FACTS literally say every three shares become one, repeat only that relationship; if they separately say per-share NAV increases, keep that as a separate qualitative clause. Use multiplier wording only when that exact multiplier word is literal authority in FACTS. On this numeric topic retry, keep authorized numbers exclusively in the exact factual opener and the one contract-designated literal mechanism turn. Turns 2-7 and every later character-only reaction must contain no digit, spelled-out number, ordinal, fraction, ratio, multiplier word, or number-based joke at all, even as a negation such as 'not tripling.'");
   }
   if (reasons.some((reason) => /topic-bound Cluely script uses counts absent from its FACTS receipts/i.test(reason))) {
     corrections.push("This Cluely topic's FACTS contain no authorized count. For this bounded retry, delete every digit, spelled-out count, ordinal, percentage, or multiplier everywhere, including character jokes; do not swap one count for another. Keep the receipted mechanism unchanged and make the comedy nonnumeric.");
@@ -1095,7 +1095,10 @@ function sourceFreeInventoryIssueRetryGuidance(
   if (reasons.some((reason) => /internal visual planner metadata/i.test(reason))) {
     corrections.push("Remove every visual-palette label, planner identifier, and asset-like token from both the angle title and spoken dialogue. Use only natural scene wording.");
   }
-  if (reasons.some((reason) => /semantic dialogue review/i.test(reason))) {
+  if (
+    reasons.some((reason) => /semantic dialogue review/i.test(reason)) &&
+    !(companyId === "dapital" && options?.topicBound)
+  ) {
     corrections.push(companyId === "dapital"
       ? "Rebuild around one clear cast and source chain. Keep people, posts, summaries, and counts consistent; if something changes, explain it in the dialogue. Make turns 3-8 add distinct beats instead of repeating missing context. Discovering that the speaker's own summary was wrong, redoing a comparison, or changing a conclusion is a sufficient consequence; do not invent external harm. Keep humor grounded, referents clear, and resolve the same scene in natural spoken English."
       : "Use idiomatic spoken English throughout; remove forced object comparisons and surreal metaphors, keep each referent clear, and make humor come from recognizable behavior. Replace the scene, core nouns, and verbs instead of merely swapping synonyms. Make the remaining post-brand turn or turns genuine replies, not checklist steps.");
@@ -1105,7 +1108,7 @@ function sourceFreeInventoryIssueRetryGuidance(
     options?.topicBound &&
     reasons.some((reason) => /semantic dialogue review/i.test(reason))
   ) {
-    corrections.push("For this topic-bound Dapital retry, do not invent a post, screenshot, message, group chat, source artifact, headline, sender, trader, friend, audience, or third-party conversation unless that exact object or participant is literal FACTS authority. Open with the direct FACTS event. Build the comedy only from Peter privately misunderstanding that event and Stewie correcting Peter; keep every fictional action, metaphor, mistake, and consequence owned by Peter or Stewie. The safe shape is: literal event, Peter's wrong interpretation, Stewie's correction, escalating two-character prop or analogy, literal mechanism, then the assigned integration ending. Never claim that an invented group, source, or artifact reported, discussed, copied, misunderstood, or reacted to the event.");
+    corrections.push("For this topic-bound Dapital retry, do not invent a post, screenshot, message, group chat, source artifact, headline, sender, trader, friend, audience, or third-party conversation unless that exact object or participant is literal FACTS authority. Open with the direct FACTS event. Build the comedy only from Peter privately misunderstanding that event and Stewie roasting Peter's private metaphor; keep every fictional action, metaphor, mistake, and consequence owned by Peter or Stewie. Do not literally correct, paraphrase, or re-explain the event during the comedy turns: reserve the full factual correction for the single contract-designated mechanism turn. After the fixed brand bridge, character-only reactions must mention no named event participant, market source, invented behavior, external consequence, or fresh mechanism. The two-sided closer may evaluate the documented mechanism, but must not attribute a motive, attitude, flex, trick, or other unsupported behavior to the named company. The safe shape is: literal event, Peter's private nonfactual misunderstanding, Stewie roasting only Peter, escalating two-character prop or analogy, one literal mechanism turn, fixed brand bridge, two character-only punchlines, then the fixed canonical CTA. Never claim that an invented group, source, or artifact reported, discussed, copied, misunderstood, or reacted to the event.");
   }
   if (
     companyId === "cluely" &&
@@ -1274,9 +1277,13 @@ export function sourceFreeInventoryRetryGuidanceByAngle(
     angleId: uniquelyBoundAngleId(item.angle),
   }));
   const corrections = angleIds.flatMap((angleId) => {
+    // A five-attempt production authoring envelope must not forget a hard
+    // correction merely because two later semantic rewrites failed for a
+    // different reason. Keep the same bounded envelope while carrying all
+    // prior reasons from that envelope into the next prompt.
     const recent = boundRejections
       .filter((entry) => entry.angleId === angleId)
-      .slice(-2);
+      .slice(-5);
     if (recent.length === 0) return [];
     const reasons = recent.flatMap((entry) => entry.item.reasons);
     const guidance = sourceFreeInventoryIssueRetryGuidance(companyId, reasons, {
@@ -2741,7 +2748,7 @@ export function inventoryDialogueReviewPrompt(
               const layout = contentOnly
                 ? "Turn 1 is the exact FACTS opener; turns 2-8 are one escalating, unmistakably Peter/Stewie-owned hypothetical comedy bit; turn 9 is the only literal mechanism explanation; turns 10-11 are character-only punchlines; turn 12 is the two-sided editorial question."
                 : "Turn 1 is the exact FACTS opener; turns 2-7 are one escalating, unmistakably Peter/Stewie-owned hypothetical comedy bit; turn 8 is the only literal mechanism explanation; turn 9 is the fixed canonical Dapital bridge; turns 10-11 are character-only reactions or punchlines; turn 12 is the fixed canonical CTA.";
-              return `(i) DAPITAL TOPIC INFORMATION OVERRIDE — script index ${entry.index}: ${curiosityRule} ${layout} The hypothetical bit must stay specific to the documented event and use I'd, imagine if, or if Peter tried; generic crypto jokes still fail. Do not treat a hypothetical as an event fact, and FAIL any invented post, screenshot, translation, chat, customs scene, source chain, market reaction, or consequence.`;
+              return `(i) DAPITAL TOPIC INFORMATION OVERRIDE — script index ${entry.index}: ${curiosityRule} ${layout} The hypothetical bit must stay specific to the documented event and use I'd, imagine if, or if Peter tried; generic crypto jokes still fail. Do not treat a hypothetical as an event fact, and FAIL any invented post, screenshot, translation, chat, customs scene, source chain, market reaction, or consequence. The fixed canonical CTA phrase 'best way to hop on' means the approved Dapital onboarding/download resource; deterministic canonical-copy and advice gates already validated it. Never reinterpret that fixed line as a trade, investment instruction, or promise, and never fail it on that basis.`;
             })
           : []),
       ].join("\n"),
