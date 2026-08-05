@@ -1015,6 +1015,28 @@ describe("news floors: fabricated numbers", () => {
     assert.deepEqual(topicEditorialNumericIssues(card), []);
   });
 
+  it("quarantines the production reverse-split card whose comedy inverts the receipted ratio", () => {
+    const card = {
+      topic_id: "dapital-2026-08-05-01",
+      headline: "BlackRock's Ethereum ETF is turning every 3 shares into 1.",
+      score: 0.9,
+      curiosity_seed: "BlackRock's spot Ethereum ETF will undergo a 1-for-3 reverse share split.",
+      comedy_axis: "Peter thinks BlackRock is giving investors three ETHA shares for the price of one; Stewie corrects him: every three shares become one.",
+      mechanism: "A reverse split consolidates every three ETHA shares into one, increasing the fund's per-share net asset value.",
+      closer: "Is BlackRock's 1-for-3 ETHA reverse split helpful transparency or bureaucratic overkill?",
+      niche_frame: "crypto: ETF share mechanics",
+      facts: [{
+        fact_id: "f-etha",
+        claim: "BlackRock's spot Ethereum ETF will undergo a 1-for-3 reverse share split in October.",
+        excerpt: "The split will consolidate every three ETHA shares into one, increasing the fund's per-share net asset value.",
+        source_url: "https://example.test/etha",
+        receipt_grade: "text_only",
+      }],
+    } as TopicCard;
+    const issues = topicEditorialNumericIssues(card);
+    assert.ok(issues.some((issue) => /comedy axis invents a free-share or price-of-one promotional ratio absent from FACTS/i.test(issue)));
+  });
+
   it("forbids unreceipted factual counts without blocking fictional character texture", () => {
     const noNumberFacts = ["AWS allows Superblocks to run inside customers' private clouds."];
     for (const line of [

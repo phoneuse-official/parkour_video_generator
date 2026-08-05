@@ -886,17 +886,34 @@ function visibleTopicFactClaims(topic: TopicCard): string[] {
 
 /**
  * The distiller's editorial fields are suggestions, not authority. Quarantine
- * a topic before authoring when its headline/seed/mechanism/closer already
- * changes a receipted number, unit, qualifier, direction, or counted object.
+ * a topic before authoring when its headline/seed/comedy/mechanism/closer
+ * already changes a receipted number, unit, qualifier, direction, or counted
+ * object. Comedy is not factual authority, but the deterministic fact rail
+ * still evaluates the final spoken joke; an unsafe numeric inversion in the
+ * card otherwise makes every paid rewrite unwritable.
  * Otherwise the writer receives mutually exclusive instructions (for example
  * a headline saying "tripled" while FACTS say "more than three times") and
  * every bounded retry is guaranteed to fail the deterministic fact rail.
  */
 export function topicEditorialNumericIssues(topic: TopicCard): string[] {
-  return validateTopicBoundScriptFacts(
-    [topic.headline, topic.curiosity_seed, topic.mechanism, topic.closer].join("\n"),
+  const issues = validateTopicBoundScriptFacts(
+    [topic.headline, topic.curiosity_seed, topic.comedy_axis, topic.mechanism, topic.closer].join("\n"),
     visibleTopicFactClaims(topic),
   );
+  const comedy = topic.comedy_axis.normalize("NFKC").replace(/\s+/g, " ").trim();
+  const facts = visibleTopicFactClaims(topic).join(" ");
+  // A character-owned misunderstanding is still spoken copy. If the card
+  // itself asks the writer to turn a consolidation into a free-share or
+  // buy-N-for-one offer, the unchanged profit and number/object rails will
+  // correctly reject every candidate. Quarantine that unwritable editorial
+  // seed before any provider call unless the literal FACTS authorize it.
+  const promotionalRatioInversion = /\b(?:free\s+(?:money|shares?|tokens?)|(?:shares?|tokens?)\s+for\s+(?:the\s+)?price\s+of\s+(?:one|1)|buy\s+(?:one|1)\s+get\s+\w+\s+free)\b/i;
+  if (promotionalRatioInversion.test(comedy) && !promotionalRatioInversion.test(facts)) {
+    issues.push(
+      "topic-card comedy axis invents a free-share or price-of-one promotional ratio absent from FACTS",
+    );
+  }
+  return issues;
 }
 
 /** Read the freshest valid card: today's UTC file, then yesterday's (an
