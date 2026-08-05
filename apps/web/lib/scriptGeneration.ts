@@ -1024,6 +1024,13 @@ function sourceFreeInventoryIssueRetryGuidance(
   if (reasons.some((reason) => /topic-bound script (?:names numbers absent|restates a FACTS number|drops or changes a FACTS numeric qualifier|drops or reverses a FACTS numeric direction|attaches a FACTS number)/i.test(reason))) {
     corrections.push("For this topic-bound Gxx, copy each needed numeric token with the exact original digits and punctuation from its own FACTS block—for example 288% and $2.03 billion, never 'two eighty-eight percent' or 'two point three billion.' Keep it only inside a short literal factual clause that preserves the exact counted noun, complete unit, qualifier, and direction. Never reuse a FACTS number as a joke, metaphor, calendar prop, ranking, or count of a different object. Never use it as a duration either. A digit inside an allowed decimal is not independently allowed: $5.8 billion does not authorize 5, $5 billion, five years, five consoles, or any standalone five. Scan every digit and number word before returning the retry; if the complete claim is not in this Gxx FACTS block, delete it. If a number is not essential, omit it; the mechanism-paradox hook may lead before the exact FACTS appear later.");
   }
+  if (
+    companyId === "dapital" &&
+    options?.topicBound &&
+    reasons.some((reason) => /topic-bound script (?:names numbers absent|restates a FACTS number|drops or changes a FACTS numeric qualifier|drops or reverses a FACTS numeric direction|attaches a FACTS number)/i.test(reason))
+  ) {
+    corrections.push("Do not infer or calculate a multiplier from a ratio, consolidation, split, reverse split, percentage, or before-and-after quantity. In particular, 'every three shares become one' does not authorize triple, tripled, triples, tripling, three times, 3x, or a claim that value, price, NAV, ownership, or returns tripled. If the FACTS literally say every three shares become one, repeat only that relationship; if they separately say per-share NAV increases, keep that as a separate qualitative clause. Use multiplier wording only when that exact multiplier word is literal authority in FACTS.");
+  }
   if (reasons.some((reason) => /topic-bound Cluely script uses counts absent from its FACTS receipts/i.test(reason))) {
     corrections.push("This Cluely topic's FACTS contain no authorized count. For this bounded retry, delete every digit, spelled-out count, ordinal, percentage, or multiplier everywhere, including character jokes; do not swap one count for another. Keep the receipted mechanism unchanged and make the comedy nonnumeric.");
   }
@@ -1092,6 +1099,13 @@ function sourceFreeInventoryIssueRetryGuidance(
     corrections.push(companyId === "dapital"
       ? "Rebuild around one clear cast and source chain. Keep people, posts, summaries, and counts consistent; if something changes, explain it in the dialogue. Make turns 3-8 add distinct beats instead of repeating missing context. Discovering that the speaker's own summary was wrong, redoing a comparison, or changing a conclusion is a sufficient consequence; do not invent external harm. Keep humor grounded, referents clear, and resolve the same scene in natural spoken English."
       : "Use idiomatic spoken English throughout; remove forced object comparisons and surreal metaphors, keep each referent clear, and make humor come from recognizable behavior. Replace the scene, core nouns, and verbs instead of merely swapping synonyms. Make the remaining post-brand turn or turns genuine replies, not checklist steps.");
+  }
+  if (
+    companyId === "dapital" &&
+    options?.topicBound &&
+    reasons.some((reason) => /semantic dialogue review/i.test(reason))
+  ) {
+    corrections.push("For this topic-bound Dapital retry, do not invent a post, screenshot, message, group chat, source artifact, headline, sender, trader, friend, audience, or third-party conversation unless that exact object or participant is literal FACTS authority. Open with the direct FACTS event. Build the comedy only from Peter privately misunderstanding that event and Stewie correcting Peter; keep every fictional action, metaphor, mistake, and consequence owned by Peter or Stewie. The safe shape is: literal event, Peter's wrong interpretation, Stewie's correction, escalating two-character prop or analogy, literal mechanism, then the assigned integration ending. Never claim that an invented group, source, or artifact reported, discussed, copied, misunderstood, or reacted to the event.");
   }
   if (
     companyId === "cluely" &&

@@ -239,6 +239,29 @@ describe("A7(a) hook-clash retry guidance", () => {
     assert.match(guidance, /mechanism-paradox hook may lead before the exact FACTS appear later/i);
   });
 
+  it("turns the production reverse-split failures into an exact two-character rewrite", () => {
+    const guidance = sourceFreeInventoryRetryGuidanceByAngle(
+      "dapital",
+      [{
+        angle: "G31 — Three Shares Walk Into a Blender",
+        reasons: [
+          "topic-bound script restates a FACTS number with a unit or magnitude the FACTS never used: tripled",
+          "semantic dialogue review failed: Turn 1 invents a chat that already has the event wrong; Turn 10 introduces an invented group chat.",
+        ],
+      }],
+      ["G31"],
+      ["ALPHA"],
+      { topicBoundAngleIds: ["G31"] },
+    );
+    assert.match(guidance, /Do not infer or calculate a multiplier from a ratio, consolidation, split, reverse split/i);
+    assert.match(guidance, /every three shares become one.*does not authorize triple, tripled, triples, tripling, three times, 3x/i);
+    assert.match(guidance, /per-share NAV increases.*separate qualitative clause/i);
+    assert.match(guidance, /do not invent a post, screenshot, message, group chat, source artifact/i);
+    assert.match(guidance, /Open with the direct FACTS event/i);
+    assert.match(guidance, /Peter privately misunderstanding that event and Stewie correcting Peter/i);
+    assert.match(guidance, /Never claim that an invented group, source, or artifact reported, discussed, copied, misunderstood, or reacted/i);
+  });
+
   it("preserves an evergreen fictional scene while removing unsupported product outcomes", () => {
     const guidance = sourceFreeInventoryRetryGuidanceByAngle(
       "dapital",
