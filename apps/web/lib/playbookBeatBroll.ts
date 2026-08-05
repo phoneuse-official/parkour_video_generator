@@ -886,9 +886,9 @@ async function brollForSegment(params: {
   segmentIndex?: number;
   revealIndex?: number;
   totalSegments?: number;
-  /** Topic-card hooks carry an exact event advantage. They must attempt their
-   * reserved semantic still before any broad hook library search, and a
-   * failed still must not degrade to a weakly related generic clip. */
+  /** Topic-card lines carry an exact event advantage. They must attempt their
+   * reserved semantic still before any broad library search, and a failed
+   * still must not degrade to a weakly related or promotional clip. */
   forceContractAiFirst?: boolean;
 }): Promise<FrameBroll | null> {
   const { playbook } = params;
@@ -1090,14 +1090,13 @@ async function brollForSegment(params: {
   return generated;
 }
 
-export function topicNewsHookRequiresAiFirst(
+export function topicNewsLineRequiresAiFirst(
   contract: ExclusiveVisualContract | undefined,
   line: ExclusiveVisualContractLine | undefined,
 ): boolean {
   return Boolean(
     contract?.topicId?.trim() &&
-    line?.slot === "hook_graphic" &&
-    line.assetIds.length === 0 &&
+    line?.assetIds.length === 0 &&
     exclusiveContractLineAllowsAiFallback(line),
   );
 }
@@ -1517,7 +1516,7 @@ export async function applyPlaybookBrollToFrameProps(
           isPreReveal: isPreReveal(index),
           preferGeneratedConcept: !legacyRequiredAiUsed && index > 0 && index !== revealIndex && index < inputProps.segments.length - 1,
           contractLine,
-          forceContractAiFirst: topicNewsHookRequiresAiFirst(qualityContract, contractLine),
+          forceContractAiFirst: topicNewsLineRequiresAiFirst(qualityContract, contractLine),
         });
         if (brollRaw?.source === "generated") {
           legacyRequiredAiUsed = true;

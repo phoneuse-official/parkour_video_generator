@@ -179,6 +179,15 @@ before(async () => {
       rightsStatus: "official_brand_content",
       group: "official_v5",
     },
+    {
+      clipId: "official-cluely-ai-backseat-decoy",
+      slot: "concept_visual",
+      summary: "AI took the wheel while gaming moved into the backseat",
+      semanticTags: ["ai", "wheel", "gaming", "backseat"],
+      creatorHandle: "trycluely",
+      rightsStatus: "official_brand_content",
+      group: "official_v5",
+    },
     ...["contract-cluely-proof", "decoy-cluely-proof"].map((clipId): FixtureClip => ({
       clipId,
       slot: "proof_source",
@@ -532,7 +541,7 @@ test("Cluely keeps edgy spoken copy but sends a moderation-safe visual prompt", 
   assert.doesNotMatch(prompt, /lobotomy|raw-dogg|\bshit\b|\bin bed\b/i);
 });
 
-test("topic news hooks require their event visual before any broad hook library", () => {
+test("every topic news line requires its event visual before any broad library", () => {
   const line: ExclusiveVisualContract["lines"][number] = {
     lineNumber: 1,
     spokenText: "AMD data center revenue reached $6.7 billion.",
@@ -542,7 +551,7 @@ test("topic news hooks require their event visual before any broad hook library"
     assetIds: [],
     allowAiConcept: true,
   };
-  assert.equal(playbookModule.topicNewsHookRequiresAiFirst({
+  const topicContract: ExclusiveVisualContract = {
     version: "golden-v1",
     companyId: "cluely",
     referenceId: "G01",
@@ -551,9 +560,15 @@ test("topic news hooks require their event visual before any broad hook library"
     errors: [],
     lines: [line],
     topicId: "cluely-2026-08-05-01",
-  }, line), true);
-  assert.equal(playbookModule.topicNewsHookRequiresAiFirst(undefined, line), false);
-  assert.equal(playbookModule.topicNewsHookRequiresAiFirst({
+  };
+  assert.equal(playbookModule.topicNewsLineRequiresAiFirst(topicContract, line), true);
+  assert.equal(playbookModule.topicNewsLineRequiresAiFirst(topicContract, {
+    ...line,
+    lineNumber: 2,
+    slot: "concept_visual",
+  }), true);
+  assert.equal(playbookModule.topicNewsLineRequiresAiFirst(undefined, line), false);
+  assert.equal(playbookModule.topicNewsLineRequiresAiFirst({
     version: "golden-v1",
     companyId: "cluely",
     referenceId: "G01",
@@ -794,6 +809,37 @@ test("Cluely speed fallback keeps an unrelated official wordmark off an AI conce
       process.env.PARKOURFORGE_SKIP_FINAL_GATE = originalSkipFinalGate;
     }
     playbook.beatBroll.officialMinScore = originalOfficialMinScore;
+  }
+});
+
+test("topic speed fallback never substitutes a promotional clip for a failed news still", async () => {
+  const rows = [
+    { speaker: "Stewie", text: "AI took the wheel while gaming moved into the backseat." },
+  ];
+  const qualityContract = {
+    ...contract("cluely", [{
+      ...rows[0],
+      expectation: "semantic",
+      slot: "concept_visual",
+      allowAiConcept: true,
+    }]),
+    topicId: "cluely-2026-08-05-01",
+  } satisfies ExclusiveVisualContract;
+  const originalSkipFinalGate = process.env.PARKOURFORGE_SKIP_FINAL_GATE;
+  process.env.PARKOURFORGE_SKIP_FINAL_GATE = "1";
+  try {
+    const rendered = await playbookModule.applyPlaybookBrollToFrameProps(
+      propsWithTimeline("cluely", rows),
+      qualityContract,
+    );
+    assert.equal(rendered.segments[0].broll, null);
+    assert.equal(rendered.segments[0].brolls?.length ?? 0, 0);
+  } finally {
+    if (originalSkipFinalGate === undefined) {
+      delete process.env.PARKOURFORGE_SKIP_FINAL_GATE;
+    } else {
+      process.env.PARKOURFORGE_SKIP_FINAL_GATE = originalSkipFinalGate;
+    }
   }
 });
 
