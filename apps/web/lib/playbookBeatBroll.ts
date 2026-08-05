@@ -886,6 +886,10 @@ async function brollForSegment(params: {
   segmentIndex?: number;
   revealIndex?: number;
   totalSegments?: number;
+  /** Topic-card hooks carry an exact event advantage. They must attempt their
+   * reserved semantic still before any broad hook library search, and a
+   * failed still must not degrade to a weakly related generic clip. */
+  forceContractAiFirst?: boolean;
 }): Promise<FrameBroll | null> {
   const { playbook } = params;
   const beatConfig = playbook.beatBroll!;
@@ -947,7 +951,7 @@ async function brollForSegment(params: {
         ? segmentIndex - revealIndex
         : -1;
       const tryLibraryFirst =
-        slot.librarySlot === "hook_graphic" ||
+        (!params.forceContractAiFirst && slot.librarySlot === "hook_graphic") ||
         (!params.isPreReveal && postRevealOrdinal >= 0 && (
           lateReveal || postRevealOrdinal % 2 === 1
         ));
@@ -985,6 +989,9 @@ async function brollForSegment(params: {
       return firstAttempt;
     }
     if (process.env.PARKOURFORGE_SKIP_FINAL_GATE === "1") {
+      if (params.forceContractAiFirst) {
+        return null;
+      }
       console.warn(
         `[playbookBeatBroll:${playbook.companyId}] contract AI line exhausted its one bounded speed-mode attempt; falling back to library`,
       );
@@ -1081,6 +1088,66 @@ async function brollForSegment(params: {
     return reference;
   }
   return generated;
+}
+
+export function topicNewsHookRequiresAiFirst(
+  contract: ExclusiveVisualContract | undefined,
+  line: ExclusiveVisualContractLine | undefined,
+): boolean {
+  return Boolean(
+    contract?.topicId?.trim() &&
+    line?.slot === "hook_graphic" &&
+    line.assetIds.length === 0 &&
+    exclusiveContractLineAllowsAiFallback(line),
+  );
+}
+
+const SEMANTIC_REUSE_STOP_WORDS = new Set([
+  "about", "after", "again", "before", "from", "have", "into", "just",
+  "more", "that", "their", "then", "this", "with", "would", "your",
+]);
+
+function semanticReuseTokens(text: string): Set<string> {
+  return new Set(
+    text.toLowerCase().match(/[a-z0-9]+/g)?.filter((token) =>
+      token.length >= 4 && !SEMANTIC_REUSE_STOP_WORDS.has(token)
+    ) ?? [],
+  );
+}
+
+/** Reuse an already-paid generated still only when its original prompt shares
+ * a concrete token with the uncovered line. This fills bounded AI-budget gaps
+ * without buying another image or pasting a generic brand/library panel. */
+export function priorGeneratedBrollForSemanticReuse(params: {
+  priorSegments: readonly FrameSegment[];
+  spokenText: string;
+  startFrame: number;
+  endFrame: number;
+}): FrameBroll | null {
+  const wanted = semanticReuseTokens(params.spokenText);
+  if (wanted.size === 0) return null;
+  let best: { broll: FrameBroll; overlap: number; recency: number } | null = null;
+  for (let segmentIndex = params.priorSegments.length - 1; segmentIndex >= 0; segmentIndex -= 1) {
+    const segment = params.priorSegments[segmentIndex];
+    const brolls = segment.brolls?.length ? segment.brolls : segment.broll ? [segment.broll] : [];
+    for (const broll of brolls) {
+      if (broll.source !== "generated") continue;
+      const offered = semanticReuseTokens(`${broll.query ?? ""} ${broll.title ?? ""}`);
+      const overlap = [...wanted].filter((token) => offered.has(token)).length;
+      if (overlap === 0) continue;
+      if (!best || overlap > best.overlap || (overlap === best.overlap && segmentIndex > best.recency)) {
+        best = { broll, overlap, recency: segmentIndex };
+      }
+    }
+  }
+  if (!best) return null;
+  return {
+    ...best.broll,
+    startFrame: params.startFrame,
+    endFrame: params.endFrame,
+    query: `${best.broll.query ?? "generated"} | bounded semantic reuse`,
+    title: `${best.broll.title ?? "Generated B-roll"} (semantic reuse)`,
+  };
 }
 
 /** Every segment that can host a full-length panel gets one — dapital's rule
@@ -1441,6 +1508,7 @@ export async function applyPlaybookBrollToFrameProps(
           isPreReveal: isPreReveal(index),
           preferGeneratedConcept: !legacyRequiredAiUsed && index > 0 && index !== revealIndex && index < inputProps.segments.length - 1,
           contractLine,
+          forceContractAiFirst: topicNewsHookRequiresAiFirst(qualityContract, contractLine),
         });
         if (brollRaw?.source === "generated") {
           legacyRequiredAiUsed = true;
@@ -1460,6 +1528,18 @@ export async function applyPlaybookBrollToFrameProps(
         const prev = panels[panels.length - 1];
         if (prev) {
           prev.endFrame = Math.min(segment.durationInFrames, windowEnd);
+          continue;
+        }
+        const generatedReuse = exclusiveContractLineAllowsAiFallback(contractLine)
+          ? priorGeneratedBrollForSemanticReuse({
+              priorSegments: segments,
+              spokenText: segment.text,
+              startFrame: windowStart,
+              endFrame: windowEnd,
+            })
+          : null;
+        if (generatedReuse) {
+          panels.push(generatedReuse);
           continue;
         }
         const fallbackSlot = beatConfig.slots.find((s) => s.name === beatConfig.defaultSlot) ?? beatConfig.slots[0];

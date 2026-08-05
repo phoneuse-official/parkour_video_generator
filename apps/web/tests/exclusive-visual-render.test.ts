@@ -10,7 +10,7 @@ import {
 } from "../lib/beatTimeline";
 import { loadBrandPlaybook } from "../lib/brandPlaybook";
 import type { ExclusiveVisualContract } from "../lib/exclusiveVisualContract";
-import type { FrameSegment, MainCompositionInputProps } from "../lib/types";
+import type { FrameBroll, FrameSegment, MainCompositionInputProps } from "../lib/types";
 
 const originalLibraryRoot = process.env.DAPITAL_BROLL_LIBRARY_ROOT;
 const originalGeneratedDir = process.env.GENERATED_DIR;
@@ -530,6 +530,75 @@ test("Cluely keeps edgy spoken copy but sends a moderation-safe visual prompt", 
   assert.match(prompt, /nonsense/i);
   assert.match(prompt, /awkward conversation/i);
   assert.doesNotMatch(prompt, /lobotomy|raw-dogg|\bshit\b|\bin bed\b/i);
+});
+
+test("topic news hooks require their event visual before any broad hook library", () => {
+  const line: ExclusiveVisualContract["lines"][number] = {
+    lineNumber: 1,
+    spokenText: "AMD data center revenue reached $6.7 billion.",
+    expectation: "semantic",
+    slot: "hook_graphic",
+    visualIntent: "AMD data center revenue",
+    assetIds: [],
+    allowAiConcept: true,
+  };
+  assert.equal(playbookModule.topicNewsHookRequiresAiFirst({
+    version: "golden-v1",
+    companyId: "cluely",
+    referenceId: "G01",
+    scriptSha256: "fixture",
+    approved: true,
+    errors: [],
+    lines: [line],
+    topicId: "cluely-2026-08-05-01",
+  }, line), true);
+  assert.equal(playbookModule.topicNewsHookRequiresAiFirst(undefined, line), false);
+  assert.equal(playbookModule.topicNewsHookRequiresAiFirst({
+    version: "golden-v1",
+    companyId: "cluely",
+    referenceId: "G01",
+    scriptSha256: "fixture",
+    approved: true,
+    errors: [],
+    lines: [line],
+  }, line), false);
+});
+
+test("an uncovered contract line reuses only a semantically related paid still", () => {
+  const generated = (query: string, url: string): FrameBroll => ({
+    url,
+    startFrame: 0,
+    endFrame: 80,
+    source: "generated",
+    mediaType: "image",
+    query,
+  });
+  const priorSegments: FrameSegment[] = [
+    { ...segment(1, "Peter", "A generic interview", 100), brolls: [generated("generic interview laptop", "/generic.png")] },
+    { ...segment(2, "Stewie", "An Xbox funeral", 100), brolls: [generated("Xbox controller funeral crowd crying", "/funeral.png")] },
+    { ...segment(3, "Peter", "AMD capacity", 100), brolls: [generated("AMD data center AI capacity", "/amd.png")] },
+  ];
+  const funeral = playbookModule.priorGeneratedBrollForSemanticReuse({
+    priorSegments,
+    spokenText: "You would cry harder at that funeral.",
+    startFrame: 0,
+    endFrame: 70,
+  });
+  assert.equal(funeral?.url, "/funeral.png");
+  assert.equal(funeral?.endFrame, 70);
+  const amd = playbookModule.priorGeneratedBrollForSemanticReuse({
+    priorSegments,
+    spokenText: "Which AMD AI capacity story matters more?",
+    startFrame: 0,
+    endFrame: 90,
+  });
+  assert.equal(amd?.url, "/amd.png");
+  assert.equal(playbookModule.priorGeneratedBrollForSemanticReuse({
+    priorSegments,
+    spokenText: "A completely unrelated banana peel landed outside.",
+    startFrame: 0,
+    endFrame: 60,
+  }), null);
 });
 
 test("Dapital contract AI prompt supports a restrained metaphor while staying source-free", () => {
