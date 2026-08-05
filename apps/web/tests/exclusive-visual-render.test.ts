@@ -574,7 +574,7 @@ test("an uncovered contract line reuses only a semantically related paid still",
     query,
   });
   const priorSegments: FrameSegment[] = [
-    { ...segment(1, "Peter", "A generic interview", 100), brolls: [generated("generic interview laptop", "/generic.png")] },
+    { ...segment(1, "Peter", "A generic interview", 100), brolls: [generated("Peter generic interview laptop", "/generic.png")] },
     { ...segment(2, "Stewie", "An Xbox funeral", 100), brolls: [generated("Xbox controller funeral crowd crying", "/funeral.png")] },
     { ...segment(3, "Peter", "AMD capacity", 100), brolls: [generated("AMD data center AI capacity", "/amd.png")] },
   ];
@@ -596,6 +596,12 @@ test("an uncovered contract line reuses only a semantically related paid still",
   assert.equal(playbookModule.priorGeneratedBrollForSemanticReuse({
     priorSegments,
     spokenText: "A completely unrelated banana peel landed outside.",
+    startFrame: 0,
+    endFrame: 60,
+  }), null);
+  assert.equal(playbookModule.priorGeneratedBrollForSemanticReuse({
+    priorSegments,
+    spokenText: "Peter remembered an unrelated clown incident.",
     startFrame: 0,
     endFrame: 60,
   }), null);

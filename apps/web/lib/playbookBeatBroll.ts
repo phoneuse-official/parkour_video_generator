@@ -1105,6 +1105,10 @@ export function topicNewsHookRequiresAiFirst(
 const SEMANTIC_REUSE_STOP_WORDS = new Set([
   "about", "after", "again", "before", "from", "have", "into", "just",
   "more", "that", "their", "then", "this", "with", "would", "your",
+  // Render metadata and recurring characters are not content evidence. If
+  // they counted, any two unrelated Cluely jokes mentioning Peter could
+  // reuse the same still.
+  "broll", "cluely", "dapital", "generated", "meeting", "peter", "stewie",
 ]);
 
 function semanticReuseTokens(text: string): Set<string> {
