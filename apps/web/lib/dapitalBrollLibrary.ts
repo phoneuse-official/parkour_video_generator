@@ -92,10 +92,21 @@ const SEMANTIC_STOP_WORDS = new Set([
   "image", "content",
 ]);
 
+// Short domain entities carry more meaning than their length suggests. The
+// generic four-character floor otherwise makes an AMD/GPU/AI clip invisible
+// to an AMD/GPU/AI news line while preserving ordinary short filler words as
+// non-evidence.
+const SEMANTIC_SHORT_KEYWORDS = new Set([
+  "ai", "amd", "btc", "cex", "dex", "eth", "gpu", "llm",
+]);
+
 function substantiveSemanticKeywords(text: string): string[] {
   return [...new Set(
     (text.toLowerCase().match(/[a-z0-9]+/g) ?? [])
-      .filter((word) => word.length >= 4 && !SEMANTIC_STOP_WORDS.has(word)),
+      .filter((word) =>
+        (word.length >= 4 || SEMANTIC_SHORT_KEYWORDS.has(word)) &&
+        !SEMANTIC_STOP_WORDS.has(word)
+      ),
   )];
 }
 

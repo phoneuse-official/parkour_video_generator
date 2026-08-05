@@ -576,7 +576,8 @@ test("an uncovered contract line reuses only a semantically related paid still",
   const priorSegments: FrameSegment[] = [
     { ...segment(1, "Peter", "A generic interview", 100), brolls: [generated("Peter generic interview laptop", "/generic.png")] },
     { ...segment(2, "Stewie", "An Xbox funeral", 100), brolls: [generated("Xbox controller funeral crowd crying", "/funeral.png")] },
-    { ...segment(3, "Peter", "AMD capacity", 100), brolls: [generated("AMD data center AI capacity", "/amd.png")] },
+    { ...segment(3, "Peter", "Gaming took a backseat", 100), brolls: [generated("gaming console taking a backseat", "/backseat.png")] },
+    { ...segment(4, "Peter", "AMD capacity", 100), brolls: [generated("AMD data center AI capacity", "/amd.png")] },
   ];
   const funeral = playbookModule.priorGeneratedBrollForSemanticReuse({
     priorSegments,
@@ -588,7 +589,7 @@ test("an uncovered contract line reuses only a semantically related paid still",
   assert.equal(funeral?.endFrame, 70);
   const amd = playbookModule.priorGeneratedBrollForSemanticReuse({
     priorSegments,
-    spokenText: "Which AMD AI capacity story matters more?",
+    spokenText: "AI capacity boom or gaming taking a backseat: which story matters more for AMD?",
     startFrame: 0,
     endFrame: 90,
   });

@@ -1111,10 +1111,15 @@ const SEMANTIC_REUSE_STOP_WORDS = new Set([
   "broll", "cluely", "dapital", "generated", "meeting", "peter", "stewie",
 ]);
 
+const SEMANTIC_REUSE_SHORT_KEYWORDS = new Set([
+  "ai", "amd", "btc", "cex", "dex", "eth", "gpu", "llm",
+]);
+
 function semanticReuseTokens(text: string): Set<string> {
   return new Set(
     text.toLowerCase().match(/[a-z0-9]+/g)?.filter((token) =>
-      token.length >= 4 && !SEMANTIC_REUSE_STOP_WORDS.has(token)
+      (token.length >= 4 || SEMANTIC_REUSE_SHORT_KEYWORDS.has(token)) &&
+      !SEMANTIC_REUSE_STOP_WORDS.has(token)
     ) ?? [],
   );
 }

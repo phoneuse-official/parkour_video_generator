@@ -243,6 +243,37 @@ describe("topic-card news gates", () => {
     assert.equal(exclusiveContractLineAllowsAiFallback(contract.lines[0]), true);
   });
 
+  it("uses AI for a weakly related topic body clip instead of a lexical false positive", async () => {
+    const contract = await buildContract({
+      companyId: "dapital",
+      script: DAPITAL_NEWS_SCRIPT,
+      ctaTokens: ["ALPHA"],
+      topicScope: { topicId: CLUELY_TOPIC_ID, factClaims: DAPITAL_NEWS_FACTS },
+      loader: async (params) => {
+        if (params.slot === "product_bridge" || params.slot === "cta_card") {
+          return fullLibraryLoader(params);
+        }
+        const weak = libraryCandidate(params);
+        weak.clipId = `video-call-false-positive-${params.segment.lineNumber}`;
+        weak.summary = "A laptop displays a generic video conference call";
+        weak.semanticTags = ["meeting", "video_call", "screen"];
+        weak.keywordOverlap = 1;
+        weak.keywordCoverage = 0.16;
+        weak.matchedKeywords = ["called"];
+        return [weak];
+      },
+    });
+    assert.equal(contract.approved, true, contract.errors.join("; "));
+    const body = contract.lines.find((line) =>
+      line.expectation === "semantic" &&
+      line.slot !== "hook_graphic" &&
+      !line.continuePreviousVisual
+    );
+    assert.ok(body);
+    assert.deepEqual(body.assetIds, []);
+    assert.equal(exclusiveContractLineAllowsAiFallback(body), true);
+  });
+
   it("never reuses an official product asset as editorial news b-roll", async () => {
     const contentOnlyScript = CLUELY_NEWS_SCRIPT
       .replace(

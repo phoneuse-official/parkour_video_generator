@@ -1117,19 +1117,20 @@ export async function buildExclusiveVisualContract(params: {
     if (line.expectation === "semantic") {
       const gallery = strongGalleryByLine.get(line.lineNumber) ?? [];
       const fallback = semanticFallbackByLine.get(line.lineNumber) ?? [];
-      // Hook lines pick from the hook-ranked pool first (collected memes and
-      // shock clips over keyword-matched generic stock); other semantic lines
-      // keep strong-relevance first.
-      const primary = line.slot === "hook_graphic"
-        ? topicSourced
-          // A real news hook should open on the strongest literal/semantic
-          // match when one exists. A weak lexical match (for example a generic
-          // interview clip for an AMD revenue story) throws away the card's
-          // information advantage, so a topic hook goes to an AI concept
-          // instead of filling from the weak/retention pool.
-          ? gallery[0]
-          : diverseHookCandidate(fallback, `${scriptSha256}:${line.lineNumber}`, params.referenceId) ?? gallery[0]
-        : gallery[0] ?? fallback[0];
+      // A topic card's information advantage applies to its whole editorial
+      // body, not only the hook. A one-word weak match such as `called` ->
+      // `video call` must not replace a server-rack news beat. Strong gallery
+      // matches still win; true gaps use the bounded AI/reuse path.
+      let primary = topicSourced ? gallery[0] : gallery[0] ?? fallback[0];
+      if (!topicSourced && line.slot === "hook_graphic") {
+        // Evergreen hooks pick from the hook-ranked pool first (collected
+        // memes and shock clips over keyword-matched generic stock).
+        primary = diverseHookCandidate(
+          fallback,
+          `${scriptSha256}:${line.lineNumber}`,
+          params.referenceId,
+        ) ?? gallery[0];
+      }
       if (primary) {
         line.assetIds = [primary.clipId];
       } else if (line.allowAiConcept) {
