@@ -1721,6 +1721,12 @@ describe("script generation screening", () => {
     assert.match(cluelyRetry, /line-opening It/i);
     assert.match(cluelyRetry, /remaining post-brand turn or turns genuine replies/i);
     assert.doesNotMatch(cluelyRetry, /lines 8-11|at least two post-brand/i);
+    const topicNumericRetry = sourceFreeInventoryRetryGuidance("cluely", [
+      "topic-bound script names numbers absent from its FACTS receipts: 5",
+    ]);
+    assert.match(topicNumericRetry, /\$5\.8 billion does not authorize 5/i);
+    assert.match(topicNumericRetry, /Scan every digit and number word/i);
+    assert.match(topicNumericRetry, /Never use it as a duration either/i);
     const cluelyReviewPrompt = inventoryDialogueReviewPrompt("cluely", [INVENTORY_SHAPE_SCRIPT]);
     assert.match(cluelyReviewPrompt, /already passed deterministic canonical-copy checks/i);
     assert.match(cluelyReviewPrompt, /material-blocker threshold/i);

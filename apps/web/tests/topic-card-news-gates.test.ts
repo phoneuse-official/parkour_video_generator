@@ -591,6 +591,9 @@ describe("topic-card news gates", () => {
     assert.match(prompt, /never call one a scam, fraud, or criminal/i);
     assert.match(prompt, /must stay within that same Gxx FACTS block/i);
     assert.match(prompt, /Preserve its complete written unit/i);
+    assert.match(prompt, /\$5\.8 billion does not authorize 5/i);
+    assert.match(prompt, /Use no number, ordinal, rank, duration, or count as comedy texture/i);
+    assert.match(prompt, /taking a backseat, slowing, or declining never authorizes dead/i);
     assert.match(prompt, /weak seed generation cannot become a category-wide claim/i);
     assert.match(prompt, /mechanism paradox, or direct consequence grounded in its FACTS/i);
     assert.match(prompt, /HOOK-DEDUP REJECTION.*overrides the default number-first preference/i);
@@ -632,6 +635,9 @@ describe("topic-card news gates", () => {
     assert.match(brief, /Copy numeric tokens with their original digits and punctuation/);
     assert.match(brief, /288% and \$2\.03 billion/);
     assert.match(brief, /Preserve the complete unit/);
+    assert.match(brief, /\$5\.8 billion does not authorize 5/i);
+    assert.match(brief, /scan every digit and number word/i);
+    assert.match(brief, /taking a backseat, slowing, or declining never authorizes dead/i);
     assert.match(brief, /never turn a narrow failure/);
     assert.doesNotMatch(brief, /\[receipt:/);
     // Retained floor.
