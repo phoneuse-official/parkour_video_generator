@@ -196,6 +196,7 @@ describe("topic distill: prompt + schema", () => {
     assert.match(prompt, /question mark does not make an invented factual premise safe/i);
     assert.match(prompt, /report only a provocative quote or outcome.*SKIP that candidate/i);
     assert.match(prompt, /Never instruct the audience to comment, pick, drop, share, follow, download, send/i);
+    assert.match(prompt, /Choose 4-6 topics.*Evaluate every candidate/i);
     const cluelyPrompt = buildDistillPrompt({ companyId: "cluely", selected });
     assert.match(cluelyPrompt, /NEVER manufacture a hiring, interview, job-security, or career consequence/);
   });

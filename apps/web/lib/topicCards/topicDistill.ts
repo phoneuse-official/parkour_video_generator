@@ -244,7 +244,7 @@ export function buildDistillPrompt(params: {
     "- Every real-world cause, consequence, participant action, and industry implication in every field must be entailed by the cited FACTS. Character opinions, jokes, and questions are allowed only when clearly framed as opinions rather than new reported facts.",
     "- Preserve progress and modality qualifiers in substance. 'Another step toward decoupling' is not completed separation; 'aims to', 'designed to', 'may', and 'could' are not guarantees or accomplished outcomes. When a receipt says 'step toward(s)', keep those words in mechanism instead of upgrading them to 'separates', 'fully decouples', 'makes independent', or 'allows swapping'.",
     "",
-    `Choose at most ${TOPICS_PER_CARD} topics, ranked by meme-ability (meme_score). Skip candidates that cannot carry a real argument.`,
+    `Choose 4-${TOPICS_PER_CARD} topics when at least 4 candidates contain a receipt-backed mechanism, ranked by meme-ability (meme_score). Evaluate every candidate instead of stopping after the first one or two. Return fewer than 4 only when the supplied receipts truly cannot support 4 mechanisms; skip any candidate that cannot carry a real argument rather than inventing the missing mechanism.`,
     "Candidates:",
   ];
   params.selected.forEach(({ candidate, preScore }, index) => {

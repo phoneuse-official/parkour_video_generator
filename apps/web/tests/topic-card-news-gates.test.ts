@@ -876,6 +876,25 @@ describe("news floors: fabricated numbers", () => {
     assert.deepEqual(validateTopicBoundScriptFacts(DAPITAL_NEWS_SCRIPT, DAPITAL_NEWS_FACTS), []);
   });
 
+  it("keeps adjacent numeric claims from stealing each other's units", () => {
+    const facts = [
+      "Driven by demand for AI capacity, AMD data center revenue reached $6.7 billion, jumping 107 percent from the year before.",
+    ];
+    assert.deepEqual(
+      validateTopicBoundScriptFacts(
+        "Stewie: AMD data center revenue reached $6.7 billion, jumping 107 percent from the year before.",
+        facts,
+      ),
+      [],
+    );
+    assert.ok(
+      validateTopicBoundScriptFacts(
+        "Stewie: AMD data center revenue reached $6.7 percent, jumping 107 percent from the year before.",
+        facts,
+      ).some((issue) => /unit or magnitude/.test(issue)),
+    );
+  });
+
   it("forbids unreceipted factual counts without blocking fictional character texture", () => {
     const noNumberFacts = ["AWS allows Superblocks to run inside customers' private clouds."];
     for (const line of [

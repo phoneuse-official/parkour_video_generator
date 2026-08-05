@@ -369,7 +369,13 @@ function forwardQuantifiedTokens(
   skipNumericWords = false,
 ): string[] {
   const nouns: string[] = [];
-  const tail = text.slice(offset, offset + 90);
+  let tail = text.slice(offset, offset + 90);
+  // Keep attachment context inside the current sentence/card field. Counted
+  // nouns may legitimately sit beyond a neighbouring number ("$70m vanished
+  // from nearly 1,200 wallets"), so the narrower unit scan below—not this
+  // noun scan—stops at the next numeric claim.
+  const sentenceBoundary = tail.search(/[.!?\n]/u);
+  if (sentenceBoundary >= 0) tail = tail.slice(0, sentenceBoundary);
   for (const match of tail.matchAll(/[A-Za-z][A-Za-z'’]*/g)) {
     const stem = stemToken(match[0]);
     if (NUMERIC_WINDOW_SKIP.has(stem) || NUMERIC_WINDOW_SKIP.has(match[0].toLowerCase())) continue;
@@ -380,9 +386,28 @@ function forwardQuantifiedTokens(
   return nouns;
 }
 
+function forwardMagnitudeTokens(text: string, offset: number): string[] {
+  let tail = text.slice(offset, offset + 90);
+  const sentenceBoundary = tail.search(/[.!?\n]/u);
+  if (sentenceBoundary >= 0) tail = tail.slice(0, sentenceBoundary);
+  // A neighbouring claim must not donate its unit to the current number. In
+  // "$6.7 billion, jumping 107 percent" the first signature is USD+billion,
+  // never USD+billion+percent.
+  const nextNumericClaim = tail.search(/(?:[$€£]\s*)?\d[\d,]*(?:\.\d+)?/u);
+  if (nextNumericClaim >= 0) tail = tail.slice(0, nextNumericClaim);
+  return forwardQuantifiedTokens(tail, 0, false);
+}
+
 function quantifiedTokens(text: string, start: number, end = start): string[] {
   const before: string[] = [];
-  const head = text.slice(Math.max(0, start - 90), start);
+  let head = text.slice(Math.max(0, start - 90), start);
+  const sentenceBoundary = Math.max(
+    head.lastIndexOf("."),
+    head.lastIndexOf("!"),
+    head.lastIndexOf("?"),
+    head.lastIndexOf("\n"),
+  );
+  if (sentenceBoundary >= 0) head = head.slice(sentenceBoundary + 1);
   for (const match of head.matchAll(/[A-Za-z][A-Za-z'’]*/g)) {
     const stem = stemToken(match[0]);
     if (NUMERIC_WINDOW_SKIP.has(stem) || NUMERIC_WINDOW_SKIP.has(match[0].toLowerCase())) continue;
@@ -475,12 +500,11 @@ function numericClaims(text: string): NumericClaim[] {
     const start = match.index ?? 0;
     const end = start + match[0].length;
     const nouns = quantifiedTokens(normalized, start, end);
-    const forwardNouns = forwardQuantifiedTokens(normalized, end);
     const currencySymbol = /([$€£])\s*$/.exec(
       normalized.slice(Math.max(0, start - 3), start),
     )?.[1] ?? "";
     const value = normalizedNumberValue(match[0]);
-    const magnitude = unitSignatureOf(forwardNouns, currencySymbol);
+    const magnitude = unitSignatureOf(forwardMagnitudeTokens(normalized, end), currencySymbol);
     claims.push({
       value,
       magnitude,
