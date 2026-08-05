@@ -1111,10 +1111,25 @@ function sourceFreeInventoryIssueRetryGuidance(
     corrections.push("For this topic-bound Dapital retry, do not invent a post, screenshot, message, group chat, source artifact, headline, sender, trader, friend, audience, or third-party conversation unless that exact object or participant is literal FACTS authority. Open with the direct FACTS event. Build the comedy only from Peter privately misunderstanding that event and Stewie roasting Peter's private metaphor; keep every fictional action, metaphor, mistake, and consequence owned by Peter or Stewie. Do not literally correct, paraphrase, or re-explain the event during the comedy turns: reserve the full factual correction for the single contract-designated mechanism turn. After the fixed brand bridge, character-only reactions must mention no named event participant, market source, invented behavior, external consequence, or fresh mechanism. The two-sided closer may evaluate the documented mechanism, but must not attribute a motive, attitude, flex, trick, or other unsupported behavior to the named company. The safe shape is: literal event, Peter's private nonfactual misunderstanding, Stewie roasting only Peter, escalating two-character prop or analogy, one literal mechanism turn, fixed brand bridge, two character-only punchlines, then the fixed canonical CTA. Never claim that an invented group, source, or artifact reported, discussed, copied, misunderstood, or reacted to the event.");
   }
   if (
+    companyId === "dapital" &&
+    options?.topicBound &&
+    reasons.some((reason) => /unsupported pronoun-based product capability|unsupported capability|product market-authority|deterministic guarantee/i.test(reason))
+  ) {
+    corrections.push("For this topic-bound Dapital retry, the fixed line-9 bridge is the final product statement. Lines 10-11 must close only Peter and Stewie's private joke, with Peter or Stewie as the explicit grammatical subject. Do not use It, This, That, They, Its, the app, the feed, the wallet, the handle, the feature, funding, payments, or the named event company after the bridge; those words can be misread as a fresh Dapital or third-party capability. Add no new result, prediction, authority, convenience, timing, availability, or performance claim after line 9. Line 12 remains the exact canonical CTA.");
+  }
+  if (
     companyId === "cluely" &&
     reasons.some((reason) => /crude|dirty|savage|too mild|light teasing|clean process narration|polite observation/i.test(reason))
   ) {
     corrections.push("The front half failed the retention voice. Make line 2 an unmistakably savage roast or dirty double meaning about Peter's or Stewie's own answer, panic, or reasoning. Make turns 3-8 escalate that same embarrassment through slang, status loss, and adult double meaning instead of clean process narration. Keep every target and invented action inside Peter and Stewie: do not invent a panel, interviewer, recruiter, client, company, audience, policy, quote, or outcome just to make the joke harsher.");
+  }
+  if (
+    companyId === "cluely" &&
+    reasons.some((reason) =>
+      /unexplained prior number|number mistake|fumbled numbers|repeatedly restate.*number|panic-and-number|middle feel circular|immediate consequence remains unresolved|rhetorical (?:blame|comparison) question/i.test(reason)
+    )
+  ) {
+    corrections.push("For this fictional number-fumble scene, establish exactly two character-owned values in order: Stewie first says one value, then explicitly admits the corrected value. Never make a note, interviewer, panel, report, or other outside source assert either value. After the correction, do not introduce a third value or repeat the same panic beat. Use the next turns for a new consequence and decision: Stewie identifies which answer must change and says what he will redo. Resolve that immediate scene before the ending; if this is content-only, the final two-sided question must name the concrete choice between rechecking the answer and bluffing, not ask who is to blame or merely compare embarrassment.");
   }
   if (
     companyId === "cluely" &&

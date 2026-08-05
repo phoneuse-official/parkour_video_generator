@@ -1727,6 +1727,25 @@ describe("script generation screening", () => {
     assert.match(topicNumericRetry, /\$5\.8 billion does not authorize 5/i);
     assert.match(topicNumericRetry, /Scan every digit and number word/i);
     assert.match(topicNumericRetry, /Never use it as a duration either/i);
+    const cluelyNumberFumbleRetry = sourceFreeInventoryRetryGuidanceByAngle("cluely", [{
+      angle: "G30 — Fumbled Numbers",
+      reasons: [
+        "semantic dialogue review failed: Turn 8 introduces an unexplained prior number. Turn 12 ends on a rhetorical blame question and the immediate consequence remains unresolved.",
+      ],
+    }], ["G30"], CLUELY_CTAS, { contentOnlyAngleIds: ["G30"] });
+    assert.match(cluelyNumberFumbleRetry, /exactly two character-owned values in order/i);
+    assert.match(cluelyNumberFumbleRetry, /Never make a note, interviewer, panel, report, or other outside source assert either value/i);
+    assert.match(cluelyNumberFumbleRetry, /choice between rechecking the answer and bluffing/i);
+    const dapitalPostBridgeRetry = sourceFreeInventoryRetryGuidanceByAngle("dapital", [{
+      angle: "G34 — Handles Now, Wallet Later",
+      reasons: [
+        "source-free inventory adds an unsupported pronoun-based product capability after the brand bridge",
+        "source-free Dapital inventory contains a deterministic guarantee, incentive, or product market-authority claim",
+      ],
+    }], ["G34"], DAPITAL_CTAS, { topicBoundAngleIds: ["G34"] });
+    assert.match(dapitalPostBridgeRetry, /line-9 bridge is the final product statement/i);
+    assert.match(dapitalPostBridgeRetry, /Peter or Stewie as the explicit grammatical subject/i);
+    assert.match(dapitalPostBridgeRetry, /Do not use It, This, That, They, Its/i);
     const cluelyReviewPrompt = inventoryDialogueReviewPrompt("cluely", [INVENTORY_SHAPE_SCRIPT]);
     assert.match(cluelyReviewPrompt, /already passed deterministic canonical-copy checks/i);
     assert.match(cluelyReviewPrompt, /material-blocker threshold/i);
