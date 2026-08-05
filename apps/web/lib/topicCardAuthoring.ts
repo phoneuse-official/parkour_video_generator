@@ -236,6 +236,17 @@ const NUMERIC_WINDOW_SKIP: ReadonlySet<string> = new Set([
   "every", "each", "up", "out", "as", "so", "who", "which", "when", "while",
 ]);
 
+/** Concrete topic objects that turn an otherwise ordinary cardinal into a
+ * factual count. Keep this shared with the direct-object matcher below: a
+ * receipted `12 tokens` must never authorize an authored `12 lawsuits`, even
+ * when both sentences happen to mention the same company or event. */
+const FACTUAL_COUNT_NOUNS: ReadonlySet<string> = new Set([
+  "act", "app", "business", "busines", "businesse", "candidate", "chatbot", "company", "companie", "customer",
+  "deepfake", "employee", "enterprise", "executive", "interview", "job", "lab",
+  "label", "law", "lawsuit", "model", "obligation", "organization", "person", "people",
+  "platform", "recruiter", "report", "revenue", "rule", "study", "survey", "token", "tool", "user", "wallet", "worker",
+]);
+
 /** Word-numbers a writer reaches for when inventing a statistic. Deliberately
  * small — this is a claim detector, not a general number parser. */
 const WORD_NUMBER_VALUES: Readonly<Record<string, string>> = {
@@ -316,6 +327,10 @@ type NumericClaim = {
   direction: "negative" | "positive" | "neutral";
   /** Nearby stemmed content tokens describing what the number quantifies. */
   nouns: readonly string[];
+  /** A concrete count object immediately after the number, when present. This
+   * is deliberately narrower than `nouns`: broad context may cross a receipt
+   * sentence, but an explicit `12 lawsuits` cannot borrow `tokens` from it. */
+  countedNouns: readonly string[];
   /** Human-readable form for the error message. */
   label: string;
 };
@@ -399,9 +414,18 @@ function forwardMagnitudeTokens(text: string, offset: number): string[] {
   return forwardQuantifiedTokens(tail, 0, false);
 }
 
-function quantifiedTokens(text: string, start: number, end = start): string[] {
+function quantifiedTokens(
+  text: string,
+  start: number,
+  end = start,
+  subjectLookbackTokens = 3,
+): string[] {
   const before: string[] = [];
-  let head = text.slice(Math.max(0, start - 90), start);
+  // Receipts often put the subject in the preceding sentence, then interpose a
+  // comparison (`up from $5.8 billion in Q1`) before the reported percentage.
+  // Retain enough source text to reach that subject; the token-count slice
+  // below remains the actual authorization boundary for authored scripts.
+  let head = text.slice(Math.max(0, start - 240), start);
   const fieldBoundary = head.lastIndexOf("\n");
   if (fieldBoundary >= 0) head = head.slice(fieldBoundary + 1);
   for (const match of head.matchAll(/[A-Za-z][A-Za-z'’]*/g)) {
@@ -411,12 +435,32 @@ function quantifiedTokens(text: string, start: number, end = start): string[] {
     before.push(stem);
   }
   const nouns: string[] = [];
-  for (const noun of before.slice(-3)) {
+  for (const noun of before.slice(-subjectLookbackTokens)) {
     if (!nouns.includes(noun)) nouns.push(noun);
   }
+  const nounLimit = Math.max(6, subjectLookbackTokens + 3);
   for (const stem of forwardQuantifiedTokens(text, end, true)) {
     if (!nouns.includes(stem)) nouns.push(stem);
-    if (nouns.length >= 6) break;
+    if (nouns.length >= nounLimit) break;
+  }
+  return nouns;
+}
+
+function directCountedNouns(text: string, offset: number): string[] {
+  let tail = text.slice(offset, offset + 72);
+  const boundary = tail.search(/[.!?;:\n]/u);
+  if (boundary >= 0) tail = tail.slice(0, boundary);
+  const nextNumericClaim = tail.search(/(?:[$€£]\s*)?\d[\d,]*(?:\.\d+)?/u);
+  if (nextNumericClaim >= 0) tail = tail.slice(0, nextNumericClaim);
+  const nouns: string[] = [];
+  for (const match of tail.matchAll(/[A-Za-z][A-Za-z'’]*/g)) {
+    const lowered = match[0].toLowerCase();
+    const stem = stemToken(match[0]);
+    if (NUMERIC_WINDOW_SKIP.has(stem) || NUMERIC_WINDOW_SKIP.has(lowered)) continue;
+    if (WORD_NUMBER_VALUES[stem] !== undefined || NUMERIC_MAGNITUDES[stem] !== undefined) continue;
+    if (!FACTUAL_COUNT_NOUNS.has(stem)) continue;
+    if (!nouns.includes(stem)) nouns.push(stem);
+    if (nouns.length >= 2) break;
   }
   return nouns;
 }
@@ -482,7 +526,10 @@ function unitSignatureOf(nouns: readonly string[], currencySymbol = ""): string 
  * spelled-out forms ("nine out of ten", "half of all", "double"). Plain scene
  * counts ("four screenshots", "forty pages") are deliberately NOT claims — the
  * rail exists to stop invented statistics, not to ban ordinary speech. */
-function numericClaims(text: string): NumericClaim[] {
+function numericClaims(
+  text: string,
+  options: { subjectLookbackTokens?: number } = {},
+): NumericClaim[] {
   const normalized = text
     .normalize("NFKC")
     .replace(ZERO_WIDTH_MARKS, "")
@@ -495,7 +542,7 @@ function numericClaims(text: string): NumericClaim[] {
   for (const match of normalized.matchAll(/\d[\d,]*(?:\.\d+)?/g)) {
     const start = match.index ?? 0;
     const end = start + match[0].length;
-    const nouns = quantifiedTokens(normalized, start, end);
+    const nouns = quantifiedTokens(normalized, start, end, options.subjectLookbackTokens ?? 3);
     const currencySymbol = /([$€£])\s*$/.exec(
       normalized.slice(Math.max(0, start - 3), start),
     )?.[1] ?? "";
@@ -507,6 +554,7 @@ function numericClaims(text: string): NumericClaim[] {
       qualifier: numericQualifierAt(normalized, start),
       direction: numericDirectionAt(normalized, start),
       nouns,
+      countedNouns: directCountedNouns(normalized, end),
       label: magnitude ? `${value} ${magnitude}` : value,
     });
   }
@@ -517,7 +565,7 @@ function numericClaims(text: string): NumericClaim[] {
     end: number,
     label: string,
   ) => {
-    const nouns = quantifiedTokens(normalized, start, end);
+    const nouns = quantifiedTokens(normalized, start, end, options.subjectLookbackTokens ?? 3);
     const tokens = typeof magnitudeTokens === "string"
       ? (magnitudeTokens ? [magnitudeTokens] : [])
       : [...magnitudeTokens];
@@ -531,6 +579,7 @@ function numericClaims(text: string): NumericClaim[] {
       qualifier: numericQualifierAt(normalized, start),
       direction: numericDirectionAt(normalized, start),
       nouns,
+      countedNouns: directCountedNouns(normalized, end),
       label,
     });
   };
@@ -659,15 +708,16 @@ export function validateTopicBoundScriptFacts(
   factClaims: readonly string[],
   options: { forbidUnreceiptedPlainCounts?: boolean } = {},
 ): string[] {
-  const factNumerics = factClaims.flatMap(numericClaims);
+  // Receipt excerpts commonly name the subject early, then state a number in
+  // a follow-up clause or sentence ("revenue ... That's up 107 percent"). Give
+  // FACTS a wider subject lookback while keeping the authored script's local
+  // attachment window narrow, so a script cannot mention the right object far
+  // away and then attach the allowed number to a different nearby object.
+  const factNumerics = factClaims.flatMap((claim) =>
+    numericClaims(claim, { subjectLookbackTokens: 14 })
+  );
   const allowedValues = new Set(factNumerics.map((claim) => claim.value));
   const issues: string[] = [];
-  const factualCountNouns = new Set([
-    "act", "app", "business", "businesse", "candidate", "chatbot", "company", "companie", "customer",
-    "deepfake", "employee", "enterprise", "executive", "interview", "job", "lab",
-    "label", "law", "model", "obligation", "organization", "person", "people",
-    "platform", "recruiter", "report", "rule", "study", "survey", "tool", "user", "worker",
-  ]);
   if (options.forbidUnreceiptedPlainCounts) {
     const plainCountTokens = (text: string): Array<{ key: string; countedNouns: readonly string[] }> => {
       const normalized = text
@@ -723,7 +773,7 @@ export function validateTopicBoundScriptFacts(
     const unreceiptedCounts = allowedCounts.size === 0
       ? [...new Set(plainCountTokens(script)
           .filter((token) => token.key !== "cardinal:1")
-          .filter((token) => token.countedNouns.some((noun) => factualCountNouns.has(noun)))
+          .filter((token) => token.countedNouns.some((noun) => FACTUAL_COUNT_NOUNS.has(noun)))
           .map((token) => token.key))]
       : [];
     if (unreceiptedCounts.length > 0) {
@@ -741,7 +791,7 @@ export function validateTopicBoundScriptFacts(
     factNumerics.length > 0 ||
     Boolean(candidate.magnitude) ||
     /^(?:ratio:|fraction:)/.test(candidate.value) ||
-    candidate.nouns.some((noun) => factualCountNouns.has(noun))
+    candidate.nouns.some((noun) => FACTUAL_COUNT_NOUNS.has(noun))
   )) {
     if (!allowedValues.has(claim.value)) {
       if (!invented.includes(claim.label)) invented.push(claim.label);
@@ -771,11 +821,16 @@ export function validateTopicBoundScriptFacts(
       if (!redirected.includes(label)) redirected.push(label);
       continue;
     }
-    const compatible = sameDirection.some((fact) =>
-      claim.nouns.length === 0 ||
-      fact.nouns.length === 0 ||
-      fact.nouns.some((noun) => claim.nouns.includes(noun))
-    );
+    const compatible = sameDirection.some((fact) => {
+      const explicitCountConflict =
+        claim.countedNouns.length > 0 &&
+        fact.countedNouns.length > 0 &&
+        !fact.countedNouns.some((noun) => claim.countedNouns.includes(noun));
+      if (explicitCountConflict) return false;
+      return claim.nouns.length === 0 ||
+        fact.nouns.length === 0 ||
+        fact.nouns.some((noun) => claim.nouns.includes(noun));
+    });
     if (!compatible && !misattached.includes(claim.label)) misattached.push(claim.label);
   }
   if (invented.length > 0) {

@@ -839,6 +839,12 @@ describe("news floors: fabricated numbers", () => {
         CARD_FACTS,
       ).length > 0,
     );
+    assert.ok(
+      validateTopicBoundScriptFacts(
+        "Stewie: Coinbase tokens moved before a filing listed 12 lawsuits.",
+        ["Coinbase said 12 tokens moved before the announcement."],
+      ).some((issue) => /attaches a FACTS number/.test(issue)),
+    );
   });
 
   it("still passes the real card numbers and ordinary scene counts", () => {
