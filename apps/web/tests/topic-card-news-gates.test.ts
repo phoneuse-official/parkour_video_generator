@@ -31,6 +31,7 @@ import {
 import {
   applyExclusiveTopicCardAssignments,
   buildExclusiveTopicAssignmentBrief,
+  topicEditorialNumericIssues,
   validateTopicBoundScriptFacts,
   type ExclusiveTopicAssignmentBinding,
 } from "../lib/topicCardAuthoring";
@@ -893,6 +894,27 @@ describe("news floors: fabricated numbers", () => {
         facts,
       ).some((issue) => /unit or magnitude/.test(issue)),
     );
+  });
+
+  it("accepts the production AMD card when its receipt carries the subject across sentences", () => {
+    const card = {
+      topic_id: "cluely-2026-08-05-01",
+      headline: "AMD's AI boom is pushing gaming into the backseat.",
+      score: 0.91,
+      curiosity_seed: "AMD's data center revenue reached $6.7 billion, jumping 107 percent from the year before.",
+      comedy_axis: "Peter declares gaming extinct; Stewie corrects him using the receipt.",
+      mechanism: "Demand for AI capacity pushed AMD's data center revenue to $6.7 billion, up 107 percent from the year before.",
+      closer: "AI capacity boom or gaming taking a backseat: which story matters more for AMD?",
+      niche_frame: "ai-tech infrastructure versus gaming",
+      facts: [{
+        fact_id: "f-amd",
+        claim: "The Verge reports: AMD's data center business is booming while gaming takes a backseat",
+        excerpt: "Driven by demand for AI capacity, AMD's data center revenue more than doubled year-over-year in its latest earnings report, reaching $6.7 billion. That's up from $5.8 billion in Q1, and jumping 107 percent from the year before.",
+        source_url: "https://example.test/amd",
+        receipt_grade: "text_only",
+      }],
+    } as TopicCard;
+    assert.deepEqual(topicEditorialNumericIssues(card), []);
   });
 
   it("forbids unreceipted factual counts without blocking fictional character texture", () => {

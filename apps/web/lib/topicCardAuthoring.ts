@@ -370,12 +370,13 @@ function forwardQuantifiedTokens(
 ): string[] {
   const nouns: string[] = [];
   let tail = text.slice(offset, offset + 90);
-  // Keep attachment context inside the current sentence/card field. Counted
-  // nouns may legitimately sit beyond a neighbouring number ("$70m vanished
-  // from nearly 1,200 wallets"), so the narrower unit scan below—not this
-  // noun scan—stops at the next numeric claim.
-  const sentenceBoundary = tail.search(/[.!?\n]/u);
-  if (sentenceBoundary >= 0) tail = tail.slice(0, sentenceBoundary);
+  // Keep attachment context inside the current card field. A single receipt
+  // often carries the subject in one sentence and follows with "That's up
+  // 107 percent" in the next, so punctuation cannot be an object boundary.
+  // Newlines are safe because editorial fields and separate FACTS are joined
+  // with newlines before validation.
+  const fieldBoundary = tail.indexOf("\n");
+  if (fieldBoundary >= 0) tail = tail.slice(0, fieldBoundary);
   for (const match of tail.matchAll(/[A-Za-z][A-Za-z'’]*/g)) {
     const stem = stemToken(match[0]);
     if (NUMERIC_WINDOW_SKIP.has(stem) || NUMERIC_WINDOW_SKIP.has(match[0].toLowerCase())) continue;
@@ -401,13 +402,8 @@ function forwardMagnitudeTokens(text: string, offset: number): string[] {
 function quantifiedTokens(text: string, start: number, end = start): string[] {
   const before: string[] = [];
   let head = text.slice(Math.max(0, start - 90), start);
-  const sentenceBoundary = Math.max(
-    head.lastIndexOf("."),
-    head.lastIndexOf("!"),
-    head.lastIndexOf("?"),
-    head.lastIndexOf("\n"),
-  );
-  if (sentenceBoundary >= 0) head = head.slice(sentenceBoundary + 1);
+  const fieldBoundary = head.lastIndexOf("\n");
+  if (fieldBoundary >= 0) head = head.slice(fieldBoundary + 1);
   for (const match of head.matchAll(/[A-Za-z][A-Za-z'’]*/g)) {
     const stem = stemToken(match[0]);
     if (NUMERIC_WINDOW_SKIP.has(stem) || NUMERIC_WINDOW_SKIP.has(match[0].toLowerCase())) continue;
