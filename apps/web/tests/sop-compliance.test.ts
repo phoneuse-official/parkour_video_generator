@@ -7,6 +7,7 @@ import { describe, it } from "node:test";
 
 import { COMPANY_CONFIGS } from "../config/brand";
 import { buildBrollAssetQaReport } from "../lib/brollAssetQa";
+import { createExclusiveTopicScopeAuthority } from "../lib/exclusiveVisualContract";
 import {
   enforceBrollQualityRepairs,
   enforceRequiredCtaPlans,
@@ -603,6 +604,87 @@ describe("SOP compliance", () => {
 
     assert.equal(report.status, "pass", JSON.stringify(report.issues));
     assert.ok(!report.issues.some((issue) => /proof.source/i.test(issue.message)));
+  });
+
+  it("admits a generated Dapital news hook only with digest-valid topic authority", () => {
+    const previousFlag = process.env.PARKOURFORGE_TOPIC_CARDS;
+    const previousSecret = process.env.OPERATOR_AUTH_SECRET;
+    process.env.PARKOURFORGE_TOPIC_CARDS = "1";
+    process.env.OPERATOR_AUTH_SECRET = "topic-hook-test-secret-that-is-long-enough-2026";
+    try {
+      const company = COMPANY_CONFIGS.dapital;
+      const scriptSha256 = "a".repeat(64);
+      const topicId = "dapital-2026-08-05-02";
+      const topicScopeAuthority = createExclusiveTopicScopeAuthority({
+        companyId: "dapital",
+        topicId,
+        scriptSha256,
+        factClaims: ["Ethereum researchers propose capping staking at 50% by burning validator rewards."],
+      });
+      assert.ok(topicScopeAuthority);
+      const topicContract = {
+        version: "golden-v1" as const,
+        companyId: "dapital",
+        referenceId: "G32",
+        scriptSha256,
+        approved: true,
+        errors: [],
+        lines: [{
+          lineNumber: 1,
+          spokenText: "Ethereum researchers propose capping staking at 50% by burning validator rewards.",
+          expectation: "semantic" as const,
+          slot: "hook_graphic" as const,
+          visualIntent: "hook_graphic: Ethereum staking-cap proposal",
+          assetIds: [],
+          allowAiConcept: true,
+        }],
+        topicId,
+        topicScopeAuthority,
+      };
+      const generatedHook = renderedSegment({
+        lineNumber: 1,
+        text: topicContract.lines[0].spokenText,
+        broll: {
+          url: "/generated/broll/dapital-ai-ba4a8bf160bfbac3.png",
+          start: 0,
+          end: 4,
+          source: "generated",
+          mediaType: "image",
+          title: "AI fallback: script-specific Dapital B-roll",
+          attributionSource: "openai_script_context_fallback",
+        },
+      });
+
+      const authorized = buildBrollAssetQaReport({
+        company,
+        segments: [generatedHook],
+        qualityContract: topicContract,
+        speedMode: true,
+      });
+      assert.equal(authorized.status, "pass", JSON.stringify(authorized.issues));
+
+      const bareTopicId = buildBrollAssetQaReport({
+        company,
+        segments: [generatedHook],
+        qualityContract: { ...topicContract, topicScopeAuthority: undefined },
+        speedMode: true,
+      });
+      assert.equal(bareTopicId.status, "fail");
+      assert.ok(bareTopicId.issues.some((issue) => /approved hook library or hook meme pool/i.test(issue.message)));
+
+      const evergreen = buildBrollAssetQaReport({
+        company,
+        segments: [generatedHook],
+        qualityContract: { ...topicContract, topicId: undefined, topicScopeAuthority: undefined },
+        speedMode: true,
+      });
+      assert.equal(evergreen.status, "fail");
+    } finally {
+      if (previousFlag === undefined) delete process.env.PARKOURFORGE_TOPIC_CARDS;
+      else process.env.PARKOURFORGE_TOPIC_CARDS = previousFlag;
+      if (previousSecret === undefined) delete process.env.OPERATOR_AUTH_SECRET;
+      else process.env.OPERATOR_AUTH_SECRET = previousSecret;
+    }
   });
 
   it("keeps a concrete pain hook authoritative even when a later line also looks tense", () => {

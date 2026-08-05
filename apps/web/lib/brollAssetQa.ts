@@ -4,6 +4,7 @@ import type { CompanyConfig } from "@/config/brand";
 import { getBrandPlaybook } from "@/lib/brandPlaybooks";
 import {
   exclusiveContractLineAllowsAiFallback,
+  isTopicAuthoredExclusiveContract,
   type ExclusiveVisualContract,
 } from "@/lib/exclusiveVisualContract";
 import type {
@@ -141,6 +142,34 @@ function isDapitalApprovedHookAsset(asset: QaBroll): boolean {
   return /\bdapital-approved-library\b/i.test(assetText(asset)) &&
     /\bhook_graphic\b/i.test(assetText(asset)) &&
     /\bhook_eligible\b/i.test(assetText(asset));
+}
+
+/**
+ * A harvested-news opener cannot honestly use the static hook meme pool: the
+ * signed line is the news fact itself and its visual contract explicitly owns
+ * a semantic AI scene. Admit only the exact image family produced by the
+ * script-context fallback, and only behind a digest-valid, script-bound topic
+ * authority. A bare caller-supplied topicId or a generated evergreen hook
+ * remains fail-closed.
+ */
+function isAuthorizedTopicGeneratedHookAsset(params: {
+  asset: QaBroll;
+  contract?: ExclusiveVisualContract;
+  lineNumber: number;
+}): boolean {
+  const { asset, contract, lineNumber } = params;
+  const line = contract?.lines.find((candidate) => candidate.lineNumber === lineNumber);
+  return Boolean(
+    contract?.approved &&
+      isTopicAuthoredExclusiveContract(contract) &&
+      line?.slot === "hook_graphic" &&
+      line.expectation === "semantic" &&
+      line.allowAiConcept === true &&
+      asset.source === "generated" &&
+      asset.mediaType === "image" &&
+      asset.attributionSource === "openai_script_context_fallback" &&
+      /^\/generated\/broll\/dapital-ai-[a-f0-9]{16}\.png$/i.test(asset.url),
+  );
 }
 
 function isHorizontalGeneratedConcept(asset: QaBroll): boolean {
@@ -361,7 +390,16 @@ export function buildBrollAssetQaReport(params: {
       });
     }
 
-    if (isDapital && slot.sopSlotType === "hook_graphic" && !isDapitalApprovedHookAsset(asset)) {
+    if (
+      isDapital &&
+      slot.sopSlotType === "hook_graphic" &&
+      !isDapitalApprovedHookAsset(asset) &&
+      !isAuthorizedTopicGeneratedHookAsset({
+        asset,
+        contract: params.qualityContract,
+        lineNumber: slot.lineNumber,
+      })
+    ) {
       addIssue(issues, {
         severity: "error",
         lineNumber: slot.lineNumber,
