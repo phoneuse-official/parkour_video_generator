@@ -220,6 +220,61 @@ describe("topic-card news gates", () => {
     assert.deepEqual(contract.lines[0].assetIds, ["news-hook-semantic"]);
   });
 
+  it("uses an AI news hook instead of filling with a weakly related gallery clip", async () => {
+    const contract = await buildContract({
+      companyId: "dapital",
+      script: DAPITAL_NEWS_SCRIPT,
+      ctaTokens: ["ALPHA"],
+      topicScope: { topicId: CLUELY_TOPIC_ID, factClaims: DAPITAL_NEWS_FACTS },
+      loader: async (params) => {
+        if (params.slot !== "hook_graphic") return fullLibraryLoader(params);
+        const weak = libraryCandidate(params);
+        weak.clipId = "generic-interview-stock";
+        weak.summary = "A person sits in an unrelated interview call";
+        weak.semanticTags = ["person", "interview", "call"];
+        weak.keywordOverlap = 1;
+        weak.keywordCoverage = 0.1;
+        weak.matchedKeywords = ["users"];
+        return [weak];
+      },
+    });
+    assert.equal(contract.approved, true, contract.errors.join("; "));
+    assert.deepEqual(contract.lines[0].assetIds, []);
+    assert.equal(exclusiveContractLineAllowsAiFallback(contract.lines[0]), true);
+  });
+
+  it("never reuses an official product asset as editorial news b-roll", async () => {
+    const contentOnlyScript = CLUELY_NEWS_SCRIPT
+      .replace(
+        "Stewie: That is where Cluely keeps relevant live context organized while I answer.",
+        "Stewie: That is why the strongest answer keeps the relevant context organized.",
+      )
+      .replace(
+        "Peter: Comment CALL and I'll send you the best way to hop on.",
+        "Peter: Which side wins, memorized answers or thinking out loud?",
+      );
+    const contract = await buildContract({
+      companyId: "cluely",
+      script: contentOnlyScript,
+      ctaTokens: ["CALL"],
+      topicScope: { topicId: CLUELY_TOPIC_ID, factClaims: CLUELY_NEWS_FACTS },
+      integrationStyle: "none",
+      loader: async (params) => {
+        const product = libraryCandidate(params);
+        product.clipId = "cluely-official-ui-disguised-as-concept";
+        product.rightsStatus = "user_supplied_approved";
+        product.group = "official_ui";
+        product.assetIntents = ["official_product", "brand_asset"];
+        product.librarySlotTypes = [params.slot, "concept_visual"];
+        return [product];
+      },
+    });
+    assert.equal(contract.approved, true, contract.errors.join("; "));
+    assert.ok(contract.lines.every((line) =>
+      !line.assetIds.includes("cluely-official-ui-disguised-as-concept")
+    ));
+  });
+
   it("passes a card-sourced script naming a real company with a real number end to end", async () => {
     // Writer-slot and canonical-copy gates are untouched by the relaxation.
     assert.deepEqual(

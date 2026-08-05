@@ -663,7 +663,10 @@ function officialFirstAppearanceRank(candidate: DapitalLibraryCandidateSummary):
 
 function isNonPromotionalGalleryCandidate(candidate: DapitalLibraryCandidateSummary): boolean {
   const roles = candidate.librarySlotTypes;
-  return candidate.rightsStatus !== "official_brand_content" && roles.some((role) =>
+  // Official/product assets own the explicit product/CTA beats. They must
+  // never leak back into an editorial semantic beat merely because a manifest
+  // also tagged the same clip as a generic concept visual.
+  return !isOfficialCandidate(candidate) && roles.some((role) =>
     role === "hook_graphic" ||
     role === "proof_source" ||
     role === "concept_visual" ||
@@ -1120,10 +1123,11 @@ export async function buildExclusiveVisualContract(params: {
       const primary = line.slot === "hook_graphic"
         ? topicSourced
           // A real news hook should open on the strongest literal/semantic
-          // match when one exists; a random reaction meme throws away the
-          // card's information advantage. The retention pool remains the
-          // bounded fallback when the library has no real match.
-          ? gallery[0] ?? diverseHookCandidate(fallback, `${scriptSha256}:${line.lineNumber}`, params.referenceId)
+          // match when one exists. A weak lexical match (for example a generic
+          // interview clip for an AMD revenue story) throws away the card's
+          // information advantage, so a topic hook goes to an AI concept
+          // instead of filling from the weak/retention pool.
+          ? gallery[0]
           : diverseHookCandidate(fallback, `${scriptSha256}:${line.lineNumber}`, params.referenceId) ?? gallery[0]
         : gallery[0] ?? fallback[0];
       if (primary) {
