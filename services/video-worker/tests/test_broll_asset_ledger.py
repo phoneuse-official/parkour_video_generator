@@ -21,6 +21,7 @@ from app.broll_asset_ledger import (  # noqa: E402
     validate_standalone_broll_compose_debug,
 )
 from app.remix_master_quality import (  # noqa: E402
+    REMIX_MASTER_QUALITY_VERSION,
     interviewcoder_master_quality_verdict,
     read_interviewcoder_master_quality_proof,
 )
@@ -400,6 +401,63 @@ class InterviewCoderMasterQualityTests(unittest.TestCase):
             self.assertEqual(verdict["brollItemCount"], 2)
             self.assertEqual(verdict["peterAsset"], "peter_interviewcoder")
 
+    def test_publish_contract_accepts_frame_aligned_extracted_hard_ad_broll(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            row, ledger, manifest = self._fixture(Path(tmp_dir))
+            plan_path = Path(row["work_dir"]) / "selected.json"
+            plan_path.write_text(
+                json.dumps(
+                    {
+                        "frames": [
+                            {
+                                "time_sec": 0.0,
+                                "action": "keep_regions",
+                                "regions_norm": [{"x": 0.1, "y": 0.1, "w": 0.8, "h": 0.8}],
+                            },
+                            {
+                                "time_sec": 9.9667,
+                                "action": "keep_regions",
+                                "regions_norm": [{"x": 0.1, "y": 0.1, "w": 0.8, "h": 0.8}],
+                            },
+                            {"time_sec": 10.0, "action": "full_green", "regions_norm": []},
+                            {
+                                "time_sec": 10.0333,
+                                "action": "keep_regions",
+                                "regions_norm": [{"x": 0.07, "y": 0.32, "w": 0.86, "h": 0.35}],
+                            },
+                            {
+                                "time_sec": 10.0667,
+                                "action": "keep_regions",
+                                "regions_norm": [{"x": 0.04, "y": 0.32, "w": 0.91, "h": 0.35}],
+                            },
+                            {
+                                "time_sec": 12.0,
+                                "action": "keep_regions",
+                                "regions_norm": [{"x": 0.0, "y": 0.31, "w": 1.0, "h": 0.37}],
+                            },
+                        ]
+                    }
+                ),
+                encoding="utf-8",
+            )
+            manifest.update(
+                {
+                    "hardAdStartSec": 10.005,
+                    "durationSec": 1.995,
+                    "visualStrategy": "extracted_source_broll_timeline_recomposition_v1",
+                }
+            )
+            with (
+                mock.patch("app.remix_master_quality.get_hard_ad", return_value={"id": "ad_1", "brand": "InterviewCoder"}),
+                mock.patch("app.remix_master_quality.is_interviewcoder_hard_ad", return_value=True),
+                mock.patch("app.remix_master_quality.validate_interviewcoder_hard_ad_remix_manifest", return_value={"ok": True, "manifest": manifest}),
+                mock.patch("app.remix_master_quality.validate_broll_asset_ledger", return_value={"ok": True, "ledger": ledger}),
+                mock.patch("app.remix_master_quality.probe_video", return_value={"durationSec": 12.0}),
+            ):
+                verdict = interviewcoder_master_quality_verdict(row)
+
+            self.assertTrue(verdict["ok"], verdict)
+
     def test_terminal_no_broll_artifact_cannot_publish(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             row, _ledger, manifest = self._fixture(Path(tmp_dir), terminal=True)
@@ -491,7 +549,7 @@ class InterviewCoderMasterQualityTests(unittest.TestCase):
                     {
                         "ok": True,
                         "applicable": True,
-                        "version": 1,
+                        "version": REMIX_MASTER_QUALITY_VERSION,
                         "jobId": "job_1",
                         "peterAsset": "peter_interviewcoder",
                     }
@@ -516,7 +574,7 @@ class InterviewCoderMasterQualityTests(unittest.TestCase):
                     {
                         "ok": True,
                         "applicable": True,
-                        "version": 1,
+                        "version": REMIX_MASTER_QUALITY_VERSION,
                         "jobId": "job_1",
                         "peterAsset": "peter_interviewcoder",
                     }

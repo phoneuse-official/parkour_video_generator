@@ -22,6 +22,7 @@ SAFE_FALLBACK_VERSION = 2
 SAFE_FALLBACK_PAD_SEC = 0.08
 OMIT_REVIEW_TOLERANCE_SEC = 0.12
 MAX_BACKGROUND_CROP_CONTRACTION_FRACTION = 0.15
+MAX_HARD_AD_FRAME_BOUNDARY_GAP_SEC = 0.05
 # A strict dense audit emits at most 96 sample findings. Applying each exact
 # interval is cheap and, critically, avoids the old overflow behavior that
 # collapsed sparse findings into one huge min..max omission window.
@@ -464,6 +465,7 @@ def plan_retains_hard_ad(
     plan_payload: dict[str, object] | None,
     *,
     protected_start_sec: float | None = None,
+    extracted_broll_only: bool = False,
 ) -> bool:
     """Whether the pre-appended hard ad is still painted on this timeline.
 
@@ -472,6 +474,13 @@ def plan_retains_hard_ad(
     for a genuinely pre-appended ad), so it reaches the deliverable only as keep
     regions in ``[protected_start_sec, end]``. If nothing there paints, the
     render carries the ad's audio over gameplay with no ad on screen.
+
+    ``extracted_broll_only`` is reserved for the current InterviewCoder CTA
+    contract: the raw ad contributes its audio and three clean product crops,
+    while the normal parkour/character layout remains underneath.  Those
+    crops must paint continuously through the tail, but are deliberately not
+    full-frame.  Legacy and terminal-delivery callers retain the stricter
+    full-frame requirement.
 
     A terminal no-B-roll delivery is defined as "the main video, hard ad
     intact". Preserving the ad window through the strip is not enough when an
@@ -491,19 +500,48 @@ def plan_retains_hard_ad(
         ordered = _ordered_frame_rows(units)
         active_index: int | None = None
         for index, unit in enumerate(ordered):
-            if _finite_float(unit.get("time_sec")) <= protected + 1e-6:
+            if _finite_float(unit.get("time_sec")) >= protected - 1e-6:
                 active_index = index
-            else:
                 break
         if active_index is None:
             return False
+
+        # A concatenation boundary need not land exactly on the source frame
+        # grid.  The renderer evaluates actions only at real frame timestamps,
+        # so begin at the first frame at/after the boundary.  Admit at most one
+        # locally proven frame cadence (and never more than 50 ms); otherwise a
+        # sparse/missing start row could silently erase the opening of the CTA.
+        first_time = _finite_float(ordered[active_index].get("time_sec"))
+        boundary_gap = max(0.0, first_time - protected)
+        if boundary_gap > 1e-6:
+            local_deltas: list[float] = []
+            left = max(0, active_index - 2)
+            right = min(len(ordered) - 1, active_index + 2)
+            for cursor in range(left, right):
+                delta = (
+                    _finite_float(ordered[cursor + 1].get("time_sec"))
+                    - _finite_float(ordered[cursor].get("time_sec"))
+                )
+                if delta > 1e-6:
+                    local_deltas.append(delta)
+            if not local_deltas:
+                return False
+            allowed_gap = min(
+                MAX_HARD_AD_FRAME_BOUNDARY_GAP_SEC,
+                max(local_deltas) * 1.1 + 1e-6,
+            )
+            if boundary_gap > allowed_gap:
+                return False
         visible = _render_visible_units(
             kind,
             ordered[active_index:],
             duration_sec=duration,
         )
+        retains_required_visual = (
+            _unit_retains_broll if extracted_broll_only else _unit_retains_full_frame
+        )
         return bool(visible) and all(
-            _unit_retains_full_frame(unit)
+            retains_required_visual(unit)
             for unit in visible
         )
 
@@ -519,7 +557,12 @@ def plan_retains_hard_ad(
         end = _finite_float(unit.get("end"), start)
         if end <= protected + 1e-6:
             continue
-        if start > cursor + 1e-3 or not _unit_retains_full_frame(unit):
+        retains_required_visual = (
+            _unit_retains_broll(unit)
+            if extracted_broll_only
+            else _unit_retains_full_frame(unit)
+        )
+        if start > cursor + 1e-3 or not retains_required_visual:
             return False
         cursor = max(cursor, end)
         if cursor >= timeline_end - 1e-3:

@@ -19,7 +19,7 @@ from .hard_ads import (
 )
 
 
-REMIX_MASTER_QUALITY_VERSION = 1
+REMIX_MASTER_QUALITY_VERSION = 2
 REMIX_MASTER_QUALITY_PROOF = "remix_master_quality_proof.json"
 
 
@@ -227,7 +227,15 @@ def interviewcoder_master_quality_verdict(row: Any) -> dict[str, Any]:
         }
     if int(ledger.get("itemCount") or 0) <= 0:
         return {"ok": False, "applicable": True, "reason": "B-roll asset ledger contains no usable items."}
-    if not plan_retains_hard_ad(authored_plan, protected_start_sec=boundary):
+    extracted_broll_only = (
+        str(manifest.get("visualStrategy") or "")
+        == "extracted_source_broll_timeline_recomposition_v1"
+    )
+    if not plan_retains_hard_ad(
+        authored_plan,
+        protected_start_sec=boundary,
+        extracted_broll_only=extracted_broll_only,
+    ):
         return {
             "ok": False,
             "applicable": True,

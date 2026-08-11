@@ -21,6 +21,89 @@ from app.extraction_release_policy import blocking_broll_issues  # noqa: E402
 
 
 class BrollRecoveryTests(unittest.TestCase):
+    def test_extracted_hard_ad_starts_on_first_real_frame_after_boundary(self) -> None:
+        plan = {
+            "frames": [
+                {"time_sec": 82.0667, "action": "full_green", "regions_norm": []},
+                {"time_sec": 82.1, "action": "full_green", "regions_norm": []},
+                {
+                    "time_sec": 82.1333,
+                    "action": "keep_regions",
+                    "regions_norm": [
+                        {"shape": "rect", "x": 0.07, "y": 0.32, "w": 0.86, "h": 0.35}
+                    ],
+                },
+                {
+                    "time_sec": 82.1667,
+                    "action": "keep_regions",
+                    "regions_norm": [
+                        {"shape": "rect", "x": 0.04, "y": 0.32, "w": 0.91, "h": 0.35}
+                    ],
+                },
+            ]
+        }
+
+        self.assertTrue(
+            plan_retains_hard_ad(
+                plan,
+                protected_start_sec=82.105,
+                extracted_broll_only=True,
+            )
+        )
+        # The extracted product panel is intentionally not a legacy full-frame ad.
+        self.assertFalse(plan_retains_hard_ad(plan, protected_start_sec=82.105))
+
+    def test_extracted_hard_ad_cannot_skip_more_than_one_frame_at_boundary(self) -> None:
+        plan = {
+            "frames": [
+                {"time_sec": 82.1, "action": "full_green", "regions_norm": []},
+                {
+                    "time_sec": 82.2,
+                    "action": "keep_regions",
+                    "regions_norm": [
+                        {"shape": "rect", "x": 0.0, "y": 0.3, "w": 1.0, "h": 0.4}
+                    ],
+                },
+                {
+                    "time_sec": 82.3,
+                    "action": "keep_regions",
+                    "regions_norm": [
+                        {"shape": "rect", "x": 0.0, "y": 0.3, "w": 1.0, "h": 0.4}
+                    ],
+                },
+            ]
+        }
+
+        self.assertFalse(
+            plan_retains_hard_ad(
+                plan,
+                protected_start_sec=82.105,
+                extracted_broll_only=True,
+            )
+        )
+
+    def test_extracted_hard_ad_rejects_a_later_blank_frame(self) -> None:
+        plan = {
+            "frames": [
+                {
+                    "time_sec": 12.0,
+                    "action": "keep_regions",
+                    "regions_norm": [
+                        {"shape": "rect", "x": 0.0, "y": 0.3, "w": 1.0, "h": 0.4}
+                    ],
+                },
+                {"time_sec": 12.0333, "action": "full_green", "regions_norm": []},
+            ]
+        }
+
+        self.assertFalse(
+            plan_retains_hard_ad(
+                plan,
+                protected_start_sec=12.0,
+                extracted_broll_only=True,
+            )
+        )
+
     def test_reauthored_hard_ad_splits_a_segment_that_straddles_boundary(self) -> None:
         plan = {
             "duration_sec": 79.533,
