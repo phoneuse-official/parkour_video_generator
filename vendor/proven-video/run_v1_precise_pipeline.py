@@ -63,6 +63,39 @@ from app.terminal_no_broll_qa import (  # noqa: E402
 )
 
 
+MAX_PRODUCTION_INTENTIONAL_OMIT_ISSUE_SEC = 1.5
+MAX_PRODUCTION_INTENTIONAL_OMIT_TOTAL_SEC = 2.0
+
+
+def finalize_production_safe_fallback_post_qa(
+    bookkeeping_payload: dict[str, object],
+    post_qa_payload: dict[str, object],
+    *,
+    plan_payload: dict[str, object] | None = None,
+    protected_start_sec: float | None = None,
+) -> dict[str, object]:
+    """Reconcile only bounded omissions in production B-roll workflows.
+
+    Large source-material gaps must stay visible to the precision-repair rung.
+    Otherwise a several-second omission can be relabeled as intentional, the
+    repair never sees it, and the final source-admission check fails after all
+    recovery work has already been spent.
+    """
+
+    return finalize_safe_fallback_post_qa(
+        bookkeeping_payload,
+        post_qa_payload,
+        plan_payload=plan_payload,
+        protected_start_sec=protected_start_sec,
+        max_intentional_omit_issue_duration_sec=(
+            MAX_PRODUCTION_INTENTIONAL_OMIT_ISSUE_SEC
+        ),
+        max_intentional_omit_total_duration_sec=(
+            MAX_PRODUCTION_INTENTIONAL_OMIT_TOTAL_SEC
+        ),
+    )
+
+
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser()
     parser.add_argument("--original", required=True)
@@ -1732,6 +1765,7 @@ def dense_constrained_precision_repair_payload(
     qa_payload: dict[str, object],
     dense_frame_payload: dict[str, object] | None,
     hard_ad_start_sec: float | None,
+    dense_plan_payload: dict[str, object] | None = None,
 ) -> dict[str, object]:
     """Constrain broad final-QA geometry with independently sampled truth.
 
@@ -1790,12 +1824,171 @@ def dense_constrained_precision_repair_payload(
         if issue_type == "missing_material":
             positive_times: list[float] = []
             negative_times: list[float] = []
+            geometry_samples: list[
+                tuple[float, list[dict[str, object]], bool]
+            ] = []
+            trusted_repair_geometries: list[list[dict[str, object]]] = []
+            prior_plan_geometries: list[list[dict[str, object]]] = []
+
+            def region_area(regions: list[dict[str, object]]) -> float:
+                return sum(
+                    max(0.0, float(region.get("w") or 0.0))
+                    * max(0.0, float(region.get("h") or 0.0))
+                    for region in regions
+                    if str(region.get("shape") or "rect").casefold() == "rect"
+                )
+
+            def meaningful_contraction(
+                current: list[dict[str, object]],
+                previous: list[dict[str, object]],
+            ) -> bool:
+                if not current or not previous:
+                    return False
+                current_rects = [
+                    region
+                    for region in current
+                    if str(region.get("shape") or "rect").casefold() == "rect"
+                ]
+                previous_rects = [
+                    region
+                    for region in previous
+                    if str(region.get("shape") or "rect").casefold() == "rect"
+                ]
+                if not current_rects or not previous_rects:
+                    return False
+                for region in current_rects:
+                    left = float(region["x"])
+                    top = float(region["y"])
+                    right = left + float(region["w"])
+                    bottom = top + float(region["h"])
+                    if not any(
+                        left >= float(prior["x"]) - 0.015
+                        and top >= float(prior["y"]) - 0.015
+                        and right
+                        <= float(prior["x"]) + float(prior["w"]) + 0.015
+                        and bottom
+                        <= float(prior["y"]) + float(prior["h"]) + 0.015
+                        for prior in previous_rects
+                    ):
+                        return False
+                return region_area(current_rects) <= region_area(previous_rects) * 0.8
+
             for frame in nearby:
                 repair = frame.get("repair") if isinstance(frame.get("repair"), dict) else {}
                 material_present = repair.get("material_present")
                 time_sec = float(frame.get("time_sec") or 0.0)
                 if material_present is True:
                     positive_times.append(time_sec)
+                    action = str(repair.get("action") or "").strip().casefold()
+                    reason = str(repair.get("reason") or "").strip().casefold()
+                    regions = [
+                        dict(region)
+                        for region in list(repair.get("regions_norm") or [])
+                        if isinstance(region, dict)
+                    ]
+                    contamination_named = any(
+                        marker in reason
+                        for marker in (
+                            "watermark",
+                            "subtitle",
+                            "caption",
+                            "character",
+                            "creator",
+                        )
+                    )
+                    contamination_removed = any(
+                        marker in reason
+                        for marker in (
+                            "remove",
+                            "discard",
+                            "exclude",
+                            "without",
+                            "leak",
+                            "tighten",
+                            "replaced",
+                        )
+                    )
+                    repair_geometry_is_safe = (
+                        repair.get("needed") is True
+                        and action in {"keep_regions", "adjust_regions"}
+                        and regions
+                        and repair.get("background_present") is False
+                        and (not contamination_named or contamination_removed)
+                    )
+                    strong_geometry = repair_geometry_is_safe
+                    if repair_geometry_is_safe:
+                        trusted_repair_geometries.append(regions)
+                    else:
+                        regions = []
+                        reason_preserves_contamination = any(
+                            marker in reason
+                            for marker in (
+                                "preserve the watermark",
+                                "keep the watermark",
+                            )
+                        )
+                        plan_regions = [
+                            {"shape": "rect", **region}
+                            for region in _rect_regions_from_signature(
+                                _plan_presentation_signature(
+                                    dense_plan_payload,
+                                    time_sec,
+                                )
+                            )
+                        ]
+                        matches_trusted_repair = any(
+                            _rect_regions_nearly_equal(
+                                plan_regions,
+                                trusted,
+                                tolerance=0.04,
+                            )
+                            for trusted in trusted_repair_geometries
+                        )
+                        contracts_prior_plan = any(
+                            meaningful_contraction(plan_regions, prior)
+                            for prior in prior_plan_geometries
+                        )
+                        reviewer_consensus_candidate = (
+                            frame.get("pass") is True
+                            and float(frame.get("score") or 0.0) >= 95.0
+                            and repair.get("safe_to_apply") is True
+                            and float(repair.get("material_integrity_score") or 0.0)
+                            >= 95.0
+                            and float(repair.get("background_leak_score") or 0.0)
+                            >= 95.0
+                        )
+                        if (
+                            frame.get("pass") is True
+                            and repair.get("background_present") is False
+                            and not reason_preserves_contamination
+                            and plan_regions
+                            and not (
+                                len(plan_regions) > 1
+                                and any(region_area([region]) < 0.01 for region in plan_regions)
+                            )
+                            and (
+                                matches_trusted_repair
+                                or contracts_prior_plan
+                                or reviewer_consensus_candidate
+                            )
+                        ):
+                            regions = plan_regions
+                            strong_geometry = (
+                                matches_trusted_repair or contracts_prior_plan
+                            )
+                    current_plan_regions = [
+                        {"shape": "rect", **region}
+                        for region in _rect_regions_from_signature(
+                            _plan_presentation_signature(
+                                dense_plan_payload,
+                                time_sec,
+                            )
+                        )
+                    ]
+                    if current_plan_regions:
+                        prior_plan_geometries.append(current_plan_regions)
+                    if regions:
+                        geometry_samples.append((time_sec, regions, strong_geometry))
                 elif material_present is False:
                     negative_times.append(time_sec)
             if positive_times:
@@ -1804,29 +1997,114 @@ def dense_constrained_precision_repair_payload(
                     (time_sec for time_sec in negative_times if time_sec > first_positive),
                     None,
                 )
-                if following_negative is not None:
-                    clipped_end = min(end, following_negative)
-                    suggested = [
-                        keyframe
-                        for keyframe in list(issue.get("suggested_regions_keyframes") or [])
-                        if isinstance(keyframe, dict)
-                        and list(keyframe.get("regions_norm") or [])
-                    ]
-                    if clipped_end - start >= 0.04 and suggested:
-                        regions = list(suggested[0].get("regions_norm") or [])
-                        updated["end"] = round(clipped_end, 3)
-                        updated["suggested_regions_keyframes"] = [
-                            {"t": round(start, 3), "regions_norm": regions},
-                            {"t": round(clipped_end, 3), "regions_norm": regions},
+                clipped_start = max(start, first_positive - 0.25)
+                clipped_end = (
+                    min(end, following_negative)
+                    if following_negative is not None
+                    else min(end, max(positive_times) + 0.25)
+                )
+                suggested = [
+                    keyframe
+                    for keyframe in list(issue.get("suggested_regions_keyframes") or [])
+                    if isinstance(keyframe, dict)
+                    and list(keyframe.get("regions_norm") or [])
+                ]
+                keyframes: list[dict[str, object]] = []
+                all_usable_geometry = [
+                    (time_sec, regions, strong)
+                    for time_sec, regions, strong in geometry_samples
+                    if start - 0.25 <= time_sec <= end + 0.25
+                ]
+                geometry_runs: list[
+                    list[tuple[float, list[dict[str, object]], bool]]
+                ] = []
+                for sample in all_usable_geometry:
+                    if (
+                        not geometry_runs
+                        or sample[0] - geometry_runs[-1][-1][0] > 0.6
+                        or not _rect_regions_nearly_equal(
+                            sample[1],
+                            geometry_runs[-1][-1][1],
+                            tolerance=0.08,
+                        )
+                    ):
+                        geometry_runs.append([sample])
+                    else:
+                        geometry_runs[-1].append(sample)
+                usable_runs = [
+                    run
+                    for run in geometry_runs
+                    if len(run) >= 2
+                    and (any(sample[2] for sample in run) or len(run) >= 3)
+                ]
+                if usable_runs:
+                    for run_index, usable_geometry in enumerate(usable_runs):
+                        run_start = max(start, usable_geometry[0][0] - 0.01)
+                        run_end = min(end, usable_geometry[-1][0] + 0.01)
+                        run_keyframes = [
+                            {
+                                "t": round(run_start, 3),
+                                "regions_norm": usable_geometry[0][1],
+                            },
+                            *[
+                                {
+                                    "t": round(time_sec, 3),
+                                    "regions_norm": regions,
+                                }
+                                for time_sec, regions, _strong in usable_geometry
+                                if run_start + 1e-6 < time_sec < run_end - 1e-6
+                            ],
+                            {
+                                "t": round(run_end, 3),
+                                "regions_norm": usable_geometry[-1][1],
+                            },
                         ]
+                        if run_end - run_start < 0.04:
+                            continue
+                        run_issue = dict(updated)
+                        run_issue["start"] = round(run_start, 3)
+                        run_issue["end"] = round(run_end, 3)
+                        run_issue["suggested_action"] = "adjust_regions"
+                        run_issue["suggested_regions_keyframes"] = run_keyframes
+                        constrained.append(run_issue)
                         events.append(
                             {
                                 "type": issue_type,
                                 "original": [round(start, 3), round(end, 3)],
-                                "constrained": [round(start, 3), round(clipped_end, 3)],
-                                "reason": "dense_material_absent_boundary",
+                                "constrained": [round(run_start, 3), round(run_end, 3)],
+                                "reason": "dense_material_geometry",
+                                "run_index": run_index,
+                                "keyframe_times": [row["t"] for row in run_keyframes],
                             }
                         )
+                    continue
+                elif (
+                    following_negative is not None
+                    and suggested
+                    and end - start <= MAX_PRODUCTION_INTENTIONAL_OMIT_ISSUE_SEC
+                ):
+                    regions = list(suggested[0].get("regions_norm") or [])
+                    keyframes = [
+                        {"t": round(clipped_start, 3), "regions_norm": regions},
+                        {"t": round(clipped_end, 3), "regions_norm": regions},
+                    ]
+                if clipped_end - clipped_start >= 0.04 and keyframes:
+                    updated["start"] = round(clipped_start, 3)
+                    updated["end"] = round(clipped_end, 3)
+                    updated["suggested_action"] = "adjust_regions"
+                    updated["suggested_regions_keyframes"] = keyframes
+                    events.append(
+                        {
+                            "type": issue_type,
+                            "original": [round(start, 3), round(end, 3)],
+                            "constrained": [
+                                round(clipped_start, 3),
+                                round(clipped_end, 3),
+                            ],
+                            "reason": "dense_material_absent_boundary",
+                            "keyframe_times": [row["t"] for row in keyframes],
+                        }
+                    )
 
         elif issue_type in {"background_leak", "undertrimmed", "overtrimmed"}:
             dense_keyframes: list[dict[str, object]] = []
@@ -1882,6 +2160,7 @@ def select_precision_repair_payload(
     dense_frame_payload: dict[str, object] | None,
     hard_ad_start_sec: float | None,
     selected_plan_payload: dict[str, object] | None = None,
+    dense_plan_payload: dict[str, object] | None = None,
 ) -> tuple[dict[str, object], list[dict[str, object]]]:
     """Select v8 input; mixed material repairs require independent evidence."""
 
@@ -1902,6 +2181,7 @@ def select_precision_repair_payload(
         scoped,
         dense_frame_payload,
         hard_ad_start_sec,
+        dense_plan_payload,
     )
     meta = (
         constrained.get("meta")
@@ -3402,7 +3682,7 @@ def run_bounded_residual_cleanup_round(
             ],
             "meta": {"execution_error": str(exc)},
         }
-    final_qa_payload = finalize_safe_fallback_post_qa(
+    final_qa_payload = finalize_production_safe_fallback_post_qa(
         bookkeeping_payload,
         post_qa,
         plan_payload=plan_payload,
@@ -4163,7 +4443,7 @@ def main() -> int:
                 ],
                 "meta": {"execution_error": str(exc)},
             }
-        selected_final_qa_payload = finalize_safe_fallback_post_qa(
+        selected_final_qa_payload = finalize_production_safe_fallback_post_qa(
             fallback_bookkeeping_payload,
             post_fallback_qa,
             plan_payload=safe_fallback_plan,
@@ -4343,7 +4623,7 @@ def main() -> int:
                     ],
                     "meta": {"execution_error": str(exc)},
                 }
-            selected_final_qa_payload = finalize_safe_fallback_post_qa(
+            selected_final_qa_payload = finalize_production_safe_fallback_post_qa(
                 residual_bookkeeping_payload,
                 residual_post_qa,
                 plan_payload=residual_plan,
@@ -4642,11 +4922,17 @@ def main() -> int:
     )
     if dense_frame_path.is_file():
         dense_frame_payload = read_json(dense_frame_path)
+    dense_plan_payload: dict[str, object] | None = None
+    if dense_frame_payload:
+        dense_plan_path = Path(str(dense_frame_payload.get("full_plan") or ""))
+        if dense_plan_path.is_file():
+            dense_plan_payload = read_json(dense_plan_path)
     precision_repair_source_payload, overtrim_issues = select_precision_repair_payload(
         selected_final_qa_payload,
         dense_frame_payload,
         args.hard_ad_start_sec,
         read_json(selected_plan),
+        dense_plan_payload,
     )
     if (
         args.hard_ad_start_sec is not None
@@ -4789,7 +5075,7 @@ def main() -> int:
             None,
         )
         if overtrim_bookkeeping_source is not None:
-            overtrim_post_qa = finalize_safe_fallback_post_qa(
+            overtrim_post_qa = finalize_production_safe_fallback_post_qa(
                 read_json(overtrim_bookkeeping_source),
                 overtrim_post_qa,
                 plan_payload=read_json(overtrim_plan_path),
@@ -5003,7 +5289,7 @@ def main() -> int:
             None,
         )
         if character_bookkeeping_source is not None:
-            character_post_qa = finalize_safe_fallback_post_qa(
+            character_post_qa = finalize_production_safe_fallback_post_qa(
                 read_json(character_bookkeeping_source),
                 character_post_qa,
                 plan_payload=read_json(character_plan_path),
@@ -5209,7 +5495,7 @@ def main() -> int:
             None,
         )
         if second_character_bookkeeping_source is not None:
-            second_character_post_qa = finalize_safe_fallback_post_qa(
+            second_character_post_qa = finalize_production_safe_fallback_post_qa(
                 read_json(second_character_bookkeeping_source),
                 second_character_post_qa,
                 plan_payload=read_json(second_character_plan_path),
@@ -5415,7 +5701,7 @@ def main() -> int:
             None,
         )
         if conflict_bookkeeping_source is not None:
-            conflict_post_qa = finalize_safe_fallback_post_qa(
+            conflict_post_qa = finalize_production_safe_fallback_post_qa(
                 read_json(conflict_bookkeeping_source),
                 conflict_post_qa,
                 plan_payload=read_json(conflict_plan_path),

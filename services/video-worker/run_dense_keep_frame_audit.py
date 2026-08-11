@@ -109,6 +109,8 @@ def build_dense_keep_audit_prompt(
         "Only use repair.action=full_green when there is truly no real source material at the target time. "
         "If only one side leaks template background, subtitle, or character overlay, trim only that side. "
         "Do NOT complain about internal UI, screenshots, cards, or text that belong inside the real source material. "
+        "A source creator/editor watermark, handle, attribution strip, or 'made with' promo is NOT B-roll content even when it is burned into the source panel; trim it out or omit that interval. "
+        "Never describe preserving one of those creator/editor marks as material integrity. "
         "However, a large burned-in subtitle, caption strip, or promo text band near the bottom of the source panel may be trimmed away if the main source content remains intact above it. "
         "If such a bottom subtitle band is present, prefer a bottom-edge trim to the subtitle's top boundary. "
         "Template subtitles and template cartoon/reaction characters are hard-negative leaks. "

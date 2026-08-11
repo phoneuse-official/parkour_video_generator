@@ -34,6 +34,16 @@ def keep_rect(time_sec: float) -> dict[str, object]:
 
 
 class DenseKeepFrameAuditTests(unittest.TestCase):
+    def test_prompt_treats_source_editor_watermarks_as_non_broll(self) -> None:
+        prompt = dense_audit.build_dense_keep_audit_prompt(
+            1.0,
+            keep_rect(1.0),
+            "",
+        )[0]["text"]
+
+        self.assertIn("source creator/editor watermark", prompt)
+        self.assertIn("trim it out or omit that interval", prompt)
+
     def test_creator_identity_issue_survives_dense_normalization_and_is_high_severity(self) -> None:
         self.assertEqual(
             dense_audit.normalize_issue_type("creator_identity_leak"),

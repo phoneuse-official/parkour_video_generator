@@ -1191,6 +1191,197 @@ class V1PreciseGateTests(unittest.TestCase):
 
         self.assertEqual(issues, [])
 
+    def test_dense_plan_restores_every_large_omission_without_expanding_dirty_edges(self) -> None:
+        rect_a = {"shape": "rect", "x": 0.03, "y": 0.12, "w": 0.94, "h": 0.31}
+        rect_b = {"shape": "rect", "x": 0.15, "y": 0.05, "w": 0.7, "h": 0.39}
+        rect_c = {"shape": "rect", "x": 0.21, "y": 0.15, "w": 0.59, "h": 0.28}
+        rect_c_clean = {"shape": "rect", "x": 0.22, "y": 0.16, "w": 0.56, "h": 0.26}
+        issues = [
+            {
+                "type": "missing_material",
+                "start": 8.8,
+                "end": 13.1,
+                "severity": "high",
+                "suggested_action": "keep_regions",
+                "suggested_regions_keyframes": [
+                    {"t": 10.0, "regions_norm": [rect_a]},
+                    {"t": 12.5, "regions_norm": [rect_c]},
+                ],
+            },
+            {
+                "type": "missing_material",
+                "start": 20.3,
+                "end": 25.1,
+                "severity": "high",
+                "suggested_action": "keep_regions",
+                "suggested_regions_keyframes": [
+                    {"t": 20.8, "regions_norm": [rect_b]},
+                    {"t": 24.0, "regions_norm": [rect_c]},
+                ],
+            },
+        ]
+        dense = {
+            "frames": [
+                {
+                    "time_sec": 9.2,
+                    "repair": {
+                        "needed": True,
+                        "action": "keep_regions",
+                        "regions_norm": [rect_a],
+                        "material_present": True,
+                        "background_present": False,
+                    },
+                },
+                {
+                    "time_sec": 9.45,
+                    "repair": {
+                        "needed": True,
+                        "action": "keep_regions",
+                        "regions_norm": [rect_a],
+                        "material_present": True,
+                        "background_present": False,
+                    },
+                },
+                {
+                    "time_sec": 9.7,
+                    "repair": {
+                        "needed": True,
+                        "action": "keep_regions",
+                        "regions_norm": [rect_a],
+                        "material_present": True,
+                        "background_present": False,
+                    },
+                },
+                {
+                    "time_sec": 11.8,
+                    "repair": {
+                        "material_present": False,
+                        "background_present": False,
+                        "needed": True,
+                        "action": "full_green",
+                    },
+                },
+                {
+                    "time_sec": 20.4,
+                    "pass": True,
+                    "repair": {"material_present": True, "background_present": False},
+                },
+                {
+                    "time_sec": 23.3,
+                    "repair": {
+                        "material_present": True,
+                        "background_present": False,
+                        "needed": True,
+                        "action": "keep_regions",
+                        "regions_norm": [rect_c_clean],
+                    },
+                },
+                {
+                    "time_sec": 23.55,
+                    "pass": True,
+                    "repair": {"material_present": True, "background_present": False},
+                },
+                {
+                    "time_sec": 23.8,
+                    "pass": True,
+                    "repair": {"material_present": True, "background_present": False},
+                },
+                {
+                    "time_sec": 24.05,
+                    "pass": True,
+                    "repair": {"material_present": True, "background_present": False},
+                },
+            ]
+        }
+        dense_plan = {
+            "frames": [
+                {"time_sec": 9.0, "action": "keep_regions", "regions_norm": [rect_a]},
+                {"time_sec": 11.0, "action": "keep_regions", "regions_norm": [rect_a]},
+                {"time_sec": 20.0, "action": "keep_regions", "regions_norm": [rect_b]},
+                {"time_sec": 23.0, "action": "keep_regions", "regions_norm": [rect_c]},
+                {"time_sec": 24.0, "action": "keep_regions", "regions_norm": [rect_c]},
+            ]
+        }
+
+        selected, selected_issues = precise_v1.select_precision_repair_payload(
+            {"pass": False, "issues": issues},
+            dense,
+            63.333,
+            dense_plan_payload=dense_plan,
+        )
+
+        self.assertEqual(len(selected_issues), 2)
+        events = selected["meta"]["dense_constrained_precision_repair"]["events"]
+        self.assertEqual(len(events), 2)
+        first, second = selected_issues
+        self.assertEqual((first["start"], first["end"]), (9.19, 9.71))
+        self.assertEqual((second["start"], second["end"]), (23.29, 24.06))
+        second_keyframes = second["suggested_regions_keyframes"]
+        self.assertIn(
+            rect_c_clean,
+            [region for row in second_keyframes for region in row["regions_norm"]],
+        )
+
+    def test_dense_noop_consensus_requires_three_independent_clean_samples(self) -> None:
+        rect = {"shape": "rect", "x": 0.1, "y": 0.15, "w": 0.8, "h": 0.25}
+        issue = {
+            "type": "missing_material",
+            "start": 1.0,
+            "end": 3.0,
+            "severity": "high",
+            "suggested_action": "keep_regions",
+            "suggested_regions_keyframes": [
+                {"t": 1.0, "regions_norm": [rect]},
+                {"t": 3.0, "regions_norm": [rect]},
+            ],
+        }
+
+        def clean_frame(time_sec: float) -> dict[str, object]:
+            return {
+                "time_sec": time_sec,
+                "pass": True,
+                "score": 100.0,
+                "repair": {
+                    "needed": False,
+                    "action": "none",
+                    "material_present": True,
+                    "background_present": False,
+                    "safe_to_apply": True,
+                    "material_integrity_score": 100.0,
+                    "background_leak_score": 100.0,
+                },
+            }
+
+        plan = {
+            "frames": [
+                {"time_sec": 1.0, "action": "keep_regions", "regions_norm": [rect]},
+                {"time_sec": 3.0, "action": "keep_regions", "regions_norm": [rect]},
+            ]
+        }
+        two_samples = {"frames": [clean_frame(1.2), clean_frame(1.45)]}
+        _payload, selected = precise_v1.select_precision_repair_payload(
+            {"pass": False, "issues": [issue]},
+            two_samples,
+            10.0,
+            dense_plan_payload=plan,
+        )
+        self.assertEqual(selected, [])
+
+        three_samples = {
+            "frames": [*two_samples["frames"], clean_frame(1.7)]
+        }
+        payload, selected = precise_v1.select_precision_repair_payload(
+            {"pass": False, "issues": [issue]},
+            three_samples,
+            10.0,
+            dense_plan_payload=plan,
+        )
+        self.assertEqual(len(selected), 1)
+        self.assertEqual((selected[0]["start"], selected[0]["end"]), (1.19, 1.71))
+        self.assertTrue(
+            payload["meta"]["dense_constrained_precision_repair"]["applied"]
+        )
+
     def test_v8_dense_noop_geometry_accepts_exact_production_shape(self) -> None:
         rect_start = {"shape": "rect", "x": 0.125, "y": 0.095, "w": 0.75, "h": 0.29}
         rect_menu = {"shape": "rect", "x": 0.16, "y": 0.035, "w": 0.65, "h": 0.357}

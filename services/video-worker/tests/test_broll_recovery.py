@@ -980,6 +980,75 @@ class BrollRecoveryTests(unittest.TestCase):
         self.assertFalse(fallback["post_render_pass"])
         self.assertTrue(fallback["post_render_effective_pass"])
 
+    def test_production_omit_budget_keeps_large_missing_material_blocking(self) -> None:
+        plan = {
+            "segments": [
+                {
+                    "start": 0.0,
+                    "end": 6.0,
+                    "action": "full_green",
+                    "safe_fallback": "omit",
+                }
+            ]
+        }
+        bookkeeping = {
+            "pass": True,
+            "issues": [],
+            "safe_fallback": {
+                "events": [
+                    {"id": "broll-fallback-1", "strategy": "omit", "start": 0.0, "end": 6.0}
+                ]
+            },
+        }
+
+        large = finalize_safe_fallback_post_qa(
+            bookkeeping,
+            {
+                "pass": False,
+                "issues": [
+                    {
+                        "type": "missing_material",
+                        "severity": "high",
+                        "start": 0.5,
+                        "end": 5.3,
+                    }
+                ],
+            },
+            plan_payload=plan,
+            max_intentional_omit_issue_duration_sec=1.5,
+            max_intentional_omit_total_duration_sec=2.0,
+        )
+        self.assertFalse(large["pass"])
+        self.assertEqual(len(large["issues"]), 1)
+        self.assertEqual(
+            large["safe_fallback"]["intentional_omit_missing_material_count"],
+            0,
+        )
+
+        bounded = finalize_safe_fallback_post_qa(
+            bookkeeping,
+            {
+                "pass": False,
+                "issues": [
+                    {
+                        "type": "missing_material",
+                        "severity": "high",
+                        "start": 1.0,
+                        "end": 2.3,
+                    }
+                ],
+            },
+            plan_payload=plan,
+            max_intentional_omit_issue_duration_sec=1.5,
+            max_intentional_omit_total_duration_sec=2.0,
+        )
+        self.assertTrue(bounded["pass"])
+        self.assertEqual(bounded["issues"], [])
+        self.assertEqual(
+            bounded["safe_fallback"]["intentional_omit_missing_material_count"],
+            1,
+        )
+
     def _trailing_keep_row_plan(self, duration_sec: float | None):
         """A plan whose only surviving keep lives in the FINAL frame row."""
 

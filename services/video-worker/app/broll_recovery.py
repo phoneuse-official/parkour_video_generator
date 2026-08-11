@@ -1735,6 +1735,8 @@ def finalize_safe_fallback_post_qa(
     *,
     plan_payload: dict[str, object] | None = None,
     protected_start_sec: float | None = None,
+    max_intentional_omit_issue_duration_sec: float | None = None,
+    max_intentional_omit_total_duration_sec: float | None = None,
 ) -> dict[str, object]:
     """Reconcile rendered v6 review with deliberate omission provenance.
 
@@ -1760,15 +1762,25 @@ def finalize_safe_fallback_post_qa(
         for issue in list(post_qa_payload.get("issues") or [])
         if isinstance(issue, dict)
     ]
-    intentional_missing: list[dict[str, object]] = []
+    intentional_candidates: list[dict[str, object]] = []
     retained_issues: list[dict[str, object]] = []
     for issue in post_issues:
         issue_type = normalize_extraction_issue_type(issue.get("type"))
+        issue_duration = max(
+            0.0,
+            _finite_float(issue.get("end"), _finite_float(issue.get("start")))
+            - _finite_float(issue.get("start")),
+        )
         if (
             issue_type == "missing_material"
             and _interval_is_deliberately_omitted(issue, omit_intervals)
+            and (
+                max_intentional_omit_issue_duration_sec is None
+                or issue_duration
+                <= max(0.0, float(max_intentional_omit_issue_duration_sec)) + 1e-6
+            )
         ):
-            intentional_missing.append(
+            intentional_candidates.append(
                 {
                     **copy.deepcopy(issue),
                     "resolution": "intentional_safe_fallback_omit",
@@ -1776,6 +1788,27 @@ def finalize_safe_fallback_post_qa(
             )
             continue
         retained_issues.append(copy.deepcopy(issue))
+
+    intentional_duration = sum(
+        max(
+            0.0,
+            _finite_float(issue.get("end"), _finite_float(issue.get("start")))
+            - _finite_float(issue.get("start")),
+        )
+        for issue in intentional_candidates
+    )
+    if (
+        max_intentional_omit_total_duration_sec is not None
+        and intentional_duration
+        > max(0.0, float(max_intentional_omit_total_duration_sec)) + 1e-6
+    ):
+        retained_issues.extend(
+            {key: value for key, value in issue.items() if key != "resolution"}
+            for issue in intentional_candidates
+        )
+        intentional_missing: list[dict[str, object]] = []
+    else:
+        intentional_missing = intentional_candidates
 
     raw_post_pass = bool(post_qa_payload.get("pass"))
     effective_pass = raw_post_pass or (
