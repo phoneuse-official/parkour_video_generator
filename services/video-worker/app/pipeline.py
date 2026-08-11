@@ -4120,6 +4120,7 @@ def constrain_case_plan_to_admitted_source_segments(
     work_dir: Path,
     source_path: Path,
     hard_ad_start_sec: float | None,
+    inset_admitted_regions: bool = True,
 ) -> int:
     """Constrain B-roll to the source preflight's explicit clean intervals.
 
@@ -4235,6 +4236,8 @@ def constrain_case_plan_to_admitted_source_segments(
         if admitted(timestamp):
             if hard_ad_start_sec is not None and timestamp >= hard_ad_start_sec - 1e-6:
                 continue
+            if not inset_admitted_regions:
+                continue
             regions = row.get("regions_norm")
             if not isinstance(regions, list):
                 continue
@@ -4313,6 +4316,11 @@ def constrain_case_plan_to_admitted_source_segments(
                 continue
             if "keep" in str(row.get("action") or "") and list(row.get("regions_norm") or []):
                 retained_clean_sec += end - start
+    prior_evidence = (
+        dict(payload.get("source_admissibility") or {})
+        if isinstance(payload.get("source_admissibility"), dict)
+        else {}
+    )
     payload["source_admissibility"] = {
         "contractVersion": int(admission.get("contractVersion") or 0),
         "report": str(report_path),
@@ -4324,9 +4332,21 @@ def constrain_case_plan_to_admitted_source_segments(
             for start, end in segments
         ],
         "omittedKeepRows": changed,
-        "insetRegionRows": inset_regions,
-        "backfilledCleanSegmentStarts": backfilled_starts,
-        "regionInsetRatio": REMIX_ADMITTED_REGION_INSET_RATIO,
+        "insetRegionRows": (
+            inset_regions
+            if inset_admitted_regions
+            else int(prior_evidence.get("insetRegionRows") or 0)
+        ),
+        "backfilledCleanSegmentStarts": (
+            backfilled_starts
+            if inset_admitted_regions
+            else int(prior_evidence.get("backfilledCleanSegmentStarts") or 0)
+        ),
+        "regionInsetRatio": (
+            REMIX_ADMITTED_REGION_INSET_RATIO
+            if inset_admitted_regions
+            else float(prior_evidence.get("regionInsetRatio") or 0.0)
+        ),
         "retainedCleanBrollSec": round(retained_clean_sec, 3),
         "requiredCleanBrollSec": round(required_clean_sec, 3),
     }
@@ -4352,10 +4372,11 @@ def adjudicate_source_admissibility_qa(
 
     The final visual reviewer is intentionally unaware that dirty source
     intervals were excluded before extraction, so it reports those absences as
-    ``missing_material``.  We may waive such a row only when its complete time
-    range has zero overlap with an admitted clean segment and the hard-ad tail.
-    Crop leaks, subtitle/character leakage, mixed intervals, and every hard-ad
-    issue remain untouched and blocking.
+    ``missing_material``.  Fully omitted findings are waived.  Coarse findings
+    spanning both dirty gaps and admitted clean islands are split: only the
+    exact clean/hard-ad intersections remain blocking.  Crop leaks,
+    subtitle/character leakage, and every hard-ad issue remain untouched and
+    blocking.
     """
 
     try:
@@ -4384,6 +4405,51 @@ def adjudicate_source_admissibility_qa(
     boundary_omission_total_sec = 0.0
     kept: list[dict[str, Any]] = []
     waived: list[dict[str, Any]] = []
+
+    def merged_intersections(start: float, end: float) -> list[tuple[float, float]]:
+        protected: list[tuple[float, float]] = []
+        for clean_start, clean_end in segments:
+            overlap_start = max(start, clean_start)
+            overlap_end = min(end, clean_end)
+            if overlap_end - overlap_start > 0.05:
+                protected.append((overlap_start, overlap_end))
+        if hard_ad_start_sec is not None:
+            overlap_start = max(start, hard_ad_start_sec)
+            if end - overlap_start > 0.05:
+                protected.append((overlap_start, end))
+        protected.sort()
+        merged: list[tuple[float, float]] = []
+        for overlap_start, overlap_end in protected:
+            if merged and overlap_start <= merged[-1][1] + 0.05:
+                merged[-1] = (merged[-1][0], max(merged[-1][1], overlap_end))
+            else:
+                merged.append((overlap_start, overlap_end))
+        return merged
+
+    def clipped_issue(
+        issue: dict[str, Any],
+        start: float,
+        end: float,
+        *,
+        adjudication: str | None = None,
+    ) -> dict[str, Any]:
+        clipped = {**issue, "start": round(start, 3), "end": round(end, 3)}
+        keyframes = []
+        for frame in list(issue.get("suggested_regions_keyframes") or []):
+            if not isinstance(frame, dict):
+                continue
+            try:
+                timestamp = float(frame.get("t"))
+            except (TypeError, ValueError):
+                continue
+            if start - 1e-6 <= timestamp <= end + 1e-6:
+                keyframes.append(frame)
+        if "suggested_regions_keyframes" in clipped:
+            clipped["suggested_regions_keyframes"] = keyframes
+        if adjudication is not None:
+            clipped["adjudication"] = adjudication
+        return clipped
+
     for issue in list(payload.get("issues") or []):
         if not isinstance(issue, dict):
             continue
@@ -4396,14 +4462,6 @@ def adjudicate_source_admissibility_qa(
         except (TypeError, ValueError):
             kept.append(issue)
             continue
-        overlaps_clean = any(
-            min(issue_end, end) - max(issue_start, start) > 0.05
-            for start, end in segments
-        )
-        overlaps_hard_ad = (
-            hard_ad_start_sec is not None
-            and issue_end > hard_ad_start_sec + 0.05
-        )
         duration = issue_end - issue_start
         touches_clean_boundary = any(
             (
@@ -4424,25 +4482,62 @@ def adjudicate_source_admissibility_qa(
             and boundary_omission_total_sec + duration
             <= boundary_omission_total_max_sec + 1e-9
         )
-        if (
-            issue_end <= issue_start
-            or overlaps_hard_ad
-            or (overlaps_clean and not bounded_boundary_omission)
-        ):
+        if issue_end <= issue_start:
             kept.append(issue)
             continue
         if bounded_boundary_omission:
             boundary_omission_total_sec += duration
-        waived.append(
-            {
-                **issue,
-                "adjudication": (
-                    "bounded_source_admission_boundary_omission"
-                    if bounded_boundary_omission
-                    else "outside_source_admission_clean_segments"
-                ),
-            }
-        )
+            waived.append(
+                clipped_issue(
+                    issue,
+                    issue_start,
+                    issue_end,
+                    adjudication="bounded_source_admission_boundary_omission",
+                )
+            )
+            continue
+
+        protected = merged_intersections(issue_start, issue_end)
+        if not protected:
+            waived.append(
+                clipped_issue(
+                    issue,
+                    issue_start,
+                    issue_end,
+                    adjudication="outside_source_admission_clean_segments",
+                )
+            )
+            continue
+
+        # Reviewers commonly collapse a long sequence of intentionally omitted
+        # dirty intervals and valid clean islands into one coarse
+        # ``missing_material`` finding.  Keeping that whole range blocking lets
+        # the repair prompt restore the dirty intervals that source admission
+        # explicitly rejected.  Preserve only the exact clean/hard-ad
+        # intersections as blockers and record the complementary spans as
+        # waived evidence.
+        cursor = issue_start
+        for protected_start, protected_end in protected:
+            if protected_start - cursor > 0.05:
+                waived.append(
+                    clipped_issue(
+                        issue,
+                        cursor,
+                        protected_start,
+                        adjudication="outside_source_admission_clean_segments",
+                    )
+                )
+            kept.append(clipped_issue(issue, protected_start, protected_end))
+            cursor = max(cursor, protected_end)
+        if issue_end - cursor > 0.05:
+            waived.append(
+                clipped_issue(
+                    issue,
+                    cursor,
+                    issue_end,
+                    adjudication="outside_source_admission_clean_segments",
+                )
+            )
     if not waived:
         return payload
     result = {**payload, "issues": kept}
@@ -4752,6 +4847,18 @@ def _apply_post_selection_repair(
     )
     if changed <= 0 or not repaired_plan.is_file():
         return None
+    # Repairs are generated from reviewer findings and can be broader than the
+    # source-admission clean islands.  Re-apply the hash-bound admission
+    # contract before every post-selection render so a later recovery rung can
+    # never resurrect dirty source material.  The original 1% inset is not
+    # repeated, otherwise each bounded pass would progressively shrink crops.
+    constrain_case_plan_to_admitted_source_segments(
+        repaired_plan,
+        work_dir=original_path.parent,
+        source_path=original_path,
+        hard_ad_start_sec=hard_ad_start_sec,
+        inset_admitted_regions=False,
+    )
     output_video = output_stem.with_suffix(".mp4")
     return _render_post_selection_case(
         original_path=original_path,

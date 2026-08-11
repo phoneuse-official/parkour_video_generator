@@ -352,6 +352,107 @@ class RemixSourceAdmissibilityPipelineTests(unittest.TestCase):
                     self.assertFalse(result["pass"])
                     self.assertEqual(len(result["issues"]), 1)
 
+    def test_qa_splits_coarse_missing_material_around_admitted_clean_islands(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            plan = Path(tmp_dir) / "plan.json"
+            plan.write_text(
+                json.dumps(
+                    {
+                        "source_admissibility": {
+                            "cleanSegments": [
+                                {"start": 5.2, "end": 8.2},
+                                {"start": 11.5, "end": 14.5},
+                                {"start": 15.2, "end": 17.0},
+                                {"start": 21.2, "end": 24.2},
+                            ]
+                        }
+                    }
+                ),
+                encoding="utf-8",
+            )
+            result = pipeline.adjudicate_source_admissibility_qa(
+                {
+                    "pass": False,
+                    "issues": [
+                        {
+                            "start": 7.86,
+                            "end": 22.0,
+                            "type": "missing_material",
+                            "severity": "high",
+                            "suggested_action": "adjust_regions",
+                        }
+                    ],
+                },
+                plan_path=plan,
+                hard_ad_start_sec=53.621,
+            )
+
+            self.assertFalse(result["pass"])
+            self.assertEqual(
+                [(issue["start"], issue["end"]) for issue in result["issues"]],
+                [(7.86, 8.2), (11.5, 14.5), (15.2, 17.0), (21.2, 22.0)],
+            )
+            waived = result["meta"]["source_admissibility_adjudication"][
+                "waivedMissingMaterial"
+            ]
+            self.assertEqual(
+                [(issue["start"], issue["end"]) for issue in waived],
+                [(8.2, 11.5), (14.5, 15.2), (17.0, 21.2)],
+            )
+
+    def test_reapplying_admission_bounds_does_not_repeat_crop_inset(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir)
+            source = root / "source.mp4"
+            source.write_bytes(b"bound-source")
+            report_dir = root / "source_admissibility"
+            report_dir.mkdir()
+            (report_dir / "source_admissibility.json").write_text(
+                json.dumps(
+                    {
+                        "contractVersion": 1,
+                        "admissible": True,
+                        "sourceSha256": pipeline._sha256_file(source),
+                        "sourceBytes": source.stat().st_size,
+                        "contentEndSec": 10.0,
+                        "requiredCleanBrollSec": 2.0,
+                        "cleanSegments": [{"start": 2.0, "end": 4.0}],
+                    }
+                ),
+                encoding="utf-8",
+            )
+            plan = root / "plan.json"
+            region = {"shape": "rect", "x": 0.2, "y": 0.1, "w": 0.6, "h": 0.4}
+            plan.write_text(
+                json.dumps(
+                    {
+                        "frames": [
+                            {"time_sec": 0.0, "action": "keep_regions", "regions_norm": [region]},
+                            {"time_sec": 2.0, "action": "keep_regions", "regions_norm": [region]},
+                            {"time_sec": 4.0, "action": "keep_regions", "regions_norm": [region]},
+                            {"time_sec": 10.0, "action": "full_green", "regions_norm": []},
+                        ]
+                    }
+                ),
+                encoding="utf-8",
+            )
+
+            changed = pipeline.constrain_case_plan_to_admitted_source_segments(
+                plan,
+                work_dir=root,
+                source_path=source,
+                hard_ad_start_sec=10.0,
+                inset_admitted_regions=False,
+            )
+            rows = {
+                float(row["time_sec"]): row
+                for row in json.loads(plan.read_text(encoding="utf-8"))["frames"]
+            }
+            self.assertEqual(changed, 2)
+            self.assertEqual(rows[0.0]["action"], "full_green")
+            self.assertEqual(rows[2.0]["regions_norm"][0], region)
+            self.assertEqual(rows[4.0]["action"], "full_green")
+
     def test_hash_bound_cached_pass_avoids_a_second_provider_call(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             root = Path(tmp_dir)
