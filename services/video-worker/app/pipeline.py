@@ -4674,6 +4674,8 @@ def _restore_extracted_hard_ad_regions(
 def _explicit_post_selection_repair_payload(
     qa_payload: dict[str, Any],
     hard_ad_start_sec: float | None,
+    *,
+    repair_plan_output: bool = False,
 ) -> dict[str, Any]:
     """Return only reviewer actions that are safe to apply without guessing.
 
@@ -4689,9 +4691,18 @@ def _explicit_post_selection_repair_payload(
     * an explicit ``full_green`` background-leak interval; or
     * a keep/adjust action with concrete region keyframes.
 
-    Identity/wrong-region/fallback findings remain fail-closed.  Inside the
-    authored hard-ad tail, the only admitted edit is restoring missing product
-    material from exact reviewer keyframes; generic cleanup is forbidden there.
+    Identity/fallback findings remain fail-closed.  A dedicated repair-plan
+    response may classify an exact replacement crop as ``wrong_region`` (that
+    type is part of the repair-plan schema).  Accept it only when the repair
+    model explicitly says the crop is safe, contains material, contains no
+    background, and supplies concrete keyframes.  The downstream repair is
+    still clamped by the negative profile, constrained to the signed source
+    admission intervals, rerendered, and reviewed again.  Generic final-QA
+    ``wrong_region`` findings remain non-executable.
+
+    Inside the authored hard-ad tail, the only admitted edit is restoring
+    missing product material from exact reviewer keyframes; generic cleanup is
+    forbidden there.
     """
 
     allowed_geometry_types = {
@@ -4705,7 +4716,20 @@ def _explicit_post_selection_repair_payload(
     selected: list[dict[str, Any]] = []
     for issue in blocking_broll_issues(qa_payload):
         issue_type = _normalized_extraction_issue_type(issue.get("type"))
-        if issue_is_fatal_broll_failure(issue) or issue_type not in allowed_geometry_types:
+        repair_plan_wrong_region = (
+            repair_plan_output
+            and issue_type == "wrong_region"
+            and issue.get("safe_to_apply") is True
+            and issue.get("material_present") is True
+            and issue.get("background_present") is False
+        )
+        if (
+            issue_is_fatal_broll_failure(issue)
+            and not repair_plan_wrong_region
+        ) or (
+            issue_type not in allowed_geometry_types
+            and not repair_plan_wrong_region
+        ):
             continue
         try:
             start = float(issue.get("start") or 0.0)
@@ -5031,6 +5055,7 @@ def _post_selection_repair_and_reqa(
         precision = _explicit_post_selection_repair_payload(
             repair_prompt,
             hard_ad_start_sec,
+            repair_plan_output=True,
         )
     second_stem = run_dir / f"{case_video.stem}_post_selection_v2"
     repaired_second = _apply_post_selection_repair(
@@ -5128,6 +5153,7 @@ def _post_selection_repair_and_reqa(
             final_precision = _explicit_post_selection_repair_payload(
                 final_prompt,
                 hard_ad_start_sec,
+                repair_plan_output=True,
             )
         fourth_stem = run_dir / f"{case_video.stem}_post_selection_v4"
         repaired_fourth = _apply_post_selection_repair(

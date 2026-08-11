@@ -338,6 +338,58 @@ class PlanAuditRepairTests(unittest.TestCase):
         self.assertTrue(_post_selection_precision_prompt_allowed(geometry))
         self.assertFalse(_post_selection_precision_prompt_allowed(subtitle))
 
+    def test_wrong_region_is_executable_only_for_attested_repair_plan_output(self):
+        issue = {
+            "type": "wrong_region",
+            "start": 6.0,
+            "end": 12.5,
+            "severity": "high",
+            "material_present": True,
+            "background_present": False,
+            "safe_to_apply": True,
+            "suggested_action": "adjust_regions",
+            "suggested_regions_keyframes": [
+                {
+                    "t": 6.0,
+                    "regions_norm": [
+                        {"shape": "rect", "x": 0.0, "y": 0.0, "w": 1.0, "h": 0.43}
+                    ],
+                }
+            ],
+        }
+
+        self.assertEqual(
+            _explicit_post_selection_repair_payload(
+                {"issues": [issue]},
+                None,
+            )["issues"],
+            [],
+        )
+        self.assertEqual(
+            len(
+                _explicit_post_selection_repair_payload(
+                    {"issues": [issue]},
+                    None,
+                    repair_plan_output=True,
+                )["issues"]
+            ),
+            1,
+        )
+        for key, value in (
+            ("safe_to_apply", False),
+            ("material_present", False),
+            ("background_present", True),
+        ):
+            unsafe = {**issue, key: value}
+            self.assertEqual(
+                _explicit_post_selection_repair_payload(
+                    {"issues": [unsafe]},
+                    None,
+                    repair_plan_output=True,
+                )["issues"],
+                [],
+            )
+
     def test_hash_bound_hard_ad_windows_become_exact_centered_rows(self):
         manifest = {
             "brollAssets": [
@@ -440,10 +492,13 @@ class PlanAuditRepairTests(unittest.TestCase):
                 {
                     "issues": [
                         {
-                            "type": "overtrimmed",
+                            "type": "wrong_region",
                             "severity": "high",
                             "start": 1.0,
                             "end": 2.0,
+                            "material_present": True,
+                            "background_present": False,
+                            "safe_to_apply": True,
                             "suggested_action": "adjust_regions",
                             "suggested_regions_keyframes": [
                                 {

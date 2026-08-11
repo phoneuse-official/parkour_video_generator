@@ -97,6 +97,108 @@ class FullVideoQaRepairTests(unittest.TestCase):
             self.assertEqual(frames[1.0]["regions_norm"], corrected_regions)
             self.assertEqual(frames[1.5]["regions_norm"], original_regions)
 
+    def test_frames_plan_repair_clamps_restored_crop_above_negative_profile(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir)
+            plan_path = root / "case.plan.json"
+            qa_path = root / "qa.json"
+            profile_path = root / "negative-profile.json"
+            output_path = root / "repaired.json"
+            plan_path.write_text(
+                json.dumps(
+                    {
+                        "frames": [
+                            {
+                                "time_sec": time_sec,
+                                "action": "full_green",
+                                "regions_norm": [],
+                                "bbox_norm": None,
+                            }
+                            for time_sec in (5.0, 6.0, 12.5, 13.0)
+                        ]
+                    }
+                ),
+                encoding="utf-8",
+            )
+            qa_path.write_text(
+                json.dumps(
+                    {
+                        "issues": [
+                            {
+                                "start": 6.0,
+                                "end": 12.5,
+                                "type": "wrong_region",
+                                "description": "restore clean top product panel",
+                                "suggested_action": "adjust_regions",
+                                "suggested_regions_keyframes": [
+                                    {
+                                        "t": 6.0,
+                                        "regions_norm": [
+                                            {
+                                                "shape": "rect",
+                                                "x": 0.0,
+                                                "y": 0.0,
+                                                "w": 1.0,
+                                                "h": 0.43,
+                                            }
+                                        ],
+                                    },
+                                    {
+                                        "t": 12.5,
+                                        "regions_norm": [
+                                            {
+                                                "shape": "rect",
+                                                "x": 0.0,
+                                                "y": 0.0,
+                                                "w": 1.0,
+                                                "h": 0.43,
+                                            }
+                                        ],
+                                    },
+                                ],
+                            }
+                        ]
+                    }
+                ),
+                encoding="utf-8",
+            )
+            profile_path.write_text(
+                json.dumps(
+                    {
+                        "subtitle_tracks": [
+                            {
+                                "start": 0.0,
+                                "end": 42.0,
+                                "band_norm": {"x": 0.15, "y": 0.42, "w": 0.7, "h": 0.12},
+                            }
+                        ],
+                        "character_tracks": [],
+                    }
+                ),
+                encoding="utf-8",
+            )
+            args = argparse.Namespace(
+                full_plan=str(plan_path),
+                qa=str(qa_path),
+                output=str(output_path),
+                negative_profile=str(profile_path),
+                hard_ad_start_sec=None,
+            )
+
+            with mock.patch.object(repairs, "parse_args", return_value=args):
+                self.assertEqual(repairs.main(), 0)
+
+            payload = json.loads(output_path.read_text(encoding="utf-8"))
+            restored = next(
+                row for row in payload["frames"] if float(row["time_sec"]) == 6.0
+            )
+            region = restored["regions_norm"][0]
+            self.assertAlmostEqual(region["y"] + region["h"], 0.412, places=6)
+            self.assertEqual(
+                restored["bbox_norm"],
+                {key: region[key] for key in ("x", "y", "w", "h")},
+            )
+
     def test_frames_creator_repair_does_not_modify_first_party_hard_ad(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             root = Path(tmp_dir)

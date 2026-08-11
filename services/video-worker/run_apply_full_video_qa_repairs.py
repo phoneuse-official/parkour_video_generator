@@ -451,9 +451,48 @@ def main() -> int:
             float(issue.get("start", 0.0)),
         ),
     )
+    negative_profile = load_negative_profile(negative_profile_path)
+    subtitle_tracks = list(negative_profile.get("subtitle_tracks") or [])
+    character_tracks = list(negative_profile.get("character_tracks") or [])
     frame_rows = [row for row in list(full_plan.get("frames") or []) if isinstance(row, dict)]
     if frame_rows:
-        repaired_frames, changed_frames = apply_repairs_to_frames(frame_rows, issues)
+        # Frame-based plans used to bypass the negative-profile clamp that the
+        # legacy segment path applies below.  That made a precise repair-plan
+        # crop capable of restoring the source video's baked subtitles or
+        # template characters.  Clamp every executable keyframe before it can
+        # touch the plan; the subsequent fresh QA remains the release proof.
+        guarded_issues: list[dict[str, object]] = []
+        for issue in issues:
+            guarded = copy.deepcopy(issue)
+            keyframes = []
+            issue_start = float(guarded.get("start", 0.0))
+            issue_end = float(guarded.get("end", issue_start))
+            for keyframe in list(guarded.get("suggested_regions_keyframes") or []):
+                if not isinstance(keyframe, dict):
+                    continue
+                keyframes.append(
+                    {
+                        **keyframe,
+                        "regions_norm": clamp_regions_with_negative_profile(
+                            [
+                                dict(region)
+                                for region in list(keyframe.get("regions_norm") or [])
+                                if isinstance(region, dict)
+                            ],
+                            issue_start=issue_start,
+                            issue_end=issue_end,
+                            subtitle_tracks=subtitle_tracks,
+                            character_tracks=character_tracks,
+                        ),
+                    }
+                )
+            if "suggested_regions_keyframes" in guarded:
+                guarded["suggested_regions_keyframes"] = keyframes
+            guarded_issues.append(guarded)
+        repaired_frames, changed_frames = apply_repairs_to_frames(
+            frame_rows,
+            guarded_issues,
+        )
         repaired = dict(full_plan)
         repaired["frames"] = repaired_frames
         repaired["repair_source_qa"] = str(qa_path)
@@ -474,10 +513,6 @@ def main() -> int:
         )
         return 0
     segments = list(full_plan.get("segments") or [])
-    negative_profile = load_negative_profile(negative_profile_path)
-    subtitle_tracks = list(negative_profile.get("subtitle_tracks") or [])
-    character_tracks = list(negative_profile.get("character_tracks") or [])
-
     changed = 0
     for issue in issues:
         issue_start = float(issue.get("start", 0.0))
