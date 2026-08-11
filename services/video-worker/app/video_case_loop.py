@@ -17,7 +17,13 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from .config import ENV_FILE
+from .config import ENV_FILE, PIPELINE_ROOT
+
+
+if str(PIPELINE_ROOT) not in sys.path:
+    sys.path.insert(0, str(PIPELINE_ROOT))
+
+from temporal_region_tracker import RegionTrackRequest, TemporalRegionTracker
 
 
 LAST_RESORT_MODELS = (
@@ -183,6 +189,8 @@ def normalize_region(region: dict[str, object], width: int, height: int) -> dict
             metadata[key] = value
     if "mask_required" in region:
         metadata["mask_required"] = bool(region.get("mask_required"))
+    if "temporal_refine" in region:
+        metadata["temporal_refine"] = bool(region.get("temporal_refine"))
     shape = str(region.get("shape") or "").strip().lower()
     if not shape:
         if all(key in region for key in ("x", "y", "w", "h")):
@@ -2040,6 +2048,66 @@ def apply_plan(original: Path, plan_path: Path, output: Path) -> None:
     if not writer.isOpened():
         raise RuntimeError("Unable to create output writer")
 
+    extraction_tracking_mode = os.getenv(
+        "PROVEN_EXTRACTION_TEMPORAL_REGION_TRACKING",
+        os.getenv("PROVEN_TEMPORAL_REGION_TRACKING", "shadow"),
+    ).strip().lower()
+    region_tracker = TemporalRegionTracker(mode=extraction_tracking_mode)
+    tracking_applied_frames = 0
+    tracking_candidate_frames = 0
+    resolved_rows: list[dict[str, object]] = []
+
+    def tracked_regions_for_frame(
+        frame: np.ndarray,
+        regions: list[dict[str, object]],
+    ) -> list[dict[str, object]]:
+        nonlocal tracking_applied_frames, tracking_candidate_frames
+        requests: list[RegionTrackRequest] = []
+        request_indexes: dict[int, str] = {}
+        for index, region in enumerate(regions):
+            if (
+                str(region.get("shape") or "rect").lower() != "rect"
+                or str(region.get("mask_ref") or "").strip()
+                or str(region.get("presentation") or "").strip() == "source_card"
+                or region.get("temporal_refine") is False
+            ):
+                continue
+            rect = bbox_to_pixels(region, width, height)
+            key = f"extract:{index}"
+            requests.append(RegionTrackRequest(key=key, rect=rect))
+            request_indexes[index] = key
+        results = region_tracker.update(frame, requests)
+        refined: list[dict[str, object]] = []
+        applied_here = False
+        candidate_here = False
+        for index, region in enumerate(regions):
+            key = request_indexes.get(index)
+            result = results.get(key) if key else None
+            if result is None or not result.applied:
+                refined.append(dict(region))
+                if result is not None and result.would_apply:
+                    candidate_here = True
+                continue
+            x, y, w, h = result.rect
+            updated = dict(region)
+            updated.update(
+                {
+                    "shape": "rect",
+                    "x": round(x / float(width), 6),
+                    "y": round(y / float(height), 6),
+                    "w": round(w / float(width), 6),
+                    "h": round(h / float(height), 6),
+                }
+            )
+            refined.append(updated)
+            applied_here = True
+            candidate_here = True
+        if applied_here:
+            tracking_applied_frames += 1
+        if candidate_here:
+            tracking_candidate_frames += 1
+        return refined
+
     frame_index = 0
     while True:
         ok, frame = cap.read()
@@ -2047,12 +2115,27 @@ def apply_plan(original: Path, plan_path: Path, output: Path) -> None:
             break
         t = frame_index / fps
         action, regions = resolve_action_at(rows, t)
+        if action == "keep_regions" and regions:
+            regions = tracked_regions_for_frame(frame, regions)
+        else:
+            region_tracker.update(frame, [])
         out = green_frame.copy()
         if action == "keep_regions" and regions:
             mask = np.zeros((height, width), dtype=np.uint8)
             render_regions_into_mask(mask, regions, width, height)
             mask_3 = cv2.merge([mask, mask, mask])
             out = np.where(mask_3 > 0, frame, out)
+        if region_tracker.apply_changes:
+            resolved_rows.append(
+                {
+                    "time_sec": round(t, 4),
+                    "action": "keep_regions" if action == "keep_regions" and regions else "full_green",
+                    "confidence": 100.0,
+                    "regions_norm": regions if action == "keep_regions" else [],
+                    "bbox_norm": None,
+                    "notes": "per-frame temporal extraction track",
+                }
+            )
         writer.write(out)
         frame_index += 1
 
@@ -2061,6 +2144,22 @@ def apply_plan(original: Path, plan_path: Path, output: Path) -> None:
     mux_audio(original, temp_video, output)
     if temp_video.exists():
         temp_video.unlink()
+    if region_tracker.apply_changes and tracking_applied_frames > 0:
+        updated_plan = dict(plan)
+        updated_plan["frames"] = resolved_rows
+        updated_plan["temporal_region_tracking"] = {
+            "version": 1,
+            "mode": "apply",
+            "frame_count": frame_index,
+            "applied_frames": tracking_applied_frames,
+            "candidate_frames": tracking_candidate_frames,
+        }
+        staged = plan_path.with_name(f".{plan_path.name}.temporal.tmp")
+        staged.write_text(
+            json.dumps(updated_plan, ensure_ascii=False, indent=2),
+            encoding="utf-8",
+        )
+        staged.replace(plan_path)
 
 
 def extract_processed_clip(processed: Path, output: Path, start: float, end: float) -> None:

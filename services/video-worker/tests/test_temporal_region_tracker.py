@@ -1,6 +1,9 @@
 from __future__ import annotations
 
 import sys
+import json
+import shutil
+import tempfile
 import unittest
 from unittest.mock import patch
 from pathlib import Path
@@ -19,6 +22,7 @@ from temporal_region_tracker import (  # noqa: E402
     snap_rect_to_ui_edges,
     temporal_region_tracking_mode,
 )
+from app.video_case_loop import apply_plan
 
 
 def panel_frame(
@@ -174,6 +178,58 @@ class TemporalRegionTrackerTests(unittest.TestCase):
         self.assertLessEqual(abs(result.rect[1] - 80), 8)
         self.assertLessEqual(abs((result.rect[0] + result.rect[2]) - 364), 10)
         self.assertLessEqual(abs((result.rect[1] + result.rect[3]) - 284), 8)
+
+    def test_apply_plan_persists_per_frame_temporal_crops(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            source = root / "source.mp4"
+            plan_path = root / "case.plan.json"
+            output = root / "output.mp4"
+            writer = cv2.VideoWriter(
+                str(source),
+                cv2.VideoWriter_fourcc(*"mp4v"),
+                10.0,
+                (140, 100),
+            )
+            self.assertTrue(writer.isOpened())
+            for _ in range(10):
+                writer.write(panel_frame())
+            writer.release()
+            rect = {"shape": "rect", "x": 24 / 140, "y": 14 / 100, "w": 73 / 140, "h": 63 / 100}
+            plan_path.write_text(
+                json.dumps(
+                    {
+                        "frames": [
+                            {"time_sec": 0.0, "action": "keep_regions", "regions_norm": [rect]},
+                            {"time_sec": 1.0, "action": "keep_regions", "regions_norm": [rect]},
+                        ]
+                    }
+                ),
+                encoding="utf-8",
+            )
+
+            def copy_silent(_source: Path, silent: Path, target: Path) -> None:
+                shutil.copy2(silent, target)
+
+            with patch.dict(
+                "os.environ",
+                {"PROVEN_EXTRACTION_TEMPORAL_REGION_TRACKING": "apply"},
+                clear=False,
+            ), patch("app.video_case_loop.mux_audio", side_effect=copy_silent):
+                apply_plan(source, plan_path, output)
+
+            updated = json.loads(plan_path.read_text(encoding="utf-8"))
+            metrics = updated["temporal_region_tracking"]
+            self.assertGreater(metrics["applied_frames"], 0)
+            self.assertEqual(metrics["candidate_frames"], metrics["applied_frames"])
+            refined = next(
+                row["regions_norm"][0]
+                for row in updated["frames"]
+                if row["regions_norm"]
+            )
+            self.assertGreater(refined["x"], rect["x"])
+            self.assertGreater(refined["y"], rect["y"])
+            self.assertTrue(output.is_file())
 
 
 if __name__ == "__main__":

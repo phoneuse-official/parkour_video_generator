@@ -3,9 +3,15 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from app.pipeline import (
+    _explicit_post_selection_repair_payload,
+    _hard_ad_manifest_region_rows,
+    _post_selection_repair_and_reqa,
+    _post_selection_precision_prompt_allowed,
     _reset_case_plan_from_selected_full_plan,
+    _restore_extracted_hard_ad_regions,
     apply_dense_audit_repairs_to_plan,
 )
 
@@ -222,6 +228,273 @@ class PlanAuditRepairTests(unittest.TestCase):
                 on_disk["selected_full_plan_sha256"],
                 hashlib.sha256(selected.read_bytes()).hexdigest(),
             )
+
+    def test_post_selection_repair_admits_only_exact_pre_ad_actions(self):
+        payload = {
+            "issues": [
+                {
+                    "type": "background_leak",
+                    "start": 1.0,
+                    "end": 2.0,
+                    "severity": "high",
+                    "suggested_action": "full_green",
+                },
+                {
+                    "type": "subtitle_leak",
+                    "start": 3.0,
+                    "end": 4.0,
+                    "severity": "high",
+                    "suggested_action": "adjust_regions",
+                    "suggested_regions_keyframes": [
+                        {
+                            "t": 3.0,
+                            "regions_norm": [
+                                {"shape": "rect", "x": 0.2, "y": 0.1, "w": 0.6, "h": 0.2}
+                            ],
+                        }
+                    ],
+                },
+                {
+                    "type": "missing_material",
+                    "start": 5.0,
+                    "end": 6.0,
+                    "severity": "high",
+                    "suggested_action": "adjust_regions",
+                },
+                {
+                    "type": "creator_identity_leak",
+                    "start": 7.0,
+                    "end": 8.0,
+                    "severity": "high",
+                    "suggested_action": "full_green",
+                },
+                {
+                    "type": "background_leak",
+                    "start": 9.5,
+                    "end": 10.5,
+                    "severity": "high",
+                    "suggested_action": "full_green",
+                },
+                {
+                    "type": "missing_material",
+                    "start": 10.5,
+                    "end": 12.0,
+                    "severity": "high",
+                    "suggested_action": "keep_regions",
+                    "suggested_regions_keyframes": [
+                        {
+                            "t": 10.5,
+                            "regions_norm": [
+                                {"shape": "rect", "x": 0.1, "y": 0.1, "w": 0.8, "h": 0.3}
+                            ],
+                        }
+                    ],
+                },
+                {
+                    "type": "background_leak",
+                    "start": 12.0,
+                    "end": 13.0,
+                    "severity": "high",
+                    "suggested_action": "full_green",
+                },
+            ]
+        }
+
+        selected = _explicit_post_selection_repair_payload(payload, 10.0)["issues"]
+
+        self.assertEqual(
+            [issue["type"] for issue in selected],
+            ["background_leak", "subtitle_leak", "background_leak", "missing_material"],
+        )
+        self.assertEqual(selected[-2]["end"], 10.0)
+        self.assertEqual(selected[-1]["start"], 10.5)
+        self.assertNotIn(5.0, [issue["start"] for issue in selected])
+        self.assertNotIn("creator_identity_leak", [issue["type"] for issue in selected])
+
+    def test_precision_prompt_is_limited_to_ordinary_geometry(self):
+        geometry = {
+            "issues": [
+                {
+                    "type": "missing_material",
+                    "start": 1.0,
+                    "end": 2.0,
+                    "severity": "high",
+                    "suggested_action": "adjust_regions",
+                }
+            ]
+        }
+        subtitle = {
+            "issues": [
+                {
+                    "type": "subtitle_leak",
+                    "start": 1.0,
+                    "end": 2.0,
+                    "severity": "high",
+                    "suggested_action": "adjust_regions",
+                }
+            ]
+        }
+
+        self.assertTrue(_post_selection_precision_prompt_allowed(geometry))
+        self.assertFalse(_post_selection_precision_prompt_allowed(subtitle))
+
+    def test_hash_bound_hard_ad_windows_become_exact_centered_rows(self):
+        manifest = {
+            "brollAssets": [
+                {"id": "demo", "crop": {"width": 984, "height": 616}},
+                {"id": "card", "crop": {"width": 864, "height": 575}},
+            ],
+            "productVisualWindows": [
+                {"startSec": 0.0, "endSec": 4.8, "brollId": "demo"},
+                {"startSec": 4.8, "endSec": 9.1, "brollId": "card"},
+            ],
+        }
+
+        rows = _hard_ad_manifest_region_rows(manifest, 40.0)
+
+        self.assertEqual([row["time_sec"] for row in rows], [40.0, 44.799, 44.8, 49.099])
+        for row in rows:
+            region = row["regions_norm"][0]
+            self.assertEqual(region["x"], 0.0)
+            self.assertEqual(region["w"], 1.0)
+            self.assertFalse(region["temporal_refine"])
+            self.assertAlmostEqual(region["y"] * 2.0 + region["h"], 1.0, places=5)
+
+    def test_hash_bound_hard_ad_rows_replace_only_the_authored_tail(self):
+        manifest = {
+            "brollAssets": [
+                {"id": "demo", "crop": {"width": 984, "height": 616}},
+            ],
+            "productVisualWindows": [
+                {"startSec": 0.0, "endSec": 4.8, "brollId": "demo"},
+            ],
+        }
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            plan = root / "case.plan.json"
+            manifest_path = root / "hard_ad_master_remix.json"
+            plan.write_text(
+                json.dumps(
+                    {
+                        "frames": [
+                            keep_row(1.0),
+                            keep_row(40.0),
+                            keep_row(42.0),
+                        ]
+                    }
+                ),
+                encoding="utf-8",
+            )
+            manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+            with patch("app.pipeline.hard_ad_remix_uses_extracted_broll_only", return_value=True), patch(
+                "app.pipeline.hard_ad_master_remix_manifest_path", return_value=manifest_path
+            ), patch(
+                "app.pipeline.validate_interviewcoder_hard_ad_remix_manifest",
+                return_value={"ok": True, "manifest": manifest},
+            ):
+                changed = _restore_extracted_hard_ad_regions(
+                    case_plan=plan,
+                    work_dir=root,
+                    original_path=root / "source.mp4",
+                    job_id="job_test",
+                    row={"hard_ad_id": "ad_test"},
+                    hard_ad_start_sec=40.0,
+                )
+
+            updated = json.loads(plan.read_text(encoding="utf-8"))
+            self.assertEqual(changed, 2)
+            self.assertEqual(updated["frames"][0]["time_sec"], 1.0)
+            tail = updated["frames"][1:]
+            self.assertEqual([row["time_sec"] for row in tail], [40.0, 44.799])
+            self.assertTrue(all("hash-bound hard-ad" in row["notes"] for row in tail))
+
+    def test_geometry_free_finding_requests_one_bounded_repair_plan(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            original = root / "source.mp4"
+            initial_plan = root / "case.plan.json"
+            initial_video = root / "case.mp4"
+            rendered_plan = root / "rendered.plan.json"
+            rendered_video = root / "rendered.mp4"
+            repaired_plan = root / "repaired.plan.json"
+            repaired_video = root / "repaired.mp4"
+            for path in (original, initial_video, rendered_video, repaired_video):
+                path.write_bytes(b"video")
+            for path in (initial_plan, rendered_plan, repaired_plan):
+                path.write_text(json.dumps({"frames": [keep_row(0.0)]}), encoding="utf-8")
+
+            qa_rows = [
+                {
+                    "pass": False,
+                    "issues": [
+                        {
+                            "type": "missing_material",
+                            "severity": "high",
+                            "start": 1.0,
+                            "end": 2.0,
+                            "suggested_action": "adjust_regions",
+                            "suggested_regions_keyframes": [],
+                        }
+                    ],
+                },
+                {
+                    "issues": [
+                        {
+                            "type": "overtrimmed",
+                            "severity": "high",
+                            "start": 1.0,
+                            "end": 2.0,
+                            "suggested_action": "adjust_regions",
+                            "suggested_regions_keyframes": [
+                                {
+                                    "t": 1.0,
+                                    "regions_norm": [
+                                        {"shape": "rect", "x": 0.2, "y": 0.1, "w": 0.6, "h": 0.3}
+                                    ],
+                                }
+                            ],
+                        }
+                    ]
+                },
+                {"pass": True, "issues": [], "meta": {}},
+            ]
+            qa_calls = []
+
+            def fake_qa(**kwargs):
+                payload = qa_rows[len(qa_calls)]
+                qa_path = root / f"qa-{len(qa_calls)}.json"
+                qa_path.write_text(json.dumps(payload), encoding="utf-8")
+                qa_calls.append(kwargs)
+                return qa_path, payload
+
+            with patch(
+                "app.pipeline._render_post_selection_case",
+                return_value=(rendered_plan, rendered_video),
+            ), patch(
+                "app.pipeline._apply_post_selection_repair",
+                side_effect=[None, (repaired_plan, repaired_video)],
+            ), patch(
+                "app.pipeline._run_post_selection_final_qa",
+                side_effect=fake_qa,
+            ):
+                result = _post_selection_repair_and_reqa(
+                    job_id="job_test",
+                    original_path=original,
+                    run_dir=root,
+                    case_plan=initial_plan,
+                    case_video=initial_video,
+                    negative_profile=None,
+                    hard_ad_start_sec=None,
+                    prior_qa_payload=qa_rows[0],
+                    force_rerender=True,
+                )
+
+            self.assertIsNotNone(result)
+            self.assertEqual(len(qa_calls), 3)
+            self.assertEqual(qa_calls[0].get("mode", "final-qa"), "final-qa")
+            self.assertEqual(qa_calls[1]["mode"], "repair-plan")
+            self.assertEqual(qa_calls[2].get("mode", "final-qa"), "final-qa")
+            self.assertTrue(result[3]["pass"])
 
 
 if __name__ == "__main__":

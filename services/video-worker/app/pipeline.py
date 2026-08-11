@@ -48,6 +48,7 @@ from .config import (
     RUNTIME_DIR,
     RUN_APPLY_FULL_VIDEO_PLAN,
     RUN_APPLY_FULL_VIDEO_QA_REPAIRS,
+    RUN_FULL_VIDEO_FINAL_QA,
     RUN_FULL_VIDEO_TARGETED_AUDIT,
     RUN_PROVEN_PIPELINE,
     UPLOADS_DIR,
@@ -3974,6 +3975,526 @@ def _reset_case_plan_from_selected_full_plan(
     staged.replace(case_plan)
 
 
+def _normalized_extraction_issue_type(value: object) -> str:
+    return str(value or "").strip().casefold().replace("-", "_").replace(" ", "_")
+
+
+def _hard_ad_manifest_region_rows(
+    manifest: dict[str, Any],
+    hard_ad_start_sec: float,
+) -> list[dict[str, object]]:
+    """Build exact extraction rows for the three reviewed product assets.
+
+    ``prepare_interviewcoder_hard_ad_remix`` renders each clean crop at 1080px
+    wide and vertically centers it on a 1080x1920 dark stage.  Reconstructing
+    those rectangles from the hash-bound manifest is deterministic and avoids
+    asking generic source-video QA to rediscover the authored CTA geometry.
+    """
+
+    assets = {
+        str(item.get("id") or ""): item
+        for item in list(manifest.get("brollAssets") or [])
+        if isinstance(item, dict)
+    }
+    rows_by_time: dict[float, dict[str, object]] = {}
+    for window in list(manifest.get("productVisualWindows") or []):
+        if not isinstance(window, dict):
+            continue
+        asset = assets.get(str(window.get("brollId") or "")) or {}
+        crop = dict(asset.get("crop") or {})
+        try:
+            crop_width = float(crop.get("width") or 0.0)
+            crop_height = float(crop.get("height") or 0.0)
+            start = hard_ad_start_sec + float(window.get("startSec") or 0.0)
+            end = hard_ad_start_sec + float(window.get("endSec") or 0.0)
+        except (TypeError, ValueError):
+            continue
+        if crop_width <= 0.0 or crop_height <= 0.0 or end <= start:
+            continue
+        scaled_height = max(2, int(round((1080.0 * crop_height / crop_width) / 2.0)) * 2)
+        scaled_height = min(1920, scaled_height)
+        y = (1920 - scaled_height) / 2.0 / 1920.0
+        region = {
+            "shape": "rect",
+            "x": 0.0,
+            "y": round(y, 6),
+            "w": 1.0,
+            "h": round(scaled_height / 1920.0, 6),
+            "temporal_refine": False,
+        }
+        note = f"hash-bound hard-ad B-roll: {window.get('brollId') or 'product'}"
+        for timestamp in (start, max(start, end - 0.001)):
+            rows_by_time[round(timestamp, 3)] = {
+                "time_sec": round(timestamp, 3),
+                "action": "keep_regions",
+                "confidence": 100.0,
+                "regions_norm": [region],
+                "bbox_norm": {key: region[key] for key in ("x", "y", "w", "h")},
+                "notes": note,
+                "safe_fallback": "",
+            }
+    return [rows_by_time[key] for key in sorted(rows_by_time)]
+
+
+def _restore_extracted_hard_ad_regions(
+    *,
+    case_plan: Path,
+    work_dir: Path,
+    original_path: Path,
+    job_id: str,
+    row: Any,
+    hard_ad_start_sec: float | None,
+) -> int:
+    if hard_ad_start_sec is None or not hard_ad_remix_uses_extracted_broll_only(work_dir):
+        return 0
+    manifest_path = hard_ad_master_remix_manifest_path(work_dir)
+    proof = validate_interviewcoder_hard_ad_remix_manifest(
+        manifest_path,
+        ad_id=row_hard_ad_id(row),
+        job_id=job_id,
+        appended_source_path=original_path,
+    )
+    if not proof.get("ok"):
+        raise RuntimeError(str(proof.get("reason") or "Hard-ad B-roll proof failed."))
+    manifest = dict(proof.get("manifest") or {})
+    authored_rows = _hard_ad_manifest_region_rows(manifest, hard_ad_start_sec)
+    if not authored_rows:
+        raise RuntimeError("Hard-ad B-roll proof has no renderable product windows.")
+    payload = json.loads(case_plan.read_text(encoding="utf-8"))
+    frames = [row for row in list(payload.get("frames") or []) if isinstance(row, dict)]
+    if not frames:
+        raise RuntimeError("Hard-ad B-roll restoration requires a frame plan.")
+    kept = [
+        frame
+        for frame in frames
+        if float(frame.get("time_sec") or 0.0) < hard_ad_start_sec - 1e-6
+    ]
+    rows_by_time = {
+        round(float(frame.get("time_sec") or 0.0), 3): frame
+        for frame in kept + authored_rows
+    }
+    payload["frames"] = [rows_by_time[key] for key in sorted(rows_by_time)]
+    payload["hard_ad_manifest_regions"] = {
+        "version": 1,
+        "manifest": str(manifest_path),
+        "manifest_sha256": _sha256_file(manifest_path),
+        "hard_ad_start_sec": round(hard_ad_start_sec, 3),
+        "authored_rows": len(authored_rows),
+    }
+    staged = case_plan.with_name(f".{case_plan.name}.{uuid.uuid4().hex}.hard-ad.tmp")
+    staged.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+    staged.replace(case_plan)
+    return len(authored_rows)
+
+
+def _explicit_post_selection_repair_payload(
+    qa_payload: dict[str, Any],
+    hard_ad_start_sec: float | None,
+) -> dict[str, Any]:
+    """Return only reviewer actions that are safe to apply without guessing.
+
+    The precise orchestrator can exhaust its bounded recovery ladder and hand
+    the worker a failed QA payload plus a sidecar that is subsequently changed
+    by deterministic residue/negative-profile clamps.  Reusing the pre-clamp
+    QA verdict is invalid, but blindly applying every remaining finding is
+    equally unsafe: geometry-free missing-material findings used to become
+    omissions and delete useful B-roll.
+
+    Admit only exact, source-timeline edits:
+
+    * an explicit ``full_green`` background-leak interval; or
+    * a keep/adjust action with concrete region keyframes.
+
+    Identity/wrong-region/fallback findings remain fail-closed.  Inside the
+    authored hard-ad tail, the only admitted edit is restoring missing product
+    material from exact reviewer keyframes; generic cleanup is forbidden there.
+    """
+
+    allowed_geometry_types = {
+        "background_leak",
+        "character_leak",
+        "missing_material",
+        "overtrimmed",
+        "subtitle_leak",
+        "undertrimmed",
+    }
+    selected: list[dict[str, Any]] = []
+    for issue in blocking_broll_issues(qa_payload):
+        issue_type = _normalized_extraction_issue_type(issue.get("type"))
+        if issue_is_fatal_broll_failure(issue) or issue_type not in allowed_geometry_types:
+            continue
+        try:
+            start = float(issue.get("start") or 0.0)
+            end = float(issue.get("end") or start)
+        except (TypeError, ValueError):
+            continue
+        if end <= start:
+            continue
+        action = _normalized_extraction_issue_type(issue.get("suggested_action"))
+        keyframes = [
+            frame
+            for frame in list(issue.get("suggested_regions_keyframes") or [])
+            if isinstance(frame, dict) and list(frame.get("regions_norm") or [])
+        ]
+        explicit_empty = issue_type == "background_leak" and action in {
+            "full_green",
+            "omit",
+        }
+        explicit_geometry = (
+            action in {"adjust_regions", "keep_regions"} and bool(keyframes)
+        )
+        if hard_ad_start_sec is not None:
+            wholly_in_hard_ad = start >= hard_ad_start_sec - 1e-6
+            if wholly_in_hard_ad:
+                restores_authored_material = (
+                    issue_type in {"missing_material", "undertrimmed"}
+                    and explicit_geometry
+                )
+                if not restores_authored_material:
+                    continue
+            elif end > hard_ad_start_sec:
+                end = hard_ad_start_sec
+        if not explicit_empty and not explicit_geometry:
+            continue
+        normalized = dict(issue)
+        normalized["start"] = round(start, 3)
+        normalized["end"] = round(end, 3)
+        normalized["safe_to_apply"] = True
+        if explicit_empty:
+            normalized["suggested_action"] = "full_green"
+            normalized["suggested_regions_keyframes"] = []
+        selected.append(normalized)
+    return {
+        "issues": selected,
+        "meta": {"post_selection_explicit_repair_version": 1},
+    }
+
+
+def _post_selection_precision_prompt_allowed(qa_payload: dict[str, Any]) -> bool:
+    """True when one bounded geometry-repair prompt is safe to request."""
+
+    blockers = blocking_broll_issues(qa_payload)
+    if not blockers:
+        return False
+    allowed = {"background_leak", "missing_material", "overtrimmed", "undertrimmed"}
+    return all(
+        not issue_is_fatal_broll_failure(issue)
+        and _normalized_extraction_issue_type(issue.get("type")) in allowed
+        for issue in blockers
+    )
+
+
+def _render_post_selection_case(
+    *,
+    original_path: Path,
+    source_plan: Path,
+    output_video: Path,
+    job_id: str,
+) -> tuple[Path, Path]:
+    run_process(
+        [
+            sys.executable,
+            str(RUN_APPLY_FULL_VIDEO_PLAN),
+            "--original",
+            str(original_path),
+            "--full-plan",
+            str(source_plan),
+            "--output",
+            str(output_video),
+        ],
+        on_heartbeat=lambda: heartbeat_proven_extract(
+            job_id,
+            output_video.parent,
+            original_path.stem,
+        ),
+    )
+    sidecar = output_video.with_suffix(".plan.json")
+    if not output_video.is_file() or not sidecar.is_file():
+        raise RuntimeError("Post-selection render did not produce its video/plan pair.")
+    return sidecar, output_video
+
+
+def _apply_post_selection_repair(
+    *,
+    original_path: Path,
+    source_plan: Path,
+    repair_payload: dict[str, Any],
+    negative_profile: Path | None,
+    hard_ad_start_sec: float | None,
+    output_stem: Path,
+    job_id: str,
+) -> tuple[Path, Path] | None:
+    issues = list(repair_payload.get("issues") or [])
+    if not issues:
+        return None
+    repair_input = output_stem.with_suffix(".repair-input.json")
+    repaired_plan = output_stem.with_suffix(".full-plan.json")
+    repair_input.write_text(
+        json.dumps(repair_payload, ensure_ascii=False, indent=2),
+        encoding="utf-8",
+    )
+    command = [
+        sys.executable,
+        str(RUN_APPLY_FULL_VIDEO_QA_REPAIRS),
+        "--full-plan",
+        str(source_plan),
+        "--qa",
+        str(repair_input),
+        "--output",
+        str(repaired_plan),
+    ]
+    if negative_profile is not None and negative_profile.is_file():
+        command.extend(["--negative-profile", str(negative_profile)])
+    if hard_ad_start_sec is not None:
+        command.extend(["--hard-ad-start-sec", f"{hard_ad_start_sec:.3f}"])
+    repair_stdout = run_process(
+        command,
+        on_heartbeat=lambda: heartbeat_proven_extract(
+            job_id,
+            output_stem.parent,
+            original_path.stem,
+        ),
+    )
+    repair_result = json_payload_from_stdout(repair_stdout)
+    changed = int(
+        repair_result.get("changed_frames")
+        or repair_result.get("changed_segments")
+        or 0
+    )
+    if changed <= 0 or not repaired_plan.is_file():
+        return None
+    output_video = output_stem.with_suffix(".mp4")
+    return _render_post_selection_case(
+        original_path=original_path,
+        source_plan=repaired_plan,
+        output_video=output_video,
+        job_id=job_id,
+    )
+
+
+def _run_post_selection_final_qa(
+    *,
+    original_path: Path,
+    plan_path: Path,
+    video_path: Path,
+    work_dir: Path,
+    hard_ad_start_sec: float | None,
+    job_id: str,
+    mode: str = "final-qa",
+    coarse_qa_path: Path | None = None,
+) -> tuple[Path, dict[str, Any]]:
+    command = [
+        sys.executable,
+        str(RUN_FULL_VIDEO_FINAL_QA),
+        "--original",
+        str(original_path),
+        "--plan",
+        str(plan_path),
+        "--processed",
+        str(video_path),
+        "--work-dir",
+        str(work_dir),
+        "--mode",
+        mode,
+    ]
+    if hard_ad_start_sec is not None:
+        command.extend(["--hard-ad-start-sec", f"{hard_ad_start_sec:.3f}"])
+    if coarse_qa_path is not None:
+        command.extend(["--coarse-qa", str(coarse_qa_path)])
+    stdout = run_process(
+        command,
+        on_heartbeat=lambda: heartbeat_proven_extract(
+            job_id,
+            work_dir,
+            original_path.stem,
+        ),
+    )
+    result = json_payload_from_stdout(stdout)
+    qa_path = Path(str(result.get("qa") or ""))
+    if not qa_path.is_file():
+        raise RuntimeError("Post-selection QA did not produce a parsed report.")
+    payload = json.loads(qa_path.read_text(encoding="utf-8"))
+    if not isinstance(payload, dict):
+        raise RuntimeError("Post-selection QA report is not an object.")
+    if mode == "final-qa" and bool(payload.get("fallback")):
+        warning = str(payload.get("warning") or payload.get("summary") or "provider unavailable")
+        payload = {
+            **payload,
+            "pass": False,
+            "summary": "Post-selection QA fallback is not release evidence.",
+            "issues": [
+                {
+                    "start": 0.0,
+                    "end": 0.0,
+                    "severity": "high",
+                    "type": "qa_timeout_risky_fallback",
+                    "description": warning[:300],
+                    "suggested_action": "manual_review",
+                }
+            ],
+        }
+    meta = dict(payload.get("meta") or {})
+    meta["post_selection_evidence"] = {
+        "version": 1,
+        "plan": str(plan_path),
+        "plan_sha256": _sha256_file(plan_path),
+        "video": str(video_path),
+        "video_sha256": _sha256_file(video_path),
+    }
+    payload["meta"] = meta
+    qa_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+    return qa_path, payload
+
+
+def _post_selection_repair_and_reqa(
+    *,
+    job_id: str,
+    original_path: Path,
+    run_dir: Path,
+    case_plan: Path,
+    case_video: Path,
+    negative_profile: Path | None,
+    hard_ad_start_sec: float | None,
+    prior_qa_payload: dict[str, Any],
+    force_rerender: bool,
+) -> tuple[Path, Path, Path, dict[str, Any]] | None:
+    """Bind the final mutable sidecar to a fresh render and fresh QA.
+
+    At most three bounded passes run: explicit reviewer actions, one fresh
+    geometry/material correction, then an exact-coordinate-only follow-up for
+    layered findings revealed by the corrected render.
+    """
+
+    explicit = _explicit_post_selection_repair_payload(
+        prior_qa_payload,
+        hard_ad_start_sec,
+    )
+    first_stem = run_dir / f"{case_video.stem}_post_selection_v1"
+    repaired = _apply_post_selection_repair(
+        original_path=original_path,
+        source_plan=case_plan,
+        repair_payload=explicit,
+        negative_profile=negative_profile,
+        hard_ad_start_sec=hard_ad_start_sec,
+        output_stem=first_stem,
+        job_id=job_id,
+    )
+    if repaired is None:
+        if not force_rerender:
+            return None
+        plan_path, video_path = _render_post_selection_case(
+            original_path=original_path,
+            source_plan=case_plan,
+            output_video=first_stem.with_suffix(".mp4"),
+            job_id=job_id,
+        )
+    else:
+        plan_path, video_path = repaired
+    qa_path, qa_payload = _run_post_selection_final_qa(
+        original_path=original_path,
+        plan_path=plan_path,
+        video_path=video_path,
+        work_dir=run_dir / "final_qa_post_selection_v1",
+        hard_ad_start_sec=hard_ad_start_sec,
+        job_id=job_id,
+    )
+    if bool(qa_payload.get("fallback")):
+        return plan_path, video_path, qa_path, qa_payload
+
+    # A real final-QA response often already contains exact keyframes.  Use
+    # those coordinates directly; asking a second model pass to restate them
+    # adds latency and can discard useful material.  Only request a dedicated
+    # repair plan when the fresh reviewer found ordinary geometry problems but
+    # did not provide an actionable edit.
+    precision_source = qa_path
+    precision = _explicit_post_selection_repair_payload(
+        qa_payload,
+        hard_ad_start_sec,
+    )
+    if not list(precision.get("issues") or []):
+        if not _post_selection_precision_prompt_allowed(qa_payload):
+            return plan_path, video_path, qa_path, qa_payload
+        repair_prompt_path, repair_prompt = _run_post_selection_final_qa(
+            original_path=original_path,
+            plan_path=plan_path,
+            video_path=video_path,
+            work_dir=run_dir / "repair_plan_post_selection_v2",
+            hard_ad_start_sec=hard_ad_start_sec,
+            job_id=job_id,
+            mode="repair-plan",
+            coarse_qa_path=qa_path,
+        )
+        precision_source = repair_prompt_path
+        precision = _explicit_post_selection_repair_payload(
+            repair_prompt,
+            hard_ad_start_sec,
+        )
+    second_stem = run_dir / f"{case_video.stem}_post_selection_v2"
+    repaired_second = _apply_post_selection_repair(
+        original_path=original_path,
+        source_plan=plan_path,
+        repair_payload=precision,
+        negative_profile=negative_profile,
+        hard_ad_start_sec=hard_ad_start_sec,
+        output_stem=second_stem,
+        job_id=job_id,
+    )
+    if repaired_second is None:
+        return plan_path, video_path, qa_path, qa_payload
+    plan_path, video_path = repaired_second
+    qa_path, qa_payload = _run_post_selection_final_qa(
+        original_path=original_path,
+        plan_path=plan_path,
+        video_path=video_path,
+        work_dir=run_dir / "final_qa_post_selection_v2",
+        hard_ad_start_sec=hard_ad_start_sec,
+        job_id=job_id,
+    )
+    # One last exact-only pass handles layered findings: once missing material
+    # is restored, the reviewer may finally see a subtitle strip or a loose
+    # edge that was invisible in the greener prior render.  No new repair-plan
+    # prompt is allowed here; absent concrete coordinates, release stays
+    # blocked.
+    third_precision = _explicit_post_selection_repair_payload(
+        qa_payload,
+        hard_ad_start_sec,
+    )
+    if not bool(qa_payload.get("pass")) and list(third_precision.get("issues") or []):
+        third_stem = run_dir / f"{case_video.stem}_post_selection_v3"
+        repaired_third = _apply_post_selection_repair(
+            original_path=original_path,
+            source_plan=plan_path,
+            repair_payload=third_precision,
+            negative_profile=negative_profile,
+            hard_ad_start_sec=hard_ad_start_sec,
+            output_stem=third_stem,
+            job_id=job_id,
+        )
+        if repaired_third is not None:
+            third_source = qa_path
+            plan_path, video_path = repaired_third
+            qa_path, qa_payload = _run_post_selection_final_qa(
+                original_path=original_path,
+                plan_path=plan_path,
+                video_path=video_path,
+                work_dir=run_dir / "final_qa_post_selection_v3",
+                hard_ad_start_sec=hard_ad_start_sec,
+                job_id=job_id,
+            )
+            third_meta = dict(qa_payload.get("meta") or {})
+            third_meta["post_selection_exact_followup_source"] = str(third_source)
+            qa_payload["meta"] = third_meta
+            qa_path.write_text(
+                json.dumps(qa_payload, ensure_ascii=False, indent=2),
+                encoding="utf-8",
+            )
+    meta = dict(qa_payload.get("meta") or {})
+    meta["post_selection_precision_source"] = str(precision_source)
+    qa_payload["meta"] = meta
+    qa_path.write_text(json.dumps(qa_payload, ensure_ascii=False, indent=2), encoding="utf-8")
+    return plan_path, video_path, qa_path, qa_payload
+
+
 def run_proven_extract(
     job_id: str,
     original_path: Path,
@@ -4039,8 +4560,11 @@ def run_proven_extract(
     negative_profile = Path(str(artifacts.get("negative_profile") or ""))
     if not case_plan.exists() or not case_video.exists():
         raise RuntimeError("Proven extract did not produce the expected precise plan/video artifacts.")
+    case_plan_reset_from_selected = False
     if full_plan_v4.exists() and full_plan_v4.resolve() != case_plan.resolve():
         _reset_case_plan_from_selected_full_plan(full_plan_v4, case_plan)
+        case_plan_reset_from_selected = True
+    wrapper_plan_sha_before = _sha256_file(case_plan)
     extract_ok, extract_note = validate_case_only_not_empty(case_plan, case_video)
     if not extract_ok:
         raise RuntimeError(extract_note)
@@ -4107,11 +4631,65 @@ def run_proven_extract(
             f"{subtitle_omission_count} legacy passthrough window(s) omitted",
             flush=True,
         )
+    restored_hard_ad_rows = _restore_extracted_hard_ad_regions(
+        case_plan=case_plan,
+        work_dir=work_dir,
+        original_path=original_path,
+        job_id=job_id,
+        row=row,
+        hard_ad_start_sec=hard_ad_start_sec,
+    )
+    if restored_hard_ad_rows:
+        print(
+            "[proven-extract] restored "
+            f"{restored_hard_ad_rows} hash-bound hard-ad B-roll plan row(s)",
+            flush=True,
+        )
     final_qa_summary = report_payload.get("final_qa_summary") or report_payload.get("final_qa_v4_summary") or {}
     gate_result = report_payload.get("gate_result") or {
         "release_ready": bool(final_qa_summary.get("pass")),
         "reason": str(final_qa_summary.get("summary") or "").strip(),
     }
+    wrapper_plan_changed = (
+        case_plan_reset_from_selected
+        or _sha256_file(case_plan) != wrapper_plan_sha_before
+    )
+    if wrapper_plan_changed or not bool(final_qa_summary.get("pass")):
+        post_selection = _post_selection_repair_and_reqa(
+            job_id=job_id,
+            original_path=original_path,
+            run_dir=Path(str(report_payload.get("run_dir") or report_path.parent)),
+            case_plan=case_plan,
+            case_video=case_video,
+            negative_profile=negative_profile if negative_profile.exists() else None,
+            hard_ad_start_sec=hard_ad_start_sec,
+            prior_qa_payload=dict(final_qa_summary),
+            force_rerender=wrapper_plan_changed,
+        )
+        if post_selection is not None:
+            case_plan, case_video, post_selection_qa_path, final_qa_summary = post_selection
+            gate_result = {
+                "release_ready": bool(final_qa_summary.get("pass")),
+                "reason": str(final_qa_summary.get("summary") or "").strip(),
+                "post_selection_revalidated": True,
+                "post_selection_plan_sha256": _sha256_file(case_plan),
+                "post_selection_video_sha256": _sha256_file(case_video),
+            }
+            artifacts = dict(report_payload.get("artifacts") or {})
+            artifacts.update(
+                {
+                    "selected_plan": str(case_plan),
+                    "selected_video": str(case_video),
+                    "selected_final_qa": str(post_selection_qa_path),
+                }
+            )
+            report_payload["artifacts"] = artifacts
+            report_payload["final_qa_summary"] = final_qa_summary
+            report_payload["gate_result"] = gate_result
+            report_path.write_text(
+                json.dumps(report_payload, ensure_ascii=False, indent=2),
+                encoding="utf-8",
+            )
     decision = resolve_extraction_release_decision(gate_result, final_qa_summary)
     blocking_extraction_issues = decision["blocking_issues"]
     creator_identity_blocked = decision["creator_identity_blocked"]

@@ -29,6 +29,7 @@ use the source-mask manifest contract in `remix-broll-source-masks.md`.
 
 ```dotenv
 PROVEN_TEMPORAL_REGION_TRACKING=shadow
+PROVEN_EXTRACTION_TEMPORAL_REGION_TRACKING=shadow
 PROVEN_TEMPORAL_REGION_MIN_CONFIDENCE=0.60
 PROVEN_TEMPORAL_REGION_MAX_INSET_RATIO=0.08
 PROVEN_TEMPORAL_REGION_ANALYSIS_MAX_DIMENSION=720
@@ -39,6 +40,13 @@ PROVEN_TEMPORAL_REGION_ANALYSIS_MAX_DIMENSION=720
 - `off`: do not analyze or alter regions.
 - `shadow`: calculate candidates and metrics, but render the original plan.
 - `apply`: render candidates that pass all safety checks.
+
+`PROVEN_EXTRACTION_TEMPORAL_REGION_TRACKING` overrides the global mode only
+for the standalone source-B-roll extraction render. In `apply` mode the
+renderer persists a per-frame plan and post-selection QA binds the exact plan
+and video SHA-256 values; a later sidecar rewrite can no longer reuse an older
+review verdict. Hash-bound hard-ad product windows opt out of refinement and
+retain their reviewed crop geometry.
 
 The analysis runs on a reduced-resolution copy while final crop coordinates are
 mapped back to the source resolution. The source video itself is not
