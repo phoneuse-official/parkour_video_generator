@@ -604,6 +604,103 @@ class PlanAuditRepairTests(unittest.TestCase):
                 str(root / "qa-3.json"),
             )
 
+    def test_final_exact_geometry_skips_redundant_repair_prompt(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            original = root / "source.mp4"
+            initial_plan = root / "case.plan.json"
+            initial_video = root / "case.mp4"
+            second_plan = root / "second.plan.json"
+            second_video = root / "second.mp4"
+            third_plan = root / "third.plan.json"
+            third_video = root / "third.mp4"
+            fourth_plan = root / "fourth.plan.json"
+            fourth_video = root / "fourth.mp4"
+            fifth_plan = root / "fifth.plan.json"
+            fifth_video = root / "fifth.mp4"
+            for path in (
+                original,
+                initial_video,
+                second_video,
+                third_video,
+                fourth_video,
+                fifth_video,
+            ):
+                path.write_bytes(b"video")
+            for path in (initial_plan, second_plan, third_plan, fourth_plan, fifth_plan):
+                path.write_text(json.dumps({"frames": [keep_row(0.0)]}), encoding="utf-8")
+
+            exact_issue = {
+                "type": "background_leak",
+                "severity": "high",
+                "start": 1.0,
+                "end": 2.0,
+                "suggested_action": "full_green",
+                "suggested_regions_keyframes": [],
+            }
+            final_exact = {
+                "type": "missing_material",
+                "severity": "high",
+                "start": 3.0,
+                "end": 4.0,
+                "suggested_action": "adjust_regions",
+                "suggested_regions_keyframes": [
+                    {
+                        "t": 3.0,
+                        "regions_norm": [
+                            {"shape": "rect", "x": 0.2, "y": 0.1, "w": 0.6, "h": 0.3}
+                        ],
+                    }
+                ],
+            }
+            qa_rows = [
+                {"pass": False, "issues": [exact_issue]},
+                {"pass": False, "issues": [exact_issue]},
+                {"pass": False, "issues": [final_exact]},
+                {"pass": True, "issues": [], "meta": {}},
+            ]
+            qa_calls = []
+
+            def fake_qa(**kwargs):
+                payload = qa_rows[len(qa_calls)]
+                qa_path = root / f"qa-{len(qa_calls)}.json"
+                qa_path.write_text(json.dumps(payload), encoding="utf-8")
+                qa_calls.append(kwargs)
+                return qa_path, payload
+
+            with patch(
+                "app.pipeline._apply_post_selection_repair",
+                side_effect=[
+                    (second_plan, second_video),
+                    (third_plan, third_video),
+                    (fourth_plan, fourth_video),
+                    (fifth_plan, fifth_video),
+                ],
+            ), patch(
+                "app.pipeline._run_post_selection_final_qa",
+                side_effect=fake_qa,
+            ):
+                result = _post_selection_repair_and_reqa(
+                    job_id="job_test",
+                    original_path=original,
+                    run_dir=root,
+                    case_plan=initial_plan,
+                    case_video=initial_video,
+                    negative_profile=None,
+                    hard_ad_start_sec=None,
+                    prior_qa_payload={"pass": False, "issues": [exact_issue]},
+                    force_rerender=True,
+                )
+
+            self.assertIsNotNone(result)
+            self.assertEqual(len(qa_calls), 4)
+            self.assertTrue(all(call.get("mode", "final-qa") == "final-qa" for call in qa_calls))
+            self.assertTrue(result[3]["pass"])
+            self.assertEqual(
+                result[3]["meta"]["post_selection_final_geometry_source"],
+                str(root / "qa-2.json"),
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

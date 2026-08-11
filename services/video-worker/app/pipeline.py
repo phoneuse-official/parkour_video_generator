@@ -5103,20 +5103,32 @@ def _post_selection_repair_and_reqa(
         and not bool(qa_payload.get("fallback"))
         and _post_selection_precision_prompt_allowed(qa_payload)
     ):
-        final_prompt_path, final_prompt = _run_post_selection_final_qa(
-            original_path=original_path,
-            plan_path=plan_path,
-            video_path=video_path,
-            work_dir=run_dir / "repair_plan_post_selection_v4",
-            hard_ad_start_sec=hard_ad_start_sec,
-            job_id=job_id,
-            mode="repair-plan",
-            coarse_qa_path=qa_path,
-        )
+        # Prefer the exact coordinates already returned by the v3 final
+        # reviewer.  Production job_b5949d31 showed that unconditionally asking
+        # a second model to restate two actionable rectangles added roughly ten
+        # minutes and could drift away from the evidence.  Request a dedicated
+        # repair plan only when the final reviewer gave ordinary geometry
+        # findings without executable coordinates.
+        final_prompt_path = qa_path
         final_precision = _explicit_post_selection_repair_payload(
-            final_prompt,
+            qa_payload,
             hard_ad_start_sec,
         )
+        if not list(final_precision.get("issues") or []):
+            final_prompt_path, final_prompt = _run_post_selection_final_qa(
+                original_path=original_path,
+                plan_path=plan_path,
+                video_path=video_path,
+                work_dir=run_dir / "repair_plan_post_selection_v4",
+                hard_ad_start_sec=hard_ad_start_sec,
+                job_id=job_id,
+                mode="repair-plan",
+                coarse_qa_path=qa_path,
+            )
+            final_precision = _explicit_post_selection_repair_payload(
+                final_prompt,
+                hard_ad_start_sec,
+            )
         fourth_stem = run_dir / f"{case_video.stem}_post_selection_v4"
         repaired_fourth = _apply_post_selection_repair(
             original_path=original_path,
