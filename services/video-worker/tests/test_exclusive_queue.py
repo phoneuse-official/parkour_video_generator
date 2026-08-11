@@ -1218,6 +1218,61 @@ class ExclusiveWorkerEndpointTests(ExclusiveQueueDbTestCase):
         ]
         self.assertEqual(len(refunds), 1)
 
+    def test_refund_after_paid_retry_uses_attempt_scoped_receipt(self) -> None:
+        job_id = "job_retry_refund"
+        db.insert_job(
+            _job_payload(
+                job_id,
+                status="FAILED",
+                credits_cost=22,
+                credits_refunded=0,
+            )
+        )
+        db.insert_transaction(
+            {
+                "id": f"txn_{job_id}",
+                "kind": "debit",
+                "label": "Queued render",
+                "credits_delta": -22,
+                "amount_label": "22 credits",
+                "created_at": "Aug 10, 2026 10:40",
+            }
+        )
+        db.insert_transaction(
+            {
+                "id": f"txn_refund_{job_id}",
+                "kind": "topup",
+                "label": "Refunded failed job",
+                "credits_delta": 22,
+                "amount_label": "22 credits",
+                "created_at": "Aug 10, 2026 12:54",
+            }
+        )
+        retry_id = f"txn_retry_{job_id}_a5b05b"
+        db.insert_transaction(
+            {
+                "id": retry_id,
+                "kind": "debit",
+                "label": "Retry render",
+                "credits_delta": -22,
+                "amount_label": "22 credits",
+                "created_at": "Aug 11, 2026 08:54",
+            }
+        )
+        before = int(db.get_user()["credits"])
+
+        self.assertTrue(db.refund_failed_job_credits(job_id, "QA failed again"))
+        self.assertFalse(db.refund_failed_job_credits(job_id, "duplicate callback"))
+
+        self.assertEqual(int(db.get_user()["credits"]), before + 22)
+        refunds = [
+            item
+            for item in db.list_transactions()
+            if item["id"] == f"txn_refund_{retry_id.removeprefix('txn_')}"
+        ]
+        self.assertEqual(len(refunds), 1)
+        self.assertEqual(int(refunds[0]["creditsDelta"]), 22)
+
     def test_job_heartbeat_bumps_updated_at_only_while_processing(self) -> None:
         job_id = self._claimed_exclusive_job()
         self._set_status(job_id, "PROCESSING", updated_at=_old_iso(10))

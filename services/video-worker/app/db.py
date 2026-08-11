@@ -2272,6 +2272,29 @@ def refund_failed_job_credits(job_id: str, reason: str) -> bool:
         user = conn.execute("SELECT id, credits FROM workspace_user LIMIT 1").fetchone()
         if row is None or user is None or int(row["credits_refunded"] or 0) == 1:
             return False
+        # A human retry reuses the job row, debits a fresh attempt, and resets
+        # credits_refunded to zero.  Bind the refund receipt to that latest
+        # debit attempt; the legacy first-attempt receipt remains unchanged.
+        retry_prefix = f"txn_retry_{job_id}_"
+        debit = conn.execute(
+            """
+            SELECT id
+            FROM transactions
+            WHERE kind = 'debit'
+              AND (id = ? OR substr(id, 1, ?) = ?)
+            ORDER BY rowid DESC
+            LIMIT 1
+            """,
+            (f"txn_{job_id}", len(retry_prefix), retry_prefix),
+        ).fetchone()
+        debit_id = str(debit["id"]) if debit is not None else f"txn_{job_id}"
+        refund_id = (
+            f"txn_refund_{job_id}"
+            if debit_id == f"txn_{job_id}"
+            else f"txn_refund_{debit_id.removeprefix('txn_')}"
+        )
+        if conn.execute("SELECT 1 FROM transactions WHERE id = ?", (refund_id,)).fetchone():
+            return False
         cost = max(0, int(row["credits_cost"] or 0))
         claimed = conn.execute(
             """
@@ -2293,7 +2316,7 @@ def refund_failed_job_credits(job_id: str, reason: str) -> bool:
             VALUES (?, ?, ?, ?, ?, ?)
             """,
             (
-                f"txn_refund_{job_id}",
+                refund_id,
                 "topup",
                 f"{reason}: {str(row['title'])[:48]}",
                 cost,
