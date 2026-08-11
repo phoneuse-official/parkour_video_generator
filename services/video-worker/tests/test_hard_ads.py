@@ -166,6 +166,136 @@ class InterviewCoderExtractedBrollTests(unittest.TestCase):
             manifest.write_text(json.dumps({"visualStrategy": "legacy_full_frame"}))
             self.assertFalse(hard_ads.hard_ad_remix_uses_extracted_broll_only(root))
 
+    def test_appended_source_binding_follows_exact_retry_bytes(self) -> None:
+        from app import hard_ads
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir)
+            work_dir = root / "work"
+            work_dir.mkdir()
+            source_ad = root / "Interviewcoder-CTA.mov"
+            remixed_ad = work_dir / "job_demo_interviewcoder_hard_ad_master_remix.mp4"
+            package_manifest = root / hard_ads.HARD_AD_BROLL_PACKAGE_MANIFEST
+            source_ad.write_bytes(b"source-ad" * 512)
+            remixed_ad.write_bytes(b"remixed-ad" * 512)
+            package_manifest.write_text("{}")
+            real_sha256 = hard_ads._sha256
+            assets = []
+            for index, spec in enumerate(hard_ads.INTERVIEWCODER_HARD_AD_BROLL_SPECS):
+                asset = root / f"asset-{index}.bin"
+                asset.write_bytes(f"asset-{index}".encode() * 1024)
+                assets.append({
+                    "id": spec["id"],
+                    "mediaType": spec["mediaType"],
+                    "path": str(asset),
+                    "sha256": real_sha256(asset),
+                })
+            package_payload = {"items": assets}
+            manifest_path = work_dir / hard_ads.HARD_AD_MASTER_REMIX_MANIFEST
+            manifest_path.write_text(json.dumps({
+                "version": hard_ads.INTERVIEWCODER_HARD_AD_REMIX_VERSION,
+                "jobId": "job_demo",
+                "adId": "ad_demo",
+                "sourceAdPath": str(source_ad),
+                "sourceAdSha256": hard_ads.INTERVIEWCODER_HARD_AD_BROLL_SOURCE_SHA256,
+                "brollPackagePath": str(package_manifest),
+                "brollAssets": assets,
+                "remixedAdPath": str(remixed_ad),
+                "remixedAdSha256": real_sha256(remixed_ad),
+                "productVisualWindows": [{}, {}, {}],
+            }))
+            first = root / "job_demo_source_with_hard_ad.mp4"
+            retry_source = root / "job_demo_creator_sanitized.mp4"
+            first.write_bytes(b"first-master" * 512)
+            retry_source.write_bytes(b"retry-master" * 512)
+
+            def reviewed_sha(path: Path) -> str:
+                if path == source_ad:
+                    return hard_ads.INTERVIEWCODER_HARD_AD_BROLL_SOURCE_SHA256
+                return real_sha256(path)
+
+            with mock.patch.object(
+                hard_ads,
+                "_read_valid_interviewcoder_broll_package",
+                return_value=package_payload,
+            ), mock.patch.object(hard_ads, "_sha256", side_effect=reviewed_sha):
+                hard_ads.bind_hard_ad_remix_to_appended_source(
+                    work_dir=work_dir,
+                    appended_source=first,
+                    main_duration_sec=30.0,
+                )
+                stale = hard_ads.validate_interviewcoder_hard_ad_remix_manifest(
+                    manifest_path,
+                    ad_id="ad_demo",
+                    job_id="job_demo",
+                    appended_source_path=retry_source,
+                )
+                self.assertFalse(stale["ok"])
+
+                hard_ads.bind_hard_ad_remix_to_appended_source(
+                    work_dir=work_dir,
+                    appended_source=retry_source,
+                    main_duration_sec=28.5,
+                )
+                rebound = hard_ads.validate_interviewcoder_hard_ad_remix_manifest(
+                    manifest_path,
+                    ad_id="ad_demo",
+                    job_id="job_demo",
+                    appended_source_path=retry_source,
+                )
+                self.assertTrue(rebound["ok"])
+                payload = json.loads(manifest_path.read_text())
+                self.assertEqual(payload["appendedSourcePath"], str(retry_source.resolve()))
+                self.assertEqual(payload["appendedSourceSha256"], real_sha256(retry_source))
+                self.assertEqual(payload["hardAdStartSec"], 28.5)
+
+                retry_source.write_bytes(b"changed-retry-master" * 512)
+                tampered = hard_ads.validate_interviewcoder_hard_ad_remix_manifest(
+                    manifest_path,
+                    ad_id="ad_demo",
+                    job_id="job_demo",
+                    appended_source_path=retry_source,
+                )
+                self.assertFalse(tampered["ok"])
+
+    def test_creator_cleaned_retry_rebinds_hard_ad_proof(self) -> None:
+        from app import pipeline
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            work_dir = Path(tmp_dir)
+            manifest = work_dir / "hard_ad_master_remix.json"
+            manifest.write_text("{}")
+            sanitized = work_dir / "job_demo_creator_sanitized.mp4"
+            sanitized.write_bytes(b"sanitized-master" * 512)
+            row = {"id": "job_demo", "hard_ad_id": "ad_demo"}
+
+            with mock.patch.object(
+                pipeline,
+                "validate_interviewcoder_hard_ad_remix_manifest",
+                side_effect=[{"ok": True}, {"ok": True}],
+            ) as validate, mock.patch.object(
+                pipeline,
+                "_hard_ad_start_for_visual_qa",
+                return_value=28.5,
+            ), mock.patch.object(
+                pipeline,
+                "bind_hard_ad_remix_to_appended_source",
+            ) as bind:
+                pipeline.bind_remixed_hard_ad_to_final_source(
+                    "job_demo",
+                    row,
+                    sanitized,
+                    work_dir,
+                )
+
+            bind.assert_called_once_with(
+                work_dir=work_dir,
+                appended_source=sanitized,
+                main_duration_sec=28.5,
+            )
+            self.assertEqual(validate.call_count, 2)
+            self.assertEqual(validate.call_args_list[-1].kwargs["appended_source_path"], sanitized)
+
 
 class HardAdVariantTests(unittest.TestCase):
     def test_preappended_variant_filter_transforms_only_the_ad_tail(self) -> None:

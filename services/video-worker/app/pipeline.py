@@ -2125,6 +2125,52 @@ def _hard_ad_start_for_visual_qa(
     return round(duration_sec - hard_ad_duration, 3)
 
 
+def bind_remixed_hard_ad_to_final_source(
+    job_id: str,
+    row: Any,
+    original_path: Path,
+    work_dir: Path,
+) -> None:
+    """Bind the hard-ad proof after creator cleanup selects the final source.
+
+    Creator cleanup may replace the pre-appended source with a committed,
+    timeline-shortened video. Retries resume from that committed video, so the
+    durable proof must follow the exact final bytes and updated ad boundary.
+    """
+    manifest_path = hard_ad_master_remix_manifest_path(work_dir)
+    if not manifest_path.is_file():
+        return
+    ad_id = row_hard_ad_id(row)
+    prepared = validate_interviewcoder_hard_ad_remix_manifest(
+        manifest_path,
+        ad_id=ad_id,
+        job_id=job_id,
+    )
+    if not prepared.get("ok"):
+        raise RuntimeError(str(prepared.get("reason") or "Hard-ad B-roll proof failed."))
+    hard_ad_start_sec = _hard_ad_start_for_visual_qa(
+        job_id,
+        row,
+        original_path,
+        work_dir,
+    )
+    if hard_ad_start_sec is None:
+        raise RuntimeError("Remixed hard-ad proof has no pre-appended source boundary.")
+    bind_hard_ad_remix_to_appended_source(
+        work_dir=work_dir,
+        appended_source=original_path,
+        main_duration_sec=hard_ad_start_sec,
+    )
+    bound = validate_interviewcoder_hard_ad_remix_manifest(
+        manifest_path,
+        ad_id=ad_id,
+        job_id=job_id,
+        appended_source_path=original_path,
+    )
+    if not bound.get("ok"):
+        raise RuntimeError(str(bound.get("reason") or "Hard-ad B-roll proof failed."))
+
+
 def _segments_before_time(segments: list[dict[str, Any]], end_sec: float) -> list[dict[str, Any]]:
     rows: list[dict[str, Any]] = []
     for segment in segments:
@@ -5186,6 +5232,12 @@ def process_queued_job(job_id: str) -> None:
         if refreshed_source_row is None:
             raise RuntimeError("Job disappeared during source preparation.")
         original_path = sanitize_creator_contamination(
+            job_id,
+            refreshed_source_row,
+            original_path,
+            work_dir,
+        )
+        bind_remixed_hard_ad_to_final_source(
             job_id,
             refreshed_source_row,
             original_path,

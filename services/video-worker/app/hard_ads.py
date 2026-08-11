@@ -584,7 +584,14 @@ def validate_interviewcoder_hard_ad_remix_manifest(
     if appended_source_path is not None:
         recorded_source = Path(str(payload.get("appendedSourcePath") or ""))
         try:
-            if recorded_source.resolve() != appended_source_path.resolve():
+            if (
+                recorded_source.resolve() != appended_source_path.resolve()
+                or not appended_source_path.is_file()
+                or int(payload.get("appendedSourceBytes") or -1)
+                != appended_source_path.stat().st_size
+                or str(payload.get("appendedSourceSha256") or "")
+                != _sha256(appended_source_path)
+            ):
                 return {"ok": False, "reason": "Hard-ad remix proof is not bound to this master source."}
         except OSError:
             return {"ok": False, "reason": "Hard-ad remix master-source binding is invalid."}
@@ -752,6 +759,8 @@ def bind_hard_ad_remix_to_appended_source(
     payload.update(
         {
             "appendedSourcePath": str(appended_source.resolve()),
+            "appendedSourceBytes": appended_source.stat().st_size,
+            "appendedSourceSha256": _sha256(appended_source),
             "hardAdStartSec": round(float(main_duration_sec), 3),
         }
     )
