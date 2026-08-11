@@ -114,7 +114,20 @@ def main() -> int:
 
     rows = [rows_by_time[key] for key in sorted(rows_by_time)]
     plan_path = Path(args.output).with_suffix(".plan.json")
-    plan_path.write_text(json.dumps({"frames": rows}, ensure_ascii=False, indent=2), encoding="utf-8")
+    # Keep hash-bound policy evidence (source admission, hard-ad manifest,
+    # selected-plan provenance) beside the normalized rows.  Dropping these
+    # fields here made a post-render QA incapable of proving why a dirty source
+    # interval was intentionally omitted.
+    normalized_plan = {
+        key: value
+        for key, value in payload.items()
+        if key not in {"frames", "segments", "temporal_region_tracking"}
+    }
+    normalized_plan["frames"] = rows
+    plan_path.write_text(
+        json.dumps(normalized_plan, ensure_ascii=False, indent=2),
+        encoding="utf-8",
+    )
     apply_plan(Path(args.original), plan_path, Path(args.output))
     print(json.dumps({"plan": str(plan_path), "video": str(Path(args.output))}, ensure_ascii=False, indent=2))
     return 0

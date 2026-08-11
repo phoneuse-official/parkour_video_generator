@@ -2263,25 +2263,45 @@ def estimate_credits_for_video(video: dict[str, Any]) -> int:
     return 28 if seconds >= 45 else 22
 
 
-def refund_failed_job_credits(job_id: str, reason: str) -> None:
-    row = get_job_row(job_id)
-    user = get_user()
-    if row is None or user is None:
-        return
-    if int(row["credits_refunded"] or 0) == 1:
-        return
-    update_user_credits(int(user["credits"]) + int(row["credits_cost"]))
-    insert_transaction(
-        {
-            "id": f"txn_refund_{job_id}",
-            "kind": "topup",
-            "label": f"{reason}: {row['title'][:48]}",
-            "credits_delta": int(row["credits_cost"]),
-            "amount_label": f"{row['credits_cost']} credits",
-            "created_at": now_label(),
-        }
-    )
-    update_job(job_id, {"credits_refunded": 1})
+def refund_failed_job_credits(job_id: str, reason: str) -> bool:
+    """Refund one failed job exactly once in a single database transaction."""
+
+    with connect() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        row = conn.execute("SELECT * FROM jobs WHERE id = ?", (job_id,)).fetchone()
+        user = conn.execute("SELECT id, credits FROM workspace_user LIMIT 1").fetchone()
+        if row is None or user is None or int(row["credits_refunded"] or 0) == 1:
+            return False
+        cost = max(0, int(row["credits_cost"] or 0))
+        claimed = conn.execute(
+            """
+            UPDATE jobs
+            SET credits_refunded = 1, updated_at = ?
+            WHERE id = ? AND credits_refunded = 0
+            """,
+            (now_iso(), job_id),
+        )
+        if int(claimed.rowcount or 0) != 1:
+            return False
+        conn.execute(
+            "UPDATE workspace_user SET credits = credits + ? WHERE id = ?",
+            (cost, user["id"]),
+        )
+        conn.execute(
+            """
+            INSERT INTO transactions (id, kind, label, credits_delta, amount_label, created_at)
+            VALUES (?, ?, ?, ?, ?, ?)
+            """,
+            (
+                f"txn_refund_{job_id}",
+                "topup",
+                f"{reason}: {str(row['title'])[:48]}",
+                cost,
+                f"{cost} credits",
+                now_label(),
+            ),
+        )
+    return True
 
 
 def top_up_wallet(pack_id: str) -> tuple[dict[str, Any] | None, list[dict[str, Any]]]:

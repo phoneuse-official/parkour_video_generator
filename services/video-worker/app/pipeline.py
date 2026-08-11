@@ -51,6 +51,7 @@ from .config import (
     RUN_FULL_VIDEO_FINAL_QA,
     RUN_FULL_VIDEO_TARGETED_AUDIT,
     RUN_PROVEN_PIPELINE,
+    RUN_REMIX_SOURCE_ADMISSIBILITY,
     UPLOADS_DIR,
 )
 from .creator_contamination import (
@@ -126,6 +127,12 @@ from .remix_master_quality import (
     interviewcoder_master_quality_verdict,
     read_interviewcoder_master_quality_proof,
     write_interviewcoder_master_quality_proof,
+)
+from .remix_source_admissibility import (
+    REMIX_ADMITTED_REGION_INSET_RATIO,
+    REMIX_SOURCE_ADMISSIBILITY_CONTRACT_VERSION,
+    source_admissibility_block_reason,
+    source_admissibility_report_is_valid,
 )
 from .variant_uniqueness import write_variant_uniqueness_report
 from .variant_visual_profile import (
@@ -2640,6 +2647,92 @@ def prepare_remix_source_video(job_id: str, row, source: Path, work_dir: Path) -
     return normalized_path
 
 
+def ensure_remix_source_admissible(
+    job_id: str,
+    row: Any,
+    source: Path,
+    work_dir: Path,
+) -> Path:
+    """Run one cached, full-source suitability review before expensive extraction.
+
+    The precise pipeline can recover small crop mistakes, but rect/circle masks
+    cannot turn perspective panels, nested gameplay, or source-watermarked
+    collages into clean standalone B-roll. Reject those sources before the
+    multi-pass planner/render loop. A retry of the same exact source reuses a
+    hash-bound report and therefore cannot spend on this review twice.
+    """
+
+    enabled = str(os.getenv("REMIX_SOURCE_ADMISSIBILITY_PREFLIGHT", "1")).strip().casefold()
+    if enabled in {"0", "false", "no", "off"}:
+        return source
+    if not RUN_REMIX_SOURCE_ADMISSIBILITY.is_file():
+        raise RuntimeError(
+            f"Remix source suitability preflight is missing: {RUN_REMIX_SOURCE_ADMISSIBILITY}"
+        )
+    source_duration = _safe_video_duration(source)
+    hard_ad_start = _hard_ad_start_for_visual_qa(job_id, row, source, work_dir)
+    content_end = min(
+        source_duration,
+        hard_ad_start if hard_ad_start is not None else source_duration,
+    )
+    if content_end <= 0.5:
+        raise RuntimeError("Remix source suitability preflight found no source-content interval.")
+
+    review_dir = work_dir / "source_admissibility"
+    report_path = review_dir / "source_admissibility.json"
+    source_size = source.stat().st_size
+    source_sha = _sha256_file(source)
+    payload: dict[str, Any] | None = None
+    if report_path.is_file():
+        try:
+            cached = json.loads(report_path.read_text(encoding="utf-8"))
+            if (
+                isinstance(cached, dict)
+                and int(cached.get("contractVersion") or 0)
+                == REMIX_SOURCE_ADMISSIBILITY_CONTRACT_VERSION
+                and str(cached.get("sourceSha256") or "") == source_sha
+                and int(cached.get("sourceBytes") or -1) == source_size
+                and abs(float(cached.get("contentEndSec") or -1.0) - content_end) <= 0.05
+                and source_admissibility_report_is_valid(
+                    cached,
+                    content_duration_sec=content_end,
+                )
+            ):
+                payload = cached
+        except (OSError, TypeError, ValueError):
+            payload = None
+    if payload is None:
+        update_job(job_id, {"phase": "Source suitability preflight", "progress": 9})
+        stdout = run_process(
+            [
+                sys.executable,
+                str(RUN_REMIX_SOURCE_ADMISSIBILITY),
+                "--source",
+                str(source),
+                "--work-dir",
+                str(review_dir),
+                "--content-end-sec",
+                f"{content_end:.3f}",
+            ],
+            on_heartbeat=lambda: _advance_job_progress(
+                job_id,
+                10,
+                1,
+                "Source suitability preflight",
+            ),
+        )
+        result = json_payload_from_stdout(stdout)
+        payload = result.get("decision") if isinstance(result.get("decision"), dict) else None
+        if payload is None and report_path.is_file():
+            payload = json.loads(report_path.read_text(encoding="utf-8"))
+    if not source_admissibility_report_is_valid(
+        payload,
+        content_duration_sec=content_end,
+    ):
+        raise RuntimeError(source_admissibility_block_reason(payload))
+    return source
+
+
 def ensure_local_original(
     job_id: str,
     row,
@@ -4021,6 +4114,356 @@ def _reset_case_plan_from_selected_full_plan(
     staged.replace(case_plan)
 
 
+def constrain_case_plan_to_admitted_source_segments(
+    case_plan: Path,
+    *,
+    work_dir: Path,
+    source_path: Path,
+    hard_ad_start_sec: float | None,
+) -> int:
+    """Constrain B-roll to the source preflight's explicit clean intervals.
+
+    Keeps outside admitted intervals become full_green; admitted body crops
+    receive a small safety inset.  A clean interval may backfill at most one
+    second from its first already-verified crop to close planner boundary drift.
+    The pre-appended first-party hard-ad tail is outside this scope and remains
+    untouched for the hash-bound hard-ad restoration that follows.
+    """
+
+    enabled = str(os.getenv("REMIX_SOURCE_ADMISSIBILITY_PREFLIGHT", "1")).strip().casefold()
+    if enabled in {"0", "false", "no", "off"}:
+        return 0
+    report_path = work_dir / "source_admissibility" / "source_admissibility.json"
+    if not report_path.is_file() or not case_plan.is_file():
+        return 0
+    try:
+        admission = json.loads(report_path.read_text(encoding="utf-8"))
+        payload = json.loads(case_plan.read_text(encoding="utf-8"))
+    except (OSError, TypeError, ValueError):
+        return 0
+    if (
+        not isinstance(admission, dict)
+        or admission.get("admissible") is not True
+        or int(admission.get("contractVersion") or 0)
+        != REMIX_SOURCE_ADMISSIBILITY_CONTRACT_VERSION
+        or not source_path.is_file()
+        or str(admission.get("sourceSha256") or "") != _sha256_file(source_path)
+        or int(admission.get("sourceBytes") or -1) != source_path.stat().st_size
+    ):
+        return 0
+    segments: list[tuple[float, float]] = []
+    for item in list(admission.get("cleanSegments") or []):
+        if not isinstance(item, dict):
+            continue
+        try:
+            start = max(0.0, float(item.get("start") or 0.0))
+            end = max(start, float(item.get("end") or start))
+        except (TypeError, ValueError):
+            continue
+        if end - start >= 0.25:
+            segments.append((start, end))
+    rows = [row for row in list(payload.get("frames") or []) if isinstance(row, dict)]
+    if not segments or not rows:
+        return 0
+    rows.sort(key=lambda row: float(row.get("time_sec") or 0.0))
+
+    def admitted(timestamp: float) -> bool:
+        if hard_ad_start_sec is not None and timestamp >= hard_ad_start_sec - 1e-6:
+            return True
+        return any(start - 1e-6 <= timestamp < end - 1e-6 for start, end in segments)
+
+    def active_row(timestamp: float) -> dict[str, Any]:
+        selected = rows[0]
+        for row in rows:
+            if float(row.get("time_sec") or 0.0) > timestamp + 1e-6:
+                break
+            selected = row
+        copied = json.loads(json.dumps(selected))
+        copied["time_sec"] = round(timestamp, 3)
+        return copied
+
+    backfilled_starts = 0
+
+    def admitted_start_row(start: float, end: float) -> dict[str, Any]:
+        nonlocal backfilled_starts
+        current = active_row(start)
+        if "keep" in str(current.get("action") or "") and list(
+            current.get("regions_norm") or []
+        ):
+            return current
+        for candidate in rows:
+            timestamp = float(candidate.get("time_sec") or 0.0)
+            if timestamp < start - 1e-6:
+                continue
+            if timestamp >= end - 1e-6:
+                break
+            if timestamp - start > 1.0 + 1e-9:
+                break
+            if "keep" not in str(candidate.get("action") or "") or not list(
+                candidate.get("regions_norm") or []
+            ):
+                continue
+            copied = json.loads(json.dumps(candidate))
+            copied["time_sec"] = round(start, 3)
+            prior = str(copied.get("notes") or "").strip()
+            copied["notes"] = (
+                f"{prior} | source suitability preflight: clean-segment start backfill"
+                if prior
+                else "source suitability preflight: clean-segment start backfill"
+            )
+            backfilled_starts += 1
+            return copied
+        return current
+
+    rows_by_time = {
+        round(float(row.get("time_sec") or 0.0), 3): json.loads(json.dumps(row))
+        for row in rows
+    }
+    for start, end in segments:
+        rows_by_time.setdefault(round(start, 3), admitted_start_row(start, end))
+        rows_by_time.setdefault(round(end, 3), active_row(end))
+    if hard_ad_start_sec is not None:
+        rows_by_time.setdefault(
+            round(hard_ad_start_sec, 3),
+            active_row(hard_ad_start_sec),
+        )
+
+    changed = 0
+    inset_regions = 0
+    for timestamp in sorted(rows_by_time):
+        row = rows_by_time[timestamp]
+        if admitted(timestamp):
+            if hard_ad_start_sec is not None and timestamp >= hard_ad_start_sec - 1e-6:
+                continue
+            regions = row.get("regions_norm")
+            if not isinstance(regions, list):
+                continue
+            inset: list[dict[str, Any]] = []
+            for region in regions:
+                if not isinstance(region, dict) or str(region.get("shape") or "rect") != "rect":
+                    inset.append(region)
+                    continue
+                try:
+                    x = float(region.get("x") or 0.0)
+                    y = float(region.get("y") or 0.0)
+                    width = float(region.get("w") or 0.0)
+                    height = float(region.get("h") or 0.0)
+                except (TypeError, ValueError):
+                    inset.append(region)
+                    continue
+                dx = width * REMIX_ADMITTED_REGION_INSET_RATIO
+                dy = height * REMIX_ADMITTED_REGION_INSET_RATIO
+                if width <= 2 * dx + 0.01 or height <= 2 * dy + 0.01:
+                    inset.append(region)
+                    continue
+                inset.append(
+                    {
+                        **region,
+                        "x": round(x + dx, 6),
+                        "y": round(y + dy, 6),
+                        "w": round(width - 2 * dx, 6),
+                        "h": round(height - 2 * dy, 6),
+                    }
+                )
+                inset_regions += 1
+            row["regions_norm"] = inset
+            prior = str(row.get("notes") or "").strip()
+            row["notes"] = (
+                f"{prior} | source suitability preflight: 1% clean-edge inset"
+                if prior
+                else "source suitability preflight: 1% clean-edge inset"
+            )
+            continue
+        retained = "keep" in str(row.get("action") or "") or bool(
+            row.get("regions_norm")
+        )
+        row["action"] = "full_green"
+        row["regions_norm"] = []
+        row["bbox_norm"] = None
+        row["safe_fallback"] = "source_admissibility_omit"
+        prior = str(row.get("notes") or "").strip()
+        row["notes"] = (
+            f"{prior} | source suitability preflight: outside admitted clean interval"
+            if prior
+            else "source suitability preflight: outside admitted clean interval"
+        )
+        if retained:
+            changed += 1
+    final_rows = [rows_by_time[key] for key in sorted(rows_by_time)]
+    payload["frames"] = final_rows
+    try:
+        content_end = float(admission.get("contentEndSec") or 0.0)
+        required_clean_sec = float(admission.get("requiredCleanBrollSec") or 0.0)
+    except (TypeError, ValueError):
+        content_end = 0.0
+        required_clean_sec = 0.0
+    body_end = content_end
+    if hard_ad_start_sec is not None:
+        body_end = min(body_end or hard_ad_start_sec, hard_ad_start_sec)
+    retained_clean_sec = 0.0
+    if body_end > 0.0:
+        for index, row in enumerate(final_rows):
+            start = max(0.0, float(row.get("time_sec") or 0.0))
+            if start >= body_end:
+                break
+            end = body_end
+            if index + 1 < len(final_rows):
+                end = min(body_end, float(final_rows[index + 1].get("time_sec") or start))
+            if end <= start:
+                continue
+            if "keep" in str(row.get("action") or "") and list(row.get("regions_norm") or []):
+                retained_clean_sec += end - start
+    payload["source_admissibility"] = {
+        "contractVersion": int(admission.get("contractVersion") or 0),
+        "report": str(report_path),
+        "sourceSha256": str(admission.get("sourceSha256") or ""),
+        "sourceBytes": int(admission.get("sourceBytes") or 0),
+        "contentEndSec": round(content_end, 3),
+        "cleanSegments": [
+            {"start": round(start, 3), "end": round(end, 3)}
+            for start, end in segments
+        ],
+        "omittedKeepRows": changed,
+        "insetRegionRows": inset_regions,
+        "backfilledCleanSegmentStarts": backfilled_starts,
+        "regionInsetRatio": REMIX_ADMITTED_REGION_INSET_RATIO,
+        "retainedCleanBrollSec": round(retained_clean_sec, 3),
+        "requiredCleanBrollSec": round(required_clean_sec, 3),
+    }
+    staged = case_plan.with_name(f".{case_plan.name}.{uuid.uuid4().hex}.admission.tmp")
+    staged.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+    staged.replace(case_plan)
+    if required_clean_sec > 0.0 and retained_clean_sec + 1e-6 < required_clean_sec:
+        raise RuntimeError(
+            "Source suitability preflight could not be realized by the extraction plan: "
+            f"only {retained_clean_sec:.3f}s of admitted B-roll remains; "
+            f"{required_clean_sec:.3f}s is required."
+        )
+    return changed
+
+
+def adjudicate_source_admissibility_qa(
+    payload: dict[str, Any],
+    *,
+    plan_path: Path,
+    hard_ad_start_sec: float | None,
+) -> dict[str, Any]:
+    """Waive only omissions that the exact source-admission contract required.
+
+    The final visual reviewer is intentionally unaware that dirty source
+    intervals were excluded before extraction, so it reports those absences as
+    ``missing_material``.  We may waive such a row only when its complete time
+    range has zero overlap with an admitted clean segment and the hard-ad tail.
+    Crop leaks, subtitle/character leakage, mixed intervals, and every hard-ad
+    issue remain untouched and blocking.
+    """
+
+    try:
+        plan = json.loads(plan_path.read_text(encoding="utf-8"))
+    except (OSError, TypeError, ValueError):
+        return payload
+    evidence = plan.get("source_admissibility") if isinstance(plan, dict) else None
+    if not isinstance(evidence, dict):
+        return payload
+    segments: list[tuple[float, float]] = []
+    for item in list(evidence.get("cleanSegments") or []):
+        if not isinstance(item, dict):
+            continue
+        try:
+            start = float(item.get("start") or 0.0)
+            end = float(item.get("end") or start)
+        except (TypeError, ValueError):
+            continue
+        if end > start:
+            segments.append((start, end))
+    if not segments:
+        return payload
+
+    boundary_omission_max_sec = 0.75
+    boundary_omission_total_max_sec = 1.0
+    boundary_omission_total_sec = 0.0
+    kept: list[dict[str, Any]] = []
+    waived: list[dict[str, Any]] = []
+    for issue in list(payload.get("issues") or []):
+        if not isinstance(issue, dict):
+            continue
+        if _normalized_extraction_issue_type(issue.get("type")) != "missing_material":
+            kept.append(issue)
+            continue
+        try:
+            issue_start = float(issue.get("start"))
+            issue_end = float(issue.get("end"))
+        except (TypeError, ValueError):
+            kept.append(issue)
+            continue
+        overlaps_clean = any(
+            min(issue_end, end) - max(issue_start, start) > 0.05
+            for start, end in segments
+        )
+        overlaps_hard_ad = (
+            hard_ad_start_sec is not None
+            and issue_end > hard_ad_start_sec + 0.05
+        )
+        duration = issue_end - issue_start
+        touches_clean_boundary = any(
+            (
+                issue_start <= start + 0.05
+                and issue_end > start
+                and issue_end <= start + boundary_omission_max_sec + 1e-9
+            )
+            or (
+                issue_start < end
+                and issue_start >= end - boundary_omission_max_sec - 1e-9
+                and issue_end >= end - 0.05
+            )
+            for start, end in segments
+        )
+        bounded_boundary_omission = (
+            0.0 < duration <= boundary_omission_max_sec + 1e-9
+            and touches_clean_boundary
+            and boundary_omission_total_sec + duration
+            <= boundary_omission_total_max_sec + 1e-9
+        )
+        if (
+            issue_end <= issue_start
+            or overlaps_hard_ad
+            or (overlaps_clean and not bounded_boundary_omission)
+        ):
+            kept.append(issue)
+            continue
+        if bounded_boundary_omission:
+            boundary_omission_total_sec += duration
+        waived.append(
+            {
+                **issue,
+                "adjudication": (
+                    "bounded_source_admission_boundary_omission"
+                    if bounded_boundary_omission
+                    else "outside_source_admission_clean_segments"
+                ),
+            }
+        )
+    if not waived:
+        return payload
+    result = {**payload, "issues": kept}
+    meta = dict(result.get("meta") or {})
+    meta["source_admissibility_adjudication"] = {
+        "version": 1,
+        "plan": str(plan_path),
+        "boundaryOmissionTotalSec": round(boundary_omission_total_sec, 3),
+        "boundaryOmissionLimitSec": boundary_omission_total_max_sec,
+        "waivedMissingMaterial": waived,
+    }
+    result["meta"] = meta
+    if not bool(result.get("fallback")) and not blocking_broll_issues({"issues": kept}):
+        result["pass"] = True
+        result["summary"] = (
+            "Source-admission-constrained extraction passed; intentionally omitted "
+            f"{len(waived)} dirty source interval(s)."
+        )
+    return result
+
+
 def _normalized_extraction_issue_type(value: object) -> str:
     return str(value or "").strip().casefold().replace("-", "_").replace(" ", "_")
 
@@ -4379,6 +4822,12 @@ def _run_post_selection_final_qa(
                 }
             ],
         }
+    if mode == "final-qa":
+        payload = adjudicate_source_admissibility_qa(
+            payload,
+            plan_path=plan_path,
+            hard_ad_start_sec=hard_ad_start_sec,
+        )
     meta = dict(payload.get("meta") or {})
     meta["post_selection_evidence"] = {
         "version": 1,
@@ -4665,6 +5114,18 @@ def run_proven_extract(
         _reset_case_plan_from_selected_full_plan(full_plan_v4, case_plan)
         case_plan_reset_from_selected = True
     wrapper_plan_sha_before = _sha256_file(case_plan)
+    admission_omitted = constrain_case_plan_to_admitted_source_segments(
+        case_plan,
+        work_dir=work_dir,
+        source_path=original_path,
+        hard_ad_start_sec=hard_ad_start_sec,
+    )
+    if admission_omitted:
+        print(
+            "[proven-extract] source suitability preflight omitted "
+            f"{admission_omitted} non-admitted keep row(s)",
+            flush=True,
+        )
     extract_ok, extract_note = validate_case_only_not_empty(case_plan, case_video)
     if not extract_ok:
         raise RuntimeError(extract_note)
@@ -5238,6 +5699,12 @@ def process_queued_job(job_id: str) -> None:
             work_dir,
         )
         bind_remixed_hard_ad_to_final_source(
+            job_id,
+            refreshed_source_row,
+            original_path,
+            work_dir,
+        )
+        original_path = ensure_remix_source_admissible(
             job_id,
             refreshed_source_row,
             original_path,

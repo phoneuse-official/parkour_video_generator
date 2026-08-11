@@ -1168,6 +1168,56 @@ class ExclusiveWorkerEndpointTests(ExclusiveQueueDbTestCase):
         self.assertEqual(row["phase"], "QA gate failed")
         self.assertEqual(row["error_message"], "render exploded")
 
+    def test_remote_remix_failure_refunds_the_debited_job_once(self) -> None:
+        job_id = "job_remote_remix"
+        db.insert_job(
+            _job_payload(
+                job_id,
+                status="PROCESSING",
+                credits_cost=22,
+                credits_refunded=0,
+            )
+        )
+        with mock.patch.object(main, "refund_failed_job_credits") as refund:
+            result = main.worker_job_fail(
+                job_id,
+                schemas.WorkerFailRequest(workerId="node-1", error="source rejected"),
+                x_worker_token=WORKER_TOKEN,
+            )
+            replay = main.worker_job_fail(
+                job_id,
+                schemas.WorkerFailRequest(workerId="node-1", error="late duplicate"),
+                x_worker_token=WORKER_TOKEN,
+            )
+
+        self.assertFalse(result["ignored"])
+        self.assertTrue(replay["ignored"])
+        refund.assert_called_once_with(job_id, "Refunded failed remote Remix job")
+
+    def test_refund_failed_job_credits_is_transactionally_idempotent(self) -> None:
+        job_id = "job_atomic_refund"
+        db.insert_job(
+            _job_payload(
+                job_id,
+                status="FAILED",
+                credits_cost=22,
+                credits_refunded=0,
+            )
+        )
+        before = int(db.get_user()["credits"])
+
+        self.assertTrue(db.refund_failed_job_credits(job_id, "QA failed"))
+        self.assertFalse(db.refund_failed_job_credits(job_id, "duplicate callback"))
+
+        self.assertEqual(int(db.get_user()["credits"]), before + 22)
+        self.assertEqual(int(self._row(job_id)["credits_refunded"]), 1)
+        refunds = [
+            item
+            for item in db.list_transactions()
+            if item["id"] == f"txn_refund_{job_id}"
+        ]
+        self.assertEqual(len(refunds), 1)
+
     def test_job_heartbeat_bumps_updated_at_only_while_processing(self) -> None:
         job_id = self._claimed_exclusive_job()
         self._set_status(job_id, "PROCESSING", updated_at=_old_iso(10))

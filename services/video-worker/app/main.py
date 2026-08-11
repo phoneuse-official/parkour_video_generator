@@ -51,6 +51,7 @@ from .config import (
     PREVIEWS_DIR,
     PROJECTX_ROOT,
     RUN_PROVEN_PIPELINE,
+    RUN_REMIX_SOURCE_ADMISSIBILITY,
     RUNTIME_DIR,
     SCRIPTS_DIR,
     STATIC_DIR,
@@ -106,6 +107,7 @@ from .db import (
     remix_source_catalog_summary,
     remix_source_catalog_entry_for_key,
     remix_source_refresh_summary,
+    refund_failed_job_credits,
     retry_failed_exclusive_job,
     top_up_wallet,
     update_job,
@@ -1417,6 +1419,15 @@ def _remix_preflight_payload(request: JobCreateRequest) -> dict[str, Any]:
             else f"Missing precise video pipeline: {RUN_PROVEN_PIPELINE}",
         ),
         _preflight_check(
+            "source-admissibility",
+            "Source suitability preflight",
+            RUN_REMIX_SOURCE_ADMISSIBILITY.exists(),
+            True,
+            "Source suitability preflight is present."
+            if RUN_REMIX_SOURCE_ADMISSIBILITY.exists()
+            else f"Missing source suitability preflight: {RUN_REMIX_SOURCE_ADMISSIBILITY}",
+        ),
+        _preflight_check(
             "instagram-downloader",
             "Source downloader",
             DOWNLOAD_INSTAGRAM_REEL.exists(),
@@ -1905,6 +1916,7 @@ def worker_job_fail(
             "error_message": request.error[:4000],
         },
     )
+    refund_failed_job_credits(job_id, "Refunded failed remote Remix job")
     return {"ok": True, "ignored": False}
 
 
