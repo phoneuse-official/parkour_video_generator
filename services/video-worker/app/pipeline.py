@@ -1853,7 +1853,18 @@ def validate_composite_preserves_material(case_plan: Path, case_video: Path, com
         return False, f"Unable to read extract plan for composite validation: {exc}", {"error": str(exc)}
 
     frames = list(plan_payload.get("frames") or [])
-    keep_frames = [f for f in frames if str(f.get("action", "")).startswith("keep") and isinstance(f.get("bbox_norm"), dict)]
+    keep_frames: list[dict[str, object]] = []
+    for frame in frames:
+        if not isinstance(frame, dict) or not str(frame.get("action", "")).startswith("keep"):
+            continue
+        bbox = frame.get("bbox_norm")
+        if not isinstance(bbox, dict):
+            bbox = row_bbox(list(frame.get("regions_norm") or []))
+        if not isinstance(bbox, dict):
+            continue
+        normalized = dict(frame)
+        normalized["bbox_norm"] = bbox
+        keep_frames.append(normalized)
     if not keep_frames:
         all_full_green = bool(frames) and all(str(f.get("action", "")) == "full_green" for f in frames)
         if all_full_green:

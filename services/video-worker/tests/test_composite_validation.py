@@ -145,6 +145,41 @@ class CompositeValidationTests(unittest.TestCase):
         self.assertFalse(ok, note)
         self.assertGreater(payload["bad_hits"], payload["allowed_bad_hits"])
 
+    def test_accepts_frame_plan_regions_without_legacy_bbox(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir)
+            plan = root / "plan.json"
+            case_video = root / "case.mp4"
+            composed_video = root / "composed.mp4"
+            plan.write_text(
+                json.dumps(
+                    {
+                        "frames": [
+                            {
+                                "time_sec": 0.1,
+                                "action": "keep_regions",
+                                "regions_norm": [{"shape": "rect", "x": 0, "y": 0, "w": 1, "h": 1}],
+                                "bbox_norm": None,
+                            },
+                            {
+                                "time_sec": 0.6,
+                                "action": "keep_regions",
+                                "regions_norm": [{"shape": "rect", "x": 0, "y": 0, "w": 1, "h": 1}],
+                            },
+                        ]
+                    }
+                ),
+                encoding="utf-8",
+            )
+            write_solid_video(case_video, (0, 0, 255))
+            write_solid_video(composed_video, (255, 0, 0))
+
+            ok, note, payload = validate_composite_preserves_material(plan, case_video, composed_video)
+
+        self.assertTrue(ok, note)
+        self.assertEqual(payload["sample_count"], 2)
+        self.assertTrue(all(sample["bbox_norm"] == {"x": 0.0, "y": 0.0, "w": 1.0, "h": 1.0} for sample in payload["samples"]))
+
 
 if __name__ == "__main__":
     unittest.main()
