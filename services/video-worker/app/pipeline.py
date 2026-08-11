@@ -4360,9 +4360,10 @@ def _post_selection_repair_and_reqa(
 ) -> tuple[Path, Path, Path, dict[str, Any]] | None:
     """Bind the final mutable sidecar to a fresh render and fresh QA.
 
-    At most three bounded passes run: explicit reviewer actions, one fresh
-    geometry/material correction, then an exact-coordinate-only follow-up for
-    layered findings revealed by the corrected render.
+    At most four bounded passes run: explicit reviewer actions, one fresh
+    geometry/material correction, an exact-coordinate-only follow-up for
+    layered findings revealed by the corrected render, then one final repair
+    plan when that follow-up exposes ordinary geometry without coordinates.
     """
 
     explicit = _explicit_post_selection_repair_payload(
@@ -4484,6 +4485,59 @@ def _post_selection_repair_and_reqa(
             third_meta = dict(qa_payload.get("meta") or {})
             third_meta["post_selection_exact_followup_source"] = str(third_source)
             qa_payload["meta"] = third_meta
+            qa_path.write_text(
+                json.dumps(qa_payload, ensure_ascii=False, indent=2),
+                encoding="utf-8",
+            )
+    # A concrete follow-up can reveal a different, previously hidden edge but
+    # still leave the final reviewer without coordinates.  Production replay
+    # job_b7d773c4 demonstrated this shape: v3 correctly restored the missing
+    # panels, then exposed two full-width boxes and one empty interval.  Do not
+    # guess or waive those findings.  Permit exactly one last repair-plan call,
+    # apply only its explicit source-timeline edits, and require another real
+    # final QA.  Fatal/subtitle/character findings never enter this rung.
+    if (
+        not bool(qa_payload.get("pass"))
+        and not bool(qa_payload.get("fallback"))
+        and _post_selection_precision_prompt_allowed(qa_payload)
+    ):
+        final_prompt_path, final_prompt = _run_post_selection_final_qa(
+            original_path=original_path,
+            plan_path=plan_path,
+            video_path=video_path,
+            work_dir=run_dir / "repair_plan_post_selection_v4",
+            hard_ad_start_sec=hard_ad_start_sec,
+            job_id=job_id,
+            mode="repair-plan",
+            coarse_qa_path=qa_path,
+        )
+        final_precision = _explicit_post_selection_repair_payload(
+            final_prompt,
+            hard_ad_start_sec,
+        )
+        fourth_stem = run_dir / f"{case_video.stem}_post_selection_v4"
+        repaired_fourth = _apply_post_selection_repair(
+            original_path=original_path,
+            source_plan=plan_path,
+            repair_payload=final_precision,
+            negative_profile=negative_profile,
+            hard_ad_start_sec=hard_ad_start_sec,
+            output_stem=fourth_stem,
+            job_id=job_id,
+        )
+        if repaired_fourth is not None:
+            plan_path, video_path = repaired_fourth
+            qa_path, qa_payload = _run_post_selection_final_qa(
+                original_path=original_path,
+                plan_path=plan_path,
+                video_path=video_path,
+                work_dir=run_dir / "final_qa_post_selection_v4",
+                hard_ad_start_sec=hard_ad_start_sec,
+                job_id=job_id,
+            )
+            final_meta = dict(qa_payload.get("meta") or {})
+            final_meta["post_selection_final_geometry_source"] = str(final_prompt_path)
+            qa_payload["meta"] = final_meta
             qa_path.write_text(
                 json.dumps(qa_payload, ensure_ascii=False, indent=2),
                 encoding="utf-8",

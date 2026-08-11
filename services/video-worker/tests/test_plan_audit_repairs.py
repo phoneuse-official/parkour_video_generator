@@ -496,6 +496,114 @@ class PlanAuditRepairTests(unittest.TestCase):
             self.assertEqual(qa_calls[2].get("mode", "final-qa"), "final-qa")
             self.assertTrue(result[3]["pass"])
 
+    def test_final_geometry_finding_gets_one_last_bounded_plan_and_reqa(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            original = root / "source.mp4"
+            initial_plan = root / "case.plan.json"
+            initial_video = root / "case.mp4"
+            rendered_plan = root / "rendered.plan.json"
+            rendered_video = root / "rendered.mp4"
+            second_plan = root / "second.plan.json"
+            second_video = root / "second.mp4"
+            third_plan = root / "third.plan.json"
+            third_video = root / "third.mp4"
+            fourth_plan = root / "fourth.plan.json"
+            fourth_video = root / "fourth.mp4"
+            for path in (
+                original,
+                initial_video,
+                rendered_video,
+                second_video,
+                third_video,
+                fourth_video,
+            ):
+                path.write_bytes(b"video")
+            for path in (initial_plan, rendered_plan, second_plan, third_plan, fourth_plan):
+                path.write_text(json.dumps({"frames": [keep_row(0.0)]}), encoding="utf-8")
+
+            exact_issue = {
+                "type": "background_leak",
+                "severity": "high",
+                "start": 1.0,
+                "end": 2.0,
+                "suggested_action": "full_green",
+                "suggested_regions_keyframes": [],
+            }
+            geometry_without_coordinates = {
+                "type": "background_leak",
+                "severity": "high",
+                "start": 3.0,
+                "end": 4.0,
+                "suggested_action": "adjust_regions",
+                "suggested_regions_keyframes": [],
+            }
+            geometry_with_coordinates = {
+                **geometry_without_coordinates,
+                "suggested_regions_keyframes": [
+                    {
+                        "t": 3.0,
+                        "regions_norm": [
+                            {"shape": "rect", "x": 0.2, "y": 0.1, "w": 0.6, "h": 0.3}
+                        ],
+                    }
+                ],
+            }
+            qa_rows = [
+                {"pass": False, "issues": [exact_issue]},
+                {"pass": False, "issues": [exact_issue]},
+                {"pass": False, "issues": [geometry_without_coordinates]},
+                {"issues": [geometry_with_coordinates]},
+                {"pass": True, "issues": [], "meta": {}},
+            ]
+            qa_calls = []
+
+            def fake_qa(**kwargs):
+                payload = qa_rows[len(qa_calls)]
+                qa_path = root / f"qa-{len(qa_calls)}.json"
+                qa_path.write_text(json.dumps(payload), encoding="utf-8")
+                qa_calls.append(kwargs)
+                return qa_path, payload
+
+            with patch(
+                "app.pipeline._apply_post_selection_repair",
+                side_effect=[
+                    (rendered_plan, rendered_video),
+                    (second_plan, second_video),
+                    (third_plan, third_video),
+                    (fourth_plan, fourth_video),
+                ],
+            ), patch(
+                "app.pipeline._run_post_selection_final_qa",
+                side_effect=fake_qa,
+            ):
+                result = _post_selection_repair_and_reqa(
+                    job_id="job_test",
+                    original_path=original,
+                    run_dir=root,
+                    case_plan=initial_plan,
+                    case_video=initial_video,
+                    negative_profile=None,
+                    hard_ad_start_sec=None,
+                    prior_qa_payload=qa_rows[0],
+                    force_rerender=True,
+                )
+
+            self.assertIsNotNone(result)
+            self.assertEqual(len(qa_calls), 5)
+            self.assertEqual(
+                [call.get("mode", "final-qa") for call in qa_calls],
+                ["final-qa", "final-qa", "final-qa", "repair-plan", "final-qa"],
+            )
+            # The fourth QA call is the one final coordinate request; the next
+            # and last call proves the newly rendered pixels.
+            self.assertEqual(qa_calls[3]["coarse_qa_path"], root / "qa-2.json")
+            self.assertTrue(result[3]["pass"])
+            self.assertEqual(
+                result[3]["meta"]["post_selection_final_geometry_source"],
+                str(root / "qa-3.json"),
+            )
+
 
 if __name__ == "__main__":
     unittest.main()
