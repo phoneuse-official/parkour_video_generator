@@ -4762,6 +4762,14 @@ def _explicit_post_selection_repair_payload(
         explicit_geometry = (
             action in {"adjust_regions", "keep_regions"} and bool(keyframes)
         )
+        # A single crop is safe only for a short, visually stable interval.
+        # Production replay job_d26af36e exposed a 9.9-second final-QA issue
+        # spanning several unrelated UIs; applying its lone keyframe across
+        # the entire interval fixed the last frame but severely overtrimmed
+        # the preceding material.  Reject such underspecified geometry so the
+        # bounded repair-plan rung must return timeline-aware keyframes.
+        if explicit_geometry and len(keyframes) == 1 and end - start > 2.0:
+            explicit_geometry = False
         if hard_ad_start_sec is not None:
             wholly_in_hard_ad = start >= hard_ad_start_sec - 1e-6
             if wholly_in_hard_ad:

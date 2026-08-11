@@ -354,7 +354,13 @@ class PlanAuditRepairTests(unittest.TestCase):
                     "regions_norm": [
                         {"shape": "rect", "x": 0.0, "y": 0.0, "w": 1.0, "h": 0.43}
                     ],
-                }
+                },
+                {
+                    "t": 12.5,
+                    "regions_norm": [
+                        {"shape": "rect", "x": 0.0, "y": 0.0, "w": 1.0, "h": 0.43}
+                    ],
+                },
             ],
         }
 
@@ -389,6 +395,41 @@ class PlanAuditRepairTests(unittest.TestCase):
                 )["issues"],
                 [],
             )
+
+    def test_long_single_keyframe_geometry_requires_repair_plan(self):
+        long_issue = {
+            "type": "background_leak",
+            "start": 58.114,
+            "end": 68.022,
+            "severity": "high",
+            "suggested_action": "adjust_regions",
+            "suggested_regions_keyframes": [
+                {
+                    "t": 58.114,
+                    "regions_norm": [
+                        {"shape": "rect", "x": 0.3, "y": 0.02, "w": 0.4, "h": 0.28}
+                    ],
+                }
+            ],
+        }
+        short_issue = {**long_issue, "end": 59.5}
+
+        self.assertEqual(
+            _explicit_post_selection_repair_payload(
+                {"issues": [long_issue]},
+                None,
+            )["issues"],
+            [],
+        )
+        self.assertEqual(
+            len(
+                _explicit_post_selection_repair_payload(
+                    {"issues": [short_issue]},
+                    None,
+                )["issues"]
+            ),
+            1,
+        )
 
     def test_hash_bound_hard_ad_windows_become_exact_centered_rows(self):
         manifest = {

@@ -9,7 +9,10 @@ WORKER_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(WORKER_ROOT))
 
 from app.extraction_policy import must_cut_policy_block  # noqa: E402
-from run_full_video_final_qa import build_full_video_qa_prompt  # noqa: E402
+from run_full_video_final_qa import (  # noqa: E402
+    build_full_video_qa_prompt,
+    build_repair_plan_prompt,
+)
 from app.pipeline import final_qa_has_creator_identity_leak  # noqa: E402
 from app.hard_ad_qa_scope import (  # noqa: E402
     scope_creator_identity_payload,
@@ -31,6 +34,19 @@ class CreatorVisualPolicyTests(unittest.TestCase):
         self.assertIn("Zero-tolerance rule", prompt)
         self.assertIn("source-creator profile card", prompt)
         self.assertIn("creator_identity_leak", prompt)
+
+    def test_final_visual_qa_does_not_score_diagnostic_reference_pixels(self) -> None:
+        prompt = str(build_full_video_qa_prompt(30.0, [])[0]["text"])
+
+        self.assertIn("Only Videos 3 and 4 are release surfaces", prompt)
+        self.assertIn("Never report a leak merely because it is visible in Video 1 or Video 2", prompt)
+        self.assertIn("solid chroma green means removed transparent space", prompt)
+        self.assertIn("Green gaps between separately retained source panels", prompt)
+
+        repair_prompt = str(build_repair_plan_prompt(30.0, [], [])[0]["text"])
+        self.assertIn("Only Videos 3 through 6 are repair surfaces", repair_prompt)
+        self.assertIn("first verify that the same unwanted pixels", repair_prompt)
+        self.assertIn("Solid chroma green in the processed references", repair_prompt)
 
     def test_hard_ad_prompt_preserves_first_party_promotion_only_after_boundary(self) -> None:
         prompt = str(build_full_video_qa_prompt(50.0, [], 48.0)[0]["text"])
