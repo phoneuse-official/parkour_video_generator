@@ -10,6 +10,7 @@ from app.pipeline import (
     _hard_ad_manifest_region_rows,
     _post_selection_repair_and_reqa,
     _post_selection_precision_prompt_allowed,
+    _preserve_post_selection_hard_ad_tail,
     _reset_case_plan_from_selected_full_plan,
     _restore_extracted_hard_ad_regions,
     apply_dense_audit_repairs_to_plan,
@@ -530,6 +531,69 @@ class PlanAuditRepairTests(unittest.TestCase):
             tail = updated["frames"][1:]
             self.assertEqual([row["time_sec"] for row in tail], [40.0, 44.799])
             self.assertTrue(all("hash-bound hard-ad" in row["notes"] for row in tail))
+
+    def test_post_selection_repair_cannot_overwrite_hard_ad_boundary(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            source = root / "source.plan.json"
+            repaired = root / "repaired.full-plan.json"
+            product = {
+                "shape": "rect",
+                "x": 0.04,
+                "y": 0.32,
+                "w": 0.92,
+                "h": 0.35,
+            }
+            source.write_text(
+                json.dumps(
+                    {
+                        "frames": [
+                            keep_row(81.593),
+                            keep_row(81.660, product, "hash-bound hard-ad product window"),
+                            keep_row(81.693, product, "hash-bound hard-ad product window"),
+                        ],
+                        "hard_ad_manifest_regions": {"manifest_sha256": "signed"},
+                    }
+                ),
+                encoding="utf-8",
+            )
+            repaired.write_text(
+                json.dumps(
+                    {
+                        "frames": [
+                            keep_row(81.593),
+                            {
+                                "time_sec": 81.633,
+                                "action": "full_green",
+                                "regions_norm": [],
+                                "notes": "repair interval end marker",
+                            },
+                            keep_row(81.693, product),
+                        ]
+                    }
+                ),
+                encoding="utf-8",
+            )
+
+            changed = _preserve_post_selection_hard_ad_tail(
+                source_plan=source,
+                repaired_plan=repaired,
+                hard_ad_start_sec=81.633,
+            )
+
+            payload = json.loads(repaired.read_text(encoding="utf-8"))
+            tail = [
+                row
+                for row in payload["frames"]
+                if float(row["time_sec"]) >= 81.633
+            ]
+            self.assertEqual(changed, 2)
+            self.assertEqual([row["time_sec"] for row in tail], [81.66, 81.693])
+            self.assertTrue(all(row["action"] == "keep_regions" for row in tail))
+            self.assertEqual(
+                payload["hard_ad_manifest_regions"],
+                {"manifest_sha256": "signed"},
+            )
 
     def test_geometry_free_finding_requests_one_bounded_repair_plan(self):
         with tempfile.TemporaryDirectory() as temporary:

@@ -5053,6 +5053,87 @@ def _render_post_selection_case(
     return sidecar, output_video
 
 
+def _preserve_post_selection_hard_ad_tail(
+    *,
+    source_plan: Path,
+    repaired_plan: Path,
+    hard_ad_start_sec: float | None,
+) -> int:
+    """Keep the already-authored hard-ad tail immutable across QA repairs.
+
+    ``apply_full_video_qa_repairs`` writes an end marker at the end of every
+    repair interval.  When a body finding is clipped exactly to the hard-ad
+    boundary, that marker can replace the hash-bound keep row at the same
+    timestamp.  The subsequent renderer then expands one blank frame into the
+    protected tail and publication correctly fails closed.
+
+    Post-selection repairs are allowed to change only the body.  Copying the
+    protected rows from the previously rendered source plan is therefore the
+    narrowest repair: it preserves the exact remixed product-window geometry
+    that already passed the hard-ad contract and cannot add source B-roll.
+    """
+
+    if hard_ad_start_sec is None:
+        return 0
+    source_payload = json.loads(source_plan.read_text(encoding="utf-8"))
+    repaired_payload = json.loads(repaired_plan.read_text(encoding="utf-8"))
+    source_frames = [
+        frame
+        for frame in list(source_payload.get("frames") or [])
+        if isinstance(frame, dict)
+    ]
+    repaired_frames = [
+        frame
+        for frame in list(repaired_payload.get("frames") or [])
+        if isinstance(frame, dict)
+    ]
+    if not source_frames or not repaired_frames:
+        raise RuntimeError("Post-selection hard-ad preservation requires frame plans.")
+    boundary = float(hard_ad_start_sec)
+    protected_rows = [
+        json.loads(json.dumps(frame))
+        for frame in source_frames
+        if float(frame.get("time_sec") or 0.0) >= boundary - 1e-6
+    ]
+    if not protected_rows:
+        # A rendered frame plan may begin on the first real frame after a
+        # fractional boundary.  Preserve that cadence-aligned tail as long as
+        # it is within the same 50 ms allowance used by plan_retains_hard_ad.
+        after_boundary = [
+            frame
+            for frame in source_frames
+            if float(frame.get("time_sec") or 0.0) > boundary
+        ]
+        if after_boundary:
+            first_time = float(after_boundary[0].get("time_sec") or 0.0)
+            if first_time - boundary <= 0.05 + 1e-6:
+                protected_rows = [json.loads(json.dumps(frame)) for frame in after_boundary]
+    if not protected_rows:
+        raise RuntimeError("Source plan has no protected hard-ad tail to preserve.")
+    body_rows = [
+        frame
+        for frame in repaired_frames
+        if float(frame.get("time_sec") or 0.0) < boundary - 1e-6
+    ]
+    rows_by_time = {
+        round(float(frame.get("time_sec") or 0.0), 6): frame
+        for frame in body_rows + protected_rows
+    }
+    repaired_payload["frames"] = [rows_by_time[key] for key in sorted(rows_by_time)]
+    for key in ("hard_ad_manifest_regions", "hard_ad_full_frame_preserved"):
+        if key in source_payload:
+            repaired_payload[key] = json.loads(json.dumps(source_payload[key]))
+    staged = repaired_plan.with_name(
+        f".{repaired_plan.name}.{uuid.uuid4().hex}.hard-ad-tail.tmp"
+    )
+    staged.write_text(
+        json.dumps(repaired_payload, ensure_ascii=False, indent=2),
+        encoding="utf-8",
+    )
+    staged.replace(repaired_plan)
+    return len(protected_rows)
+
+
 def _apply_post_selection_repair(
     *,
     original_path: Path,
@@ -5114,6 +5195,11 @@ def _apply_post_selection_repair(
         hard_ad_start_sec=hard_ad_start_sec,
         inset_admitted_regions=False,
         enforce_required_duration=False,
+    )
+    _preserve_post_selection_hard_ad_tail(
+        source_plan=source_plan,
+        repaired_plan=repaired_plan,
+        hard_ad_start_sec=hard_ad_start_sec,
     )
     output_video = output_stem.with_suffix(".mp4")
     return _render_post_selection_case(
