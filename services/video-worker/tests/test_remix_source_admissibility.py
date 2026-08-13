@@ -273,6 +273,96 @@ class RemixSourceAdmissibilityPipelineTests(unittest.TestCase):
                     hard_ad_start_sec=10.0,
                 )
 
+    def test_intermediate_repair_records_shortfall_but_final_validation_blocks(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir)
+            source = root / "source.mp4"
+            source.write_bytes(b"bound-source")
+            report_dir = root / "source_admissibility"
+            report_dir.mkdir()
+            (report_dir / "source_admissibility.json").write_text(
+                json.dumps(
+                    {
+                        "contractVersion": 1,
+                        "admissible": True,
+                        "sourceSha256": pipeline._sha256_file(source),
+                        "sourceBytes": source.stat().st_size,
+                        "contentEndSec": 10.0,
+                        "requiredCleanBrollSec": 4.0,
+                        "cleanSegments": [{"start": 2.0, "end": 6.0}],
+                    }
+                ),
+                encoding="utf-8",
+            )
+            plan = root / "plan.json"
+            plan.write_text(
+                json.dumps(
+                    {
+                        "frames": [
+                            {"time_sec": 0.0, "action": "full_green", "regions_norm": []},
+                            {
+                                "time_sec": 4.0,
+                                "action": "keep_regions",
+                                "regions_norm": [
+                                    {"shape": "rect", "x": 0.2, "y": 0.1, "w": 0.6, "h": 0.4}
+                                ],
+                            },
+                            {"time_sec": 6.0, "action": "full_green", "regions_norm": []},
+                            {"time_sec": 10.0, "action": "full_green", "regions_norm": []},
+                        ]
+                    }
+                ),
+                encoding="utf-8",
+            )
+
+            pipeline.constrain_case_plan_to_admitted_source_segments(
+                plan,
+                work_dir=root,
+                source_path=source,
+                hard_ad_start_sec=10.0,
+                enforce_required_duration=False,
+            )
+
+            evidence = json.loads(plan.read_text(encoding="utf-8"))["source_admissibility"]
+            self.assertEqual(evidence["retainedCleanBrollSec"], 2.0)
+            with self.assertRaisesRegex(RuntimeError, "only 2.000s"):
+                pipeline.validate_case_plan_realizes_admitted_source_duration(
+                    plan,
+                    hard_ad_start_sec=10.0,
+                )
+
+    def test_final_duration_counts_only_admitted_clean_intersections(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            plan = Path(tmp_dir) / "plan.json"
+            plan.write_text(
+                json.dumps(
+                    {
+                        "source_admissibility": {
+                            "contentEndSec": 10.0,
+                            "requiredCleanBrollSec": 5.0,
+                            "cleanSegments": [{"start": 2.0, "end": 6.0}],
+                        },
+                        "frames": [
+                            {
+                                "time_sec": 0.0,
+                                "action": "keep_regions",
+                                "regions_norm": [
+                                    {"shape": "rect", "x": 0.1, "y": 0.1, "w": 0.8, "h": 0.3}
+                                ],
+                            },
+                            {"time_sec": 10.0, "action": "full_green", "regions_norm": []},
+                        ],
+                    }
+                ),
+                encoding="utf-8",
+            )
+
+            with self.assertRaisesRegex(RuntimeError, "only 4.000s"):
+                pipeline.validate_case_plan_realizes_admitted_source_duration(
+                    plan,
+                    hard_ad_start_sec=10.0,
+                )
+
     def test_qa_passes_when_only_intentional_missing_material_remains(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             plan = Path(tmp_dir) / "plan.json"
@@ -298,6 +388,102 @@ class RemixSourceAdmissibilityPipelineTests(unittest.TestCase):
             )
             self.assertTrue(result["pass"])
             self.assertEqual(result["issues"], [])
+
+    def test_qa_waives_optional_body_omissions_after_minimum_is_realized(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            plan = Path(tmp_dir) / "plan.json"
+            plan.write_text(
+                json.dumps(
+                    {
+                        "source_admissibility": {
+                            "contentEndSec": 10.0,
+                            "requiredCleanBrollSec": 4.0,
+                            "cleanSegments": [{"start": 0.0, "end": 10.0}],
+                        },
+                        "frames": [
+                            {
+                                "time_sec": 0.0,
+                                "action": "keep_regions",
+                                "regions_norm": [
+                                    {"shape": "rect", "x": 0.1, "y": 0.1, "w": 0.8, "h": 0.3}
+                                ],
+                            },
+                            {"time_sec": 5.0, "action": "full_green", "regions_norm": []},
+                            {"time_sec": 10.0, "action": "full_green", "regions_norm": []},
+                        ],
+                    }
+                ),
+                encoding="utf-8",
+            )
+
+            result = pipeline.adjudicate_source_admissibility_qa(
+                {
+                    "pass": False,
+                    "issues": [
+                        {"start": 5.0, "end": 9.0, "type": "missing_material", "severity": "high"},
+                        {"start": 1.0, "end": 1.5, "type": "background_leak", "severity": "high"},
+                    ],
+                },
+                plan_path=plan,
+                hard_ad_start_sec=10.0,
+            )
+
+            self.assertFalse(result["pass"])
+            self.assertEqual([issue["type"] for issue in result["issues"]], ["background_leak"])
+            adjudication = result["meta"]["source_admissibility_adjudication"]
+            self.assertTrue(adjudication["minimumCleanDurationRealized"])
+            self.assertEqual(adjudication["retainedCleanBrollSec"], 5.0)
+            self.assertEqual(
+                adjudication["waivedMissingMaterial"][0]["adjudication"],
+                "minimum_admitted_source_duration_realized",
+            )
+
+    def test_qa_keeps_omissions_blocking_for_sparse_minimum_only_plan(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            plan = Path(tmp_dir) / "plan.json"
+            plan.write_text(
+                json.dumps(
+                    {
+                        "source_admissibility": {
+                            "contentEndSec": 10.0,
+                            "requiredCleanBrollSec": 4.0,
+                            "cleanSegments": [{"start": 0.0, "end": 10.0}],
+                        },
+                        "frames": [
+                            {
+                                "time_sec": 0.0,
+                                "action": "keep_regions",
+                                "regions_norm": [
+                                    {"shape": "rect", "x": 0.1, "y": 0.1, "w": 0.8, "h": 0.3}
+                                ],
+                            },
+                            {"time_sec": 4.4, "action": "full_green", "regions_norm": []},
+                            {"time_sec": 10.0, "action": "full_green", "regions_norm": []},
+                        ],
+                    }
+                ),
+                encoding="utf-8",
+            )
+
+            result = pipeline.adjudicate_source_admissibility_qa(
+                {
+                    "pass": False,
+                    "issues": [
+                        {"start": 4.4, "end": 9.0, "type": "missing_material", "severity": "high"}
+                    ],
+                },
+                plan_path=plan,
+                hard_ad_start_sec=10.0,
+            )
+
+            self.assertFalse(result["pass"])
+            self.assertEqual(len(result["issues"]), 1)
+            with self.assertRaisesRegex(RuntimeError, "only 4.400s"):
+                pipeline.validate_case_plan_realizes_admitted_source_duration(
+                    plan,
+                    hard_ad_start_sec=10.0,
+                    enforce_release_target=True,
+                )
 
     def test_qa_waives_one_bounded_clean_segment_boundary_omission(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:

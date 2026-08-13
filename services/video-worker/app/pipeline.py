@@ -4132,6 +4132,7 @@ def constrain_case_plan_to_admitted_source_segments(
     source_path: Path,
     hard_ad_start_sec: float | None,
     inset_admitted_regions: bool = True,
+    enforce_required_duration: bool = True,
 ) -> int:
     """Constrain B-roll to the source preflight's explicit clean intervals.
 
@@ -4364,13 +4365,108 @@ def constrain_case_plan_to_admitted_source_segments(
     staged = case_plan.with_name(f".{case_plan.name}.{uuid.uuid4().hex}.admission.tmp")
     staged.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
     staged.replace(case_plan)
-    if required_clean_sec > 0.0 and retained_clean_sec + 1e-6 < required_clean_sec:
+    if (
+        enforce_required_duration
+        and required_clean_sec > 0.0
+        and retained_clean_sec + 1e-6 < required_clean_sec
+    ):
         raise RuntimeError(
             "Source suitability preflight could not be realized by the extraction plan: "
             f"only {retained_clean_sec:.3f}s of admitted B-roll remains; "
             f"{required_clean_sec:.3f}s is required."
         )
     return changed
+
+
+def validate_case_plan_realizes_admitted_source_duration(
+    case_plan: Path,
+    *,
+    hard_ad_start_sec: float | None,
+    enforce_release_target: bool = False,
+) -> float:
+    """Fail closed when the final rendered plan undershoots source admission.
+
+    Intermediate post-selection repairs may temporarily retain too little
+    material: the next fresh QA is precisely what discovers the missing clean
+    islands and supplies timeline-aware repair geometry.  The old code applied
+    the final duration gate inside every intermediate repair, so one tiny exact
+    edit could abort the ladder before its unresolved long findings reached the
+    dedicated repair-plan rung.  Recompute from final frame rows here instead
+    of trusting retained-duration metadata that wrapper edits may have made
+    stale.
+    """
+
+    try:
+        payload = json.loads(case_plan.read_text(encoding="utf-8"))
+    except (OSError, TypeError, ValueError) as exc:
+        raise RuntimeError("Final extraction plan is unreadable for source-admission validation.") from exc
+    evidence = payload.get("source_admissibility") if isinstance(payload, dict) else None
+    if not isinstance(evidence, dict):
+        return 0.0
+    try:
+        required_clean_sec = float(evidence.get("requiredCleanBrollSec") or 0.0)
+        content_end = float(evidence.get("contentEndSec") or 0.0)
+    except (TypeError, ValueError):
+        required_clean_sec = 0.0
+        content_end = 0.0
+    if required_clean_sec <= 0.0:
+        return 0.0
+    body_end = content_end
+    if hard_ad_start_sec is not None:
+        body_end = min(body_end or hard_ad_start_sec, hard_ad_start_sec)
+    admitted_segments: list[tuple[float, float]] = []
+    for item in list(evidence.get("cleanSegments") or []):
+        if not isinstance(item, dict):
+            continue
+        try:
+            segment_start = max(0.0, float(item.get("start") or 0.0))
+            segment_end = min(body_end, float(item.get("end") or segment_start))
+        except (TypeError, ValueError):
+            continue
+        if segment_end > segment_start:
+            admitted_segments.append((segment_start, segment_end))
+    admitted_segments.sort()
+    merged_segments: list[tuple[float, float]] = []
+    for segment_start, segment_end in admitted_segments:
+        if merged_segments and segment_start <= merged_segments[-1][1] + 1e-6:
+            merged_segments[-1] = (
+                merged_segments[-1][0],
+                max(merged_segments[-1][1], segment_end),
+            )
+        else:
+            merged_segments.append((segment_start, segment_end))
+    candidate_clean_sec = sum(end - start for start, end in merged_segments)
+    target_clean_sec = required_clean_sec
+    if enforce_release_target:
+        target_clean_sec = max(required_clean_sec, candidate_clean_sec * 0.45)
+    rows = [row for row in list(payload.get("frames") or []) if isinstance(row, dict)]
+    rows.sort(key=lambda row: float(row.get("time_sec") or 0.0))
+    retained_clean_sec = 0.0
+    if body_end > 0.0:
+        for index, row in enumerate(rows):
+            start = max(0.0, float(row.get("time_sec") or 0.0))
+            if start >= body_end:
+                break
+            end = body_end
+            if index + 1 < len(rows):
+                end = min(body_end, float(rows[index + 1].get("time_sec") or start))
+            if (
+                end > start
+                and "keep" in str(row.get("action") or "")
+                and list(row.get("regions_norm") or [])
+            ):
+                retained_clean_sec += sum(
+                    max(0.0, min(end, segment_end) - max(start, segment_start))
+                    for segment_start, segment_end in merged_segments
+                )
+    retained_clean_sec = round(retained_clean_sec, 3)
+    if retained_clean_sec + 1e-6 < target_clean_sec:
+        raise RuntimeError(
+            "Source suitability preflight could not be realized by the extraction plan: "
+            f"only {retained_clean_sec:.3f}s of admitted B-roll remains; "
+            f"{target_clean_sec:.3f}s is required."
+        )
+    return retained_clean_sec
 
 
 def adjudicate_source_admissibility_qa(
@@ -4397,19 +4493,68 @@ def adjudicate_source_admissibility_qa(
     evidence = plan.get("source_admissibility") if isinstance(plan, dict) else None
     if not isinstance(evidence, dict):
         return payload
+    try:
+        content_end = float(evidence.get("contentEndSec") or 0.0)
+    except (TypeError, ValueError):
+        content_end = 0.0
+    body_end = content_end
+    if hard_ad_start_sec is not None:
+        body_end = min(body_end or hard_ad_start_sec, hard_ad_start_sec)
     segments: list[tuple[float, float]] = []
     for item in list(evidence.get("cleanSegments") or []):
         if not isinstance(item, dict):
             continue
         try:
-            start = float(item.get("start") or 0.0)
+            start = max(0.0, float(item.get("start") or 0.0))
             end = float(item.get("end") or start)
         except (TypeError, ValueError):
             continue
+        if body_end > 0.0:
+            end = min(end, body_end)
         if end > start:
             segments.append((start, end))
     if not segments:
         return payload
+
+    try:
+        required_clean_sec = float(evidence.get("requiredCleanBrollSec") or 0.0)
+    except (TypeError, ValueError):
+        required_clean_sec = 0.0
+    segments.sort()
+    merged_candidate_segments: list[tuple[float, float]] = []
+    for segment_start, segment_end in segments:
+        if (
+            merged_candidate_segments
+            and segment_start <= merged_candidate_segments[-1][1] + 1e-6
+        ):
+            merged_candidate_segments[-1] = (
+                merged_candidate_segments[-1][0],
+                max(merged_candidate_segments[-1][1], segment_end),
+            )
+        else:
+            merged_candidate_segments.append((segment_start, segment_end))
+    segments = merged_candidate_segments
+    candidate_clean_sec = round(sum(end - start for start, end in segments), 3)
+    release_clean_target_sec = round(
+        max(required_clean_sec, candidate_clean_sec * 0.45),
+        3,
+    )
+    retained_clean_sec = 0.0
+    minimum_clean_duration_realized = False
+    release_clean_target_realized = False
+    if required_clean_sec > 0.0:
+        try:
+            retained_clean_sec = validate_case_plan_realizes_admitted_source_duration(
+                plan_path,
+                hard_ad_start_sec=hard_ad_start_sec,
+            )
+        except RuntimeError:
+            pass
+        else:
+            minimum_clean_duration_realized = True
+            release_clean_target_realized = (
+                retained_clean_sec + 1e-6 >= release_clean_target_sec
+            )
 
     boundary_omission_max_sec = 0.75
     boundary_omission_total_max_sec = 1.0
@@ -4496,6 +4641,52 @@ def adjudicate_source_admissibility_qa(
         if issue_end <= issue_start:
             kept.append(issue)
             continue
+        # Source admission defines a minimum amount of clean source material,
+        # not a requirement to preserve every candidate interval it found.
+        # Once the final frame plan independently proves both that minimum and
+        # at least 45% of the source's admitted candidate duration, remaining
+        # body omissions are acceptable.  This keeps high-opportunity sources
+        # visually rich instead of releasing a sparse minimum-only result.  It
+        # never waives a leak, a fatal issue, or missing authored hard-ad
+        # material.
+        if release_clean_target_realized and (
+            hard_ad_start_sec is None or issue_start < hard_ad_start_sec
+        ):
+            body_end = issue_end
+            if hard_ad_start_sec is not None:
+                body_end = min(body_end, hard_ad_start_sec)
+            if body_end - issue_start > 0.05:
+                waived.append(
+                    clipped_issue(
+                        issue,
+                        issue_start,
+                        body_end,
+                        adjudication="minimum_admitted_source_duration_realized",
+                    )
+                )
+            issue_start = body_end
+            if issue_end - issue_start <= 0.05:
+                continue
+            duration = issue_end - issue_start
+            touches_clean_boundary = any(
+                (
+                    issue_start <= start + 0.05
+                    and issue_end > start
+                    and issue_end <= start + boundary_omission_max_sec + 1e-9
+                )
+                or (
+                    issue_start < end
+                    and issue_start >= end - boundary_omission_max_sec - 1e-9
+                    and issue_end >= end - 0.05
+                )
+                for start, end in segments
+            )
+            bounded_boundary_omission = (
+                0.0 < duration <= boundary_omission_max_sec + 1e-9
+                and touches_clean_boundary
+                and boundary_omission_total_sec + duration
+                <= boundary_omission_total_max_sec + 1e-9
+            )
         if bounded_boundary_omission:
             boundary_omission_total_sec += duration
             waived.append(
@@ -4558,14 +4749,20 @@ def adjudicate_source_admissibility_qa(
         "plan": str(plan_path),
         "boundaryOmissionTotalSec": round(boundary_omission_total_sec, 3),
         "boundaryOmissionLimitSec": boundary_omission_total_max_sec,
+        "retainedCleanBrollSec": round(retained_clean_sec, 3),
+        "requiredCleanBrollSec": round(required_clean_sec, 3),
+        "minimumCleanDurationRealized": minimum_clean_duration_realized,
+        "candidateCleanBrollSec": candidate_clean_sec,
+        "releaseCleanTargetSec": release_clean_target_sec,
+        "releaseCleanTargetRealized": release_clean_target_realized,
         "waivedMissingMaterial": waived,
     }
     result["meta"] = meta
     if not bool(result.get("fallback")) and not blocking_broll_issues({"issues": kept}):
         result["pass"] = True
         result["summary"] = (
-            "Source-admission-constrained extraction passed; intentionally omitted "
-            f"{len(waived)} dirty source interval(s)."
+            "Source-admission-constrained extraction passed after meeting its clean-material "
+            f"release target; omitted {len(waived)} non-required source interval(s)."
         )
     return result
 
@@ -4766,10 +4963,25 @@ def _explicit_post_selection_repair_payload(
         # Production replay job_d26af36e exposed a 9.9-second final-QA issue
         # spanning several unrelated UIs; applying its lone keyframe across
         # the entire interval fixed the last frame but severely overtrimmed
-        # the preceding material.  Reject such underspecified geometry so the
-        # bounded repair-plan rung must return timeline-aware keyframes.
+        # the preceding material.  Reject such underspecified geometry from a
+        # normal QA response so the bounded repair-plan rung gets a chance to
+        # return timeline-aware keyframes.  If that dedicated rung still gives
+        # one keyframe, retain only the two-second island beginning at its
+        # attested timestamp.  This never extrapolates the crop over the long
+        # interval, while allowing several independently attested islands to
+        # restore enough admitted material for final QA and duration checks.
         if explicit_geometry and len(keyframes) == 1 and end - start > 2.0:
-            explicit_geometry = False
+            if repair_plan_output:
+                try:
+                    anchor = float(keyframes[0].get("t") or start)
+                except (TypeError, ValueError):
+                    explicit_geometry = False
+                else:
+                    start = max(start, min(anchor, end))
+                    end = min(end, start + 2.0)
+                    explicit_geometry = end > start
+            else:
+                explicit_geometry = False
         if hard_ad_start_sec is not None:
             wholly_in_hard_ad = start >= hard_ad_start_sec - 1e-6
             if wholly_in_hard_ad:
@@ -4901,6 +5113,7 @@ def _apply_post_selection_repair(
         source_path=original_path,
         hard_ad_start_sec=hard_ad_start_sec,
         inset_admitted_regions=False,
+        enforce_required_duration=False,
     )
     output_video = output_stem.with_suffix(".mp4")
     return _render_post_selection_case(
@@ -5005,10 +5218,10 @@ def _post_selection_repair_and_reqa(
 ) -> tuple[Path, Path, Path, dict[str, Any]] | None:
     """Bind the final mutable sidecar to a fresh render and fresh QA.
 
-    At most four bounded passes run: explicit reviewer actions, one fresh
-    geometry/material correction, an exact-coordinate-only follow-up for
-    layered findings revealed by the corrected render, then one final repair
-    plan when that follow-up exposes ordinary geometry without coordinates.
+    The ladder is finite: the established four repair stages, at most two
+    subtractive cleanup passes, one optional multi-anchor quality restoration,
+    then at most three final subtractive cleanup passes.  Every rendered stage
+    receives fresh QA; only the single multi-anchor stage may add material.
     """
 
     explicit = _explicit_post_selection_repair_payload(
@@ -5028,6 +5241,18 @@ def _post_selection_repair_and_reqa(
     if repaired is None:
         if not force_rerender:
             return None
+        # Wrapper-level residue and negative-profile edits can make the
+        # retained-duration evidence stale before this first fresh render.
+        # Refresh it without applying the final duration gate: the bounded QA
+        # ladder still needs a chance to restore admitted clean material.
+        constrain_case_plan_to_admitted_source_segments(
+            case_plan,
+            work_dir=original_path.parent,
+            source_path=original_path,
+            hard_ad_start_sec=hard_ad_start_sec,
+            inset_admitted_regions=False,
+            enforce_required_duration=False,
+        )
         plan_path, video_path = _render_post_selection_case(
             original_path=original_path,
             source_plan=case_plan,
@@ -5059,6 +5284,11 @@ def _post_selection_repair_and_reqa(
     )
     if not list(precision.get("issues") or []):
         if not _post_selection_precision_prompt_allowed(qa_payload):
+            validate_case_plan_realizes_admitted_source_duration(
+                plan_path,
+                hard_ad_start_sec=hard_ad_start_sec,
+                enforce_release_target=True,
+            )
             return plan_path, video_path, qa_path, qa_payload
         repair_prompt_path, repair_prompt = _run_post_selection_final_qa(
             original_path=original_path,
@@ -5087,6 +5317,11 @@ def _post_selection_repair_and_reqa(
         job_id=job_id,
     )
     if repaired_second is None:
+        validate_case_plan_realizes_admitted_source_duration(
+            plan_path,
+            hard_ad_start_sec=hard_ad_start_sec,
+            enforce_release_target=True,
+        )
         return plan_path, video_path, qa_path, qa_payload
     plan_path, video_path = repaired_second
     qa_path, qa_payload = _run_post_selection_final_qa(
@@ -5201,10 +5436,152 @@ def _post_selection_repair_and_reqa(
                 json.dumps(qa_payload, ensure_ascii=False, indent=2),
                 encoding="utf-8",
             )
+    def apply_cleanup_pass(cleanup_version: int) -> bool:
+        nonlocal plan_path, video_path, qa_path, qa_payload
+        if bool(qa_payload.get("pass")) or bool(qa_payload.get("fallback")):
+            return False
+        cleanup = _explicit_post_selection_repair_payload(
+            qa_payload,
+            hard_ad_start_sec,
+        )
+        cleanup["issues"] = [
+            issue
+            for issue in list(cleanup.get("issues") or [])
+            if (
+                _normalized_extraction_issue_type(issue.get("suggested_action"))
+                == "full_green"
+                or (
+                    _normalized_extraction_issue_type(issue.get("type"))
+                    in {"background_leak", "character_leak", "subtitle_leak"}
+                    and _normalized_extraction_issue_type(issue.get("suggested_action"))
+                    == "adjust_regions"
+                )
+            )
+        ]
+        selected_spans = {
+            (
+                _normalized_extraction_issue_type(issue.get("type")),
+                round(float(issue.get("start") or 0.0), 3),
+                round(float(issue.get("end") or 0.0), 3),
+            )
+            for issue in list(cleanup.get("issues") or [])
+        }
+        # A final reviewer can precisely time a short leak without supplying a
+        # replacement crop.  Omitting that exact <=2s interval is deterministic
+        # and strictly subtractive.  Longer or hard-ad findings still fail
+        # closed instead of deleting broad content or authored product frames.
+        for issue in blocking_broll_issues(qa_payload):
+            issue_type = _normalized_extraction_issue_type(issue.get("type"))
+            if issue_type not in {"background_leak", "character_leak", "subtitle_leak"}:
+                continue
+            try:
+                start = float(issue.get("start") or 0.0)
+                end = float(issue.get("end") or start)
+            except (TypeError, ValueError):
+                continue
+            if hard_ad_start_sec is not None:
+                if start >= hard_ad_start_sec - 1e-6:
+                    continue
+                end = min(end, hard_ad_start_sec)
+            span_key = (issue_type, round(start, 3), round(end, 3))
+            if span_key in selected_spans or end <= start or end - start > 2.0:
+                continue
+            cleanup["issues"].append(
+                {
+                    **issue,
+                    "start": round(start, 3),
+                    "end": round(end, 3),
+                    "safe_to_apply": True,
+                    "suggested_action": "full_green",
+                    "suggested_regions_keyframes": [],
+                    "adjudication": "bounded_cleanup_exact_leak_omission",
+                }
+            )
+        cleanup_stem = run_dir / f"{case_video.stem}_post_selection_v{cleanup_version}"
+        repaired_cleanup = _apply_post_selection_repair(
+            original_path=original_path,
+            source_plan=plan_path,
+            repair_payload=cleanup,
+            negative_profile=negative_profile,
+            hard_ad_start_sec=hard_ad_start_sec,
+            output_stem=cleanup_stem,
+            job_id=job_id,
+        )
+        if repaired_cleanup is None:
+            return False
+        plan_path, video_path = repaired_cleanup
+        qa_path, qa_payload = _run_post_selection_final_qa(
+            original_path=original_path,
+            plan_path=plan_path,
+            video_path=video_path,
+            work_dir=run_dir / f"final_qa_post_selection_v{cleanup_version}",
+            hard_ad_start_sec=hard_ad_start_sec,
+            job_id=job_id,
+        )
+        return True
+
+    # Restoring the last bounded material islands can reveal short transition
+    # edges, followed by a subtitle/character edge that was hidden underneath.
+    # Permit at most two cleanup-only passes and demand fresh QA after each.
+    # Only exact omission or leak-crop contraction is admitted; missing/
+    # overtrim geometry is excluded, so these rungs cannot resurrect source
+    # characters, subtitles, gameplay, or broad dirty crops.
+    for cleanup_version in (5, 6):
+        if not apply_cleanup_pass(cleanup_version):
+            break
+
+    # A cleanup QA can finally describe widespread overtrim with multiple
+    # independent timeline keyframes.  Apply that evidence once to raise the
+    # result from a sparse minimum-only extraction to the release quality
+    # target, then allow only bounded cleanup.  A one-keyframe long crop cannot
+    # enter this rung, and every restored pixel is still constrained by the
+    # signed source-admission segments and reviewed again.
+    if not bool(qa_payload.get("pass")) and not bool(qa_payload.get("fallback")):
+        quality_restore = _explicit_post_selection_repair_payload(
+            qa_payload,
+            hard_ad_start_sec,
+        )
+        quality_restore["issues"] = [
+            issue
+            for issue in list(quality_restore.get("issues") or [])
+            if (
+                _normalized_extraction_issue_type(issue.get("type"))
+                in {"missing_material", "overtrimmed", "undertrimmed"}
+                and len(list(issue.get("suggested_regions_keyframes") or [])) >= 2
+            )
+        ]
+        quality_stem = run_dir / f"{case_video.stem}_post_selection_v7"
+        repaired_quality = _apply_post_selection_repair(
+            original_path=original_path,
+            source_plan=plan_path,
+            repair_payload=quality_restore,
+            negative_profile=negative_profile,
+            hard_ad_start_sec=hard_ad_start_sec,
+            output_stem=quality_stem,
+            job_id=job_id,
+        )
+        if repaired_quality is not None:
+            plan_path, video_path = repaired_quality
+            qa_path, qa_payload = _run_post_selection_final_qa(
+                original_path=original_path,
+                plan_path=plan_path,
+                video_path=video_path,
+                work_dir=run_dir / "final_qa_post_selection_v7",
+                hard_ad_start_sec=hard_ad_start_sec,
+                job_id=job_id,
+            )
+            for cleanup_version in (8, 9, 10):
+                if not apply_cleanup_pass(cleanup_version):
+                    break
     meta = dict(qa_payload.get("meta") or {})
     meta["post_selection_precision_source"] = str(precision_source)
     qa_payload["meta"] = meta
     qa_path.write_text(json.dumps(qa_payload, ensure_ascii=False, indent=2), encoding="utf-8")
+    validate_case_plan_realizes_admitted_source_duration(
+        plan_path,
+        hard_ad_start_sec=hard_ad_start_sec,
+        enforce_release_target=True,
+    )
     return plan_path, video_path, qa_path, qa_payload
 
 

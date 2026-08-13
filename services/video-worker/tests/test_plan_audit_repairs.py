@@ -431,6 +431,36 @@ class PlanAuditRepairTests(unittest.TestCase):
             1,
         )
 
+    def test_repair_plan_clips_long_single_keyframe_to_attested_island(self):
+        long_issue = {
+            "type": "overtrimmed",
+            "start": 30.0,
+            "end": 38.0,
+            "severity": "high",
+            "safe_to_apply": True,
+            "material_present": True,
+            "background_present": False,
+            "suggested_action": "adjust_regions",
+            "suggested_regions_keyframes": [
+                {
+                    "t": 30.5,
+                    "regions_norm": [
+                        {"shape": "rect", "x": 0.0, "y": 0.068, "w": 1.0, "h": 0.324}
+                    ],
+                }
+            ],
+        }
+
+        selected = _explicit_post_selection_repair_payload(
+            {"issues": [long_issue]},
+            None,
+            repair_plan_output=True,
+        )["issues"]
+
+        self.assertEqual(len(selected), 1)
+        self.assertEqual(selected[0]["start"], 30.5)
+        self.assertEqual(selected[0]["end"], 32.5)
+
     def test_hash_bound_hard_ad_windows_become_exact_centered_rows(self):
         manifest = {
             "brollAssets": [
@@ -796,6 +826,127 @@ class PlanAuditRepairTests(unittest.TestCase):
                 result[3]["meta"]["post_selection_final_geometry_source"],
                 str(root / "qa-2.json"),
             )
+
+    def test_final_restoration_gets_one_cleanup_only_pass(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            original = root / "source.mp4"
+            initial_plan = root / "initial.plan.json"
+            initial_video = root / "initial.mp4"
+            plans = [root / f"stage-{index}.plan.json" for index in range(7)]
+            videos = [root / f"stage-{index}.mp4" for index in range(7)]
+            for path in [original, initial_video, *videos]:
+                path.write_bytes(b"video")
+            for path in [initial_plan, *plans]:
+                path.write_text(json.dumps({"frames": [keep_row(0.0)]}), encoding="utf-8")
+
+            exact_leak = {
+                "type": "background_leak",
+                "severity": "high",
+                "start": 1.0,
+                "end": 1.5,
+                "suggested_action": "full_green",
+                "suggested_regions_keyframes": [],
+            }
+            geometry_without_coordinates = {
+                "type": "missing_material",
+                "severity": "high",
+                "start": 3.0,
+                "end": 5.0,
+                "suggested_action": "adjust_regions",
+                "suggested_regions_keyframes": [],
+            }
+            geometry_with_coordinates = {
+                **geometry_without_coordinates,
+                "safe_to_apply": True,
+                "material_present": True,
+                "background_present": False,
+                "suggested_regions_keyframes": [
+                    {
+                        "t": 3.0,
+                        "regions_norm": [
+                            {"shape": "rect", "x": 0.2, "y": 0.1, "w": 0.6, "h": 0.3}
+                        ],
+                    }
+                ],
+            }
+            subtitle_crop = {
+                "type": "subtitle_leak",
+                "severity": "high",
+                "start": 3.2,
+                "end": 3.8,
+                "suggested_action": "adjust_regions",
+                "suggested_regions_keyframes": [],
+            }
+            multi_anchor_restore = {
+                "type": "missing_material",
+                "severity": "high",
+                "start": 6.0,
+                "end": 10.0,
+                "suggested_action": "adjust_regions",
+                "suggested_regions_keyframes": [
+                    {
+                        "t": timestamp,
+                        "regions_norm": [
+                            {"shape": "rect", "x": 0.2, "y": 0.1, "w": 0.6, "h": 0.3}
+                        ],
+                    }
+                    for timestamp in (6.0, 9.0)
+                ],
+            }
+            qa_rows = [
+                {"pass": False, "issues": [exact_leak]},
+                {"pass": False, "issues": [geometry_without_coordinates]},
+                {"issues": [geometry_with_coordinates]},
+                {"pass": False, "issues": [exact_leak]},
+                {"pass": False, "issues": [subtitle_crop]},
+                {"pass": False, "issues": [multi_anchor_restore]},
+                {"pass": False, "issues": [exact_leak]},
+                {"pass": True, "issues": [], "meta": {}},
+            ]
+            qa_calls = []
+
+            def fake_qa(**kwargs):
+                payload = qa_rows[len(qa_calls)]
+                qa_path = root / f"qa-{len(qa_calls)}.json"
+                qa_path.write_text(json.dumps(payload), encoding="utf-8")
+                qa_calls.append(kwargs)
+                return qa_path, payload
+
+            with patch(
+                "app.pipeline._apply_post_selection_repair",
+                side_effect=list(zip(plans, videos)),
+            ), patch(
+                "app.pipeline._run_post_selection_final_qa",
+                side_effect=fake_qa,
+            ):
+                result = _post_selection_repair_and_reqa(
+                    job_id="job_test",
+                    original_path=original,
+                    run_dir=root,
+                    case_plan=initial_plan,
+                    case_video=initial_video,
+                    negative_profile=None,
+                    hard_ad_start_sec=None,
+                    prior_qa_payload={"pass": False, "issues": [exact_leak]},
+                    force_rerender=True,
+                )
+
+            self.assertIsNotNone(result)
+            self.assertEqual(
+                [call.get("mode", "final-qa") for call in qa_calls],
+                [
+                    "final-qa",
+                    "final-qa",
+                    "repair-plan",
+                    "final-qa",
+                    "final-qa",
+                    "final-qa",
+                    "final-qa",
+                    "final-qa",
+                ],
+            )
+            self.assertTrue(result[3]["pass"])
 
 
 if __name__ == "__main__":
