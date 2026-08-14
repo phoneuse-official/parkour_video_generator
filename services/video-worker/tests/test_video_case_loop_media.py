@@ -36,6 +36,36 @@ class FakeCapture:
 
 
 class VideoCaseLoopMediaTests(unittest.TestCase):
+    def test_action_boundary_accepts_same_frame_millisecond_rounding(self) -> None:
+        region = {"shape": "rect", "x": 0.1, "y": 0.2, "w": 0.7, "h": 0.3}
+        green_then_keep = [
+            {"time_sec": 61.933, "action": "full_green", "regions_norm": []},
+            {"time_sec": 61.967, "action": "keep_regions", "regions_norm": [region]},
+        ]
+
+        action, regions = video_case_loop.resolve_action_at(
+            green_then_keep,
+            1859 / 30.0,
+        )
+
+        self.assertEqual(action, "keep_regions")
+        self.assertEqual(regions, [region])
+
+    def test_action_boundary_does_not_switch_a_genuinely_earlier_frame(self) -> None:
+        region = {"shape": "rect", "x": 0.1, "y": 0.2, "w": 0.7, "h": 0.3}
+        green_then_keep = [
+            {"time_sec": 61.933, "action": "full_green", "regions_norm": []},
+            {"time_sec": 61.967, "action": "keep_regions", "regions_norm": [region]},
+        ]
+
+        action, regions = video_case_loop.resolve_action_at(
+            green_then_keep,
+            61.966,
+        )
+
+        self.assertEqual(action, "full_green")
+        self.assertEqual(regions, [])
+
     def test_normalize_region_preserves_compositor_metadata(self) -> None:
         normalized = video_case_loop.normalize_region(
             {

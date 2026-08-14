@@ -44,6 +44,13 @@ PROVEN_LLM_ROUTE_MODELS = (
     "gemini-3.1-flash-lite-preview",
 )
 SAFE_FRAME_END_PADDING_SEC = 0.12
+# Frame-plan timestamps are serialized to millisecond precision before
+# rendering.  A real frame time can therefore sit up to half a millisecond
+# before the rounded keyframe that represents that same frame (for example,
+# 61.966666... becomes 61.967).  Without this tolerance an action transition
+# is delayed by one complete frame, which can blank the first protected
+# hard-ad product frame and poison every later post-selection repair.
+FRAME_PLAN_TIME_ROUNDING_EPSILON_SEC = 0.0005001
 from .extraction_policy import must_cut_policy_block, preserve_policy_block
 
 
@@ -1047,9 +1054,13 @@ def resolve_action_at(rows: list[dict[str, object]], t: float) -> tuple[str, lis
         # Treat action changes as hard boundaries at the next keyframe time, not at the midpoint.
         # Midpoint switching can delete real material early when a keep segment ends shortly before
         # a full_green boundary, which is exactly what happened around 17.4s in DWrA7E_DLcB.
-        return (left_action, left_regions if left_action == "keep_regions" else []) if t < t1 else (
-            right_action,
-            right_regions if right_action == "keep_regions" else [],
+        return (
+            (left_action, left_regions if left_action == "keep_regions" else [])
+            if t + FRAME_PLAN_TIME_ROUNDING_EPSILON_SEC < t1
+            else (
+                right_action,
+                right_regions if right_action == "keep_regions" else [],
+            )
         )
 
     row = rows[-1]
