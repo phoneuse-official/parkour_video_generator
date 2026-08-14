@@ -68,7 +68,7 @@ def build_master(jobs_dir: Path, job_id: str = "job_master") -> dict[str, object
         work_dir / "broll_asset_ledger.json",
         json.dumps(
             {
-                "version": 3,
+                "version": 4,
                 "renderStrategy": "standalone_image_video_assets_no_chroma_key",
                 "sourcePath": str(source_path.resolve()),
                 "planPath": str(effective_plan.resolve()),

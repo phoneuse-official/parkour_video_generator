@@ -214,7 +214,7 @@ class BrollAssetLedgerTests(unittest.TestCase):
             self.assertLess(float(np.linalg.norm(corner - neutral)), 25.0)
             self.assertGreater(int(center[1]), 150)
 
-    def test_multi_region_asset_mattes_the_gap_between_source_panels(self) -> None:
+    def test_multi_region_row_becomes_independent_assets_without_union_card(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             work = Path(tmp_dir)
             source = _write_source(work / "source.mp4", duration_sec=2.0)
@@ -245,13 +245,23 @@ class BrollAssetLedgerTests(unittest.TestCase):
                 protected_start_sec=3.0,
             )
 
-            item = ledger["items"][0]
-            asset = cv2.imread(item["assetPath"], cv2.IMREAD_COLOR)
-            self.assertIsNotNone(asset)
-            assert asset is not None
-            gap = asset[asset.shape[0] // 2, asset.shape[1] // 2].astype(np.int16)
-            neutral = np.array((20, 24, 31), dtype=np.int16)
-            self.assertLess(float(np.linalg.norm(gap - neutral)), 25.0)
+            self.assertEqual(ledger["itemCount"], 2)
+            self.assertEqual(ledger["coverageSec"], 2.0)
+            self.assertTrue(all(item["regionCount"] == 1 for item in ledger["items"]))
+            self.assertEqual(
+                sorted(round(float(item["targetBbox"]["x"]), 2) for item in ledger["items"]),
+                [0.1, 0.65],
+            )
+            self.assertTrue(
+                all(round(float(item["targetBbox"]["w"]), 2) == 0.25 for item in ledger["items"])
+            )
+            self.assertTrue(all(len(item["sourceRegions"]) == 1 for item in ledger["items"]))
+            for item in ledger["items"]:
+                asset = cv2.imread(item["assetPath"], cv2.IMREAD_COLOR)
+                self.assertIsNotNone(asset)
+                assert asset is not None
+                expected_width = int(round(0.25 * 320))
+                self.assertLessEqual(abs(asset.shape[1] - expected_width), 1)
 
     def test_missing_materialized_asset_invalidates_the_package(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:

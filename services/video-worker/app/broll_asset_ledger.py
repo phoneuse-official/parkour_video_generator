@@ -6,7 +6,9 @@ video on every frame.  That produced the same visual language as the old
 green-screen pipeline: fragments of the source appeared to float over the
 Minecraft plate.  Version 2 creates real, hashed media assets and a bound
 timeline manifest.  The compositor consumes those files directly and never
-needs a green/keyed intermediate for the authored B-roll body.
+needs a green/keyed intermediate for the authored B-roll body. Version 4
+materializes disconnected source regions as independent timeline assets so
+their empty bounding-box gap can never become a large neutral card.
 """
 
 from __future__ import annotations
@@ -21,7 +23,7 @@ import cv2
 import numpy as np
 
 
-BROLL_ASSET_LEDGER_VERSION = 3
+BROLL_ASSET_LEDGER_VERSION = 4
 BROLL_ASSET_LEDGER_NAME = "broll_asset_ledger.json"
 NEUTRAL_CARD_BGR = (20, 24, 31)
 
@@ -129,57 +131,89 @@ def _timeline_units(
             end = min(end, limit)
             regions = _regions(row)
             if _keeps(row) and regions and end - start > 1e-4 and start < limit:
-                units.append(
-                    {
-                        "start": start,
-                        "end": end,
-                        "regions": regions,
-                        "bbox": _bbox(regions, frame_width, frame_height),
-                    }
-                )
-        return units
+                for region in regions:
+                    units.append(
+                        {
+                            "start": start,
+                            "end": end,
+                            "regions": [region],
+                            "bbox": _bbox([region], frame_width, frame_height),
+                        }
+                    )
+        return sorted(units, key=lambda item: (item["start"], item["end"]))
     for row in [item for item in list(plan.get("segments") or []) if isinstance(item, dict)]:
         start = _finite(row.get("start"))
         end = min(_finite(row.get("end"), start), limit)
         regions = _regions(row)
         if _keeps(row) and regions and end - start > 1e-4 and start < limit:
-            units.append(
-                {
-                    "start": start,
-                    "end": end,
-                    "regions": regions,
-                    "bbox": _bbox(regions, frame_width, frame_height),
-                }
-            )
+            for region in regions:
+                units.append(
+                    {
+                        "start": start,
+                        "end": end,
+                        "regions": [region],
+                        "bbox": _bbox([region], frame_width, frame_height),
+                    }
+                )
     return sorted(units, key=lambda item: (item["start"], item["end"]))
 
 
 def _group_items(units: list[dict[str, Any]]) -> list[dict[str, Any]]:
     groups: list[dict[str, Any]] = []
+    current_interval: tuple[float, float] | None = None
+    used_groups: set[int] = set()
     for unit in units:
-        previous = groups[-1] if groups else None
-        same_asset = bool(
-            previous
-            and unit["start"] - previous["end"] <= 0.12
-            and len(unit["regions"]) == int(previous["regionCount"])
-            and _iou(previous.get("lastBbox"), unit.get("bbox")) >= 0.35
-        )
-        if not same_asset:
+        interval = (float(unit["start"]), float(unit["end"]))
+        if interval != current_interval:
+            current_interval = interval
+            used_groups.clear()
+        candidates: list[tuple[float, int]] = []
+        for index, group in enumerate(groups):
+            if index in used_groups:
+                continue
+            gap = float(unit["start"]) - float(group["end"])
+            overlap = _iou(group.get("lastBbox"), unit.get("bbox"))
+            if -1e-3 <= gap <= 0.12 and overlap >= 0.35:
+                candidates.append((overlap, index))
+        if not candidates:
             groups.append(
                 {
                     "start": unit["start"],
                     "end": unit["end"],
-                    "regionCount": len(unit["regions"]),
+                    "regionCount": 1,
                     "firstBbox": unit.get("bbox"),
                     "lastBbox": unit.get("bbox"),
                     "keyframes": [unit],
                 }
             )
+            used_groups.add(len(groups) - 1)
             continue
-        previous["end"] = max(previous["end"], unit["end"])
-        previous["lastBbox"] = unit.get("bbox")
-        previous["keyframes"].append(unit)
+        _overlap, selected_index = max(candidates)
+        selected = groups[selected_index]
+        selected["end"] = max(selected["end"], unit["end"])
+        selected["lastBbox"] = unit.get("bbox")
+        selected["keyframes"].append(unit)
+        used_groups.add(selected_index)
     return groups
+
+
+def _timeline_coverage(items: list[dict[str, Any]]) -> float:
+    intervals = sorted(
+        (float(item["targetStartSec"]), float(item["targetEndSec"]))
+        for item in items
+        if float(item["targetEndSec"]) > float(item["targetStartSec"])
+    )
+    if not intervals:
+        return 0.0
+    covered = 0.0
+    start, end = intervals[0]
+    for next_start, next_end in intervals[1:]:
+        if next_start <= end:
+            end = max(end, next_end)
+            continue
+        covered += end - start
+        start, end = next_start, next_end
+    return covered + end - start
 
 
 def _bbox_at(item: dict[str, Any], timestamp: float) -> dict[str, float] | None:
@@ -433,7 +467,7 @@ def build_broll_asset_ledger(
                 "renderStrategy": "standalone_timeline_asset",
             }
         )
-    coverage = round(sum(float(item["durationSec"]) for item in public_items), 3)
+    coverage = round(_timeline_coverage(public_items), 3)
     payload = {
         "version": BROLL_ASSET_LEDGER_VERSION,
         "sourcePath": str(source.resolve()),
