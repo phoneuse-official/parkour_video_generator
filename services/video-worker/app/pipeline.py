@@ -2966,13 +2966,12 @@ def detect_background_residue_in_composite(
                 continue
             x, y, w, h = box
             keep_mask[y:y + h, x:x + w] = True
-        boxes = []
+        boxes: list[tuple[tuple[int, int, int, int], dict[str, object]]] = []
         for region in residue_candidates:
             box = rect_px(region) if isinstance(region, dict) else None
             if box is None:
                 continue
-            x, y, w, h = box
-            boxes.append(box)
+            boxes.append((box, region))
         if not boxes or keep_mask.all():
             return []
         diff = cv2.absdiff(gray_a, gray_b).astype("float32")
@@ -3001,7 +3000,7 @@ def detect_background_residue_in_composite(
             return float(_np.concatenate(pieces).mean())
 
         readings = []
-        for x, y, w, h in boxes:
+        for (x, y, w, h), region in boxes:
             area_ratio = (w * h) / float(frame_w * frame_h)
             if area_ratio < 0.05:
                 continue
@@ -3016,6 +3015,7 @@ def detect_background_residue_in_composite(
                 hist_corr >= 0.5
             )
             readings.append({
+                "region": dict(region),
                 "area_ratio": area_ratio,
                 "motion_in": motion_in,
                 "motion_out": motion_out,
@@ -3046,6 +3046,7 @@ def detect_background_residue_in_composite(
                 "time_sec": round(t_mid, 2),
                 "row_start": round(start, 2),
                 "row_end": round(end, 2),
+                "region": dict(reading["region"]),
                 "area_ratio": round(float(reading["area_ratio"]), 3),
                 "motion_in": round(float(reading["motion_in"]), 2),
                 "motion_out": round(float(reading["motion_out"]), 2),
@@ -3093,6 +3094,150 @@ def apply_final_composite_residue_gate(
     if "warning" in str(residue_note or "").lower():
         notes.append(str(residue_note).strip())
     return compose_ok, " | ".join(note for note in notes if note)
+
+
+def apply_final_background_residue_repairs_to_plan(
+    case_plan: Path,
+    residue_payload: dict[str, object],
+    *,
+    hard_ad_start_sec: float | None = None,
+) -> dict[str, int]:
+    """Remove the connected rect tracks proven to be source background.
+
+    The final composite gate samples only a bounded subset of plan rows. A
+    repair must therefore remove the whole contiguous track containing the
+    sampled rect, not just the sampled frame; otherwise the next render still
+    flashes the same dirty crop between samples. Sibling regions remain intact.
+
+    Hard-ad rows are deliberately not auto-repaired here. The hard-ad contract
+    requires its B-roll to survive remixing, so residue there remains a loud
+    failure for a dedicated ad repair instead of silently deleting ad content.
+    """
+    try:
+        plan = json.loads(case_plan.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return {"tracks": 0, "rows": 0, "regions": 0}
+    frames = plan.get("frames")
+    if not isinstance(frames, list) or not frames:
+        return {"tracks": 0, "rows": 0, "regions": 0}
+
+    ordered = sorted(
+        (frame for frame in frames if isinstance(frame, dict)),
+        key=lambda frame: float(frame.get("time_sec") or 0.0),
+    )
+
+    def bbox(region: dict[str, object]) -> tuple[float, float, float, float] | None:
+        try:
+            if str(region.get("shape") or "rect").lower() == "circle":
+                cx = float(region["cx"]); cy = float(region["cy"])
+                radius = max(0.0, float(region["r"]))
+                return cx - radius, cy - radius, cx + radius, cy + radius
+            x = float(region.get("x", 0.0)); y = float(region.get("y", 0.0))
+            width = float(region.get("w", 0.0)); height = float(region.get("h", 0.0))
+            return x, y, x + width, y + height
+        except (KeyError, TypeError, ValueError):
+            return None
+
+    def matching_region_index(frame: dict[str, object], target: tuple[float, float, float, float]) -> int | None:
+        regions = frame.get("regions_norm")
+        if not isinstance(regions, list):
+            return None
+        best_index: int | None = None
+        best_iou = 0.0
+        for index, region in enumerate(regions):
+            if not isinstance(region, dict):
+                continue
+            candidate = bbox(region)
+            if candidate is None:
+                continue
+            score = _rect_iou(candidate, target)
+            if score > best_iou:
+                best_iou = score
+                best_index = index
+        return best_index if best_iou >= 0.70 else None
+
+    repair_samples = [
+        sample
+        for sample in list(residue_payload.get("samples") or [])
+        if isinstance(sample, dict) and bool(sample.get("repair_grade"))
+    ]
+    repaired_tracks = 0
+    repaired_rows: set[int] = set()
+    repaired_regions = 0
+    max_frame_gap_sec = 0.12
+
+    for sample in repair_samples:
+        try:
+            sample_time = float(sample.get("time_sec"))
+        except (TypeError, ValueError):
+            continue
+        if hard_ad_start_sec is not None and sample_time >= float(hard_ad_start_sec) - 0.05:
+            continue
+        region = sample.get("region")
+        target = bbox(region) if isinstance(region, dict) else None
+        if target is None:
+            continue
+        anchor = min(
+            range(len(ordered)),
+            key=lambda index: abs(float(ordered[index].get("time_sec") or 0.0) - sample_time),
+        )
+        anchor_match = matching_region_index(ordered[anchor], target)
+        if anchor_match is None:
+            # A prior sample may already have removed this same track.
+            continue
+
+        track_matches = {anchor: anchor_match}
+        for direction in (-1, 1):
+            index = anchor
+            rolling_target = target
+            while True:
+                next_index = index + direction
+                if next_index < 0 or next_index >= len(ordered):
+                    break
+                current_time = float(ordered[index].get("time_sec") or 0.0)
+                next_time = float(ordered[next_index].get("time_sec") or 0.0)
+                if abs(next_time - current_time) > max_frame_gap_sec:
+                    break
+                if hard_ad_start_sec is not None and next_time >= float(hard_ad_start_sec) - 0.05:
+                    break
+                match_index = matching_region_index(ordered[next_index], rolling_target)
+                if match_index is None:
+                    break
+                track_matches[next_index] = match_index
+                next_regions = ordered[next_index].get("regions_norm") or []
+                next_region = next_regions[match_index]
+                next_bbox = bbox(next_region) if isinstance(next_region, dict) else None
+                if next_bbox is not None:
+                    rolling_target = next_bbox
+                index = next_index
+
+        removed_this_track = 0
+        for row_index, match_index in sorted(track_matches.items()):
+            frame = ordered[row_index]
+            regions = list(frame.get("regions_norm") or [])
+            regions.pop(match_index)
+            frame["regions_norm"] = regions
+            if not regions:
+                frame["action"] = "full_green"
+                frame["bbox_norm"] = None
+            repaired_rows.add(row_index)
+            repaired_regions += 1
+            removed_this_track += 1
+        if removed_this_track:
+            repaired_tracks += 1
+
+    if repaired_regions:
+        plan["final_background_residue_repair"] = {
+            "tracks": repaired_tracks,
+            "rows": len(repaired_rows),
+            "regions": repaired_regions,
+        }
+        case_plan.write_text(json.dumps(plan, ensure_ascii=False, indent=2), encoding="utf-8")
+    return {
+        "tracks": repaired_tracks,
+        "rows": len(repaired_rows),
+        "regions": repaired_regions,
+    }
 
 
 def apply_green_qa_rect_removals_to_plan(case_plan: Path, removals: list[dict[str, Any]]) -> int:
@@ -6572,6 +6717,33 @@ def process_queued_job(job_id: str) -> None:
                 break
             if attempt >= compose_attempts:
                 raise RuntimeError(compose_note)
+            residue_repair = apply_final_background_residue_repairs_to_plan(
+                case_plan,
+                residue_payload,
+                hard_ad_start_sec=hard_ad_start_for_ledger,
+            )
+            if int(residue_repair.get("regions") or 0) > 0:
+                validate_case_plan_realizes_admitted_source_duration(
+                    case_plan,
+                    hard_ad_start_sec=hard_ad_start_for_ledger,
+                    enforce_release_target=True,
+                )
+                # The compositor consumes the standalone asset package, not
+                # the plan rectangles directly. Rebuild it after plan repair;
+                # otherwise retrying would render the same already-materialized
+                # dirty crop while the plan-only gate incorrectly turns green.
+                build_broll_asset_ledger(
+                    source=Path(str(summary["original"])),
+                    plan_path=case_plan,
+                    work_dir=work_dir,
+                    protected_start_sec=hard_ad_start_for_ledger,
+                )
+                print(
+                    "[composite] removed "
+                    f"{residue_repair['regions']} source-background region(s) "
+                    f"across {residue_repair['rows']} plan row(s) before retry",
+                    flush=True,
+                )
             update_job(
                 job_id,
                 {

@@ -14,6 +14,7 @@ WORKER_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(WORKER_ROOT))
 
 from app.pipeline import (  # noqa: E402
+    apply_final_background_residue_repairs_to_plan,
     apply_final_composite_residue_gate,
     residue_candidate_regions,
     validate_composite_preserves_material,
@@ -77,6 +78,108 @@ class CompositeValidationTests(unittest.TestCase):
 
         self.assertTrue(ok)
         self.assertEqual(note, "material preserved")
+
+    def test_final_residue_repair_removes_connected_track_but_keeps_siblings(self) -> None:
+        dirty = {"shape": "rect", "x": 0.54, "y": 0.24, "w": 0.42, "h": 0.16}
+        sibling = {"shape": "rect", "x": 0.08, "y": 0.06, "w": 0.45, "h": 0.22}
+        frames = []
+        for index in range(7):
+            frames.append(
+                {
+                    "time_sec": round(15.2 + index / 30.0, 4),
+                    "action": "keep_regions",
+                    "regions_norm": [dict(sibling), dict(dirty)],
+                }
+            )
+        frames.append(
+            {
+                "time_sec": 15.7,
+                "action": "keep_regions",
+                "regions_norm": [dict(sibling), dict(dirty)],
+            }
+        )
+        payload = {
+            "samples": [
+                {
+                    "time_sec": 15.3,
+                    "row_start": 15.3,
+                    "row_end": 15.34,
+                    "region": dict(dirty),
+                    "repair_grade": True,
+                }
+            ]
+        }
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            plan = Path(tmp_dir) / "plan.json"
+            plan.write_text(json.dumps({"frames": frames}), encoding="utf-8")
+
+            result = apply_final_background_residue_repairs_to_plan(plan, payload)
+            repaired = json.loads(plan.read_text(encoding="utf-8"))
+
+        self.assertEqual(result, {"tracks": 1, "rows": 7, "regions": 7})
+        for frame in repaired["frames"][:7]:
+            self.assertEqual(frame["regions_norm"], [sibling])
+        self.assertEqual(repaired["frames"][7]["regions_norm"], [sibling, dirty])
+
+    def test_final_residue_repair_never_deletes_hard_ad_regions(self) -> None:
+        dirty = {"shape": "rect", "x": 0.2, "y": 0.2, "w": 0.5, "h": 0.3}
+        payload = {
+            "samples": [
+                {"time_sec": 94.0, "region": dict(dirty), "repair_grade": True},
+            ]
+        }
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            plan = Path(tmp_dir) / "plan.json"
+            plan.write_text(
+                json.dumps(
+                    {
+                        "frames": [
+                            {"time_sec": 94.0, "action": "keep_regions", "regions_norm": [dict(dirty)]}
+                        ]
+                    }
+                ),
+                encoding="utf-8",
+            )
+
+            result = apply_final_background_residue_repairs_to_plan(
+                plan,
+                payload,
+                hard_ad_start_sec=93.6,
+            )
+            repaired = json.loads(plan.read_text(encoding="utf-8"))
+
+        self.assertEqual(result, {"tracks": 0, "rows": 0, "regions": 0})
+        self.assertEqual(repaired["frames"][0]["regions_norm"], [dirty])
+
+    def test_final_residue_repair_track_stops_at_hard_ad_boundary(self) -> None:
+        dirty = {"shape": "rect", "x": 0.2, "y": 0.2, "w": 0.5, "h": 0.3}
+        payload = {
+            "samples": [
+                {"time_sec": 93.55, "region": dict(dirty), "repair_grade": True},
+            ]
+        }
+        frames = [
+            {"time_sec": 93.52, "action": "keep_regions", "regions_norm": [dict(dirty)]},
+            {"time_sec": 93.55, "action": "keep_regions", "regions_norm": [dict(dirty)]},
+            {"time_sec": 93.58, "action": "keep_regions", "regions_norm": [dict(dirty)]},
+            {"time_sec": 93.61, "action": "keep_regions", "regions_norm": [dict(dirty)]},
+            {"time_sec": 93.64, "action": "keep_regions", "regions_norm": [dict(dirty)]},
+        ]
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            plan = Path(tmp_dir) / "plan.json"
+            plan.write_text(json.dumps({"frames": frames}), encoding="utf-8")
+
+            result = apply_final_background_residue_repairs_to_plan(
+                plan,
+                payload,
+                hard_ad_start_sec=93.66,
+            )
+            repaired = json.loads(plan.read_text(encoding="utf-8"))
+
+        self.assertEqual(result, {"tracks": 1, "rows": 3, "regions": 3})
+        self.assertEqual([frame["action"] for frame in repaired["frames"][:3]], ["full_green"] * 3)
+        self.assertEqual(repaired["frames"][3]["regions_norm"], [dirty])
+        self.assertEqual(repaired["frames"][4]["regions_norm"], [dirty])
 
     def test_allows_transformed_non_green_composite_regions(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
