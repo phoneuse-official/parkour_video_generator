@@ -6,6 +6,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from app.pipeline import (
+    _bounded_post_selection_exact_leak_omission,
     _explicit_post_selection_repair_payload,
     _hard_ad_manifest_region_rows,
     _post_selection_repair_and_reqa,
@@ -34,6 +35,38 @@ def keep_row(t, rect=None, notes="source panel"):
 
 
 class PlanAuditRepairTests(unittest.TestCase):
+    def test_exact_character_leak_omission_allows_production_shaped_2_6_seconds(self):
+        issue = {
+            "type": "character_leak",
+            "severity": "high",
+            "start": 46.5,
+            "end": 49.1,
+            "suggested_action": "adjust_regions",
+            "description": "Peter head enters the kept panel.",
+        }
+
+        omission = _bounded_post_selection_exact_leak_omission(issue, 87.899)
+
+        self.assertIsNotNone(omission)
+        self.assertEqual(omission["suggested_action"], "full_green")
+        self.assertEqual(omission["adjudication"], "bounded_cleanup_exact_leak_omission")
+        self.assertEqual((omission["start"], omission["end"]), (46.5, 49.1))
+
+    def test_exact_cleanup_keeps_other_classes_at_two_seconds_and_protects_hard_ad(self):
+        background = {
+            "type": "background_leak",
+            "start": 46.5,
+            "end": 49.1,
+        }
+        hard_ad_character = {
+            "type": "character_leak",
+            "start": 88.0,
+            "end": 89.0,
+        }
+
+        self.assertIsNone(_bounded_post_selection_exact_leak_omission(background, 87.899))
+        self.assertIsNone(_bounded_post_selection_exact_leak_omission(hard_ad_character, 87.899))
+
     def run_repair(self, plan, issues, extra_spans=None):
         with tempfile.TemporaryDirectory() as td:
             plan_path = Path(td) / "case.plan.json"

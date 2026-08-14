@@ -5023,6 +5023,46 @@ def _post_selection_precision_prompt_allowed(qa_payload: dict[str, Any]) -> bool
     )
 
 
+def _bounded_post_selection_exact_leak_omission(
+    issue: dict[str, Any],
+    hard_ad_start_sec: float | None,
+) -> dict[str, Any] | None:
+    """Turn one precisely timed short leak into a subtractive cleanup edit.
+
+    Character edges can remain visible for slightly longer than background or
+    subtitle flashes while an animated source cutout bounces across an
+    otherwise valid panel. Omitting at most three seconds is still bounded,
+    strictly subtractive, and followed by both the signed retained-duration
+    gate and fresh final QA. Other leak classes keep the existing two-second
+    ceiling. No edit may reach the authored hard-ad window.
+    """
+
+    issue_type = _normalized_extraction_issue_type(issue.get("type"))
+    if issue_type not in {"background_leak", "character_leak", "subtitle_leak"}:
+        return None
+    try:
+        start = float(issue.get("start") or 0.0)
+        end = float(issue.get("end") or start)
+    except (TypeError, ValueError):
+        return None
+    if hard_ad_start_sec is not None:
+        if start >= hard_ad_start_sec - 1e-6:
+            return None
+        end = min(end, hard_ad_start_sec)
+    max_duration_sec = 3.0 if issue_type == "character_leak" else 2.0
+    if end <= start or end - start > max_duration_sec + 1e-9:
+        return None
+    return {
+        **issue,
+        "start": round(start, 3),
+        "end": round(end, 3),
+        "safe_to_apply": True,
+        "suggested_action": "full_green",
+        "suggested_regions_keyframes": [],
+        "adjudication": "bounded_cleanup_exact_leak_omission",
+    }
+
+
 def _render_post_selection_case(
     *,
     original_path: Path,
@@ -5553,36 +5593,25 @@ def _post_selection_repair_and_reqa(
             for issue in list(cleanup.get("issues") or [])
         }
         # A final reviewer can precisely time a short leak without supplying a
-        # replacement crop.  Omitting that exact <=2s interval is deterministic
-        # and strictly subtractive.  Longer or hard-ad findings still fail
-        # closed instead of deleting broad content or authored product frames.
+        # replacement crop. Omitting that exact bounded interval is
+        # deterministic and strictly subtractive. Longer or hard-ad findings
+        # still fail closed instead of deleting broad content or authored
+        # product frames.
         for issue in blocking_broll_issues(qa_payload):
-            issue_type = _normalized_extraction_issue_type(issue.get("type"))
-            if issue_type not in {"background_leak", "character_leak", "subtitle_leak"}:
-                continue
-            try:
-                start = float(issue.get("start") or 0.0)
-                end = float(issue.get("end") or start)
-            except (TypeError, ValueError):
-                continue
-            if hard_ad_start_sec is not None:
-                if start >= hard_ad_start_sec - 1e-6:
-                    continue
-                end = min(end, hard_ad_start_sec)
-            span_key = (issue_type, round(start, 3), round(end, 3))
-            if span_key in selected_spans or end <= start or end - start > 2.0:
-                continue
-            cleanup["issues"].append(
-                {
-                    **issue,
-                    "start": round(start, 3),
-                    "end": round(end, 3),
-                    "safe_to_apply": True,
-                    "suggested_action": "full_green",
-                    "suggested_regions_keyframes": [],
-                    "adjudication": "bounded_cleanup_exact_leak_omission",
-                }
+            omission = _bounded_post_selection_exact_leak_omission(
+                issue,
+                hard_ad_start_sec,
             )
+            if omission is None:
+                continue
+            span_key = (
+                _normalized_extraction_issue_type(omission.get("type")),
+                round(float(omission.get("start") or 0.0), 3),
+                round(float(omission.get("end") or 0.0), 3),
+            )
+            if span_key in selected_spans:
+                continue
+            cleanup["issues"].append(omission)
         cleanup_stem = run_dir / f"{case_video.stem}_post_selection_v{cleanup_version}"
         repaired_cleanup = _apply_post_selection_repair(
             original_path=original_path,
