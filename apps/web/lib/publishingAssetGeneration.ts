@@ -61,6 +61,7 @@ const COPY_PROMPT_VERSION = "publishing-copy-v2";
 const AVATAR_PROMPT_VERSION = "account-avatar-reference-scene-v3";
 // Operator 2026-07-19: 4 hashtags per caption (was 10).
 const HASHTAG_TARGET = 4;
+const COPY_FALLBACK_ATTEMPTS = 256;
 
 function publishingTextModel(): string {
   return process.env.PUBLISHING_ASSETS_TEXT_MODEL?.trim() ||
@@ -315,6 +316,24 @@ function fallbackCandidate(
     "send it to the person who keeps asking about this.",
     "come back to this before making the quick assumption.",
   ];
+  const lenses = [
+    "Use it as a timing check, then",
+    "Treat it as a context check, and",
+    "Compare the incentives first, then",
+    "Separate the signal from the noise, then",
+    "Trace the inputs before the outcome, and",
+    "Check what changed before reacting, then",
+    "Map the sequence before judging it, and",
+    "Test the headline against the mechanism, then",
+    "Look for the missing variable, then",
+    "Start with the constraint everyone skips, and",
+    "Read the tradeoffs before the takeaway, then",
+    "Follow the information path first, and",
+    "Use the process as your reference, then",
+    "Compare the claim with the setup, and",
+    "Keep the underlying mechanism in view, then",
+    "Pause on the detail that changes the read, and",
+  ];
   const zhBridges = [
     "真正有用的是大多数短视频会省略的背景。",
     "最显眼的结论不一定是最准确的结论。",
@@ -335,12 +354,34 @@ function fallbackCandidate(
     "可以发给那个一直在问这件事的人。",
     "在快速下结论之前，再回来对照一次。",
   ];
+  const zhLenses = [
+    "先把它当作一次时机判断，",
+    "先用背景信息重新核对，",
+    "先比较各方动机，",
+    "先把信号和噪音拆开，",
+    "先顺着输入条件看到结果，",
+    "先确认到底发生了什么变化，",
+    "先理清过程顺序，",
+    "先用实际机制检验标题，",
+    "先找出被忽略的变量，",
+    "先看大家最容易跳过的限制条件，",
+    "先读懂取舍再看结论，",
+    "先顺着信息传播路径检查，",
+    "先把过程当作判断依据，",
+    "先对照说法和前提，",
+    "先盯住背后的运行机制，",
+    "先停在那个会改变理解的细节上，",
+  ];
   const captionSeed = hashNumber(`${context.seedKey}:caption`);
   const bridgeIndex = (captionSeed + attempt) % bridges.length;
   const endingIndex = (Math.floor(captionSeed / bridges.length) + Math.floor(attempt / bridges.length)) % endings.length;
+  const lensIndex = (
+    Math.floor(captionSeed / (bridges.length * endings.length)) +
+    Math.floor(attempt / (bridges.length * endings.length))
+  ) % lenses.length;
   const captionBody = language.startsWith("zh")
-    ? `${title}。${zhBridges[bridgeIndex]}${zhEndings[endingIndex]}`
-    : `${title}. ${bridges[bridgeIndex]} ${endings[endingIndex]}`;
+    ? `${title}。${zhBridges[bridgeIndex]}${zhLenses[lensIndex]}${zhEndings[endingIndex]}`
+    : `${title}. ${bridges[bridgeIndex]} ${lenses[lensIndex]} ${endings[endingIndex]}`;
   const pool = normalizePublishingHashtags([
     ...tagFromText(title),
     ...tagFromText(context.vertical),
@@ -419,7 +460,7 @@ function selectPublishingCopyCandidate(
   providerError: string;
 } {
   const { candidates, providerError } = pool;
-  for (let attempt = 0; attempt < candidates.length + 24; attempt += 1) {
+  for (let attempt = 0; attempt < candidates.length + COPY_FALLBACK_ATTEMPTS; attempt += 1) {
     const raw = attempt < candidates.length ? candidates[attempt]! : fallbackCandidate(context, attempt);
     const candidate = acceptableCandidate(context, raw);
     if (!candidate) continue;

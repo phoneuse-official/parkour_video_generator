@@ -96,6 +96,8 @@ type BatchError = {
   message: string;
 };
 
+type GroupedBatchError = BatchError & { count: number };
+
 type AssetsPayload = {
   companies: CompanyOption[];
   characters: CharacterReference[];
@@ -113,6 +115,20 @@ const EMPTY_PAYLOAD: AssetsPayload = {
 const INPUT_CLASS = "h-10 w-full rounded-[10px] border border-border bg-transparent px-3 text-sm outline-none focus-visible:border-[#8492FF]/70 focus-visible:ring-2 focus-visible:ring-[#7484FF]/25 disabled:cursor-not-allowed disabled:opacity-60";
 const AVATAR_REQUEST_STORAGE_KEY = "parkourforge:publishing-assets:avatar-request";
 const COPY_REQUEST_STORAGE_KEY = "parkourforge:publishing-assets:copy-request";
+
+function groupBatchErrors(errors: BatchError[]): GroupedBatchError[] {
+  const grouped = new Map<string, GroupedBatchError>();
+  for (const error of errors) {
+    const key = `${error.code ?? "unknown"}\u0000${error.message}`;
+    const existing = grouped.get(key);
+    if (existing) {
+      existing.count += 1;
+    } else {
+      grouped.set(key, { ...error, count: 1 });
+    }
+  }
+  return Array.from(grouped.values());
+}
 
 type PersistedPublishingRequest = {
   requestKey: string;
@@ -432,6 +448,8 @@ export function PublishingAssetsWorkspace() {
     ),
     [companyId, data.recentCopy, platform],
   );
+  const groupedAvatarErrors = useMemo(() => groupBatchErrors(avatarErrors), [avatarErrors]);
+  const groupedCopyErrors = useMemo(() => groupBatchErrors(copyErrors), [copyErrors]);
 
   function clearResults() {
     avatarRequestKeyRef.current = "";
@@ -759,7 +777,7 @@ export function PublishingAssetsWorkspace() {
 
           {avatarErrors.length > 0 && (
             <div role="alert" className="mt-4 rounded-[12px] border border-amber-400/25 bg-amber-400/[0.06] p-3 text-xs leading-5 text-amber-100 [.light_&]:text-amber-800">
-              {avatarErrors.map((error, index) => <div key={`${error.index}-${index}`} className="flex gap-2"><AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />{error.message}</div>)}
+              {groupedAvatarErrors.map((error, index) => <div key={`${error.index}-${index}`} className="flex gap-2"><AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" /><span>{error.message}{error.count > 1 && <span className="ml-1 font-semibold">×{error.count}</span>}</span></div>)}
             </div>
           )}
 
@@ -870,7 +888,7 @@ export function PublishingAssetsWorkspace() {
 
           {copyErrors.length > 0 && (
             <div role="alert" className="mt-4 rounded-[12px] border border-amber-400/25 bg-amber-400/[0.06] p-3 text-xs leading-5 text-amber-100 [.light_&]:text-amber-800">
-              {copyErrors.map((error, index) => <div key={`${error.index}-${index}`} className="flex gap-2"><AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />{error.message}</div>)}
+              {groupedCopyErrors.map((error, index) => <div key={`${error.index}-${index}`} className="flex gap-2"><AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" /><span>{error.message}{error.count > 1 && <span className="ml-1 font-semibold">×{error.count}</span>}</span></div>)}
             </div>
           )}
 

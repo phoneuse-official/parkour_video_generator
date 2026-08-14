@@ -159,6 +159,35 @@ describe("publishing copy batch generation", () => {
       assert.doesNotMatch(copy.captionBody, /为\s*Cluely\s*生成|Create evergreen|prompt|instructions/iu);
     }
   });
+
+  it("fills repeated maximum-size brand-auto batches without a topic when the model is unavailable", async () => {
+    fetchMode = "failure";
+    responseCalls = 0;
+    const results = [];
+    for (let batch = 0; batch < 12; batch += 1) {
+      results.push(await generation.generatePublishingProfileCopyBatch({
+        companyId: "dapital",
+        platform: "instagram",
+        language: "en",
+        mode: "brand-auto",
+        count: 60,
+        requestKey: `copy-fallback-max-batch-${batch}`,
+      }));
+    }
+
+    assert.equal(responseCalls, 12);
+    for (const result of results) {
+      assert.equal(result.errors.length, 0);
+      assert.equal(result.copies.length, 60);
+      assert.equal(new Set(result.copies.map((copy) => copy.captionBody)).size, 60);
+      assert.equal(new Set(result.copies.map((copy) => [...copy.hashtags].sort().join(" "))).size, 60);
+      assert.ok(result.copies.every((copy) => copy.metadata.copyMode === "brand-auto"));
+    }
+    assert.equal(
+      new Set(results.flatMap((result) => result.copies).map((copy) => copy.captionBody)).size,
+      720,
+    );
+  });
 });
 
 after(async () => {
