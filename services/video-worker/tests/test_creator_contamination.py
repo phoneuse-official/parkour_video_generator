@@ -200,10 +200,26 @@ class CreatorVisualLeakTextTests(unittest.TestCase):
             "Code With Peter explains the algorithm.",
             "The GitHub watermark setting belongs to the demonstrated UI.",
             "No Instagram profile page or follow icon remains visible.",
+            (
+                "The extraction perfectly isolated the valid source panels while correctly "
+                "applying full_green to the template gameplay, subtitles, character overlays, "
+                "and the configured creator self-promotion card."
+            ),
+            "The source creator profile card was correctly identified and completely removed.",
         ]
         for text in examples:
             with self.subTest(text=text):
                 self.assertFalse(text_has_creator_visual_identity_leak(text))
+
+    def test_failed_or_unresolved_creator_cleanup_remains_a_hard_signal(self) -> None:
+        examples = [
+            "The pipeline failed to full_green the creator self-promotion card.",
+            "The creator self-promotion card remains visible after full_green.",
+            "The creator watermark was not removed.",
+        ]
+        for text in examples:
+            with self.subTest(text=text):
+                self.assertTrue(text_has_creator_visual_identity_leak(text))
 
 
 class DropTimelineSpanTests(unittest.TestCase):

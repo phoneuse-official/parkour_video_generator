@@ -2252,6 +2252,19 @@ class V1PreciseGateTests(unittest.TestCase):
                 }
             )
         )
+        self.assertFalse(
+            precise_v1.qa_has_creator_identity_leak(
+                {
+                    "pass": True,
+                    "summary": (
+                        "The extraction perfectly isolated the valid source panels while correctly "
+                        "applying full_green to the template gameplay, subtitles, character overlays, "
+                        "and the configured creator self-promotion card."
+                    ),
+                    "issues": [],
+                }
+            )
+        )
 
 
 if __name__ == "__main__":

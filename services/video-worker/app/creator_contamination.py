@@ -118,7 +118,15 @@ _VISUAL_NEGATION_BEFORE_RE = re.compile(
     r"\b(?:no|not|without|free of|zero|none)\b(?: [a-z0-9@._-]+){0,10}\s*$"
 )
 _VISUAL_NEGATION_AFTER_RE = re.compile(
-    r"^(?: (?:is|are|was|were|has been|have been))? (?:absent|gone|removed|eliminated|not visible)\b"
+    r"^(?: (?:is|are|was|were|has been|have been))? "
+    r"(?:(?:correctly|successfully|properly|completely|fully) )?"
+    r"(?:(?:identified and )?(?:completely |fully )?)?"
+    r"(?:absent|gone|removed|eliminated|excluded|masked|not visible)\b"
+)
+_VISUAL_FULL_GREEN_RESOLUTION_BEFORE_RE = re.compile(
+    r"\b(?:correctly|successfully|properly|completely|fully) "
+    r"(?:apply|applied|applies|applying) full[_ -]?green to\b"
+    r"(?: [a-z0-9@._-]+){0,20}\s*$"
 )
 
 _CTA_ANCHOR_RE = re.compile(
@@ -201,11 +209,18 @@ def normalize_creator_visual_issue_type(value: object) -> str:
 
 
 def _visual_signal_is_negated(text: str, start: int, end: int) -> bool:
-    before = text[max(0, start - 100) : start]
-    after = text[end : min(len(text), end + 50)]
+    before = text[max(0, start - 180) : start]
+    after = text[end : min(len(text), end + 100)]
+    # QA prose frequently describes a successful removal as "correctly
+    # applying full_green to ... the creator self-promotion card".  Normalize
+    # punctuation so the resolution verb can bind across a comma-separated
+    # list, instead of treating the mere noun phrase as proof that it remains.
+    before_normalized = re.sub(r"[^a-z0-9@._-]+", " ", before).strip()
+    after_normalized = " " + re.sub(r"[^a-z0-9@._-]+", " ", after).strip()
     return bool(
-        _VISUAL_NEGATION_BEFORE_RE.search(before)
-        or _VISUAL_NEGATION_AFTER_RE.search(after)
+        _VISUAL_NEGATION_BEFORE_RE.search(before_normalized)
+        or _VISUAL_NEGATION_AFTER_RE.search(after_normalized)
+        or _VISUAL_FULL_GREEN_RESOLUTION_BEFORE_RE.search(before_normalized)
     )
 
 
