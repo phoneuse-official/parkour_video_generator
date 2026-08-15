@@ -11,6 +11,7 @@ from app.pipeline import (
     _hard_ad_manifest_region_rows,
     _dual_review_supports_advisory_middle_text,
     _green_rect_removals_for_release,
+    _post_selection_cleanup_payload,
     _post_selection_repair_and_reqa,
     _post_selection_precision_prompt_allowed,
     _preserve_post_selection_hard_ad_tail,
@@ -198,6 +199,74 @@ class PlanAuditRepairTests(unittest.TestCase):
 
         self.assertIsNone(_bounded_post_selection_exact_leak_omission(background, 87.899))
         self.assertIsNone(_bounded_post_selection_exact_leak_omission(hard_ad_character, 87.899))
+
+    def test_second_cleanup_omits_short_character_leak_after_crop_did_not_fix_it(self):
+        issue = {
+            "type": "character_leak",
+            "severity": "high",
+            "start": 80.4,
+            "end": 81.0,
+            "suggested_action": "adjust_regions",
+            "suggested_regions_keyframes": [
+                {
+                    "t": 80.4,
+                    "regions_norm": [
+                        {"shape": "rect", "x": 0.0687, "y": 0.0629, "w": 0.8526, "h": 0.17}
+                    ],
+                }
+            ],
+        }
+        qa = {"pass": False, "issues": [issue]}
+
+        first = _post_selection_cleanup_payload(
+            qa,
+            97.478,
+            prefer_exact_omission=False,
+        )
+        second = _post_selection_cleanup_payload(
+            qa,
+            97.478,
+            prefer_exact_omission=True,
+        )
+
+        self.assertEqual(len(first["issues"]), 1)
+        self.assertEqual(first["issues"][0]["suggested_action"], "adjust_regions")
+        self.assertEqual(len(second["issues"]), 1)
+        self.assertEqual(second["issues"][0]["suggested_action"], "full_green")
+        self.assertEqual(
+            second["issues"][0]["adjudication"],
+            "bounded_cleanup_exact_leak_omission",
+        )
+
+    def test_second_cleanup_still_cannot_omit_hard_ad_character_finding(self):
+        qa = {
+            "pass": False,
+            "issues": [
+                {
+                    "type": "character_leak",
+                    "severity": "high",
+                    "start": 98.0,
+                    "end": 98.6,
+                    "suggested_action": "adjust_regions",
+                    "suggested_regions_keyframes": [
+                        {
+                            "t": 98.0,
+                            "regions_norm": [
+                                {"shape": "rect", "x": 0.1, "y": 0.1, "w": 0.8, "h": 0.2}
+                            ],
+                        }
+                    ],
+                }
+            ],
+        }
+
+        cleanup = _post_selection_cleanup_payload(
+            qa,
+            97.478,
+            prefer_exact_omission=True,
+        )
+
+        self.assertEqual(cleanup["issues"], [])
 
     def run_repair(self, plan, issues, extra_spans=None):
         with tempfile.TemporaryDirectory() as td:
