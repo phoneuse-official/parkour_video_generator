@@ -1996,6 +1996,11 @@ class V1PreciseGateTests(unittest.TestCase):
             self.assertFalse(stale_dense.exists())
             marker = run_dir / ".hard_ad_qa_scope.json"
             self.assertTrue(marker.exists())
+            marker_payload = json.loads(marker.read_text(encoding="utf-8"))
+            self.assertEqual(
+                marker_payload["pipeline_sha256"],
+                precise_v1._sha256_file(Path(precise_v1.__file__)),
+            )
 
             current_plan = run_dir / f"{stem}_full_video_plan_v5_repaired.json"
             current_plan.write_text("{}", encoding="utf-8")

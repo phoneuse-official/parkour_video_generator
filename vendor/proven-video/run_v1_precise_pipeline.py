@@ -322,6 +322,11 @@ def ensure_hard_ad_scope_cache_version(
     expected: dict[str, object] = {
         "version": HARD_AD_QA_SCOPE_VERSION,
         "extraction_qa_scope_version": EXTRACTION_QA_SCOPE_VERSION,
+        # Every cached plan, dense decision and QA verdict below is derived by
+        # this orchestrator.  A code change must invalidate the whole chain
+        # once; otherwise a resumed job can combine a new upstream verdict
+        # with an old downstream plan whose path merely still exists.
+        "pipeline_sha256": _sha256_file(Path(__file__)),
         "hard_ad_start_sec": round(float(hard_ad_start_sec), 3) if hard_ad_start_sec is not None else None,
     }
     if windows:
