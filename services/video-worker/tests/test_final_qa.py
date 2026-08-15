@@ -36,6 +36,61 @@ def write_solid_video(path: Path, color_bgr: tuple[int, int, int], frames: int =
 
 
 class FullVideoFinalQaTests(unittest.TestCase):
+    def test_cli_source_admissibility_report_is_loaded_as_reviewer_evidence(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            report = Path(tmp_dir) / "source-admissibility.json"
+            report.write_text(
+                json.dumps(
+                    {
+                        "contractVersion": 3,
+                        "watermarkCheck": "none visible",
+                        "cleanSegments": [{"start": 0.0, "end": 2.0}],
+                    }
+                ),
+                encoding="utf-8",
+            )
+            argv = [
+                "run_full_video_final_qa.py",
+                "--original",
+                "original.mp4",
+                "--plan",
+                "plan.json",
+                "--processed",
+                "processed.mp4",
+                "--work-dir",
+                "qa",
+                "--source-admissibility-report",
+                str(report),
+            ]
+
+            with mock.patch.object(sys, "argv", argv):
+                args = final_qa.parse_args()
+
+            self.assertEqual(args.source_admissibility_report, str(report))
+            self.assertEqual(
+                final_qa.load_source_admissibility_evidence(
+                    args.source_admissibility_report
+                )["watermarkCheck"],
+                "none visible",
+            )
+
+    def test_cli_source_admissibility_report_overrides_legacy_environment(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir)
+            explicit = root / "explicit.json"
+            legacy = root / "legacy.json"
+            explicit.write_text('{"summary":"explicit"}', encoding="utf-8")
+            legacy.write_text('{"summary":"legacy"}', encoding="utf-8")
+
+            with mock.patch.dict(
+                os.environ,
+                {"PROVEN_SOURCE_ADMISSIBILITY_REPORT": str(legacy)},
+                clear=False,
+            ):
+                payload = final_qa.load_source_admissibility_evidence(str(explicit))
+
+            self.assertEqual(payload["summary"], "explicit")
+
     def test_final_qa_mode_does_not_require_repair_only_lower_right_review(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             root = Path(tmp_dir)

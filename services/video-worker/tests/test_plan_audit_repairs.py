@@ -7,6 +7,7 @@ from unittest.mock import patch
 
 from app.pipeline import (
     _append_source_admissibility_report_arg,
+    _apply_post_selection_repair,
     _bounded_post_selection_exact_leak_omission,
     _explicit_post_selection_repair_payload,
     _hard_ad_manifest_region_rows,
@@ -41,6 +42,51 @@ def keep_row(t, rect=None, notes="source panel"):
 
 
 class PlanAuditRepairTests(unittest.TestCase):
+    def test_deterministic_repair_applicator_does_not_receive_reviewer_evidence_arg(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            original = root / "source.mp4"
+            original.write_bytes(b"source")
+            source_plan = root / "source.plan.json"
+            source_plan.write_text('{"frames":[]}', encoding="utf-8")
+            report = root / "source_admissibility" / "source_admissibility.json"
+            report.parent.mkdir()
+            report.write_text('{"summary":"clean"}', encoding="utf-8")
+            rendered_plan = root / "rendered.plan.json"
+            rendered_video = root / "rendered.mp4"
+            commands = []
+
+            def fake_run_process(command, **_kwargs):
+                commands.append(list(command))
+                output = Path(command[command.index("--output") + 1])
+                output.write_text('{"frames":[]}', encoding="utf-8")
+                return '{"changed_frames":1}'
+
+            with patch(
+                "app.pipeline.run_process",
+                side_effect=fake_run_process,
+            ), patch(
+                "app.pipeline.constrain_case_plan_to_admitted_source_segments",
+            ), patch(
+                "app.pipeline._preserve_post_selection_hard_ad_tail",
+            ), patch(
+                "app.pipeline._render_post_selection_case",
+                return_value=(rendered_plan, rendered_video),
+            ):
+                result = _apply_post_selection_repair(
+                    original_path=original,
+                    source_plan=source_plan,
+                    repair_payload={"issues": [{"type": "background_leak"}]},
+                    negative_profile=None,
+                    hard_ad_start_sec=None,
+                    output_stem=root / "post-selection-v1",
+                    job_id="job_test",
+                )
+
+            self.assertEqual(result, (rendered_plan, rendered_video))
+            self.assertEqual(len(commands), 1)
+            self.assertNotIn("--source-admissibility-report", commands[0])
+
     def test_source_admissibility_report_argument_uses_job_root(self):
         with tempfile.TemporaryDirectory() as td:
             work_dir = Path(td)

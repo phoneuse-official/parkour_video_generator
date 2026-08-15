@@ -5583,7 +5583,10 @@ def _apply_post_selection_repair(
         command.extend(["--negative-profile", str(negative_profile)])
     if hard_ad_start_sec is not None:
         command.extend(["--hard-ad-start-sec", f"{hard_ad_start_sec:.3f}"])
-    _append_source_admissibility_report_arg(command, original_path.parent)
+    # The deterministic repair applicator does not consume semantic evidence.
+    # Its output is constrained against the hash-bound source-admission report
+    # immediately below, before it can be rendered.  Only reviewer commands
+    # receive --source-admissibility-report.
     repair_stdout = run_process(
         command,
         on_heartbeat=lambda: heartbeat_proven_extract(

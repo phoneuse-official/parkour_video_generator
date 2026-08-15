@@ -55,6 +55,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--fallback-models", default="gemini-3.1-flash-lite-preview,gemini-3-flash-preview")
     parser.add_argument("--hard-ad-start-sec", type=float)
     parser.add_argument("--subtitle-passthrough-windows")
+    parser.add_argument("--source-admissibility-report")
     return parser.parse_args()
 
 
@@ -313,8 +314,12 @@ def build_full_video_qa_prompt(
     return content
 
 
-def load_source_admissibility_evidence() -> dict[str, object]:
-    path_value = os.getenv("PROVEN_SOURCE_ADMISSIBILITY_REPORT", "").strip()
+def load_source_admissibility_evidence(
+    report_path: str | None = None,
+) -> dict[str, object]:
+    path_value = str(report_path or "").strip()
+    if not path_value:
+        path_value = os.getenv("PROVEN_SOURCE_ADMISSIBILITY_REPORT", "").strip()
     if not path_value:
         return {}
     path = Path(path_value)
@@ -479,7 +484,9 @@ def main() -> int:
 
     plan_payload = json.loads(plan_path.read_text(encoding="utf-8"))
     plan_summary = summarize_plan(plan_payload)
-    source_admissibility = load_source_admissibility_evidence()
+    source_admissibility = load_source_admissibility_evidence(
+        args.source_admissibility_report
+    )
     subtitle_passthrough_windows = load_subtitle_passthrough_windows(args.subtitle_passthrough_windows)
     coarse_issues: list[dict[str, object]] = []
     if args.coarse_qa:
