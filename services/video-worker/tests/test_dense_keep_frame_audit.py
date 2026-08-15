@@ -43,6 +43,18 @@ class DenseKeepFrameAuditTests(unittest.TestCase):
 
         self.assertIn("source creator/editor watermark", prompt)
         self.assertIn("trim it out or omit that interval", prompt)
+        self.assertIn("generation/editor tool watermark", prompt)
+
+    def test_prompt_preserves_text_people_and_gameplay_inside_real_material(self) -> None:
+        prompt = dense_audit.build_dense_keep_audit_prompt(
+            1.0,
+            keep_rect(1.0),
+            "",
+        )[0]["text"]
+
+        self.assertIn("Do NOT cut a region merely because it contains text", prompt)
+        self.assertIn("people, or game-like imagery", prompt)
+        self.assertIn("Do NOT complain about internal UI", prompt)
 
     def test_creator_identity_issue_survives_dense_normalization_and_is_high_severity(self) -> None:
         self.assertEqual(
@@ -217,6 +229,20 @@ class DenseKeepFrameAuditTests(unittest.TestCase):
         self.assertNotIn(46.2, times)
         self.assertIn(46.12, times)
         self.assertTrue(all(time < 46.2 for time in times))
+
+    def test_dense_keep_sampling_stops_before_hard_ad_decode_boundary(self) -> None:
+        rows = [keep_rect(53.0), keep_rect(56.75), full_green(65.0)]
+
+        times = dense_audit.sample_dense_keep_times(
+            rows,
+            65.0,
+            0.2,
+            hard_ad_start_sec=56.751,
+        )
+
+        self.assertTrue(times)
+        self.assertTrue(all(time <= 56.631 for time in times))
+        self.assertNotIn(56.75, times)
 
     def test_malformed_gemini_json_becomes_uncertain_non_blocking_audit(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:

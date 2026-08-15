@@ -13,14 +13,31 @@ sys.path.insert(0, str(WORKER_ROOT))
 
 from app import pipeline  # noqa: E402
 from app.remix_source_admissibility import (  # noqa: E402
+    REMIX_SOURCE_ADMISSIBILITY_CONTRACT_VERSION,
+    REMIX_SOURCE_RELEASE_COVERAGE_RATIO,
     normalize_source_admissibility,
     required_clean_broll_sec,
     source_admissibility_report_is_valid,
     source_admissibility_block_reason,
 )
+import run_remix_source_admissibility as source_admission  # noqa: E402
 
 
 class RemixSourceAdmissibilityPolicyTests(unittest.TestCase):
+    def test_prompt_classifies_layers_instead_of_banning_content_categories(self) -> None:
+        prompt = source_admission.build_prompt(60.0)[0]["text"]
+
+        self.assertIn("Judge layer membership, not object category", prompt)
+        self.assertIn("people", prompt)
+        self.assertIn("naturally inside the subject footage are valid B-roll content", prompt)
+        self.assertIn("Gameplay or a HUD that is itself the topic is not template gameplay", prompt)
+        self.assertIn("Text that belongs inside a slide", prompt)
+        self.assertIn("generation/editor tool watermark", prompt)
+        self.assertIn("never call an editor/tool watermark intrinsic informational text", prompt)
+        self.assertIn("dedicated creator/editor watermark check", prompt)
+        self.assertNotIn("faces, reaction overlays", prompt)
+        self.assertGreaterEqual(source_admission.SOURCE_ADMISSION_REVIEW_WIDTH, 540)
+
     def test_required_duration_matches_master_publish_contract(self) -> None:
         self.assertEqual(required_clean_broll_sec(20.0), 4.0)
         self.assertEqual(required_clean_broll_sec(60.0), 9.0)
@@ -32,7 +49,16 @@ class RemixSourceAdmissibilityPolicyTests(unittest.TestCase):
                 "admissible": True,
                 "confidence": 94,
                 "cleanExtractableBrollSecEstimate": 13.0,
-                "cleanSegments": [{"start": 2.0, "end": 15.0}],
+                "cleanSegments": [
+                    {
+                        "start": 2.0,
+                        "end": 15.0,
+                        "content": "street interview and map UI",
+                        "intrinsicContent": "person and labels belong to the report",
+                        "excludedTemplateLayers": ["subtitle band", "gameplay"],
+                        "watermarkCheck": "none visible",
+                    }
+                ],
                 "summary": "Several clean static screenshots remain.",
                 "blockingReasons": [],
             },
@@ -40,6 +66,19 @@ class RemixSourceAdmissibilityPolicyTests(unittest.TestCase):
         )
         self.assertTrue(result["admissible"])
         self.assertEqual(result["requiredCleanBrollSec"], 12.0)
+        self.assertEqual(
+            result["segmentEvidence"],
+            [
+                {
+                    "start": 2.0,
+                    "end": 15.0,
+                    "content": "street interview and map UI",
+                    "intrinsicContent": "person and labels belong to the report",
+                    "excludedTemplateLayers": ["subtitle band", "gameplay"],
+                    "watermarkCheck": "none visible",
+                }
+            ],
+        )
 
     def test_provider_pass_cannot_override_insufficient_material_or_uncertainty(self) -> None:
         too_short = normalize_source_admissibility(
@@ -66,7 +105,7 @@ class RemixSourceAdmissibilityPolicyTests(unittest.TestCase):
 
     def test_cached_report_requires_exact_segments_and_matching_duration_claim(self) -> None:
         incomplete = {
-            "contractVersion": 1,
+            "contractVersion": REMIX_SOURCE_ADMISSIBILITY_CONTRACT_VERSION,
             "admissible": True,
             "confidence": 95,
             "requiredCleanBrollSec": 9.0,
@@ -101,7 +140,7 @@ class RemixSourceAdmissibilityPipelineTests(unittest.TestCase):
             (report_dir / "source_admissibility.json").write_text(
                 json.dumps(
                     {
-                        "contractVersion": 1,
+                        "contractVersion": REMIX_SOURCE_ADMISSIBILITY_CONTRACT_VERSION,
                         "admissible": True,
                         "sourceSha256": pipeline._sha256_file(source),
                         "sourceBytes": source.stat().st_size,
@@ -185,7 +224,7 @@ class RemixSourceAdmissibilityPipelineTests(unittest.TestCase):
             (report_dir / "source_admissibility.json").write_text(
                 json.dumps(
                     {
-                        "contractVersion": 1,
+                        "contractVersion": REMIX_SOURCE_ADMISSIBILITY_CONTRACT_VERSION,
                         "admissible": True,
                         "sourceSha256": pipeline._sha256_file(source),
                         "sourceBytes": source.stat().st_size,
@@ -234,7 +273,7 @@ class RemixSourceAdmissibilityPipelineTests(unittest.TestCase):
             (report_dir / "source_admissibility.json").write_text(
                 json.dumps(
                     {
-                        "contractVersion": 1,
+                        "contractVersion": REMIX_SOURCE_ADMISSIBILITY_CONTRACT_VERSION,
                         "admissible": True,
                         "sourceSha256": pipeline._sha256_file(source),
                         "sourceBytes": source.stat().st_size,
@@ -283,7 +322,7 @@ class RemixSourceAdmissibilityPipelineTests(unittest.TestCase):
             (report_dir / "source_admissibility.json").write_text(
                 json.dumps(
                     {
-                        "contractVersion": 1,
+                        "contractVersion": REMIX_SOURCE_ADMISSIBILITY_CONTRACT_VERSION,
                         "admissible": True,
                         "sourceSha256": pipeline._sha256_file(source),
                         "sourceBytes": source.stat().st_size,
@@ -389,7 +428,7 @@ class RemixSourceAdmissibilityPipelineTests(unittest.TestCase):
             self.assertTrue(result["pass"])
             self.assertEqual(result["issues"], [])
 
-    def test_qa_waives_optional_body_omissions_after_minimum_is_realized(self) -> None:
+    def test_qa_waives_optional_body_omissions_after_high_coverage_is_realized(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             plan = Path(tmp_dir) / "plan.json"
             plan.write_text(
@@ -408,7 +447,7 @@ class RemixSourceAdmissibilityPipelineTests(unittest.TestCase):
                                     {"shape": "rect", "x": 0.1, "y": 0.1, "w": 0.8, "h": 0.3}
                                 ],
                             },
-                            {"time_sec": 5.0, "action": "full_green", "regions_norm": []},
+                            {"time_sec": 8.0, "action": "full_green", "regions_norm": []},
                             {"time_sec": 10.0, "action": "full_green", "regions_norm": []},
                         ],
                     }
@@ -420,7 +459,7 @@ class RemixSourceAdmissibilityPipelineTests(unittest.TestCase):
                 {
                     "pass": False,
                     "issues": [
-                        {"start": 5.0, "end": 9.0, "type": "missing_material", "severity": "high"},
+                        {"start": 8.0, "end": 9.0, "type": "missing_material", "severity": "high"},
                         {"start": 1.0, "end": 1.5, "type": "background_leak", "severity": "high"},
                     ],
                 },
@@ -432,11 +471,60 @@ class RemixSourceAdmissibilityPipelineTests(unittest.TestCase):
             self.assertEqual([issue["type"] for issue in result["issues"]], ["background_leak"])
             adjudication = result["meta"]["source_admissibility_adjudication"]
             self.assertTrue(adjudication["minimumCleanDurationRealized"])
-            self.assertEqual(adjudication["retainedCleanBrollSec"], 5.0)
+            self.assertEqual(adjudication["retainedCleanBrollSec"], 8.0)
+            self.assertEqual(adjudication["releaseCleanTargetSec"], 8.0)
+            self.assertEqual(REMIX_SOURCE_RELEASE_COVERAGE_RATIO, 0.80)
             self.assertEqual(
                 adjudication["waivedMissingMaterial"][0]["adjudication"],
-                "minimum_admitted_source_duration_realized",
+                "high_coverage_admitted_source_realized",
             )
+
+    def test_qa_does_not_waive_missing_material_below_high_coverage_target(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            plan = Path(tmp_dir) / "plan.json"
+            plan.write_text(
+                json.dumps(
+                    {
+                        "source_admissibility": {
+                            "contentEndSec": 10.0,
+                            "requiredCleanBrollSec": 4.0,
+                            "cleanSegments": [{"start": 0.0, "end": 10.0}],
+                        },
+                        "frames": [
+                            {
+                                "time_sec": 0.0,
+                                "action": "keep_regions",
+                                "regions_norm": [
+                                    {"shape": "rect", "x": 0.1, "y": 0.1, "w": 0.8, "h": 0.3}
+                                ],
+                            },
+                            {"time_sec": 7.9, "action": "full_green", "regions_norm": []},
+                            {"time_sec": 10.0, "action": "full_green", "regions_norm": []},
+                        ],
+                    }
+                ),
+                encoding="utf-8",
+            )
+
+            result = pipeline.adjudicate_source_admissibility_qa(
+                {
+                    "pass": False,
+                    "issues": [
+                        {"start": 7.9, "end": 9.0, "type": "missing_material", "severity": "high"}
+                    ],
+                },
+                plan_path=plan,
+                hard_ad_start_sec=10.0,
+            )
+
+            self.assertFalse(result["pass"])
+            self.assertEqual(len(result["issues"]), 1)
+            with self.assertRaisesRegex(RuntimeError, "8.000s is required"):
+                pipeline.validate_case_plan_realizes_admitted_source_duration(
+                    plan,
+                    hard_ad_start_sec=10.0,
+                    enforce_release_target=True,
+                )
 
     def test_qa_keeps_omissions_blocking_for_sparse_minimum_only_plan(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
@@ -596,7 +684,7 @@ class RemixSourceAdmissibilityPipelineTests(unittest.TestCase):
             (report_dir / "source_admissibility.json").write_text(
                 json.dumps(
                     {
-                        "contractVersion": 1,
+                        "contractVersion": REMIX_SOURCE_ADMISSIBILITY_CONTRACT_VERSION,
                         "admissible": True,
                         "sourceSha256": pipeline._sha256_file(source),
                         "sourceBytes": source.stat().st_size,
@@ -647,7 +735,7 @@ class RemixSourceAdmissibilityPipelineTests(unittest.TestCase):
             report_dir = root / "source_admissibility"
             report_dir.mkdir()
             report = {
-                "contractVersion": 1,
+                "contractVersion": REMIX_SOURCE_ADMISSIBILITY_CONTRACT_VERSION,
                 "admissible": True,
                 "confidence": 95,
                 "requiredCleanBrollSec": 4.0,

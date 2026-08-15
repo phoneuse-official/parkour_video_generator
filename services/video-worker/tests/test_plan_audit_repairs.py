@@ -18,6 +18,7 @@ from app.pipeline import (
     _restore_release_coverage_checkpoint_if_regressed,
     apply_dense_audit_repairs_to_plan,
 )
+from app.remix_source_admissibility import REMIX_SOURCE_ADMISSIBILITY_CONTRACT_VERSION
 
 
 def frames_plan(rows):
@@ -45,7 +46,7 @@ class PlanAuditRepairTests(unittest.TestCase):
                     {
                         "frames": [keep_row(0.0), keep_row(4.0)],
                         "source_admissibility": {
-                            "contractVersion": 1,
+                            "contractVersion": REMIX_SOURCE_ADMISSIBILITY_CONTRACT_VERSION,
                             "sourceSha256": "a" * 64,
                             "requiredCleanBrollSec": 2.0,
                             "cleanSegments": [{"start": 0.0, "end": 4.0}],
@@ -80,7 +81,7 @@ class PlanAuditRepairTests(unittest.TestCase):
             checkpoint = root / "checkpoint.json"
             plan_path = root / "case.plan.json"
             evidence = {
-                "contractVersion": 1,
+                "contractVersion": REMIX_SOURCE_ADMISSIBILITY_CONTRACT_VERSION,
                 "requiredCleanBrollSec": 2.0,
                 "contentEndSec": 10.0,
                 "cleanSegments": [{"start": 0.0, "end": 10.0}],

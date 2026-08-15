@@ -131,6 +131,7 @@ from .remix_master_quality import (
 from .remix_source_admissibility import (
     REMIX_ADMITTED_REGION_INSET_RATIO,
     REMIX_SOURCE_ADMISSIBILITY_CONTRACT_VERSION,
+    REMIX_SOURCE_RELEASE_COVERAGE_RATIO,
     source_admissibility_block_reason,
     source_admissibility_report_is_valid,
 )
@@ -4583,7 +4584,10 @@ def validate_case_plan_realizes_admitted_source_duration(
     candidate_clean_sec = sum(end - start for start, end in merged_segments)
     target_clean_sec = required_clean_sec
     if enforce_release_target:
-        target_clean_sec = max(required_clean_sec, candidate_clean_sec * 0.45)
+        target_clean_sec = max(
+            required_clean_sec,
+            candidate_clean_sec * REMIX_SOURCE_RELEASE_COVERAGE_RATIO,
+        )
     rows = [row for row in list(payload.get("frames") or []) if isinstance(row, dict)]
     rows.sort(key=lambda row: float(row.get("time_sec") or 0.0))
     retained_clean_sec = 0.0
@@ -4776,7 +4780,10 @@ def adjudicate_source_admissibility_qa(
     segments = merged_candidate_segments
     candidate_clean_sec = round(sum(end - start for start, end in segments), 3)
     release_clean_target_sec = round(
-        max(required_clean_sec, candidate_clean_sec * 0.45),
+        max(
+            required_clean_sec,
+            candidate_clean_sec * REMIX_SOURCE_RELEASE_COVERAGE_RATIO,
+        ),
         3,
     )
     retained_clean_sec = 0.0
@@ -4884,7 +4891,7 @@ def adjudicate_source_admissibility_qa(
         # Source admission defines a minimum amount of clean source material,
         # not a requirement to preserve every candidate interval it found.
         # Once the final frame plan independently proves both that minimum and
-        # at least 45% of the source's admitted candidate duration, remaining
+        # at least 80% of the source's admitted candidate duration, remaining
         # body omissions are acceptable.  This keeps high-opportunity sources
         # visually rich instead of releasing a sparse minimum-only result.  It
         # never waives a leak, a fatal issue, or missing authored hard-ad
@@ -4901,7 +4908,7 @@ def adjudicate_source_admissibility_qa(
                         issue,
                         issue_start,
                         body_end,
-                        adjudication="minimum_admitted_source_duration_realized",
+                        adjudication="high_coverage_admitted_source_realized",
                     )
                 )
             issue_start = body_end

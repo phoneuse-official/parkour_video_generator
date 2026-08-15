@@ -48,6 +48,7 @@ from app.video_case_loop import (
 
 
 SAFE_SAMPLE_END_PADDING_SEC = 0.08
+HARD_AD_SAMPLE_BOUNDARY_PADDING_SEC = 0.12
 
 
 def parse_args() -> argparse.Namespace:
@@ -450,12 +451,14 @@ def sample_dense_keep_times(
     duration: float,
     sample_every_sec: float,
     explicit_times: list[float] | None = None,
+    hard_ad_start_sec: float | None = None,
 ) -> list[float]:
     sampled_times: set[float] = set()
     if explicit_times:
         for target_time in explicit_times:
             add_keep_time(rows, sampled_times, target_time, duration)
-        return sorted(sampled_times)
+        times = sorted(sampled_times)
+        return filter_source_timeline_sample_times(times, hard_ad_start_sec)
 
     for row in rows:
         if str(row.get("action") or "") == "keep_regions":
@@ -473,7 +476,29 @@ def sample_dense_keep_times(
         add_keep_time(rows, sampled_times, end - min(0.5, length / 2.0), duration)
         add_keep_time(rows, sampled_times, end - min(0.125, length / 4.0), duration)
 
-    return sorted(sampled_times)
+    times = sorted(sampled_times)
+    return filter_source_timeline_sample_times(times, hard_ad_start_sec)
+
+
+def filter_source_timeline_sample_times(
+    times: list[float],
+    hard_ad_start_sec: float | None,
+) -> list[float]:
+    """Keep source-extraction QA away from the deterministic hard-ad boundary.
+
+    The dense reviewer judges source-template leakage. Hard-ad pixels are authored
+    and validated by the hard-ad manifest and final QA, so sampling them here can
+    only create false source-leak findings. A small frame-safe margin prevents a
+    nominally pre-boundary timestamp from decoding the first hard-ad frame.
+    """
+
+    if hard_ad_start_sec is None:
+        return times
+    source_sample_end = max(
+        0.0,
+        float(hard_ad_start_sec) - HARD_AD_SAMPLE_BOUNDARY_PADDING_SEC,
+    )
+    return [time for time in times if time <= source_sample_end + 1e-9]
 
 
 def limit_dense_keep_times(times: list[float], max_samples: int) -> list[float]:
@@ -514,7 +539,13 @@ def main() -> int:
     subtitle_passthrough_windows = load_subtitle_passthrough_windows(args.subtitle_passthrough_windows)
 
     explicit_times = [round(float(part.strip()), 3) for part in args.times.split(",") if part.strip()]
-    times = sample_dense_keep_times(rows, duration, args.sample_every_sec, explicit_times or None)
+    times = sample_dense_keep_times(
+        rows,
+        duration,
+        args.sample_every_sec,
+        explicit_times or None,
+        args.hard_ad_start_sec,
+    )
     times = limit_dense_keep_times(times, max(0, int(args.max_samples or 0)))
     current_rows = {}
     for target_time in times:

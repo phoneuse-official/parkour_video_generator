@@ -3,9 +3,10 @@ from __future__ import annotations
 from typing import Any
 
 
-REMIX_SOURCE_ADMISSIBILITY_CONTRACT_VERSION = 1
+REMIX_SOURCE_ADMISSIBILITY_CONTRACT_VERSION = 2
 REMIX_SOURCE_ADMISSIBILITY_MIN_CONFIDENCE = 70
 REMIX_ADMITTED_REGION_INSET_RATIO = 0.01
+REMIX_SOURCE_RELEASE_COVERAGE_RATIO = 0.80
 
 
 def required_clean_broll_sec(content_duration_sec: float) -> float:
@@ -28,6 +29,7 @@ def normalize_source_admissibility(
     except (TypeError, ValueError):
         confidence = 0
     raw_segments: list[tuple[float, float]] = []
+    segment_evidence: list[dict[str, Any]] = []
     duration = max(0.0, float(content_duration_sec or 0.0))
     for segment in list(data.get("cleanSegments") or []):
         if not isinstance(segment, dict):
@@ -39,6 +41,25 @@ def normalize_source_admissibility(
             continue
         if end - start >= 0.25:
             raw_segments.append((start, end))
+            excluded_layers = [
+                str(item).strip()[:160]
+                for item in list(segment.get("excludedTemplateLayers") or [])
+                if str(item).strip()
+            ]
+            segment_evidence.append(
+                {
+                    "start": round(start, 3),
+                    "end": round(end, 3),
+                    "content": str(segment.get("content") or "").strip()[:500],
+                    "intrinsicContent": str(
+                        segment.get("intrinsicContent") or ""
+                    ).strip()[:500],
+                    "excludedTemplateLayers": excluded_layers,
+                    "watermarkCheck": str(
+                        segment.get("watermarkCheck") or ""
+                    ).strip()[:300],
+                }
+            )
     merged_segments: list[list[float]] = []
     for start, end in sorted(raw_segments):
         if merged_segments and start <= merged_segments[-1][1] + 0.05:
@@ -98,6 +119,7 @@ def normalize_source_admissibility(
             {"start": round(start, 3), "end": round(end, 3)}
             for start, end in merged_segments
         ],
+        "segmentEvidence": segment_evidence,
         "requiredCleanBrollSec": required_sec,
         "blockingReasons": reasons,
         "summary": str(data.get("summary") or "").strip()[:1000],
@@ -163,8 +185,9 @@ def source_admissibility_block_reason(payload: Any) -> str:
     return (
         "Source suitability preflight rejected this Remix before full extraction: "
         f"{detail} Choose a source with at least {float(data.get('requiredCleanBrollSec') or 0.0):.1f}s "
-        "of static, axis-aligned screenshot or screen-recording B-roll without embedded creator "
-        "watermarks, source subtitles, people, or gameplay inside the material."
+        "of cleanly isolatable B-roll. Text, people, or game-like imagery intrinsic to the B-roll "
+        "are allowed; recurring template subtitles, template characters/gameplay, and source-creator "
+        "self-promotion must be separable from it."
     )
 
 
@@ -172,6 +195,7 @@ __all__ = [
     "REMIX_ADMITTED_REGION_INSET_RATIO",
     "REMIX_SOURCE_ADMISSIBILITY_CONTRACT_VERSION",
     "REMIX_SOURCE_ADMISSIBILITY_MIN_CONFIDENCE",
+    "REMIX_SOURCE_RELEASE_COVERAGE_RATIO",
     "normalize_source_admissibility",
     "required_clean_broll_sec",
     "source_admissibility_report_is_valid",

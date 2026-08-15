@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 
 from app.config import ENV_FILE
+from app.extraction_policy import must_cut_policy_block, preserve_policy_block
 from app.remix_source_admissibility import normalize_source_admissibility, required_clean_broll_sec
 from app.video_case_loop import (
     chat_completion,
@@ -19,6 +20,9 @@ from app.video_case_loop import (
     video_content,
     video_duration,
 )
+
+
+SOURCE_ADMISSION_REVIEW_WIDTH = 540
 
 
 def parse_args() -> argparse.Namespace:
@@ -44,29 +48,46 @@ def _sha256(path: Path) -> str:
 
 def build_prompt(content_duration_sec: float) -> list[dict[str, object]]:
     required_sec = required_clean_broll_sec(content_duration_sec)
+    must_cut_policy = must_cut_policy_block()
+    preserve_policy = preserve_policy_block()
     prompt = (
         "You are the admission reviewer for a vertical-video Remix pipeline. "
         "Review the entire supplied source-content clip. The later compositor can preserve only "
         "meaningful source B-roll that can be isolated with one or more axis-aligned rectangles "
         "or circles, then place those clean crops over a new Minecraft background with new Peter "
         "and Stewie character assets. It may omit dirty or difficult intervals entirely. "
-        "Do not count the source video's template gameplay, source subtitles, source Peter/Stewie, "
-        "faces, reaction overlays, creator handles, creator watermarks, or decorative background "
-        "as usable B-roll. Text and people genuinely inside a product screenshot may count only "
-        "when they are the actual informational material and carry no source-creator identity. "
+        f"{must_cut_policy} "
+        f"{preserve_policy} "
+        "Judge layer membership, not object category. Text, labels, charts, UI, captions, people, "
+        "animals, cartoon characters, and game-like imagery naturally inside the subject footage "
+        "are valid B-roll content. A person appearing inside a news clip, product demo, street scene, "
+        "or documentary shot is not a face/reaction leak merely because a face is visible. Gameplay "
+        "or a HUD that is itself the topic is not template gameplay. Text that belongs inside a slide, "
+        "screenshot, chart, app, webpage, or sign is not a template subtitle. Reject those things only "
+        "when temporal and spatial evidence shows they belong to the recurring template layer or source "
+        "creator self-promotion outside the true content panel. "
+        "Inspect every proposed clean interval for source-creator and source-editor/tool watermarks, "
+        "including faint marks burned into a content panel. Exclude the exact dirty portion even when "
+        "the surrounding shot is useful; never call an editor/tool watermark intrinsic informational text. "
         "Perspective/skewed panels, panels that continuously scale/slide/rotate, nested gameplay, "
         "and multi-layer collages are usable only for stable intervals where a clean static crop "
         "really exists. A source may still PASS when some intervals are unusable, provided the "
         "remaining clean isolated material is sufficient. "
         f"The content duration is {content_duration_sec:.3f}s and at least {required_sec:.3f}s of "
         "clean extractable source B-roll is required. Estimate usable duration conservatively. "
+        "For every proposed clean segment, explicitly record what the source content is, whether "
+        "text/people/game-like imagery is intrinsic to that content, which recurring template layers "
+        "were excluded, and the result of a dedicated creator/editor watermark check. "
         "List every clean usable interval in cleanSegments. The sum of those exact intervals is "
         "the authoritative clean-duration claim; do not hide unusable gaps inside a broad span. "
         "Return strict JSON only: "
         '{"admissible":true,"confidence":95,"cleanExtractableBrollSecEstimate":12.5,'
-        '"cleanSegments":[{"start":2.0,"end":6.5}],"summary":"short",'
+        '"cleanSegments":[{"start":2.0,"end":6.5,"content":"product demo with a person",'
+        '"intrinsicContent":"person and UI text belong to the demo",'
+        '"excludedTemplateLayers":["subtitle band","gameplay","Peter"],'
+        '"watermarkCheck":"none visible"}],"summary":"short",'
         '"blockingReasons":[{"type":"embedded_watermark|embedded_subtitles|'
-        'perspective_or_animated_panel|nested_gameplay|character_or_face|insufficient_clean_broll|other",'
+        'perspective_or_animated_panel|template_only|template_gameplay|template_character_or_face|insufficient_clean_broll|other",'
         '"start":0.0,"end":1.0,"description":"short"}]}. '
         "Set admissible=false if the clean estimate is below the required duration."
     )
@@ -88,7 +109,13 @@ def main() -> int:
     # Always rebuild the review clip as well; reusing a same-path clip after
     # creator sanitization or source replacement would review stale pixels and
     # then bind that verdict to the new source hash.
-    extract_clip(source, review, 0.0, content_end, scale_width=320)
+    extract_clip(
+        source,
+        review,
+        0.0,
+        content_end,
+        scale_width=SOURCE_ADMISSION_REVIEW_WIDTH,
+    )
 
     env_values = read_env_file(ENV_FILE)
     api_base = os.getenv("HEYTOKEN_API_BASE") or env_values.get("HEYTOKEN_API_BASE", "")
