@@ -6,6 +6,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from app.pipeline import (
+    _append_source_admissibility_report_arg,
     _bounded_post_selection_exact_leak_omission,
     _explicit_post_selection_repair_payload,
     _hard_ad_manifest_region_rows,
@@ -40,6 +41,31 @@ def keep_row(t, rect=None, notes="source panel"):
 
 
 class PlanAuditRepairTests(unittest.TestCase):
+    def test_source_admissibility_report_argument_uses_job_root(self):
+        with tempfile.TemporaryDirectory() as td:
+            work_dir = Path(td)
+            report = work_dir / "source_admissibility" / "source_admissibility.json"
+            report.parent.mkdir()
+            report.write_text('{"watermarkCheck":"none visible"}', encoding="utf-8")
+            command = ["python", "review.py"]
+
+            selected = _append_source_admissibility_report_arg(command, work_dir)
+
+            self.assertEqual(selected, report)
+            self.assertEqual(
+                command[-2:],
+                ["--source-admissibility-report", str(report)],
+            )
+
+    def test_source_admissibility_report_argument_is_absent_without_evidence(self):
+        with tempfile.TemporaryDirectory() as td:
+            command = ["python", "review.py"]
+
+            selected = _append_source_admissibility_report_arg(command, Path(td))
+
+            self.assertIsNone(selected)
+            self.assertEqual(command, ["python", "review.py"])
+
     def test_middle_text_allows_real_geometry_only_qa_but_not_contamination(self):
         with tempfile.TemporaryDirectory() as td:
             plan_path = Path(td) / "case.plan.json"

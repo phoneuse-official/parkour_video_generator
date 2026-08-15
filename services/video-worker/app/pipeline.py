@@ -5539,6 +5539,17 @@ def _preserve_post_selection_hard_ad_tail(
     return len(protected_rows)
 
 
+def _append_source_admissibility_report_arg(
+    command: list[str],
+    work_dir: Path,
+) -> Path | None:
+    report = work_dir / "source_admissibility" / "source_admissibility.json"
+    if not report.is_file():
+        return None
+    command.extend(["--source-admissibility-report", str(report)])
+    return report
+
+
 def _apply_post_selection_repair(
     *,
     original_path: Path,
@@ -5572,16 +5583,7 @@ def _apply_post_selection_repair(
         command.extend(["--negative-profile", str(negative_profile)])
     if hard_ad_start_sec is not None:
         command.extend(["--hard-ad-start-sec", f"{hard_ad_start_sec:.3f}"])
-    source_admissibility_report = (
-        work_dir / "source_admissibility" / "source_admissibility.json"
-    )
-    if source_admissibility_report.is_file():
-        command.extend(
-            [
-                "--source-admissibility-report",
-                str(source_admissibility_report),
-            ]
-        )
+    _append_source_admissibility_report_arg(command, original_path.parent)
     repair_stdout = run_process(
         command,
         on_heartbeat=lambda: heartbeat_proven_extract(
@@ -5652,6 +5654,7 @@ def _run_post_selection_final_qa(
     ]
     if hard_ad_start_sec is not None:
         command.extend(["--hard-ad-start-sec", f"{hard_ad_start_sec:.3f}"])
+    _append_source_admissibility_report_arg(command, original_path.parent)
     if coarse_qa_path is not None:
         command.extend(["--coarse-qa", str(coarse_qa_path)])
     stdout = run_process(
@@ -6088,6 +6091,7 @@ def run_proven_extract(
     )
     if hard_ad_start_sec is not None:
         command.extend(["--hard-ad-start-sec", f"{hard_ad_start_sec:.3f}"])
+    _append_source_admissibility_report_arg(command, work_dir)
     # Do not pass subtitle exception windows. The precise orchestrator keeps
     # the legacy flag parseable but normalizes it away under zero-tolerance
     # extraction policy.
