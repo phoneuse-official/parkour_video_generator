@@ -5368,6 +5368,66 @@ def _bounded_post_selection_exact_leak_omission(
     }
 
 
+def _post_selection_cleanup_payload(
+    qa_payload: dict[str, Any],
+    hard_ad_start_sec: float | None,
+    *,
+    prefer_exact_omission: bool,
+) -> dict[str, Any]:
+    """Build one subtractive cleanup payload from fresh QA evidence.
+
+    The first cleanup pass may try an exact contraction supplied by the
+    reviewer.  If that same short leak survives fresh QA, a later cleanup pass
+    must prefer the bounded full-green omission.  Otherwise the existing
+    adjust-regions row occupies the same span key and silently prevents the
+    omission helper from ever taking effect.
+    """
+
+    cleanup = _explicit_post_selection_repair_payload(
+        qa_payload,
+        hard_ad_start_sec,
+    )
+    cleanup["issues"] = [
+        issue
+        for issue in list(cleanup.get("issues") or [])
+        if (
+            _normalized_extraction_issue_type(issue.get("suggested_action"))
+            == "full_green"
+            or (
+                _normalized_extraction_issue_type(issue.get("type"))
+                in {"background_leak", "character_leak", "subtitle_leak"}
+                and _normalized_extraction_issue_type(issue.get("suggested_action"))
+                == "adjust_regions"
+                and not prefer_exact_omission
+            )
+        )
+    ]
+    selected_spans = {
+        (
+            _normalized_extraction_issue_type(issue.get("type")),
+            round(float(issue.get("start") or 0.0), 3),
+            round(float(issue.get("end") or 0.0), 3),
+        )
+        for issue in list(cleanup.get("issues") or [])
+    }
+    for issue in blocking_broll_issues(qa_payload):
+        omission = _bounded_post_selection_exact_leak_omission(
+            issue,
+            hard_ad_start_sec,
+        )
+        if omission is None:
+            continue
+        span_key = (
+            _normalized_extraction_issue_type(omission.get("type")),
+            round(float(omission.get("start") or 0.0), 3),
+            round(float(omission.get("end") or 0.0), 3),
+        )
+        if span_key in selected_spans:
+            continue
+        cleanup["issues"].append(omission)
+    return cleanup
+
+
 def _render_post_selection_case(
     *,
     original_path: Path,
@@ -5512,6 +5572,16 @@ def _apply_post_selection_repair(
         command.extend(["--negative-profile", str(negative_profile)])
     if hard_ad_start_sec is not None:
         command.extend(["--hard-ad-start-sec", f"{hard_ad_start_sec:.3f}"])
+    source_admissibility_report = (
+        work_dir / "source_admissibility" / "source_admissibility.json"
+    )
+    if source_admissibility_report.is_file():
+        command.extend(
+            [
+                "--source-admissibility-report",
+                str(source_admissibility_report),
+            ]
+        )
     repair_stdout = run_process(
         command,
         on_heartbeat=lambda: heartbeat_proven_extract(
@@ -5867,56 +5937,19 @@ def _post_selection_repair_and_reqa(
                 json.dumps(qa_payload, ensure_ascii=False, indent=2),
                 encoding="utf-8",
             )
-    def apply_cleanup_pass(cleanup_version: int) -> bool:
+    def apply_cleanup_pass(
+        cleanup_version: int,
+        *,
+        prefer_exact_omission: bool,
+    ) -> bool:
         nonlocal plan_path, video_path, qa_path, qa_payload
         if bool(qa_payload.get("pass")) or bool(qa_payload.get("fallback")):
             return False
-        cleanup = _explicit_post_selection_repair_payload(
+        cleanup = _post_selection_cleanup_payload(
             qa_payload,
             hard_ad_start_sec,
+            prefer_exact_omission=prefer_exact_omission,
         )
-        cleanup["issues"] = [
-            issue
-            for issue in list(cleanup.get("issues") or [])
-            if (
-                _normalized_extraction_issue_type(issue.get("suggested_action"))
-                == "full_green"
-                or (
-                    _normalized_extraction_issue_type(issue.get("type"))
-                    in {"background_leak", "character_leak", "subtitle_leak"}
-                    and _normalized_extraction_issue_type(issue.get("suggested_action"))
-                    == "adjust_regions"
-                )
-            )
-        ]
-        selected_spans = {
-            (
-                _normalized_extraction_issue_type(issue.get("type")),
-                round(float(issue.get("start") or 0.0), 3),
-                round(float(issue.get("end") or 0.0), 3),
-            )
-            for issue in list(cleanup.get("issues") or [])
-        }
-        # A final reviewer can precisely time a short leak without supplying a
-        # replacement crop. Omitting that exact bounded interval is
-        # deterministic and strictly subtractive. Longer or hard-ad findings
-        # still fail closed instead of deleting broad content or authored
-        # product frames.
-        for issue in blocking_broll_issues(qa_payload):
-            omission = _bounded_post_selection_exact_leak_omission(
-                issue,
-                hard_ad_start_sec,
-            )
-            if omission is None:
-                continue
-            span_key = (
-                _normalized_extraction_issue_type(omission.get("type")),
-                round(float(omission.get("start") or 0.0), 3),
-                round(float(omission.get("end") or 0.0), 3),
-            )
-            if span_key in selected_spans:
-                continue
-            cleanup["issues"].append(omission)
         cleanup_stem = run_dir / f"{case_video.stem}_post_selection_v{cleanup_version}"
         repaired_cleanup = _apply_post_selection_repair(
             original_path=original_path,
@@ -5946,8 +5979,11 @@ def _post_selection_repair_and_reqa(
     # Only exact omission or leak-crop contraction is admitted; missing/
     # overtrim geometry is excluded, so these rungs cannot resurrect source
     # characters, subtitles, gameplay, or broad dirty crops.
-    for cleanup_version in (5, 6):
-        if not apply_cleanup_pass(cleanup_version):
+    for cleanup_index, cleanup_version in enumerate((5, 6)):
+        if not apply_cleanup_pass(
+            cleanup_version,
+            prefer_exact_omission=cleanup_index > 0,
+        ):
             break
 
     # A cleanup QA can finally describe widespread overtrim with multiple
@@ -5990,8 +6026,11 @@ def _post_selection_repair_and_reqa(
                 hard_ad_start_sec=hard_ad_start_sec,
                 job_id=job_id,
             )
-            for cleanup_version in (8, 9, 10):
-                if not apply_cleanup_pass(cleanup_version):
+            for cleanup_index, cleanup_version in enumerate((8, 9, 10)):
+                if not apply_cleanup_pass(
+                    cleanup_version,
+                    prefer_exact_omission=cleanup_index > 0,
+                ):
                     break
     meta = dict(qa_payload.get("meta") or {})
     meta["post_selection_precision_source"] = str(precision_source)

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 import sys
 import tempfile
 import unittest
@@ -62,6 +63,12 @@ class V1PreciseGateTests(unittest.TestCase):
                 self.assertEqual(calls, ["qa"])
                 self.assertFalse(stale_review.exists())
                 self.assertTrue((qa_dir / ".final_qa_input_contract.json").is_file())
+                contract = json.loads(
+                    (qa_dir / ".final_qa_input_contract.json").read_text(
+                        encoding="utf-8"
+                    )
+                )
+                self.assertIn("reviewer_code", contract["inputs"])
 
                 second = precise_v1.run_step_cached_with_timeout(
                     "qa", cmd, [qa_path], timeout_sec=30
@@ -76,6 +83,66 @@ class V1PreciseGateTests(unittest.TestCase):
                 )
                 self.assertEqual(calls, ["qa", "qa"])
                 self.assertFalse(stale_review.exists())
+
+    def test_final_qa_cache_is_bound_to_source_admissibility_evidence(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir)
+            original = root / "original.mp4"
+            plan = root / "candidate.plan.json"
+            processed = root / "candidate.mp4"
+            admission = root / "source_admissibility.json"
+            qa_dir = root / "final_qa_v4"
+            qa_path = qa_dir / "candidate_full_video_final_qa.json"
+            original.write_bytes(b"original")
+            plan.write_text('{"frames":[]}', encoding="utf-8")
+            processed.write_bytes(b"processed")
+            admission.write_text('{"watermarkCheck":"none visible"}', encoding="utf-8")
+            qa_dir.mkdir()
+            calls: list[str] = []
+            cmd = [
+                precise_v1.PYTHON,
+                str(precise_v1.FINAL_QA),
+                "--original",
+                str(original),
+                "--plan",
+                str(plan),
+                "--processed",
+                str(processed),
+                "--work-dir",
+                str(qa_dir),
+            ]
+
+            def run_fresh(
+                name: str, _cmd: list[str], timeout_sec: int | None
+            ) -> dict[str, object]:
+                calls.append(name)
+                qa_path.write_text('{"pass":true}', encoding="utf-8")
+                return {"name": name, "returncode": 0, "timeout_sec": timeout_sec}
+
+            with mock.patch.dict(
+                os.environ,
+                {"PROVEN_SOURCE_ADMISSIBILITY_REPORT": str(admission)},
+                clear=False,
+            ), mock.patch.object(
+                precise_v1, "run_step_with_timeout", side_effect=run_fresh
+            ):
+                precise_v1.run_step_cached_with_timeout(
+                    "qa", cmd, [qa_path], timeout_sec=30
+                )
+                reused = precise_v1.run_step_cached_with_timeout(
+                    "qa", cmd, [qa_path], timeout_sec=30
+                )
+                self.assertTrue(reused["reused"])
+                self.assertEqual(calls, ["qa"])
+
+                admission.write_text(
+                    '{"watermarkCheck":"creator handle visible"}',
+                    encoding="utf-8",
+                )
+                precise_v1.run_step_cached_with_timeout(
+                    "qa", cmd, [qa_path], timeout_sec=30
+                )
+                self.assertEqual(calls, ["qa", "qa"])
 
     def test_broad_rect_repair_remains_as_baseline_between_dense_samples(self) -> None:
         final_issue = {
