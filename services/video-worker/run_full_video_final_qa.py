@@ -217,6 +217,7 @@ def build_full_video_qa_prompt(
     plan_summary: list[dict[str, object]],
     hard_ad_start_sec: float | None = None,
     subtitle_passthrough_windows: list[dict[str, object]] | None = None,
+    source_admissibility: dict[str, object] | None = None,
 ) -> list[dict[str, object]]:
     must_cut_policy = must_cut_policy_block()
     hard_ad_scope = hard_ad_creator_exception_block(hard_ad_start_sec)
@@ -232,6 +233,22 @@ def build_full_video_qa_prompt(
         if hard_ad_start_sec is not None
         else "Zero-tolerance rule: if a source-creator profile card, profile B-roll, avatar/handle plus Follow button, follow/subscribe badge, social-handle watermark, link-in-bio prompt, or creator end card remains anywhere in the processed output, the result must FAIL. "
     )
+    source_admissibility = (
+        source_admissibility if isinstance(source_admissibility, dict) else {}
+    )
+    prior_source_evidence = ""
+    if source_admissibility:
+        prior_source_evidence = (
+            "A separate hash-bound source-admissibility review is provided below. "
+            "Treat it as independent evidence, not an automatic override. If you claim a "
+            "creator/editor watermark inside an interval whose watermarkCheck says none "
+            "visible, identify the exact visible letters, handle, or unmistakable branded "
+            "logo in Videos 3/4. A tiny anonymous sparkle, diamond, star, bullet, divider, "
+            "or other decorative design mark is not creator identity and is not a CapCut "
+            "watermark merely because it appears in a corner. Real handles, profile/follow "
+            "UI, attribution, and recognizable editor/tool logos still fail with zero "
+            "tolerance. Do not guess a brand from a generic shape. "
+        )
     prompt = (
         "You are the FINAL QA auditor for a full vertical short-video material-extraction pipeline. "
         f"The video duration is about {duration:.2f} seconds. "
@@ -253,6 +270,7 @@ def build_full_video_qa_prompt(
         "Zero-tolerance rule: if any cartoon/character cutout remains visible anywhere in the processed output, the result must FAIL. "
         "Zero-tolerance rule: if any Minecraft/gameplay scenery remains anywhere inside the kept region, even as a thin strip or corner patch, the result must FAIL. "
         f"{creator_zero_tolerance}"
+        f"{prior_source_evidence}"
         "Hard-negative examples of gameplay leakage include stone strips, dirt or grass blocks, leaves, ice walls, end-stone caves, sky, floating islands, cliffs, rails, lava, or any template background texture above, below, or beside a white/black/source panel. "
         "Do NOT treat these textures as a global blacklist; if they are genuinely inside the real source material window, they are allowed. Fail only when they clearly belong to the template gameplay/background layer. "
         "Do NOT assume a white or black box is automatically valid source material if surrounding gameplay scenery is still visible. "
@@ -263,10 +281,48 @@ def build_full_video_qa_prompt(
         "If the video is acceptable, set pass=true and issues to an empty array. "
         "Only include suggested_regions_keyframes when a region correction is really needed."
     )
-    return [
+    content: list[dict[str, object]] = [
         {"type": "text", "text": prompt},
         {"type": "text", "text": f"Current full-video plan summary:\n{json.dumps(plan_summary, ensure_ascii=False)}"},
     ]
+    if source_admissibility:
+        content.append(
+            {
+                "type": "text",
+                "text": (
+                    "Hash-bound source-admissibility evidence:\n"
+                    + json.dumps(
+                        {
+                            key: source_admissibility.get(key)
+                            for key in (
+                                "contractVersion",
+                                "sourceSha256",
+                                "sourceBytes",
+                                "cleanSegments",
+                                "segmentEvidence",
+                                "blockingReasons",
+                                "summary",
+                            )
+                            if key in source_admissibility
+                        },
+                        ensure_ascii=False,
+                    )
+                ),
+            }
+        )
+    return content
+
+
+def load_source_admissibility_evidence() -> dict[str, object]:
+    path_value = os.getenv("PROVEN_SOURCE_ADMISSIBILITY_REPORT", "").strip()
+    if not path_value:
+        return {}
+    path = Path(path_value)
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, TypeError, ValueError):
+        return {}
+    return payload if isinstance(payload, dict) else {}
 
 
 def build_terminal_no_broll_qa_prompt(
@@ -310,11 +366,25 @@ def build_repair_plan_prompt(
     coarse_issues: list[dict[str, object]],
     hard_ad_start_sec: float | None = None,
     subtitle_passthrough_windows: list[dict[str, object]] | None = None,
+    source_admissibility: dict[str, object] | None = None,
 ) -> list[dict[str, object]]:
     must_cut_policy = must_cut_policy_block()
     hard_ad_scope = hard_ad_creator_exception_block(hard_ad_start_sec)
     subtitle_scope = subtitle_passthrough_exception_block(subtitle_passthrough_windows or [])
     subtitle_scope_part = f"{subtitle_scope} " if subtitle_scope else ""
+    source_admissibility = (
+        source_admissibility if isinstance(source_admissibility, dict) else {}
+    )
+    source_evidence_rule = (
+        "A hash-bound source-admissibility review is provided below. When it "
+        "marked an interval clean with watermarkCheck=none visible, do not delete "
+        "the interval for an alleged watermark unless Videos 3–6 show exact "
+        "identity evidence such as letters, a handle, attribution, or an "
+        "unmistakable branded tool logo. Anonymous sparkles, stars, diamonds, "
+        "bullets, and decorative marks are intrinsic design, not creator identity. "
+        if source_admissibility
+        else ""
+    )
     prompt = (
         "You are the precise repair-plan generator for a full vertical short-video extraction pipeline. "
         f"The video duration is about {duration:.2f} seconds. "
@@ -334,6 +404,7 @@ def build_repair_plan_prompt(
         f"{must_cut_policy} "
         f"{hard_ad_scope} "
         f"{subtitle_scope_part}"
+        f"{source_evidence_rule}"
         "The following are NOT allowed inside the kept region unless they truly belong to the source material itself: "
         "Minecraft/gameplay background, template scenery, subtitle text, subtitle animation, cartoon characters, floating heads, reaction bubbles, or template decorations. "
         "Do NOT confuse material-internal text or UI with template subtitles. "
@@ -350,11 +421,22 @@ def build_repair_plan_prompt(
         "When the current region is mostly correct but too tall, shrink only the bottom edge in the corrected keyframes instead of inventing a new unrelated box. "
         "When the current region is mostly correct but too wide or too high, correct only the necessary side(s)."
     )
-    return [
+    content: list[dict[str, object]] = [
         {"type": "text", "text": prompt},
         {"type": "text", "text": f"Current full-video plan summary:\n{json.dumps(plan_summary, ensure_ascii=False)}"},
         {"type": "text", "text": f"Coarse QA issues to refine into an exact repair plan:\n{json.dumps(coarse_issues, ensure_ascii=False)}"},
     ]
+    if source_admissibility:
+        content.append(
+            {
+                "type": "text",
+                "text": (
+                    "Hash-bound source-admissibility evidence:\n"
+                    + json.dumps(source_admissibility, ensure_ascii=False)
+                ),
+            }
+        )
+    return content
 
 
 def main() -> int:
@@ -397,6 +479,7 @@ def main() -> int:
 
     plan_payload = json.loads(plan_path.read_text(encoding="utf-8"))
     plan_summary = summarize_plan(plan_payload)
+    source_admissibility = load_source_admissibility_evidence()
     subtitle_passthrough_windows = load_subtitle_passthrough_windows(args.subtitle_passthrough_windows)
     coarse_issues: list[dict[str, object]] = []
     if args.coarse_qa:
@@ -409,6 +492,7 @@ def main() -> int:
             coarse_issues,
             args.hard_ad_start_sec,
             subtitle_passthrough_windows,
+            source_admissibility,
         )
     elif args.mode == "terminal-no-broll-qa":
         content = build_terminal_no_broll_qa_prompt(
@@ -422,6 +506,7 @@ def main() -> int:
             plan_summary,
             args.hard_ad_start_sec,
             subtitle_passthrough_windows,
+            source_admissibility,
         )
     content.append({"type": "text", "text": "Reference 1: full original video."})
     content.append(video_content(original_review, api_base=api_base))

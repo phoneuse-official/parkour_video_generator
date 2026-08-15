@@ -35,6 +35,45 @@ class CreatorVisualPolicyTests(unittest.TestCase):
         self.assertIn("source-creator profile card", prompt)
         self.assertIn("creator_identity_leak", prompt)
 
+    def test_final_visual_qa_does_not_invent_identity_from_anonymous_decoration(self) -> None:
+        content = build_full_video_qa_prompt(
+            70.0,
+            [],
+            source_admissibility={
+                "contractVersion": 3,
+                "sourceSha256": "abc123",
+                "cleanSegments": [{"start": 0.0, "end": 7.5}],
+                "segmentEvidence": [
+                    {
+                        "start": 0.0,
+                        "end": 7.5,
+                        "content": "RAM comparison infographic",
+                        "watermarkCheck": "none visible",
+                    }
+                ],
+            },
+        )
+
+        prompt = str(content[0]["text"])
+        evidence = str(content[-1]["text"])
+        self.assertIn("anonymous sparkle", prompt)
+        self.assertIn("Do not guess a brand from a generic shape", prompt)
+        self.assertIn("RAM comparison infographic", evidence)
+        self.assertIn("none visible", evidence)
+
+        repair_content = build_repair_plan_prompt(
+            70.0,
+            [],
+            [],
+            source_admissibility={
+                "segmentEvidence": [
+                    {"content": "RAM comparison infographic", "watermarkCheck": "none visible"}
+                ]
+            },
+        )
+        self.assertIn("Anonymous sparkles", str(repair_content[0]["text"]))
+        self.assertIn("none visible", str(repair_content[-1]["text"]))
+
     def test_final_visual_qa_does_not_score_diagnostic_reference_pixels(self) -> None:
         prompt = str(build_full_video_qa_prompt(30.0, [])[0]["text"])
 

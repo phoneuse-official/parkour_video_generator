@@ -5512,6 +5512,16 @@ def _apply_post_selection_repair(
         command.extend(["--negative-profile", str(negative_profile)])
     if hard_ad_start_sec is not None:
         command.extend(["--hard-ad-start-sec", f"{hard_ad_start_sec:.3f}"])
+    source_admissibility_report = (
+        work_dir / "source_admissibility" / "source_admissibility.json"
+    )
+    if source_admissibility_report.is_file():
+        command.extend(
+            [
+                "--source-admissibility-report",
+                str(source_admissibility_report),
+            ]
+        )
     repair_stdout = run_process(
         command,
         on_heartbeat=lambda: heartbeat_proven_extract(

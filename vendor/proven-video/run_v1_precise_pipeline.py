@@ -121,6 +121,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--final-qa-timeout-sec", type=int, default=0)
     parser.add_argument("--hard-ad-start-sec", type=float)
     parser.add_argument("--subtitle-passthrough-windows")
+    parser.add_argument("--source-admissibility-report")
     return parser.parse_args()
 
 
@@ -239,6 +240,16 @@ def _final_qa_input_contract(
         if not path.is_file():
             return None
         input_paths[flag.removeprefix("--")] = path
+
+    source_admissibility_value = os.getenv(
+        "PROVEN_SOURCE_ADMISSIBILITY_REPORT", ""
+    ).strip()
+    if source_admissibility_value:
+        source_admissibility_path = Path(source_admissibility_value)
+        if source_admissibility_path.is_file():
+            input_paths["source_admissibility"] = source_admissibility_path
+    if FINAL_QA.is_file():
+        input_paths["reviewer_code"] = FINAL_QA
 
     contract: dict[str, object] = {
         "version": FINAL_QA_INPUT_CACHE_VERSION,
@@ -4042,6 +4053,18 @@ def main() -> int:
     original = Path(args.original).resolve()
     if not original.exists():
         raise SystemExit(f"Original video not found: {original}")
+    source_admissibility_report = str(args.source_admissibility_report or "").strip()
+    if source_admissibility_report:
+        source_admissibility_path = Path(source_admissibility_report).resolve()
+        if not source_admissibility_path.is_file():
+            raise SystemExit(
+                f"Source-admissibility report not found: {source_admissibility_path}"
+            )
+        os.environ["PROVEN_SOURCE_ADMISSIBILITY_REPORT"] = str(
+            source_admissibility_path
+        )
+    else:
+        os.environ.pop("PROVEN_SOURCE_ADMISSIBILITY_REPORT", None)
 
     tag = args.tag.strip() or original.stem
     work_root = Path(args.work_dir).resolve()

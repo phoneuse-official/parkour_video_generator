@@ -71,6 +71,7 @@ def parse_args() -> argparse.Namespace:
     extract.add_argument("--timeline-chunk-sec", type=float, default=0.0)
     extract.add_argument("--final-qa-timeout-sec", type=int, default=_env_int("PROVEN_FINAL_QA_TIMEOUT_SEC", 420, 0, 1800))
     extract.add_argument("--hard-ad-start-sec", type=float)
+    extract.add_argument("--source-admissibility-report")
 
     candidate = sub.add_parser("fast-candidate")
     candidate.add_argument("--original", required=True)
@@ -93,6 +94,7 @@ def parse_args() -> argparse.Namespace:
     precise.add_argument("--timeline-chunk-sec", type=float, default=0.0)
     precise.add_argument("--final-qa-timeout-sec", type=int, default=_env_int("PROVEN_FINAL_QA_TIMEOUT_SEC", 420, 0, 1800))
     precise.add_argument("--hard-ad-start-sec", type=float)
+    precise.add_argument("--source-admissibility-report")
 
     precise_v2 = sub.add_parser("precise-v2")
     precise_v2.add_argument("--original", required=True)
@@ -110,6 +112,7 @@ def parse_args() -> argparse.Namespace:
     precise_v2.add_argument("--timeline-chunk-sec", type=float, default=0.0)
     precise_v2.add_argument("--final-qa-timeout-sec", type=int, default=_env_int("PROVEN_FINAL_QA_TIMEOUT_SEC", 420, 0, 1800))
     precise_v2.add_argument("--hard-ad-start-sec", type=float)
+    precise_v2.add_argument("--source-admissibility-report")
 
     finalize = sub.add_parser("finalize")
     finalize.add_argument("--report", required=True)
@@ -140,6 +143,7 @@ def parse_args() -> argparse.Namespace:
     full.add_argument("--timeline-chunk-sec", type=float, default=0.0)
     full.add_argument("--final-qa-timeout-sec", type=int, default=_env_int("PROVEN_FINAL_QA_TIMEOUT_SEC", 420, 0, 1800))
     full.add_argument("--hard-ad-start-sec", type=float)
+    full.add_argument("--source-admissibility-report")
 
     return parser.parse_args()
 
@@ -182,6 +186,13 @@ def main() -> int:
         ]
         if getattr(args, "hard_ad_start_sec", None) is not None:
             cmd.extend(["--hard-ad-start-sec", f"{args.hard_ad_start_sec:.3f}"])
+        if str(getattr(args, "source_admissibility_report", None) or "").strip():
+            cmd.extend(
+                [
+                    "--source-admissibility-report",
+                    str(args.source_admissibility_report),
+                ]
+            )
         return cmd
 
     if args.mode == "extract":
