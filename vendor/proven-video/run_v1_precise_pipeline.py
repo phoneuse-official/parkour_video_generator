@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import math
 import os
@@ -22,6 +23,7 @@ APP_ROOT = PROJECT_ROOT.parents[1]
 CODEX_ROOT = Path(os.getenv("CODEX_VIDEO_ROOT_DIR", APP_ROOT / "services" / "video-worker"))
 FINAL_QA = CODEX_ROOT / "run_full_video_final_qa.py"
 EXTRACTION_QA_SCOPE_VERSION = 3
+FINAL_QA_INPUT_CACHE_VERSION = 1
 if str(CODEX_ROOT) not in sys.path:
     sys.path.insert(0, str(CODEX_ROOT))
 
@@ -208,7 +210,85 @@ def run_step_cached(name: str, cmd: list[str], outputs: list[Path]) -> dict[str,
     return run_step(name, cmd)
 
 
+def _sha256_file(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _final_qa_input_contract(
+    cmd: list[str], outputs: list[Path]
+) -> tuple[Path, dict[str, object]] | None:
+    if len(cmd) < 2 or len(outputs) != 1:
+        return None
+    try:
+        if Path(cmd[1]).resolve() != FINAL_QA.resolve():
+            return None
+    except OSError:
+        return None
+
+    input_paths: dict[str, Path] = {}
+    for flag in ("--original", "--plan", "--processed"):
+        try:
+            value = cmd[cmd.index(flag) + 1]
+        except (ValueError, IndexError):
+            return None
+        path = Path(value)
+        if not path.is_file():
+            return None
+        input_paths[flag.removeprefix("--")] = path
+
+    contract: dict[str, object] = {
+        "version": FINAL_QA_INPUT_CACHE_VERSION,
+        "arguments": cmd[2:],
+        "inputs": {
+            key: {
+                "bytes": path.stat().st_size,
+                "sha256": _sha256_file(path),
+            }
+            for key, path in input_paths.items()
+        },
+    }
+    return outputs[0].parent / ".final_qa_input_contract.json", contract
+
+
 def run_step_cached_with_timeout(name: str, cmd: list[str], outputs: list[Path], timeout_sec: int | None) -> dict[str, object]:
+    final_qa_contract = _final_qa_input_contract(cmd, outputs)
+    if final_qa_contract is not None:
+        marker, expected = final_qa_contract
+        try:
+            if (
+                outputs
+                and all(path.exists() for path in outputs)
+                and marker.is_file()
+                and read_json(marker) == expected
+            ):
+                return {
+                    "name": name,
+                    "cmd": cmd,
+                    "seconds": 0.0,
+                    "returncode": 0,
+                    "stdout": "",
+                    "stderr": "",
+                    "reused": True,
+                }
+        except Exception:
+            pass
+
+        # Final-QA review clips and raw model output are derived from the
+        # processed video and plan.  Keeping any of them after either input
+        # changes can make a newly rendered candidate inherit an old verdict.
+        # Each QA generation owns its work directory, so clear the complete
+        # directory before asking the reviewer again.
+        shutil.rmtree(marker.parent, ignore_errors=True)
+        marker.parent.mkdir(parents=True, exist_ok=True)
+        result = run_step_with_timeout(name, cmd, timeout_sec=timeout_sec)
+        if all(path.exists() for path in outputs):
+            write_json(marker, expected)
+        return result
+
     if outputs and all(path.exists() for path in outputs):
         return {
             "name": name,

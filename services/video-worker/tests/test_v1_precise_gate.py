@@ -5,6 +5,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
@@ -15,6 +16,67 @@ import run_v1_precise_pipeline as precise_v1  # noqa: E402
 
 
 class V1PreciseGateTests(unittest.TestCase):
+    def test_final_qa_cache_is_bound_to_processed_video_and_plan_hashes(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir)
+            original = root / "original.mp4"
+            plan = root / "candidate.plan.json"
+            processed = root / "candidate.mp4"
+            qa_dir = root / "final_qa_v7"
+            qa_path = qa_dir / "candidate_full_video_final_qa.json"
+            original.write_bytes(b"original-v1")
+            plan.write_text('{"frames":[]}', encoding="utf-8")
+            processed.write_bytes(b"processed-v1")
+            qa_dir.mkdir()
+            qa_path.write_text('{"pass":false}', encoding="utf-8")
+            stale_review = qa_dir / "candidate_qa_processed_review.mp4"
+            stale_review.write_bytes(b"stale-review")
+            cmd = [
+                precise_v1.PYTHON,
+                str(precise_v1.FINAL_QA),
+                "--original",
+                str(original),
+                "--plan",
+                str(plan),
+                "--processed",
+                str(processed),
+                "--work-dir",
+                str(qa_dir),
+                "--model",
+                "gemini-test",
+            ]
+            calls: list[str] = []
+
+            def run_fresh(name: str, _cmd: list[str], timeout_sec: int | None) -> dict[str, object]:
+                calls.append(name)
+                qa_path.write_text('{"pass":true}', encoding="utf-8")
+                return {"name": name, "returncode": 0, "timeout_sec": timeout_sec}
+
+            with mock.patch.object(
+                precise_v1, "run_step_with_timeout", side_effect=run_fresh
+            ):
+                first = precise_v1.run_step_cached_with_timeout(
+                    "qa", cmd, [qa_path], timeout_sec=30
+                )
+                self.assertEqual(first["returncode"], 0)
+                self.assertEqual(calls, ["qa"])
+                self.assertFalse(stale_review.exists())
+                self.assertTrue((qa_dir / ".final_qa_input_contract.json").is_file())
+
+                second = precise_v1.run_step_cached_with_timeout(
+                    "qa", cmd, [qa_path], timeout_sec=30
+                )
+                self.assertTrue(second["reused"])
+                self.assertEqual(calls, ["qa"])
+
+                processed.write_bytes(b"processed-v2")
+                stale_review.write_bytes(b"stale-again")
+                precise_v1.run_step_cached_with_timeout(
+                    "qa", cmd, [qa_path], timeout_sec=30
+                )
+                self.assertEqual(calls, ["qa", "qa"])
+                self.assertFalse(stale_review.exists())
+
     def test_broad_rect_repair_remains_as_baseline_between_dense_samples(self) -> None:
         final_issue = {
             "type": "background_leak",
