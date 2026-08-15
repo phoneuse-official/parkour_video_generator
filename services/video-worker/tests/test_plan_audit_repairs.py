@@ -10,6 +10,7 @@ from app.pipeline import (
     _explicit_post_selection_repair_payload,
     _hard_ad_manifest_region_rows,
     _dual_review_supports_advisory_middle_text,
+    _green_rect_removals_for_release,
     _post_selection_repair_and_reqa,
     _post_selection_precision_prompt_allowed,
     _preserve_post_selection_hard_ad_tail,
@@ -38,7 +39,7 @@ def keep_row(t, rect=None, notes="source panel"):
 
 
 class PlanAuditRepairTests(unittest.TestCase):
-    def test_middle_text_requires_source_admission_and_real_passing_qa(self):
+    def test_middle_text_allows_real_geometry_only_qa_but_not_contamination(self):
         with tempfile.TemporaryDirectory() as td:
             plan_path = Path(td) / "case.plan.json"
             plan_path.write_text(
@@ -62,10 +63,42 @@ class PlanAuditRepairTests(unittest.TestCase):
                     {"pass": True, "fallback": False},
                 )
             )
+            self.assertTrue(
+                _dual_review_supports_advisory_middle_text(
+                    plan_path,
+                    {
+                        "pass": False,
+                        "fallback": False,
+                        "issues": [
+                            {
+                                "type": "missing_material",
+                                "start": 1.0,
+                                "end": 1.2,
+                            }
+                        ],
+                    },
+                )
+            )
             self.assertFalse(
                 _dual_review_supports_advisory_middle_text(
                     plan_path,
-                    {"pass": False, "fallback": False},
+                    {
+                        "pass": False,
+                        "fallback": False,
+                        "issues": [
+                            {
+                                "type": "subtitle_leak",
+                                "start": 1.0,
+                                "end": 1.2,
+                            }
+                        ],
+                    },
+                )
+            )
+            self.assertFalse(
+                _dual_review_supports_advisory_middle_text(
+                    plan_path,
+                    {"pass": False, "fallback": False, "issues": []},
                 )
             )
             self.assertFalse(
@@ -74,6 +107,31 @@ class PlanAuditRepairTests(unittest.TestCase):
                     {"pass": True, "fallback": True},
                 )
             )
+
+    def test_advisory_intrinsic_text_keeps_caption_rect_but_not_giant_motion(self):
+        class Report:
+            caption_keep_rects = [
+                {
+                    "start": 4.0,
+                    "end": 6.0,
+                    "rect": {"x": 0.2, "y": 0.1, "w": 0.6, "h": 0.3},
+                }
+            ]
+            giant_motion_spans = [{"start": 8.0, "end": 10.0}]
+
+        report = Report()
+
+        enforced = _green_rect_removals_for_release(
+            report,
+            advisory_intrinsic_text=False,
+        )
+        advisory = _green_rect_removals_for_release(
+            report,
+            advisory_intrinsic_text=True,
+        )
+
+        self.assertEqual(len(enforced), 2)
+        self.assertEqual(advisory, [{"start": 8.0, "end": 10.0, "rect": None}])
 
     def test_release_coverage_guard_restores_eligible_checkpoint(self):
         with tempfile.TemporaryDirectory() as td:

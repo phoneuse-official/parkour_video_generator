@@ -4622,16 +4622,53 @@ def _dual_review_supports_advisory_middle_text(
     case_plan: Path,
     final_qa_payload: dict[str, Any],
 ) -> bool:
-    """Return true only when ambiguous center text has two clean attestations.
+    """Return true when ambiguous in-panel text has two semantic attestations.
 
     The OpenCV middle-text detector cannot distinguish a burned subtitle from
-    text inside a useful UI screenshot.  It may remain non-destructive only
-    when the hash-bound source-admission contract selected explicit clean
-    intervals *and* the selected rendered video received a real passing final
-    QA.  Either missing signal restores the legacy fail-closed enforcement.
+    text inside a useful UI screenshot. Requiring a pass on every final-QA
+    dimension created a destructive catch-22: an unrelated crop or
+    missing-material finding made this ambiguous detector authoritative, it
+    deleted the text-rich source panel, and the next QA reported still more
+    missing material.
+
+    Keep the heuristic advisory when hash-bound source admission selected
+    explicit clean intervals and a real semantic final QA reports only
+    geometry/material findings. Explicit subtitle, character, identity,
+    wrong-region, timeout, fallback, or unknown findings remain fail-closed.
     """
 
-    if not bool(final_qa_payload.get("pass")) or bool(final_qa_payload.get("fallback")):
+    qa_meta = (
+        final_qa_payload.get("meta")
+        if isinstance(final_qa_payload.get("meta"), dict)
+        else {}
+    )
+    if bool(
+        final_qa_payload.get("fallback")
+        or final_qa_payload.get("timeout_fallback")
+        or final_qa_payload.get("fallback_reason")
+        or final_qa_payload.get("template_match_fallback")
+        or qa_meta.get("timeout_fallback")
+        or qa_meta.get("execution_error")
+    ):
+        return False
+    issues = [
+        issue
+        for issue in list(final_qa_payload.get("issues") or [])
+        if isinstance(issue, dict)
+    ]
+    if not bool(final_qa_payload.get("pass")) and not issues:
+        return False
+    advisory_compatible_types = {
+        "background_leak",
+        "missing_material",
+        "overtrimmed",
+        "undertrimmed",
+    }
+    if any(
+        _normalized_extraction_issue_type(issue.get("type"))
+        not in advisory_compatible_types
+        for issue in issues
+    ):
         return False
     try:
         payload = json.loads(case_plan.read_text(encoding="utf-8"))
@@ -4651,6 +4688,27 @@ def _dual_review_supports_advisory_middle_text(
         and list(evidence.get("cleanSegments") or [])
         and required_clean_sec > 0.0
     )
+
+
+def _green_rect_removals_for_release(
+    green_report: Any,
+    *,
+    advisory_intrinsic_text: bool,
+) -> list[dict[str, Any]]:
+    """Filter ambiguous text-shaped rect removals after semantic review.
+
+    A short text-rich crop inside a hash-admitted panel can be a product UI,
+    code, diagram label, or other intrinsic B-roll. When source admission and
+    a genuine semantic review agree that only geometry/material work remains,
+    deleting that whole rectangle is not evidence-based. Moving giant keeps
+    remain candidates; the hard-ad restoration layer protects the first-party
+    ad tail separately.
+    """
+
+    removals = list(green_rect_removals(green_report))
+    if not advisory_intrinsic_text:
+        return removals
+    return [removal for removal in removals if removal.get("rect") is None]
 
 
 def _restore_release_coverage_checkpoint_if_regressed(
@@ -6050,14 +6108,19 @@ def run_proven_extract(
         or report_payload.get("final_qa_v4_summary")
         or {}
     )
-    advisory_middle_text = _dual_review_supports_advisory_middle_text(
+    advisory_intrinsic_text = _dual_review_supports_advisory_middle_text(
         case_plan,
         dict(selected_final_qa_summary),
     )
     green_payload = green_report.payload()
     green_payload["middle_subtitle_enforcement"] = (
         "advisory_dual_semantic_review"
-        if advisory_middle_text
+        if advisory_intrinsic_text
+        else "enforced"
+    )
+    green_payload["caption_keep_enforcement"] = (
+        "advisory_dual_semantic_review"
+        if advisory_intrinsic_text
         else "enforced"
     )
     report_payload["green_screen_qa"] = green_payload
@@ -6072,17 +6135,22 @@ def run_proven_extract(
     # recognized a caption band.
     green_spans = green_repair_spans(
         green_report,
-        include_middle_subtitles=not advisory_middle_text,
+        include_middle_subtitles=not advisory_intrinsic_text,
     )
-    if advisory_middle_text and green_report.middle_subtitle_spans:
+    if advisory_intrinsic_text and (
+        green_report.middle_subtitle_spans or green_report.caption_keep_rects
+    ):
         print(
-            "[proven-extract] retained ambiguous middle-text panels for fresh QA "
+            "[proven-extract] retained ambiguous intrinsic-text panels for fresh QA "
             "after source-admission + selected-final-QA corroboration",
             flush=True,
         )
     # Rect-level surgery first (caption keeps / moving giant keeps) — the
     # span pipe below would green legitimate panels sharing those windows.
-    green_removals = green_rect_removals(green_report)
+    green_removals = _green_rect_removals_for_release(
+        green_report,
+        advisory_intrinsic_text=advisory_intrinsic_text,
+    )
     rect_removed = apply_green_qa_rect_removals_to_plan(case_plan, green_removals)
     if rect_removed:
         print(f"[proven-extract] removed {rect_removed} caption/giant-motion keep row(s) from plan (green-qa)", flush=True)
