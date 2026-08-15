@@ -15,6 +15,53 @@ import run_v1_precise_pipeline as precise_v1  # noqa: E402
 
 
 class V1PreciseGateTests(unittest.TestCase):
+    def test_broad_rect_repair_remains_as_baseline_between_dense_samples(self) -> None:
+        final_issue = {
+            "type": "background_leak",
+            "start": 4.0,
+            "end": 11.0,
+            "suggested_action": "adjust_regions",
+            "suggested_regions_keyframes": [
+                {
+                    "t": 4.0,
+                    "regions_norm": [
+                        {"shape": "rect", "x": 0.25, "y": 0.02, "w": 0.5, "h": 0.28}
+                    ],
+                }
+            ],
+        }
+        dense_issue = {
+            "type": "background_leak",
+            "start": 4.42,
+            "end": 4.58,
+            "suggested_action": "adjust_regions",
+            "safe_to_apply": True,
+            "material_present": True,
+            "suggested_regions_keyframes": [
+                {
+                    "t": 4.42,
+                    "regions_norm": [
+                        {"shape": "rect", "x": 0.251, "y": 0.02, "w": 0.498, "h": 0.278}
+                    ],
+                }
+            ],
+        }
+        transition_issue = {
+            "type": "background_leak",
+            "start": 10.84,
+            "end": 11.0,
+            "suggested_action": "full_green",
+            "safe_to_apply": True,
+            "material_present": False,
+            "background_present": True,
+        }
+
+        preferred = precise_v1.prefer_dense_repairs(
+            [final_issue], [dense_issue, transition_issue]
+        )
+
+        self.assertEqual(preferred, [final_issue, transition_issue])
+
     def test_dense_geometry_supersedes_broad_full_video_crop_guess(self) -> None:
         final_issues = [
             {

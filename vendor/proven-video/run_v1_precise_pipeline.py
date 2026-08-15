@@ -479,6 +479,37 @@ def prefer_dense_repairs(
         final_has_circle = any(
             str(region.get("shape") or "rect").lower() == "circle" for region in final_regions
         )
+        final_has_rect_only = bool(final_regions) and all(
+            str(region.get("shape") or "rect").lower() == "rect" for region in final_regions
+        )
+        # A broad full-video rectangular repair closes the timeline between
+        # dense sample windows.  Dropping it whenever even one dense sample
+        # overlaps leaves the original (often much wider) crop active for the
+        # unsampled frames, so the next full-video review sees the identical
+        # multi-second leak.  Keep an explicit rectangular repair as the
+        # interval baseline; the dense repairs appended below can still refine
+        # individual windows.  Circle guesses retain the old dense-authority
+        # behavior because applying one broadly can destroy rectangular source
+        # material.
+        if (
+            final_has_rect_only
+            and str(issue.get("suggested_action") or "").strip().lower()
+            in {"adjust_regions", "keep_regions"}
+        ):
+            superseded = False
+            # The full-video reviewer has seen the continuous rendered
+            # interval, while each dense geometry suggestion sees only a
+            # 160ms window.  Do not let those overlapping adjust-regions
+            # islands widen or replace the continuous rectangle again.  Keep
+            # destructive dense transition findings (for example full_green
+            # when the panel has already disappeared) so entrance/exit frames
+            # can still be removed precisely.
+            consumed_context_dense_ids.update(
+                id(dense)
+                for dense in overlapping_dense
+                if str(dense.get("suggested_action") or "").strip().lower()
+                in {"adjust_regions", "keep_regions"}
+            )
         contextual_dense_geometry = [
             dense
             for dense in dense_issues
