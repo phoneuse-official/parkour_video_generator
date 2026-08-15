@@ -4614,6 +4614,101 @@ def validate_case_plan_realizes_admitted_source_duration(
     return retained_clean_sec
 
 
+def _dual_review_supports_advisory_middle_text(
+    case_plan: Path,
+    final_qa_payload: dict[str, Any],
+) -> bool:
+    """Return true only when ambiguous center text has two clean attestations.
+
+    The OpenCV middle-text detector cannot distinguish a burned subtitle from
+    text inside a useful UI screenshot.  It may remain non-destructive only
+    when the hash-bound source-admission contract selected explicit clean
+    intervals *and* the selected rendered video received a real passing final
+    QA.  Either missing signal restores the legacy fail-closed enforcement.
+    """
+
+    if not bool(final_qa_payload.get("pass")) or bool(final_qa_payload.get("fallback")):
+        return False
+    try:
+        payload = json.loads(case_plan.read_text(encoding="utf-8"))
+    except (OSError, TypeError, ValueError):
+        return False
+    evidence = payload.get("source_admissibility") if isinstance(payload, dict) else None
+    if not isinstance(evidence, dict):
+        return False
+    try:
+        contract_version = int(evidence.get("contractVersion") or 0)
+        required_clean_sec = float(evidence.get("requiredCleanBrollSec") or 0.0)
+    except (TypeError, ValueError):
+        return False
+    return bool(
+        contract_version == REMIX_SOURCE_ADMISSIBILITY_CONTRACT_VERSION
+        and str(evidence.get("sourceSha256") or "")
+        and list(evidence.get("cleanSegments") or [])
+        and required_clean_sec > 0.0
+    )
+
+
+def _restore_release_coverage_checkpoint_if_regressed(
+    case_plan: Path,
+    checkpoint_plan: Path,
+    *,
+    hard_ad_start_sec: float | None,
+) -> dict[str, Any]:
+    """Roll back a heuristic wrapper edit that crosses the release floor.
+
+    Safety repairs are allowed to reduce retained duration, but a weaker
+    wrapper heuristic must never turn a release-eligible selected plan into a
+    sparse plan.  Restoring the checkpoint does not release it: the caller
+    still rerenders and sends it through fresh final QA.  This guard only
+    prevents later repair rungs from starting from an already-destroyed
+    baseline.
+    """
+
+    before_ok = False
+    before_retained = 0.0
+    before_error = ""
+    after_ok = False
+    after_retained = 0.0
+    after_error = ""
+    try:
+        before_retained = validate_case_plan_realizes_admitted_source_duration(
+            checkpoint_plan,
+            hard_ad_start_sec=hard_ad_start_sec,
+            enforce_release_target=True,
+        )
+        before_ok = True
+    except RuntimeError as exc:
+        before_error = str(exc)
+    try:
+        after_retained = validate_case_plan_realizes_admitted_source_duration(
+            case_plan,
+            hard_ad_start_sec=hard_ad_start_sec,
+            enforce_release_target=True,
+        )
+        after_ok = True
+    except RuntimeError as exc:
+        after_error = str(exc)
+
+    restored = before_ok and not after_ok
+    if restored:
+        staged = case_plan.with_name(
+            f".{case_plan.name}.{uuid.uuid4().hex}.coverage-rollback.tmp"
+        )
+        staged.write_bytes(checkpoint_plan.read_bytes())
+        staged.replace(case_plan)
+    return {
+        "restored": restored,
+        "checkpoint": str(checkpoint_plan),
+        "beforeEligible": before_ok,
+        "beforeRetainedCleanBrollSec": round(before_retained, 3),
+        "beforeError": before_error,
+        "afterEligible": after_ok,
+        "afterRetainedCleanBrollSec": round(after_retained, 3),
+        "afterError": after_error,
+    }
+
+
 def adjudicate_source_admissibility_qa(
     payload: dict[str, Any],
     *,
@@ -5943,7 +6038,22 @@ def run_proven_extract(
     # the case mp4 artifact itself is not re-rendered.
     green_report = detect_green_contamination(case_video, case_plan)
     print(f"[proven-extract] {green_report.note}", flush=True)
-    report_payload["green_screen_qa"] = green_report.payload()
+    selected_final_qa_summary = (
+        report_payload.get("final_qa_summary")
+        or report_payload.get("final_qa_v4_summary")
+        or {}
+    )
+    advisory_middle_text = _dual_review_supports_advisory_middle_text(
+        case_plan,
+        dict(selected_final_qa_summary),
+    )
+    green_payload = green_report.payload()
+    green_payload["middle_subtitle_enforcement"] = (
+        "advisory_dual_semantic_review"
+        if advisory_middle_text
+        else "enforced"
+    )
+    report_payload["green_screen_qa"] = green_payload
     # Persist immediately — the only other write-back sits in the
     # forced-delivery branch, so passing runs would drop the payload.
     try:
@@ -5953,35 +6063,100 @@ def run_proven_extract(
     # Source subtitles are zero-tolerance extraction contaminants. Do not
     # suppress green-QA findings merely because the negative profile already
     # recognized a caption band.
-    green_spans = green_repair_spans(green_report)
+    green_spans = green_repair_spans(
+        green_report,
+        include_middle_subtitles=not advisory_middle_text,
+    )
+    if advisory_middle_text and green_report.middle_subtitle_spans:
+        print(
+            "[proven-extract] retained ambiguous middle-text panels for fresh QA "
+            "after source-admission + selected-final-QA corroboration",
+            flush=True,
+        )
     # Rect-level surgery first (caption keeps / moving giant keeps) — the
     # span pipe below would green legitimate panels sharing those windows.
     green_removals = green_rect_removals(green_report)
     rect_removed = apply_green_qa_rect_removals_to_plan(case_plan, green_removals)
     if rect_removed:
         print(f"[proven-extract] removed {rect_removed} caption/giant-motion keep row(s) from plan (green-qa)", flush=True)
+    coverage_guards: list[dict[str, Any]] = []
+    audit_checkpoint = case_plan.with_suffix(".pre_release_guard_audit.json")
+    audit_checkpoint.write_bytes(case_plan.read_bytes())
     audit_repaired = apply_dense_audit_repairs_to_plan(
         case_plan,
         Path(str(report_payload.get("run_dir") or report_path.parent)),
         extra_spans=residue_spans + green_spans,
         include_dense_summary=False,
     )
+    audit_guard_restored = False
     if audit_repaired:
+        guard = _restore_release_coverage_checkpoint_if_regressed(
+            case_plan,
+            audit_checkpoint,
+            hard_ad_start_sec=hard_ad_start_sec,
+        )
+        guard["stage"] = "audit_residue_green_spans"
+        guard["attemptedChanges"] = audit_repaired
+        coverage_guards.append(guard)
+        audit_guard_restored = bool(guard["restored"])
+        if audit_guard_restored:
+            print(
+                "[proven-extract] rolled back broad audit/residue repair: "
+                "release-quality B-roll coverage would regress below target",
+                flush=True,
+            )
+    if audit_repaired and not audit_guard_restored:
         print(f"[proven-extract] applied {audit_repaired} background_leak repair(s) to plan (audit + residue + green-qa)", flush=True)
     if "warning" in residue_note:
         print(f"[proven-extract] {residue_note}", flush=True)
+    stabilize_checkpoint = case_plan.with_suffix(".pre_release_guard_stabilize.json")
+    stabilize_checkpoint.write_bytes(case_plan.read_bytes())
     stabilize_stats = _stabilize_plan_regions(case_plan, negative_profile if negative_profile.exists() else None)
+    stabilize_guard_restored = False
     if any(stabilize_stats.values()):
+        guard = _restore_release_coverage_checkpoint_if_regressed(
+            case_plan,
+            stabilize_checkpoint,
+            hard_ad_start_sec=hard_ad_start_sec,
+        )
+        guard["stage"] = "stabilize_regions"
+        guard["attemptedChanges"] = dict(stabilize_stats)
+        coverage_guards.append(guard)
+        stabilize_guard_restored = bool(guard["restored"])
+        if stabilize_guard_restored:
+            print(
+                "[proven-extract] rolled back plan stabilization: "
+                "release-quality B-roll coverage would regress below target",
+                flush=True,
+            )
+    if any(stabilize_stats.values()) and not stabilize_guard_restored:
         print(
             "[proven-extract] plan stabilization: "
             f"{stabilize_stats['merged']} panel merge(s), {stabilize_stats['filled']} gap fill(s), "
             f"{stabilize_stats['dropped']} isolated region(s) dropped",
             flush=True,
         )
+    clamp_checkpoint = case_plan.with_suffix(".pre_release_guard_negative_clamp.json")
+    clamp_checkpoint.write_bytes(case_plan.read_bytes())
     final_clamp_count, final_clamp_note, final_clamp_payload = apply_final_negative_profile_clamp_to_plan(
         case_plan,
         negative_profile if negative_profile.exists() else None,
     )
+    if final_clamp_count:
+        guard = _restore_release_coverage_checkpoint_if_regressed(
+            case_plan,
+            clamp_checkpoint,
+            hard_ad_start_sec=hard_ad_start_sec,
+        )
+        guard["stage"] = "negative_profile_clamp"
+        guard["attemptedChanges"] = final_clamp_count
+        coverage_guards.append(guard)
+        if guard["restored"]:
+            print(
+                "[proven-extract] rolled back negative-profile clamp: "
+                "release-quality B-roll coverage would regress below target",
+                flush=True,
+            )
     if final_clamp_count or "warning" in final_clamp_note:
         print(f"[proven-extract] {final_clamp_note}", flush=True)
     passthrough_count, subtitle_omission_count = _apply_subtitle_passthrough_identity_policy(
@@ -6007,7 +6182,9 @@ def run_proven_extract(
             f"{restored_hard_ad_rows} hash-bound hard-ad B-roll plan row(s)",
             flush=True,
         )
-    final_qa_summary = report_payload.get("final_qa_summary") or report_payload.get("final_qa_v4_summary") or {}
+    if coverage_guards:
+        report_payload["wrapper_release_coverage_guards"] = coverage_guards
+    final_qa_summary = selected_final_qa_summary
     gate_result = report_payload.get("gate_result") or {
         "release_ready": bool(final_qa_summary.get("pass")),
         "reason": str(final_qa_summary.get("summary") or "").strip(),

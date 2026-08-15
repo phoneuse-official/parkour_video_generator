@@ -124,6 +124,19 @@ class GreenScreenQaTests(unittest.TestCase):
         spans = repair_spans(report)
         self.assertTrue(any(start <= 2.0 <= end for start, end in spans), spans)
 
+    def test_middle_caption_can_remain_advisory_after_dual_semantic_review(self):
+        frames = [middle_caption_panel_frame() for _ in range(FPS * 4)]
+        rows = [plan_row(0.0, rect=(0.1, 0.2, 0.8, 0.55))]
+
+        report = self.run_case(frames, rows)
+
+        self.assertTrue(report.middle_subtitle_spans, report.note)
+        self.assertEqual(
+            repair_spans(report, include_middle_subtitles=False),
+            [],
+            "ambiguous UI text must not become a destructive whole-span edit",
+        )
+
     def test_giant_keep_is_advisory_only(self):
         frames = [panel_frame(rect=(0.02, 0.02, 0.96, 0.7), fill=(120, 90, 60)) for _ in range(FPS * 3)]
         rows = [plan_row(0.0, rect=(0.02, 0.02, 0.96, 0.7))]

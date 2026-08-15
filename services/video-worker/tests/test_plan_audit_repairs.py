@@ -9,11 +9,13 @@ from app.pipeline import (
     _bounded_post_selection_exact_leak_omission,
     _explicit_post_selection_repair_payload,
     _hard_ad_manifest_region_rows,
+    _dual_review_supports_advisory_middle_text,
     _post_selection_repair_and_reqa,
     _post_selection_precision_prompt_allowed,
     _preserve_post_selection_hard_ad_tail,
     _reset_case_plan_from_selected_full_plan,
     _restore_extracted_hard_ad_regions,
+    _restore_release_coverage_checkpoint_if_regressed,
     apply_dense_audit_repairs_to_plan,
 )
 
@@ -35,6 +37,77 @@ def keep_row(t, rect=None, notes="source panel"):
 
 
 class PlanAuditRepairTests(unittest.TestCase):
+    def test_middle_text_requires_source_admission_and_real_passing_qa(self):
+        with tempfile.TemporaryDirectory() as td:
+            plan_path = Path(td) / "case.plan.json"
+            plan_path.write_text(
+                json.dumps(
+                    {
+                        "frames": [keep_row(0.0), keep_row(4.0)],
+                        "source_admissibility": {
+                            "contractVersion": 1,
+                            "sourceSha256": "a" * 64,
+                            "requiredCleanBrollSec": 2.0,
+                            "cleanSegments": [{"start": 0.0, "end": 4.0}],
+                        },
+                    }
+                ),
+                encoding="utf-8",
+            )
+
+            self.assertTrue(
+                _dual_review_supports_advisory_middle_text(
+                    plan_path,
+                    {"pass": True, "fallback": False},
+                )
+            )
+            self.assertFalse(
+                _dual_review_supports_advisory_middle_text(
+                    plan_path,
+                    {"pass": False, "fallback": False},
+                )
+            )
+            self.assertFalse(
+                _dual_review_supports_advisory_middle_text(
+                    plan_path,
+                    {"pass": True, "fallback": True},
+                )
+            )
+
+    def test_release_coverage_guard_restores_eligible_checkpoint(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            checkpoint = root / "checkpoint.json"
+            plan_path = root / "case.plan.json"
+            evidence = {
+                "contractVersion": 1,
+                "requiredCleanBrollSec": 2.0,
+                "contentEndSec": 10.0,
+                "cleanSegments": [{"start": 0.0, "end": 10.0}],
+            }
+            healthy = {
+                "frames": [keep_row(0.0), keep_row(6.0), {"time_sec": 10.0, "action": "full_green", "regions_norm": []}],
+                "source_admissibility": evidence,
+            }
+            sparse = {
+                "frames": [keep_row(0.0), {"time_sec": 2.0, "action": "full_green", "regions_norm": []}],
+                "source_admissibility": evidence,
+            }
+            checkpoint.write_text(json.dumps(healthy), encoding="utf-8")
+            plan_path.write_text(json.dumps(sparse), encoding="utf-8")
+
+            result = _restore_release_coverage_checkpoint_if_regressed(
+                plan_path,
+                checkpoint,
+                hard_ad_start_sec=None,
+            )
+
+            self.assertTrue(result["restored"])
+            self.assertEqual(
+                json.loads(plan_path.read_text(encoding="utf-8")),
+                healthy,
+            )
+
     def test_exact_character_leak_omission_allows_production_shaped_2_6_seconds(self):
         issue = {
             "type": "character_leak",

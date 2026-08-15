@@ -635,11 +635,24 @@ def detect_green_contamination(
     )
 
 
-def repair_spans(report: GreenQaReport) -> list[tuple[float, float]]:
-    """Spans the dense-audit repair applier should green out (enforced)."""
+def repair_spans(
+    report: GreenQaReport,
+    *,
+    include_middle_subtitles: bool = True,
+) -> list[tuple[float, float]]:
+    """Spans the dense-audit repair applier should green out (enforced).
+
+    Middle-frame text is inherently ambiguous: a real burned subtitle and the
+    useful text inside a product screenshot have the same deterministic edge
+    signature.  Callers may therefore keep those findings advisory when two
+    independent semantic checks (source admission and final visual QA) already
+    attest that the selected panels are clean.  Bottom-band subtitles and
+    pixels outside the authored keep geometry remain unconditionally enforced.
+    """
     spans = [(s["start"], s["end"]) for s in report.leak_spans]
     spans += [(s["start"], s["end"]) for s in report.subtitle_spans]
-    spans += [(s["start"], s["end"]) for s in report.middle_subtitle_spans]
+    if include_middle_subtitles:
+        spans += [(s["start"], s["end"]) for s in report.middle_subtitle_spans]
     return spans
 
 
