@@ -170,6 +170,51 @@ class BrollAssetLedgerTests(unittest.TestCase):
             self.assertTrue(all(Path(item["assetPath"]).is_file() for item in ledger["items"]))
             self.assertTrue(all(len(item["assetSha256"]) == 64 for item in ledger["items"]))
 
+    def test_does_not_bridge_short_authored_timeline_omission(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            work = Path(tmp_dir)
+            source = _write_source(work / "source.mp4", duration_sec=6.0)
+            plan = work / "plan.json"
+            plan.write_text(
+                json.dumps(
+                    {
+                        "segments": [
+                            {
+                                "start": 0.0,
+                                "end": 2.9,
+                                "action": "keep_regions",
+                                "regions_norm": [{"x": 0.1, "y": 0.1, "w": 0.8, "h": 0.8}],
+                            },
+                            {"start": 2.9, "end": 3.0, "action": "full_green"},
+                            {
+                                "start": 3.0,
+                                "end": 5.9,
+                                "action": "keep_regions",
+                                "regions_norm": [{"x": 0.1, "y": 0.1, "w": 0.8, "h": 0.8}],
+                            },
+                        ]
+                    }
+                ),
+                encoding="utf-8",
+            )
+
+            ledger = build_broll_asset_ledger(
+                source=source,
+                plan_path=plan,
+                work_dir=work,
+                protected_start_sec=6.0,
+            )
+
+            self.assertEqual(ledger["itemCount"], 2)
+            self.assertEqual(ledger["coverageSec"], 5.8)
+            self.assertEqual(
+                [
+                    (item["targetStartSec"], item["targetEndSec"])
+                    for item in ledger["items"]
+                ],
+                [(0.0, 2.9), (3.0, 5.9)],
+            )
+
     def test_circle_asset_uses_pixel_radius_and_mattes_contaminated_corners(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             work = Path(tmp_dir)

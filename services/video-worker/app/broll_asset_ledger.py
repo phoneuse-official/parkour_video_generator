@@ -173,7 +173,13 @@ def _group_items(units: list[dict[str, Any]]) -> list[dict[str, Any]]:
                 continue
             gap = float(unit["start"]) - float(group["end"])
             overlap = _iou(group.get("lastBbox"), unit.get("bbox"))
-            if -1e-3 <= gap <= 0.12 and overlap >= 0.35:
+            # A temporal omission is part of the selected plan, even when it
+            # is only a few frames wide.  Bridging a 0.1s full-green gap made
+            # the materialized asset play frames the plan had deliberately
+            # removed and inflated ledger coverage relative to the publish
+            # contract.  Only absorb floating-point jitter at a truly shared
+            # boundary; never bridge an authored timeline gap.
+            if -1e-3 <= gap <= 1e-3 and overlap >= 0.35:
                 candidates.append((overlap, index))
         if not candidates:
             groups.append(
