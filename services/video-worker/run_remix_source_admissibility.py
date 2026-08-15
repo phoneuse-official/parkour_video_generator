@@ -23,6 +23,7 @@ from app.video_case_loop import (
 
 
 SOURCE_ADMISSION_REVIEW_WIDTH = 540
+SOURCE_ADMISSION_SEMANTIC_ATTEMPTS = 2
 
 
 def parse_args() -> argparse.Namespace:
@@ -67,8 +68,14 @@ def build_prompt(content_duration_sec: float) -> list[dict[str, object]]:
         "when temporal and spatial evidence shows they belong to the recurring template layer or source "
         "creator self-promotion outside the true content panel. "
         "Inspect every proposed clean interval for source-creator and source-editor/tool watermarks, "
-        "including faint marks burned into a content panel. Exclude the exact dirty portion even when "
-        "the surrounding shot is useful; never call an editor/tool watermark intrinsic informational text. "
+        "including faint marks burned into a content panel. A watermark is a stable overlay that remains "
+        "unchanged in the same screen position across different content frames and is unrelated to the "
+        "depicted subject. A word that names, labels, or describes the depicted object is content, not a "
+        "watermark. For example, Pikachu shown with Pikachu footage and Caterpie shown with Caterpie footage "
+        "are intrinsic subject labels; their changing with the depicted Pokemon proves they are not one "
+        "persistent watermark. Text that moves or changes with the subject/panel is also intrinsic. Exclude "
+        "a dirty portion only when the overlay-layer evidence is affirmative; never infer a watermark merely "
+        "from faint text, a corner position, an @-like glyph, or a word resembling a brand/tool name. "
         "Perspective/skewed panels, panels that continuously scale/slide/rotate, nested gameplay, "
         "and multi-layer collages are usable only for stable intervals where a clean static crop "
         "really exists. A source may still PASS when some intervals are unusable, provided the "
@@ -78,6 +85,13 @@ def build_prompt(content_duration_sec: float) -> list[dict[str, object]]:
         "For every proposed clean segment, explicitly record what the source content is, whether "
         "text/people/game-like imagery is intrinsic to that content, which recurring template layers "
         "were excluded, and the result of a dedicated creator/editor watermark check. "
+        "For every blocking reason of type embedded_watermark, embedded_subtitles, "
+        "template_character_or_face, template_gameplay, or template_only, include layerEvidence with observedPixels, "
+        "screenPosition, temporalBehavior, intrinsicToDepictedSubject (boolean), recurringTemplateLayer "
+        "(boolean), and sameOverlayAcrossDifferentContentFrames (boolean). A semantic template reason is "
+        "valid only when intrinsicToDepictedSubject=false and recurringTemplateLayer=true; a watermark also "
+        "requires sameOverlayAcrossDifferentContentFrames=true. If those facts cannot be proven, preserve "
+        "the interval as possible source material instead of listing that blocking reason. "
         "List every clean usable interval in cleanSegments. The sum of those exact intervals is "
         "the authoritative clean-duration claim; do not hide unusable gaps inside a broad span. "
         "Return strict JSON only: "
@@ -88,7 +102,10 @@ def build_prompt(content_duration_sec: float) -> list[dict[str, object]]:
         '"watermarkCheck":"none visible"}],"summary":"short",'
         '"blockingReasons":[{"type":"embedded_watermark|embedded_subtitles|'
         'perspective_or_animated_panel|template_only|template_gameplay|template_character_or_face|insufficient_clean_broll|other",'
-        '"start":0.0,"end":1.0,"description":"short"}]}. '
+        '"start":0.0,"end":1.0,"description":"short","layerEvidence":{"observedPixels":"exact visible content",'
+        '"screenPosition":"where it appears","temporalBehavior":"how it behaves across frames",'
+        '"intrinsicToDepictedSubject":false,"recurringTemplateLayer":true,'
+        '"sameOverlayAcrossDifferentContentFrames":true}}]}. '
         "Set admissible=false if the clean estimate is below the required duration."
     )
     return [{"type": "text", "text": prompt}]
@@ -122,23 +139,48 @@ def main() -> int:
     api_key = os.getenv("HEYTOKEN_API_KEY") or env_values.get("HEYTOKEN_API_KEY", "")
     if not api_base or not api_key:
         raise RuntimeError("Gemini API credentials are missing for source suitability preflight.")
-    content = build_prompt(content_end)
-    content.append({"type": "text", "text": "Reference: complete source-content clip (hard ad excluded)."})
-    content.append(video_content(review, api_base=api_base))
-    raw = chat_completion(
-        content,
-        api_base,
-        api_key,
-        model_sequence(args.model, args.fallback_models),
-        timeout_sec=90,
-        max_attempts=3,
-        temperature=0.0,
-    )
+    raw = ""
+    normalized: dict[str, object] = {}
+    evidence_feedback = ""
+    for semantic_attempt in range(1, SOURCE_ADMISSION_SEMANTIC_ATTEMPTS + 1):
+        content = build_prompt(content_end)
+        if evidence_feedback:
+            content.append(
+                {
+                    "type": "text",
+                    "text": (
+                        "The previous answer was rejected because its semantic exclusion evidence "
+                        f"was incomplete or contradictory: {evidence_feedback}. Re-review the pixels "
+                        "from scratch. Do not preserve the prior classification merely to stay consistent."
+                    ),
+                }
+            )
+        content.append(
+            {"type": "text", "text": "Reference: complete source-content clip (hard ad excluded)."}
+        )
+        content.append(video_content(review, api_base=api_base))
+        raw = chat_completion(
+            content,
+            api_base,
+            api_key,
+            model_sequence(args.model, args.fallback_models),
+            timeout_sec=90,
+            max_attempts=3,
+            temperature=0.0,
+        )
+        (work_dir / f"source_admissibility_raw_attempt_{semantic_attempt}.txt").write_text(
+            raw,
+            encoding="utf-8",
+        )
+        normalized = normalize_source_admissibility(
+            extract_json(raw),
+            content_duration_sec=content_end,
+        )
+        evidence_errors = [str(item) for item in list(normalized.get("evidenceErrors") or [])]
+        if not evidence_errors:
+            break
+        evidence_feedback = "; ".join(evidence_errors)[:1600]
     (work_dir / "source_admissibility_raw.txt").write_text(raw, encoding="utf-8")
-    normalized = normalize_source_admissibility(
-        extract_json(raw),
-        content_duration_sec=content_end,
-    )
     normalized.update(
         {
             "sourceSha256": _sha256(source),

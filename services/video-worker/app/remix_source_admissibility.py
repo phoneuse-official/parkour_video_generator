@@ -3,10 +3,41 @@ from __future__ import annotations
 from typing import Any
 
 
-REMIX_SOURCE_ADMISSIBILITY_CONTRACT_VERSION = 2
+REMIX_SOURCE_ADMISSIBILITY_CONTRACT_VERSION = 3
 REMIX_SOURCE_ADMISSIBILITY_MIN_CONFIDENCE = 70
 REMIX_ADMITTED_REGION_INSET_RATIO = 0.01
 REMIX_SOURCE_RELEASE_COVERAGE_RATIO = 0.80
+
+
+_SEMANTIC_TEMPLATE_REASON_TYPES = {
+    "embedded_watermark",
+    "embedded_subtitles",
+    "template_character_or_face",
+    "template_gameplay",
+    "template_only",
+}
+
+
+def _semantic_layer_evidence_error(reason: dict[str, Any]) -> str | None:
+    reason_type = str(reason.get("type") or "").strip()
+    if reason_type not in _SEMANTIC_TEMPLATE_REASON_TYPES:
+        return None
+    evidence = reason.get("layerEvidence")
+    if not isinstance(evidence, dict):
+        return f"{reason_type} is missing structured layerEvidence"
+    for key in ("observedPixels", "screenPosition", "temporalBehavior"):
+        if not str(evidence.get(key) or "").strip():
+            return f"{reason_type} is missing layerEvidence.{key}"
+    if evidence.get("intrinsicToDepictedSubject") is not False:
+        return f"{reason_type} was not proven unrelated to the depicted subject"
+    if evidence.get("recurringTemplateLayer") is not True:
+        return f"{reason_type} was not proven to be a recurring template layer"
+    if (
+        reason_type == "embedded_watermark"
+        and evidence.get("sameOverlayAcrossDifferentContentFrames") is not True
+    ):
+        return "embedded_watermark was not proven to persist unchanged across different content frames"
+    return None
 
 
 def required_clean_broll_sec(content_duration_sec: float) -> float:
@@ -75,13 +106,26 @@ def normalize_source_admissibility(
             "start": reason.get("start"),
             "end": reason.get("end"),
             "description": str(reason.get("description") or "").strip()[:500],
+            "layerEvidence": reason.get("layerEvidence")
+            if isinstance(reason.get("layerEvidence"), dict)
+            else None,
         }
         for reason in list(data.get("blockingReasons") or [])
         if isinstance(reason, dict)
     ]
     confidence_ok = confidence >= REMIX_SOURCE_ADMISSIBILITY_MIN_CONFIDENCE
     enough_clean_material = clean_sec + 1e-6 >= required_sec
-    admissible = provider_admissible and confidence_ok and enough_clean_material
+    evidence_errors = [
+        error
+        for reason in reasons
+        if (error := _semantic_layer_evidence_error(reason)) is not None
+    ]
+    admissible = (
+        provider_admissible
+        and confidence_ok
+        and enough_clean_material
+        and not evidence_errors
+    )
     if not confidence_ok:
         reasons.append(
             {
@@ -122,6 +166,7 @@ def normalize_source_admissibility(
         "segmentEvidence": segment_evidence,
         "requiredCleanBrollSec": required_sec,
         "blockingReasons": reasons,
+        "evidenceErrors": evidence_errors,
         "summary": str(data.get("summary") or "").strip()[:1000],
     }
 

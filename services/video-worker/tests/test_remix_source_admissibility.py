@@ -33,10 +33,14 @@ class RemixSourceAdmissibilityPolicyTests(unittest.TestCase):
         self.assertIn("Gameplay or a HUD that is itself the topic is not template gameplay", prompt)
         self.assertIn("Text that belongs inside a slide", prompt)
         self.assertIn("generation/editor tool watermark", prompt)
-        self.assertIn("never call an editor/tool watermark intrinsic informational text", prompt)
+        self.assertIn("never infer a watermark merely from faint text", prompt)
         self.assertIn("dedicated creator/editor watermark check", prompt)
+        self.assertIn("Pikachu shown with Pikachu footage", prompt)
+        self.assertIn("their changing with the depicted Pokemon proves", prompt)
+        self.assertIn("sameOverlayAcrossDifferentContentFrames", prompt)
         self.assertNotIn("faces, reaction overlays", prompt)
         self.assertGreaterEqual(source_admission.SOURCE_ADMISSION_REVIEW_WIDTH, 540)
+        self.assertEqual(source_admission.SOURCE_ADMISSION_SEMANTIC_ATTEMPTS, 2)
 
     def test_required_duration_matches_master_publish_contract(self) -> None:
         self.assertEqual(required_clean_broll_sec(20.0), 4.0)
@@ -79,6 +83,97 @@ class RemixSourceAdmissibilityPolicyTests(unittest.TestCase):
                 }
             ],
         )
+
+    def test_subject_labels_are_not_watermark_evidence(self) -> None:
+        result = normalize_source_admissibility(
+            {
+                "admissible": True,
+                "confidence": 95,
+                "cleanSegments": [{"start": 3.0, "end": 14.0}],
+                "blockingReasons": [
+                    {
+                        "type": "embedded_watermark",
+                        "start": 0.0,
+                        "end": 3.0,
+                        "description": "Pikachu/Caterpie labels",
+                        "layerEvidence": {
+                            "observedPixels": "Pikachu, then Caterpie",
+                            "screenPosition": "inside the Pokemon footage",
+                            "temporalBehavior": "changes with the depicted Pokemon",
+                            "intrinsicToDepictedSubject": True,
+                            "recurringTemplateLayer": False,
+                            "sameOverlayAcrossDifferentContentFrames": False,
+                        },
+                    }
+                ],
+            },
+            content_duration_sec=20.0,
+        )
+        self.assertFalse(result["admissible"])
+        self.assertIn("not proven unrelated", result["evidenceErrors"][0])
+
+    def test_real_persistent_overlay_has_auditable_watermark_evidence(self) -> None:
+        result = normalize_source_admissibility(
+            {
+                "admissible": True,
+                "confidence": 95,
+                "cleanSegments": [{"start": 3.0, "end": 14.0}],
+                "blockingReasons": [
+                    {
+                        "type": "embedded_watermark",
+                        "start": 0.0,
+                        "end": 3.0,
+                        "description": "fixed editor mark",
+                        "layerEvidence": {
+                            "observedPixels": "Runway logo",
+                            "screenPosition": "top-left",
+                            "temporalBehavior": "unchanged through unrelated shots",
+                            "intrinsicToDepictedSubject": False,
+                            "recurringTemplateLayer": True,
+                            "sameOverlayAcrossDifferentContentFrames": True,
+                        },
+                    }
+                ],
+            },
+            content_duration_sec=20.0,
+        )
+        self.assertTrue(result["admissible"])
+        self.assertEqual(result["evidenceErrors"], [])
+
+    def test_intrinsic_text_people_and_game_content_cannot_be_excluded_as_template(self) -> None:
+        for reason_type in (
+            "embedded_subtitles",
+            "template_character_or_face",
+            "template_gameplay",
+            "template_only",
+        ):
+            with self.subTest(reason_type=reason_type):
+                result = normalize_source_admissibility(
+                    {
+                        "admissible": True,
+                        "confidence": 95,
+                        "cleanSegments": [{"start": 3.0, "end": 14.0}],
+                        "blockingReasons": [
+                            {
+                                "type": reason_type,
+                                "start": 0.0,
+                                "end": 3.0,
+                                "description": "natural subject content",
+                                "layerEvidence": {
+                                    "observedPixels": "person, UI labels and game HUD",
+                                    "screenPosition": "inside the subject panel",
+                                    "temporalBehavior": "moves with the subject footage",
+                                    "intrinsicToDepictedSubject": True,
+                                    "recurringTemplateLayer": False,
+                                    "sameOverlayAcrossDifferentContentFrames": False,
+                                },
+                            }
+                        ],
+                    },
+                    content_duration_sec=20.0,
+                )
+                self.assertFalse(result["admissible"])
+                self.assertTrue(result["evidenceErrors"])
 
     def test_provider_pass_cannot_override_insufficient_material_or_uncertainty(self) -> None:
         too_short = normalize_source_admissibility(
