@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { buildGroups } from "@/lib/libraryGrouping";
+import { buildGroups, buildPublishingGroups } from "@/lib/libraryGrouping";
 import type { LibraryRender } from "@/lib/libraryRenders";
 
 function render(overrides: Partial<LibraryRender> & { id: string }): LibraryRender {
@@ -84,5 +84,59 @@ describe("Library grouping", () => {
       render({ id: "e1", pipeline: "exclusive", groupId: "batch-1", role: "render" }),
     ]);
     assert.equal(groups.length, 2);
+  });
+});
+
+describe("Remix publishing packs", () => {
+  it("packs fungible Remix videos into stable 65-video hand-over groups", () => {
+    const rows = Array.from({ length: 132 }, (_, index) => render({
+      id: `video-${String(index + 1).padStart(3, "0")}`,
+      groupId: `remix:job_${index % 11}`,
+      deliveryBatchId: `remix:job_${index % 11}`,
+      groupTitle: `Topic ${index % 11}`,
+      updatedAt: new Date(Date.UTC(2026, 6, 20, 0, 0, index)).toISOString(),
+    }));
+    const groups = buildPublishingGroups(rows);
+    assert.deepEqual(groups.map((group) => group.renders.length), [2, 65, 65]);
+    assert.ok(groups.every((group) => group.rowSelection));
+    assert.equal(groups.at(-1)?.renders[0]?.id, "video-065");
+  });
+
+  it("appends new Remix videos to the tail without moving completed packs", () => {
+    const initial = Array.from({ length: 65 }, (_, index) => render({
+      id: `video-${String(index + 1).padStart(3, "0")}`,
+      updatedAt: new Date(Date.UTC(2026, 6, 20, 0, 0, index)).toISOString(),
+    }));
+    const before = buildPublishingGroups(initial);
+    const after = buildPublishingGroups([
+      ...initial,
+      render({ id: "video-066", updatedAt: "2026-07-21T00:00:00.000Z" }),
+    ]);
+    assert.deepEqual(before[0].renders.map((row) => row.id), after[1].renders.map((row) => row.id));
+    assert.deepEqual(after[0].renders.map((row) => row.id), ["video-066"]);
+  });
+
+  it("computes pack receipts from exact rows instead of widening to lineages", () => {
+    const groups = buildPublishingGroups([
+      render({ id: "a1", groupId: "remix:job_a", downloadedAt: "2026-07-20T01:00:00.000Z" }),
+      render({ id: "a2", groupId: "remix:job_a", downloadedAt: undefined }),
+      render({ id: "b1", groupId: "remix:job_b", downloadedAt: "2026-07-20T02:00:00.000Z" }),
+    ]);
+    assert.deepEqual(groups[0].groupDownload, {
+      total: 3,
+      downloaded: 2,
+      lastDownloadedAt: "2026-07-20T02:00:00.000Z",
+    });
+    assert.equal(groups[0].rowSelection, true);
+  });
+
+  it("leaves Exclusive grouping semantics untouched", () => {
+    const groups = buildPublishingGroups([
+      render({ id: "e1", pipeline: "exclusive", groupId: "exday:cluely:2026-07-20", role: "render" }),
+      render({ id: "e2", pipeline: "exclusive", groupId: "exday:cluely:2026-07-20", role: "render" }),
+    ]);
+    assert.equal(groups.length, 1);
+    assert.equal(groups[0].groupId, "exday:cluely:2026-07-20");
+    assert.equal(groups[0].rowSelection, undefined);
   });
 });

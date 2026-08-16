@@ -18,7 +18,7 @@ import { toast } from "sonner";
 import { RenderCard } from "@/components/library/render-card";
 import { useLanguage, useT } from "@/lib/i18n";
 import type { LibraryPipeline, LibraryRender, LibrarySummary } from "@/lib/libraryRenders";
-import { buildGroups, type RenderGroup } from "@/lib/libraryGrouping";
+import { buildPublishingGroups, type RenderGroup } from "@/lib/libraryGrouping";
 import { trackUiEvent } from "@/lib/uiTelemetry";
 
 const PIPELINE_ORDER: LibraryPipeline[] = ["remix", "exclusive", "production"];
@@ -48,7 +48,7 @@ const EMPTY_SUMMARY: LibrarySummary = {
 const PIPELINE_META: Record<LibraryPipeline, { label: string; body: string; href: string }> = {
   remix: {
     label: "Remix",
-    body: "Master videos and variants grouped by the original source.",
+    body: "Finished videos packed into 65-video publishing hand-overs.",
     href: "/create?mode=remix",
   },
   exclusive: {
@@ -193,7 +193,7 @@ export function RenderList() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pipeline, query, gate, view]);
 
-  const allGroups = useMemo(() => buildGroups(renders), [renders]);
+  const allGroups = useMemo(() => buildPublishingGroups(renders), [renders]);
   const deliveredCount = useMemo(
     () => allGroups.filter((group) => isFullyDownloaded(group) && !isPublishedArchive(group, retentionNow)).length,
     [allGroups, retentionNow],
@@ -416,7 +416,7 @@ export function RenderList() {
             const groupTotal = group.groupDownload.total || group.renders.length;
             // A merged card spans several lineages, so no single group id can
             // address it — bundle the exact rows instead.
-            const groupSelection: BundleSelection = group.groupIds.length > 1
+            const groupSelection: BundleSelection = group.rowSelection || group.groupIds.length > 1
               ? { ids: group.renders.map((render) => render.id) }
               : { pipeline: group.pipeline, groupId: group.groupId };
             const startsMasterSection = group.kind === "master"
@@ -426,7 +426,7 @@ export function RenderList() {
             // A merged card can only bundle the rows the client can see, so its
             // remainder must be counted from those rows — the authority-wide
             // number may include rows hidden by the active gate/query filters.
-            const groupIsMerged = group.groupIds.length > 1;
+            const groupIsMerged = group.rowSelection || group.groupIds.length > 1;
             const groupUndownloadedIds = group.renders.filter((render) => !render.downloadedAt).map((render) => render.id);
             const groupRemaining = groupIsMerged
               ? groupUndownloadedIds.length

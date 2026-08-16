@@ -19,7 +19,12 @@ export type RenderGroup = {
   coverUrl?: string | null;
   /** Longest clip in the batch, so the card can show a realistic length. */
   durationSec?: number;
+  /** Virtual publishing packs must bundle their exact visible artifact rows,
+   * never widen back to one lineage through its authority group id. */
+  rowSelection?: boolean;
 };
+
+export const REMIX_PUBLISH_PACK_SIZE = 65;
 
 // A card is one concrete delivery batch. The source reel is useful metadata,
 // but a later re-run of that reel is a different delivery and must not merge.
@@ -115,6 +120,83 @@ export function buildGroups(renders: LibraryRender[]): RenderGroup[] {
 
   // Deliverable batches first — that is what a pickup run is looking for.
   return Array.from(groups.values()).sort((left, right) => {
+    if (left.kind !== right.kind) return left.kind === "batch" ? -1 : 1;
+    return right.latestAt.localeCompare(left.latestAt);
+  });
+}
+
+function compareOldestFirst(left: LibraryRender, right: LibraryRender): number {
+  return left.updatedAt.localeCompare(right.updatedAt) || left.id.localeCompare(right.id);
+}
+
+function remixPublishingPacks(
+  renders: LibraryRender[],
+  packSize: number,
+): RenderGroup[] {
+  const ordered = [...renders].sort(compareOldestFirst);
+  const groups: RenderGroup[] = [];
+  for (let offset = 0; offset < ordered.length; offset += packSize) {
+    const rows = ordered.slice(offset, offset + packSize);
+    const packNumber = Math.floor(offset / packSize) + 1;
+    const id = `remix:publishing-pack:${String(packNumber).padStart(4, "0")}`;
+    const downloadedRows = rows.filter((render) => Boolean(render.downloadedAt));
+    const lastDownloadedAt = downloadedRows.reduce<string | undefined>(
+      (latest, render) => !latest || (render.downloadedAt ?? "") > latest
+        ? render.downloadedAt
+        : latest,
+      undefined,
+    );
+    const covered = rows.filter((render) => render.coverUrl);
+    groups.push({
+      id,
+      deliveryBatchId: id,
+      groupId: rows[0]?.groupId ?? id,
+      groupIds: Array.from(new Set(rows.map((render) => render.groupId))),
+      pipeline: "remix",
+      kind: "batch",
+      title: "Remix publishing pack",
+      batchLabel: `#${packNumber}`,
+      // Cards are newest-first internally even though immutable pack
+      // membership is assigned oldest-first so new renders append to the tail
+      // instead of reshuffling every existing package.
+      renders: [...rows].sort((left, right) =>
+        right.updatedAt.localeCompare(left.updatedAt) || right.id.localeCompare(left.id)),
+      latestAt: rows.reduce(
+        (latest, render) => render.updatedAt > latest ? render.updatedAt : latest,
+        rows[0]?.updatedAt ?? "",
+      ),
+      groupDownload: {
+        total: rows.length,
+        downloaded: downloadedRows.length,
+        ...(lastDownloadedAt ? { lastDownloadedAt } : {}),
+      },
+      coverUrl: covered.at(-1)?.coverUrl,
+      durationSec: rows.reduce<number | undefined>(
+        (longest, render) => render.durationSec && (!longest || render.durationSec > longest)
+          ? render.durationSec
+          : longest,
+        undefined,
+      ),
+      rowSelection: true,
+    });
+  }
+  return groups;
+}
+
+/** Operator-facing pickup groups. Remix is fungible posting inventory, so its
+ * source/topic lineages remain searchable metadata but no longer fragment the
+ * hand-over UI. Other pipelines keep their established delivery semantics. */
+export function buildPublishingGroups(
+  renders: LibraryRender[],
+  remixPackSize = REMIX_PUBLISH_PACK_SIZE,
+): RenderGroup[] {
+  const normalizedPackSize = Math.max(1, Math.floor(remixPackSize));
+  const remix = remixPublishingPacks(
+    renders.filter((render) => render.pipeline === "remix"),
+    normalizedPackSize,
+  );
+  const other = buildGroups(renders.filter((render) => render.pipeline !== "remix"));
+  return [...remix, ...other].sort((left, right) => {
     if (left.kind !== right.kind) return left.kind === "batch" ? -1 : 1;
     return right.latestAt.localeCompare(left.latestAt);
   });

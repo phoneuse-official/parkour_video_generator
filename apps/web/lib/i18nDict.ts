@@ -962,6 +962,8 @@ export const ZH_DICT: Record<string, string> = {
   "Open workspace": "打开工作区",
   "Download section": "下载整个主区",
   "Download group": "下载这一组",
+  "Remix publishing pack": "Remix 发布包",
+  "Finished videos packed into 65-video publishing hand-overs.": "成片每 65 个组成一个发布交付包。",
   "Download group again": "重新下载这一组",
   "Download remaining ({n})": "下载剩余 {n} 个",
   "Partially delivered — {n} still pending": "部分已交付 —— 还剩 {n} 个未下载",
