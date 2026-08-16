@@ -123,6 +123,12 @@ class FixSegmentsSafetyTests(unittest.TestCase):
 
             append.assert_called_once()
             self.assertTrue(any(patch.get("final_path") == str(ad_output) for patch in updates))
+            completion_patch = next(
+                patch for patch in updates if patch.get("final_path") == str(ad_output)
+            )
+            self.assertEqual(completion_patch["status"], "COMPLETED")
+            self.assertEqual(completion_patch["progress"], 100)
+            self.assertIsNone(completion_patch["error_message"])
             completed.assert_called_once_with("job_fix")
 
     def test_creator_verification_blocks_a_remaining_follow_overlay(self) -> None:

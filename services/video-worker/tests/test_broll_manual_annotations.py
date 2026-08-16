@@ -13,6 +13,7 @@ sys.path.insert(0, str(WORKER_ROOT))
 from app.broll_manual_annotations import (  # noqa: E402
     artifact_binding,
     binding_matches,
+    extend_source_admissibility_with_manual_regions,
     manual_issue,
     normalize_segments,
     write_evidence,
@@ -83,6 +84,56 @@ class ManualBrollAnnotationTests(unittest.TestCase):
             )
             plan.write_text('{"frames":[{}]}', encoding="utf-8")
             self.assertFalse(binding_matches(binding, source, plan))
+
+    def test_manual_regions_extend_coverage_without_crossing_hard_ad(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir)
+            plan = root / "plan.json"
+            plan.write_text(
+                json.dumps(
+                    {
+                        "source_admissibility": {
+                            "contentEndSec": 10.0,
+                            "requiredCleanBrollSec": 5.0,
+                            "cleanSegments": [{"start": 0.0, "end": 3.0}],
+                        },
+                        "frames": [],
+                    }
+                ),
+                encoding="utf-8",
+            )
+            admission = extend_source_admissibility_with_manual_regions(
+                plan,
+                segments=[
+                    {
+                        "start": 3.0,
+                        "end": 5.5,
+                        "regions_norm": [{"shape": "rect", "x": 0.1, "y": 0.1, "w": 0.5, "h": 0.4}],
+                    }
+                ],
+                evidence={"annotationSha256": "evidence-sha"},
+                hard_ad_start_sec=8.0,
+                coverage_required_sec=5.0,
+            )
+
+            self.assertEqual(admission["cleanSegments"], [{"start": 0.0, "end": 5.5}])
+            self.assertEqual(admission["manualCleanSegments"], [{"start": 3.0, "end": 5.5}])
+            self.assertEqual(admission["manualAnnotationSha256"], "evidence-sha")
+            self.assertEqual(admission["manualCoverageTargetSec"], 5.0)
+
+            with self.assertRaisesRegex(ValueError, "hard-ad boundary"):
+                extend_source_admissibility_with_manual_regions(
+                    plan,
+                    segments=[
+                        {
+                            "start": 7.5,
+                            "end": 8.5,
+                            "regions_norm": [{"shape": "rect", "x": 0.1, "y": 0.1, "w": 0.5, "h": 0.4}],
+                        }
+                    ],
+                    evidence={"annotationSha256": "second-sha"},
+                    hard_ad_start_sec=8.0,
+                )
 
 
 if __name__ == "__main__":

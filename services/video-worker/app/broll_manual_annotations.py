@@ -172,11 +172,106 @@ def write_evidence(
     return payload
 
 
+def _merge_intervals(intervals: list[tuple[float, float]]) -> list[tuple[float, float]]:
+    merged: list[tuple[float, float]] = []
+    for start, end in sorted(intervals):
+        if end <= start:
+            continue
+        if merged and start <= merged[-1][1] + 1e-6:
+            merged[-1] = (merged[-1][0], max(merged[-1][1], end))
+        else:
+            merged.append((start, end))
+    return merged
+
+
+def extend_source_admissibility_with_manual_regions(
+    plan_path: Path,
+    *,
+    segments: list[dict[str, Any]],
+    evidence: dict[str, Any],
+    hard_ad_start_sec: float | None,
+    coverage_required_sec: float | None = None,
+) -> dict[str, Any]:
+    """Make operator-proven regions count toward a failed coverage contract.
+
+    The operator is authoritative only for the exact, hash-bound rectangles
+    they drew.  Their intervals may expand the semantic source-admission
+    timeline, but never cross the first-party hard-ad boundary.  The fresh
+    full-video audit remains responsible for verifying the pixels and edges.
+    """
+
+    payload = json.loads(plan_path.read_text(encoding="utf-8") or "{}")
+    admission = payload.get("source_admissibility")
+    if not isinstance(admission, dict):
+        raise ValueError("The extraction plan has no source-admission contract to repair")
+
+    try:
+        content_end = float(admission.get("contentEndSec") or 0.0)
+    except (TypeError, ValueError):
+        content_end = 0.0
+    body_end = content_end
+    if hard_ad_start_sec is not None:
+        body_end = min(body_end or hard_ad_start_sec, hard_ad_start_sec)
+    if body_end <= 0.0:
+        raise ValueError("The editable source timeline boundary is unavailable")
+
+    existing: list[tuple[float, float]] = []
+    for item in list(admission.get("cleanSegments") or []):
+        if not isinstance(item, dict):
+            continue
+        try:
+            start = max(0.0, float(item.get("start") or 0.0))
+            end = min(body_end, float(item.get("end") or start))
+        except (TypeError, ValueError):
+            continue
+        if end > start:
+            existing.append((start, end))
+
+    manual: list[tuple[float, float]] = []
+    for segment in segments:
+        if not list(segment.get("regions_norm") or []):
+            continue
+        start = max(0.0, float(segment["start"]))
+        end = float(segment["end"])
+        if end > body_end + 1e-6:
+            raise ValueError("Manual B-roll regions must stay before the hard-ad boundary")
+        if end > start:
+            manual.append((start, end))
+    if not manual:
+        raise ValueError("Coverage repair requires at least one exact B-roll rectangle")
+
+    merged = _merge_intervals(existing + manual)
+    annotation_sha = str(evidence.get("annotationSha256") or "").strip()
+    if not annotation_sha:
+        raise ValueError("Manual B-roll evidence is missing its annotation hash")
+    admission["cleanSegments"] = [
+        {"start": round(start, 3), "end": round(end, 3)}
+        for start, end in merged
+    ]
+    admission["manualCleanSegments"] = [
+        {"start": round(start, 3), "end": round(end, 3)}
+        for start, end in _merge_intervals(manual)
+    ]
+    admission["manualAnnotationSha256"] = annotation_sha
+    admission["manualAnnotationVersion"] = MANUAL_BROLL_ANNOTATION_VERSION
+    if coverage_required_sec is not None:
+        admission["manualCoverageTargetSec"] = round(
+            max(0.0, float(coverage_required_sec)), 3
+        )
+    payload["source_admissibility"] = admission
+
+    staged = plan_path.with_suffix(plan_path.suffix + ".manual-admission.tmp")
+    staged.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+    staged.replace(plan_path)
+    return admission
+
+
 __all__ = [
     "FIXABLE_BROLL_ISSUE_TYPES",
     "MANUAL_BROLL_ANNOTATION_VERSION",
     "artifact_binding",
     "binding_matches",
+    "extend_source_admissibility_with_manual_regions",
     "manual_issue",
     "normalize_segments",
     "write_evidence",

@@ -154,7 +154,7 @@ from .remix_sources import (
     instagram_source_key,
     normalize_instagram_handle,
 )
-from .pipeline import _resolve_job_artifacts, committed_creator_sanitized_source, creator_sanitization_preappended_hard_ad, ffprobe_duration, render_batch_variant_job, render_soft_ad_job, resumable_subtitle_base_video_for_row, resolve_batch_case_artifacts, resume_subtitle_render_job, run_fix_segments_job, source_identity_handles, start_worker, stop_job, trigger_queue
+from .pipeline import _hard_ad_start_for_visual_qa, _resolve_job_artifacts, committed_creator_sanitized_source, creator_sanitization_preappended_hard_ad, ffprobe_duration, render_batch_variant_job, render_soft_ad_job, resumable_subtitle_base_video_for_row, resolve_batch_case_artifacts, resume_subtitle_render_job, run_fix_segments_job, source_identity_handles, start_worker, stop_job, trigger_queue
 from .schemas import (
     BatchVariantsRequest,
     EditorStateRequest,
@@ -4721,30 +4721,62 @@ def fix_page() -> str:
     return (STATIC_DIR / "fix.html").read_text(encoding="utf-8")
 
 
+SOURCE_COVERAGE_FAILURE_RE = re.compile(
+    r"Source suitability preflight could not be realized by the extraction plan:\s*"
+    r"only\s+(?P<retained>\d+(?:\.\d+)?)s\s+of admitted B-roll remains;\s*"
+    r"(?P<required>\d+(?:\.\d+)?)s\s+is required\.?",
+    re.IGNORECASE,
+)
+BROLL_QA_FAILURE_RE = re.compile(
+    r"B-roll extraction QA|"
+    r"background(?:_|[ -])leak(?:age|s)?|"
+    r"character(?:_|[ -])leak(?:s)?|"
+    r"subtitle(?:_|[ -])leak(?:s|age)?|"
+    r"missing(?:_|[ -])material|"
+    r"overtrimmed|undertrimmed|wrong(?:_|[ -])region",
+    re.IGNORECASE,
+)
+
+
+def _fix_editor_mode(row: Any) -> str | None:
+    status = str(row["status"] or "")
+    if status == "COMPLETED":
+        return "qa"
+    if status != "FAILED":
+        return None
+    error = str(row["error_message"] or "") if "error_message" in row.keys() else ""
+    if SOURCE_COVERAGE_FAILURE_RE.search(error):
+        return "coverage"
+    if BROLL_QA_FAILURE_RE.search(error):
+        return "qa"
+    return None
+
+
+def _coverage_failure_context(row: Any) -> dict[str, float] | None:
+    error = str(row["error_message"] or "") if "error_message" in row.keys() else ""
+    match = SOURCE_COVERAGE_FAILURE_RE.search(error)
+    if match is None:
+        return None
+    retained = float(match.group("retained"))
+    required = float(match.group("required"))
+    return {
+        "retainedSec": retained,
+        "requiredSec": required,
+        "deficitSec": round(max(0.0, required - retained), 3),
+    }
+
+
 def _fix_editor_row(job_id: str):
     row = get_job_row(job_id)
     if row is None:
         raise HTTPException(status_code=404, detail="Job not found.")
     if str(row["project_mode"] or "growth") != "growth":
         raise HTTPException(status_code=400, detail="Fix segments is only available for Growth mode jobs.")
-    status = str(row["status"] or "")
-    if status == "COMPLETED":
-        return row
-    error = str(row["error_message"] or "") if "error_message" in row.keys() else ""
-    if status == "FAILED" and re.search(
-        r"B-roll extraction QA|"
-        r"background(?:_|[ -])leak(?:age|s)?|"
-        r"character(?:_|[ -])leak(?:s)?|"
-        r"subtitle(?:_|[ -])leak(?:s|age)?|"
-        r"missing(?:_|[ -])material|"
-        r"overtrimmed|undertrimmed|wrong(?:_|[ -])region",
-        error,
-        re.IGNORECASE,
-    ):
+    if _fix_editor_mode(row) is not None:
         return row
     raise HTTPException(
         status_code=400,
-        detail="Only completed jobs or B-roll QA failures can be opened in the Fix Editor.",
+        detail="Only completed jobs, B-roll QA failures, or clean-coverage shortfalls can be opened in the Fix Editor.",
     )
 
 
@@ -4812,6 +4844,7 @@ def fix_context(job_id: str) -> dict[str, Any]:
         raise HTTPException(status_code=409, detail="Creator-sanitized source is unavailable.")
     if not case_video or not case_video.is_file() or not case_plan or not case_plan.is_file():
         raise HTTPException(status_code=409, detail="The extraction plan needed for repair is unavailable.")
+    hard_ad_start_sec = _hard_ad_start_for_visual_qa(job_id, row, original_path, work_dir)
     return {
         "jobId": job_id,
         "title": str(row["title"] or job_id),
@@ -4820,6 +4853,9 @@ def fix_context(job_id: str) -> dict[str, Any]:
         "sourceUrl": f"/api/jobs/{job_id}/fix-source",
         "artifactBinding": artifact_binding(original_path, case_plan),
         "qaIssues": _fix_context_issues(work_dir),
+        "repairMode": _fix_editor_mode(row),
+        "coverage": _coverage_failure_context(row),
+        "maxEditableEndSec": hard_ad_start_sec or ffprobe_duration(original_path),
     }
 
 
@@ -4838,7 +4874,9 @@ def fix_source(job_id: str) -> FileResponse:
 
 @app.post("/api/jobs/{job_id}/fix-segments")
 def fix_segments(job_id: str, request: FixSegmentsRequest) -> dict[str, Any]:
-    _fix_editor_row(job_id)
+    row = _fix_editor_row(job_id)
+    repair_mode = _fix_editor_mode(row) or "qa"
+    coverage_context = _coverage_failure_context(row)
     original_path, _case_video, case_plan, _negative_profile, _work_dir = _resolve_job_artifacts(job_id)
     if not original_path or not original_path.is_file() or not case_plan or not case_plan.is_file():
         raise HTTPException(status_code=409, detail="Repair artifacts are unavailable.")
@@ -4850,11 +4888,29 @@ def fix_segments(job_id: str, request: FixSegmentsRequest) -> dict[str, Any]:
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     has_manual_regions = any(segment.get("regions_norm") for segment in segments)
+    if repair_mode == "coverage" and (
+        not has_manual_regions or any(not segment.get("regions_norm") for segment in segments)
+    ):
+        raise HTTPException(
+            status_code=400,
+            detail="Clean-coverage repair requires an exact B-roll rectangle for every marked interval.",
+        )
     if has_manual_regions and request.artifact_binding != artifact_binding(original_path, case_plan):
         raise HTTPException(
             status_code=409,
             detail="The source or extraction plan changed while you were annotating. Reload before submitting.",
         )
+    if has_manual_regions:
+        hard_ad_start_sec = _hard_ad_start_for_visual_qa(
+            job_id, row, original_path, _work_dir
+        )
+        if hard_ad_start_sec is not None and any(
+            float(segment["end"]) > hard_ad_start_sec + 1e-6 for segment in segments
+        ):
+            raise HTTPException(
+                status_code=400,
+                detail="Manual B-roll regions must stay before the remixed hard-ad window.",
+            )
     # Persist initial fix state
     fix_state = {"status": "processing", "progress": 0, "segments": [
         {"start": s["start"], "end": s["end"], "issue_type": s.get("issue_type", ""), "region_count": len(s.get("regions_norm") or []), "status": "pending", "issues_found": 0}
@@ -4863,7 +4919,14 @@ def fix_segments(job_id: str, request: FixSegmentsRequest) -> dict[str, Any]:
     update_job(job_id, {"fix_state_json": json.dumps(fix_state, ensure_ascii=False)})
     threading.Thread(
         target=run_fix_segments_job,
-        args=(job_id, segments, request.force_recompose, request.artifact_binding),
+        args=(
+            job_id,
+            segments,
+            request.force_recompose,
+            request.artifact_binding,
+            repair_mode,
+            coverage_context["requiredSec"] if coverage_context else None,
+        ),
         daemon=True,
     ).start()
     return {"ok": True, "jobId": job_id, "segmentCount": len(segments)}

@@ -308,7 +308,7 @@ describe("frontend UX boundaries", () => {
     assert.match(history, /setRequestedFilter\("attention"\)/);
     assert.match(
       history,
-      /type TaskFilter = "active" \| "attention" \| "held" \| "completed"/,
+      /type TaskFilter = "active" \| "attention" \| "held" \| "completed" \| "history"/,
     );
     assert.match(history, /function groupPriority/);
     assert.match(history, /function sortGroups/);
@@ -325,6 +325,8 @@ describe("frontend UX boundaries", () => {
     assert.match(history, /label: "Needs attention"/);
     assert.match(history, /label: "On hold"/);
     assert.match(history, /label: "Completed"/);
+    assert.match(history, /label: "History"/);
+    assert.match(history, /groupIsResolvedFailureHistory/);
     assert.match(history, /<RemixTaskInspector/);
     assert.match(
       repoFile("apps/web/components/library/render-list.tsx"),

@@ -126,6 +126,7 @@ from .broll_region_refinement import refine_broll_plan_regions
 from .broll_manual_annotations import (
     artifact_binding as manual_artifact_binding,
     binding_matches as manual_binding_matches,
+    extend_source_admissibility_with_manual_regions,
     manual_issue,
     write_evidence as write_manual_broll_evidence,
 )
@@ -4536,6 +4537,7 @@ def validate_case_plan_realizes_admitted_source_duration(
     *,
     hard_ad_start_sec: float | None,
     enforce_release_target: bool = False,
+    minimum_required_sec: float | None = None,
 ) -> float:
     """Fail closed when the final rendered plan undershoots source admission.
 
@@ -4589,7 +4591,7 @@ def validate_case_plan_realizes_admitted_source_duration(
         else:
             merged_segments.append((segment_start, segment_end))
     candidate_clean_sec = sum(end - start for start, end in merged_segments)
-    target_clean_sec = required_clean_sec
+    target_clean_sec = max(required_clean_sec, float(minimum_required_sec or 0.0))
     if enforce_release_target:
         target_clean_sec = max(
             required_clean_sec,
@@ -9132,7 +9134,21 @@ def _resolve_job_artifacts(job_id: str):
             if profs:
                 negative_profile = profs[0]
 
-    if case_video:
+        # A selected report points at the plan that entered post-selection,
+        # not necessarily the plan that ultimately failed.  Coverage and QA
+        # failures often have a later paired ``*_post_selection_vN`` video and
+        # plan.  Repairing the earlier selection can show a different retained
+        # duration and silently fix the wrong pixels, so bind the editor to the
+        # newest executable plan that has its exact rendered video sibling.
+        paired_plans: list[tuple[float, Path, Path]] = []
+        for plan in work_dir.glob("**/*.plan.json"):
+            video = Path(str(plan)[: -len(".plan.json")] + ".mp4")
+            if video.is_file():
+                paired_plans.append((plan.stat().st_mtime, video, plan))
+        if paired_plans:
+            _mtime, case_video, case_plan = max(paired_plans, key=lambda item: item[0])
+
+    if case_video and case_plan is None:
         cp = case_video.with_suffix(".plan.json")
         if cp.exists():
             case_plan = cp
@@ -9145,6 +9161,8 @@ def run_fix_segments_job(
     segments: list[dict],
     force_recompose: bool = False,
     artifact_binding: dict | None = None,
+    repair_mode: str = "qa",
+    coverage_required_sec: float | None = None,
 ) -> None:
     """Partially re-extract user-marked bad time ranges and recompose the final video.
 
@@ -9174,6 +9192,17 @@ def run_fix_segments_job(
         _update_fix_state(job_id, {"status": "failed", "error": "Plan file not found"})
         return
 
+    try:
+        fix_hard_ad_start_sec = _hard_ad_start_for_visual_qa(
+            job_id, row, original_path, work_dir
+        )
+    except Exception as exc:
+        _update_fix_state(
+            job_id,
+            {"status": "failed", "error": f"Hard-ad boundary check failed: {exc}"},
+        )
+        return
+
     manual_segments = [segment for segment in segments if segment.get("regions_norm")]
     if manual_segments and not manual_binding_matches(artifact_binding, original_path, case_plan):
         _update_fix_state(
@@ -9189,9 +9218,10 @@ def run_fix_segments_job(
     fix_dir.mkdir(parents=True, exist_ok=True)
 
     manual_evidence_path: Path | None = None
+    manual_evidence_payload: dict[str, Any] | None = None
     if manual_segments:
         manual_evidence_path = fix_dir / "manual_broll_evidence.json"
-        write_manual_broll_evidence(
+        manual_evidence_payload = write_manual_broll_evidence(
             manual_evidence_path,
             job_id=job_id,
             binding=manual_artifact_binding(original_path, case_plan),
@@ -9286,7 +9316,6 @@ def run_fix_segments_job(
         # the main extract path: without it a creator-identity repair inside
         # the appended interviewpeter ad window would green out the paid
         # promo/end card. Mirror run_proven_extract's --hard-ad-start-sec.
-        fix_hard_ad_start_sec = _hard_ad_start_for_visual_qa(job_id, row, original_path, work_dir)
         if fix_hard_ad_start_sec is not None:
             repair_args.extend(["--hard-ad-start-sec", f"{fix_hard_ad_start_sec:.3f}"])
         if negative_profile and negative_profile.exists():
@@ -9319,6 +9348,42 @@ def run_fix_segments_job(
             return
 
         _update_fix_state(job_id, {"progress": 60})
+
+        if repair_mode == "coverage":
+            if manual_evidence_payload is None:
+                _update_fix_state(
+                    job_id,
+                    {
+                        "status": "failed",
+                        "error": "Coverage repair requires exact operator-marked B-roll rectangles.",
+                    },
+                )
+                return
+            try:
+                extend_source_admissibility_with_manual_regions(
+                    repaired_plan_path,
+                    segments=manual_segments,
+                    evidence=manual_evidence_payload,
+                    hard_ad_start_sec=fix_hard_ad_start_sec,
+                    coverage_required_sec=coverage_required_sec,
+                )
+                validate_case_plan_realizes_admitted_source_duration(
+                    repaired_plan_path,
+                    hard_ad_start_sec=fix_hard_ad_start_sec,
+                    minimum_required_sec=coverage_required_sec,
+                )
+            except (OSError, RuntimeError, ValueError) as exc:
+                _update_fix_state(
+                    job_id,
+                    {
+                        "status": "failed",
+                        "error": (
+                            "The marked regions still do not satisfy the clean B-roll "
+                            f"coverage target: {exc}"
+                        ),
+                    },
+                )
+                return
 
         # Step 3: Re-apply plan to produce new case_video
         fixed_case_video = fix_dir / "fixed_case.mp4"
@@ -9548,10 +9613,13 @@ def run_fix_segments_job(
 
     # Step 8: Update job with fixed video
     update_job(job_id, {
+        "status": "COMPLETED",
+        "progress": 100,
         "final_path": str(final_output),
         "preview_url": f"/api/jobs/{job_id}/download",
         "phase": "Fixed · Ready to review",
         "output_label": f"{row['title']} · fixed",
+        "error_message": None,
     })
     _update_fix_state(job_id, {
         "status": "completed",

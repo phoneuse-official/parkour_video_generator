@@ -14,6 +14,7 @@ WORKER_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(WORKER_ROOT))
 
 from app import main as worker_main  # noqa: E402
+from app import pipeline  # noqa: E402
 from app.broll_manual_annotations import artifact_binding  # noqa: E402
 from app.schemas import FixSegmentsRequest  # noqa: E402
 
@@ -71,6 +72,13 @@ class FixEditorManualRegionApiTests(unittest.TestCase):
                 worker_main._fix_editor_row("job-failed")
         self.assertEqual(caught.exception.status_code, 400)
 
+    def test_coverage_editor_does_not_preload_rejected_qa_ranges(self) -> None:
+        script = (WORKER_ROOT / "static" / "fix.js").read_text(encoding="utf-8")
+        self.assertIn(
+            'state.repairMode !== "coverage" && !payload.fixState && qaIssues.length',
+            script,
+        )
+
     def test_natural_language_broll_qa_failures_are_eligible(self) -> None:
         errors = [
             "Severe background leakage occurs from 12.0s to 28.8s.",
@@ -85,6 +93,110 @@ class FixEditorManualRegionApiTests(unittest.TestCase):
             ):
                 row = worker_main._fix_editor_row("job-failed")
             self.assertEqual(row["status"], "FAILED")
+
+    def test_clean_coverage_shortfall_is_eligible_and_exposes_deficit(self) -> None:
+        error = (
+            "Source suitability preflight could not be realized by the extraction plan: "
+            "only 47.243s of admitted B-roll remains; 50.000s is required."
+        )
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir)
+            source = root / "source.mp4"
+            case = root / "case.mp4"
+            plan = root / "case.plan.json"
+            source.write_bytes(b"source")
+            case.write_bytes(b"case")
+            plan.write_text('{"frames":[]}', encoding="utf-8")
+            row = self._row(error=error)
+            with (
+                mock.patch.object(worker_main, "get_job_row", return_value=row),
+                mock.patch.object(
+                    worker_main,
+                    "_resolve_job_artifacts",
+                    return_value=(source, case, plan, None, root),
+                ),
+                mock.patch.object(worker_main, "ffprobe_duration", return_value=80.0),
+                mock.patch.object(worker_main, "_hard_ad_start_for_visual_qa", return_value=70.0),
+            ):
+                payload = worker_main.fix_context("job-failed")
+
+        self.assertEqual(payload["repairMode"], "coverage")
+        self.assertEqual(payload["coverage"]["retainedSec"], 47.243)
+        self.assertEqual(payload["coverage"]["requiredSec"], 50.0)
+        self.assertEqual(payload["coverage"]["deficitSec"], 2.757)
+        self.assertEqual(payload["maxEditableEndSec"], 70.0)
+
+    def test_clean_coverage_submit_requires_rectangles(self) -> None:
+        error = (
+            "Source suitability preflight could not be realized by the extraction plan: "
+            "only 4.000s of admitted B-roll remains; 5.000s is required."
+        )
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir)
+            source = root / "source.mp4"
+            case = root / "case.mp4"
+            plan = root / "case.plan.json"
+            source.write_bytes(b"source")
+            case.write_bytes(b"case")
+            plan.write_text('{"frames":[]}', encoding="utf-8")
+            request = FixSegmentsRequest(
+                segments=[{"start": 1.0, "end": 2.0, "issue_type": "missing_material"}],
+                artifact_binding=artifact_binding(source, plan),
+            )
+            with (
+                mock.patch.object(worker_main, "get_job_row", return_value=self._row(error=error)),
+                mock.patch.object(
+                    worker_main,
+                    "_resolve_job_artifacts",
+                    return_value=(source, case, plan, None, root),
+                ),
+                mock.patch.object(worker_main, "ffprobe_duration", return_value=10.0),
+            ):
+                with self.assertRaises(HTTPException) as caught:
+                    worker_main.fix_segments("job-failed", request)
+        self.assertEqual(caught.exception.status_code, 400)
+        self.assertIn("exact B-roll rectangle", str(caught.exception.detail))
+
+    def test_clean_coverage_submit_carries_the_release_target_to_repair(self) -> None:
+        error = (
+            "Source suitability preflight could not be realized by the extraction plan: "
+            "only 4.000s of admitted B-roll remains; 5.000s is required."
+        )
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir)
+            source = root / "source.mp4"
+            case = root / "case.mp4"
+            plan = root / "case.plan.json"
+            source.write_bytes(b"source")
+            case.write_bytes(b"case")
+            plan.write_text('{"frames":[]}', encoding="utf-8")
+            request = FixSegmentsRequest(
+                segments=[
+                    {
+                        "start": 1.0,
+                        "end": 2.5,
+                        "issue_type": "missing_material",
+                        "regions_norm": [{"x": 0.2, "y": 0.1, "w": 0.5, "h": 0.4}],
+                    }
+                ],
+                artifact_binding=artifact_binding(source, plan),
+            )
+            with (
+                mock.patch.object(worker_main, "get_job_row", return_value=self._row(error=error)),
+                mock.patch.object(
+                    worker_main,
+                    "_resolve_job_artifacts",
+                    return_value=(source, case, plan, None, root),
+                ),
+                mock.patch.object(worker_main, "ffprobe_duration", return_value=10.0),
+                mock.patch.object(worker_main, "_hard_ad_start_for_visual_qa", return_value=8.0),
+                mock.patch.object(worker_main, "update_job"),
+                mock.patch.object(worker_main.threading, "Thread") as thread,
+            ):
+                payload = worker_main.fix_segments("job-failed", request)
+
+        self.assertTrue(payload["ok"])
+        self.assertEqual(thread.call_args.kwargs["args"][-2:], ("coverage", 5.0))
 
     def test_manual_submit_rejects_stale_binding_and_starts_only_when_current(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
@@ -139,6 +251,34 @@ class FixEditorManualRegionApiTests(unittest.TestCase):
         self.assertEqual(payload["segmentCount"], 1)
         thread.assert_called_once()
         thread.return_value.start.assert_called_once()
+
+    def test_artifact_resolution_prefers_the_last_paired_failure_plan(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir)
+            source = root / "source.mp4"
+            source.write_bytes(b"source")
+            older_video = root / "sample_full_video_case_v4_precise.mp4"
+            older_plan = root / "sample_full_video_case_v4_precise.plan.json"
+            newer_video = root / "sample_full_video_case_v4_precise_post_selection_v1.mp4"
+            newer_plan = root / "sample_full_video_case_v4_precise_post_selection_v1.plan.json"
+            older_video.write_bytes(b"older")
+            older_plan.write_text('{"frames":[]}', encoding="utf-8")
+            newer_video.write_bytes(b"newer")
+            newer_plan.write_text('{"frames":[]}', encoding="utf-8")
+            newer_plan.touch()
+            row = {
+                "id": "job-failed",
+                "work_dir": str(root),
+                "original_path": str(source),
+                "source_identity_json": None,
+            }
+            with mock.patch.object(pipeline, "get_job_row", return_value=row):
+                _source, case_video, case_plan, _negative, _work = pipeline._resolve_job_artifacts(
+                    "job-failed"
+                )
+
+        self.assertEqual(case_video, newer_video)
+        self.assertEqual(case_plan, newer_plan)
 
 
 if __name__ == "__main__":

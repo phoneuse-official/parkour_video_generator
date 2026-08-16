@@ -268,6 +268,9 @@ export const ZH_DICT: Record<string, string> = {
   Retry: "重试",
   "Fix segments": "修复片段",
   "Mark B-roll regions": "人工标注 B-roll 区域",
+  "Add missing B-roll": "补选缺失的 B-roll",
+  "Correct B-roll regions": "修正 B-roll 区域",
+  "Choose another source": "更换源素材",
   Delete: "删除",
   "Hide details": "隐藏详情",
   "Show details": "显示详情",
@@ -1071,6 +1074,16 @@ export const ZH_DICT: Record<string, string> = {
     "工作进程执行失败。请重试该任务，或检查产物获取详情。",
   "Parent work directory is missing.": "父级工作目录缺失。",
   "Worker process failed: {detail}": "工作进程执行失败：{detail}",
+  "More B-roll needed": "需要补选更多 B-roll",
+  "B-roll regions need correction": "需要修正 B-roll 区域",
+  "This source cannot produce a clean Remix": "该源素材无法生成干净的混剪",
+  "Resolved system incident": "已解决的系统故障",
+  "The automatic plan retained {retained}s of {required}s required. Mark at least {deficit}s of additional clean B-roll; retrying without annotations will repeat the same failure.":
+    "自动方案只保留了所需 {required} 秒中的 {retained} 秒。请至少补选 {deficit} 秒干净 B-roll；不做标注直接重试会重复同一失败。",
+  "Choose a different source. Re-running this exact source will repeat the same deterministic rejection.":
+    "请更换源素材。重新运行相同素材只会重复同一个确定性拒绝。",
+  "The current release already contains the compatibility fix. This failed attempt is retained only as history.":
+    "当前版本已经包含兼容性修复；这次失败仅作为历史记录保留。",
 
   // --- Scheduler, publishing, and Library V2 ---
   "VPS scheduler": "VPS 调度器",
@@ -1090,8 +1103,10 @@ export const ZH_DICT: Record<string, string> = {
   Healthy: "健康",
   "Needs attention": "需要处理",
   "On hold": "暂存等待",
+  History: "历史记录",
   "{n} on hold": "{n} 个暂存等待",
   "No work is intentionally on hold": "没有人为暂存的任务",
+  "No resolved failures in recent history": "近期没有已解决的失败记录",
   "Batch queued.": "批次已进入队列。",
   "Waiting for VPS scheduler": "等待 VPS 调度器分配资源",
   Paused: "已暂停",

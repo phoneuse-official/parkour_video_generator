@@ -496,6 +496,12 @@ class RemixSourceAdmissibilityPipelineTests(unittest.TestCase):
                     plan,
                     hard_ad_start_sec=10.0,
                 )
+            with self.assertRaisesRegex(RuntimeError, "6.000s is required"):
+                pipeline.validate_case_plan_realizes_admitted_source_duration(
+                    plan,
+                    hard_ad_start_sec=10.0,
+                    minimum_required_sec=6.0,
+                )
 
     def test_qa_passes_when_only_intentional_missing_material_remains(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:

@@ -1,6 +1,7 @@
 "use client";
 
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
+import Link from "next/link";
 import { useId } from "react";
 import {
   Download,
@@ -12,6 +13,10 @@ import {
   Wrench,
 } from "lucide-react";
 import { useT, type Translator } from "@/lib/i18n";
+import {
+  remixCoverageFailure,
+  remixFailureDisposition,
+} from "@/lib/remixFailureDisposition";
 import { summarizeRemixJobError } from "@/lib/remixJobErrors";
 import { cn } from "@/lib/utils";
 import { videoWorkerApi } from "@/lib/videoWorkerApi";
@@ -74,8 +79,51 @@ function remixErrorMessageForUi(message: string, t: Translator): string {
   return t(trimmed);
 }
 
-function remixErrorSummaryForUi(errorMessage?: string) {
-  const trimmed = errorMessage?.trim() ?? "";
+function remixErrorSummaryForUi(job: Job, t: Translator) {
+  const trimmed = job.errorMessage?.trim() ?? "";
+  const disposition = remixFailureDisposition(job);
+  const coverage = remixCoverageFailure(trimmed);
+  if (coverage) {
+    return {
+      title: "More B-roll needed",
+      message: t(
+        "The automatic plan retained {retained}s of {required}s required. Mark at least {deficit}s of additional clean B-roll; retrying without annotations will repeat the same failure.",
+        {
+          retained: coverage.retainedSec.toFixed(3),
+          required: coverage.requiredSec.toFixed(3),
+          deficit: coverage.deficitSec.toFixed(3),
+        },
+      ),
+      tone: "warning" as const,
+      canShowDetails: true,
+    };
+  }
+  if (disposition === "manual-broll") {
+    return {
+      title: "B-roll regions need correction",
+      message: trimmed,
+      tone: "warning" as const,
+      canShowDetails: true,
+    };
+  }
+  if (disposition === "replace-source") {
+    return {
+      title: "This source cannot produce a clean Remix",
+      message:
+        "Choose a different source. Re-running this exact source will repeat the same deterministic rejection.",
+      tone: "warning" as const,
+      canShowDetails: true,
+    };
+  }
+  if (disposition === "resolved-system") {
+    return {
+      title: "Resolved system incident",
+      message:
+        "The current release already contains the compatibility fix. This failed attempt is retained only as history.",
+      tone: "warning" as const,
+      canShowDetails: true,
+    };
+  }
   const hasInternalDetails =
     /\/(?:data|home|Users|var|srv|tmp|opt|mnt|root|private)\//i.test(
       trimmed,
@@ -98,17 +146,6 @@ function remixErrorSummaryForUi(errorMessage?: string) {
     };
   }
   return summarizeRemixJobError(trimmed);
-}
-
-function canOpenBrollFixEditor(job: Job): boolean {
-  return (
-    job.status === "FAILED" &&
-    job.projectMode === "growth" &&
-    !job.parentJobId &&
-    /B-roll extraction QA|background(?:_|[ -])leak(?:age|s)?|character(?:_|[ -])leak(?:s)?|subtitle(?:_|[ -])leak(?:s|age)?|missing(?:_|[ -])material|overtrimmed|undertrimmed|wrong(?:_|[ -])region/i.test(
-      job.errorMessage ?? "",
-    )
-  );
 }
 
 type CompactRemixJobRowProps = {
@@ -146,13 +183,17 @@ export function CompactRemixJobRow({
   const errorDetailsId = useId();
   const errorSummary =
     job.status === "FAILED" || (job.status !== "PAUSED" && job.errorMessage)
-      ? remixErrorSummaryForUi(job.errorMessage)
+      ? remixErrorSummaryForUi(job, t)
       : null;
   const secondaryLabel = jobSecondaryLabel(job);
   const progress = Math.max(0, Math.min(100, job.progress));
   const variantJob = isVariantJob(job);
   const showPrimaryCreateVariants = job.status === "COMPLETED" && !variantJob;
-  const brollFixable = canOpenBrollFixEditor(job);
+  const failureDisposition = remixFailureDisposition(job);
+  const coverageFailure = remixCoverageFailure(job.errorMessage);
+  const brollFixable = failureDisposition === "manual-broll";
+  const failedRetryable =
+    job.status !== "FAILED" || failureDisposition === "retryable";
 
   return (
     <div
@@ -289,7 +330,7 @@ export function CompactRemixJobRow({
                     <StopCircle className="h-3.5 w-3.5" />
                     {t("Pause")}
                   </DropdownMenu.Item>
-                ) : (
+                ) : failedRetryable ? (
                   <DropdownMenu.Item
                     onSelect={onRetry}
                     disabled={disabled}
@@ -299,7 +340,7 @@ export function CompactRemixJobRow({
                     <RotateCcw className="h-3.5 w-3.5" />
                     {t(job.status === "PAUSED" ? "Resume" : "Retry")}
                   </DropdownMenu.Item>
-                )}
+                ) : null}
                 {job.status === "COMPLETED" && variantJob && (
                   <DropdownMenu.Item
                     onSelect={onCreateVariants}
@@ -322,7 +363,13 @@ export function CompactRemixJobRow({
                         className="inline-flex h-11 cursor-pointer items-center gap-2 rounded-[10px] px-2.5 text-xs font-semibold outline-none hover:bg-white/[0.05] focus:bg-white/[0.05] [.light_&]:hover:bg-[#F4F6F8] [.light_&]:focus:bg-[#F4F6F8] lg:h-10"
                       >
                         <Wrench className="h-3.5 w-3.5" aria-hidden="true" />
-                        {t(brollFixable ? "Mark B-roll regions" : "Fix segments")}
+                        {t(
+                          coverageFailure
+                            ? "Add missing B-roll"
+                            : brollFixable
+                              ? "Correct B-roll regions"
+                              : "Fix segments",
+                        )}
                       </a>
                     </DropdownMenu.Item>
                   )}
@@ -354,17 +401,19 @@ export function CompactRemixJobRow({
             {remixErrorMessageForUi(errorSummary.message, t)}
           </p>
           <div className="mt-2 flex flex-wrap gap-2">
-            <button
-              data-spatial-primary
-              type="button"
-              onClick={onRetry}
-              disabled={disabled}
-              title={disabledReason ?? undefined}
-              className="inline-flex min-h-11 items-center gap-1.5 rounded-[10px] bg-[#6375F5] px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-[#7383F7] disabled:cursor-not-allowed disabled:opacity-50 [.light_&]:bg-[#4B5FDD] lg:min-h-9"
-            >
-              <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
-              {t("Retry")}
-            </button>
+            {failedRetryable ? (
+              <button
+                data-spatial-primary
+                type="button"
+                onClick={onRetry}
+                disabled={disabled}
+                title={disabledReason ?? undefined}
+                className="inline-flex min-h-11 items-center gap-1.5 rounded-[10px] bg-[#6375F5] px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-[#7383F7] disabled:cursor-not-allowed disabled:opacity-50 [.light_&]:bg-[#4B5FDD] lg:min-h-9"
+              >
+                <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+                {t("Retry")}
+              </button>
+            ) : null}
             {brollFixable && (
               <a
                 data-spatial-control
@@ -375,9 +424,22 @@ export function CompactRemixJobRow({
                 className="inline-flex min-h-11 items-center gap-1.5 rounded-[10px] border border-[#61D5A1]/40 px-2.5 py-1.5 text-xs font-semibold text-[#61D5A1] hover:bg-[#61D5A1]/10 lg:min-h-9"
               >
                 <Wrench className="h-3.5 w-3.5" aria-hidden="true" />
-                {t("Mark B-roll regions")}
+                {t(
+                  coverageFailure
+                    ? "Add missing B-roll"
+                    : "Correct B-roll regions",
+                )}
               </a>
             )}
+            {failureDisposition === "replace-source" ? (
+              <Link
+                data-spatial-primary
+                href="/create?mode=remix"
+                className="inline-flex min-h-11 items-center rounded-[10px] bg-[#6375F5] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#7383F7] [.light_&]:bg-[#4B5FDD] lg:min-h-9"
+              >
+                {t("Choose another source")}
+              </Link>
+            ) : null}
             {errorSummary.canShowDetails && (
               <button
                 data-spatial-control

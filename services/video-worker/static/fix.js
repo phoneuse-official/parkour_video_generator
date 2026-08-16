@@ -9,6 +9,9 @@ const state = {
   duration: 0,
   markedSegments: [],   // [{start, end, issue_type, regions_norm}]
   artifactBinding: null,
+  repairMode: "qa",
+  coverage: null,
+  maxEditableEndSec: null,
   activeSegmentIndex: null,
   drawingRegion: false,
   fixStatus: null,      // null | "processing" | "completed" | "failed"
@@ -29,6 +32,7 @@ const addBtn       = document.getElementById("addSegmentBtn");
 const statusPanel  = document.getElementById("fixStatusPanel");
 const statusBody   = document.getElementById("fixStatusBody");
 const pageTitle    = document.getElementById("pageTitle");
+const pageMeta     = document.getElementById("pageMeta");
 const currentLbl   = document.getElementById("currentTimeLabel");
 const durationLbl  = document.getElementById("durationLabel");
 
@@ -81,10 +85,25 @@ function downloadDispositionUrl(href) {
       api(`/api/jobs/${state.jobId}/fix-context`),
     ]);
     state.artifactBinding = context.artifactBinding;
+    state.repairMode = context.repairMode || "qa";
+    state.coverage = context.coverage || null;
+    state.maxEditableEndSec = Number(context.maxEditableEndSec) || null;
     pageTitle.textContent = context.title || state.jobId;
+    if (state.repairMode === "coverage" && state.coverage) {
+      pageMeta.textContent =
+        `The automatic plan retained ${fmt(state.coverage.retainedSec)} of ` +
+        `${fmt(state.coverage.requiredSec)} clean B-roll. Mark at least ` +
+        `${fmt(state.coverage.deficitSec)} of additional clean source time and draw ` +
+        "the exact B-roll rectangle in every marked range.";
+      noSegsHint.textContent =
+        "No added B-roll yet. Mark clean source ranges the automatic plan missed, then draw the exact content box in each range.";
+    }
     video.src = context.sourceUrl;
     const qaIssues = Array.isArray(context.qaIssues) ? context.qaIssues : [];
-    if (!payload.fixState && qaIssues.length) {
+    // Coverage repair asks the operator to identify additional *clean* source
+    // regions. The prior QA findings describe rejected/dirty regions, so
+    // preloading them would invite admitting exactly what caused the failure.
+    if (state.repairMode !== "coverage" && !payload.fixState && qaIssues.length) {
       qaIssues.slice(0, 20).forEach(issue => addSegment(
         Number(issue.start) || 0,
         Math.max(Number(issue.end) || 0, (Number(issue.start) || 0) + 0.25),
@@ -400,7 +419,17 @@ regionCanvas.addEventListener("pointerup", event => {
 
 // ── Segment management ────────────────────────────────────────────────────────
 function addSegment(start, end, issue_type = "", rerender = true) {
-  state.markedSegments.push({ start, end, issue_type, regions_norm: [] });
+  const editableEnd = state.maxEditableEndSec || state.duration;
+  if (end > editableEnd + 0.001) {
+    alert(`B-roll marks must end before ${fmt(editableEnd)}; the remaining timeline is the protected hard ad.`);
+    return;
+  }
+  state.markedSegments.push({
+    start,
+    end,
+    issue_type: issue_type || (state.repairMode === "coverage" ? "missing_material" : ""),
+    regions_norm: [],
+  });
   if (rerender) {
     renderSegments();
     drawTimeline();
@@ -477,14 +506,33 @@ function renderSegments() {
 }
 
 function updateSubmitBtn() {
-  submitBtn.disabled = state.markedSegments.length === 0 || state.fixStatus === "processing";
+  const coverageReady = state.repairMode !== "coverage" || (
+    state.markedSegments.every(segment => (segment.regions_norm || []).length > 0) &&
+    markedTimelineCoverageSec(state.markedSegments) + 0.001 >= Number(state.coverage?.deficitSec || 0)
+  );
+  submitBtn.disabled = state.markedSegments.length === 0 || !coverageReady || state.fixStatus === "processing";
+}
+
+function markedTimelineCoverageSec(segments) {
+  const ordered = segments
+    .map(segment => [Number(segment.start) || 0, Number(segment.end) || 0])
+    .filter(([start, end]) => end > start)
+    .sort((left, right) => left[0] - right[0]);
+  const merged = [];
+  ordered.forEach(([start, end]) => {
+    const last = merged[merged.length - 1];
+    if (last && start <= last[1]) last[1] = Math.max(last[1], end);
+    else merged.push([start, end]);
+  });
+  return merged.reduce((total, [start, end]) => total + end - start, 0);
 }
 
 // Manual add button
 addBtn.addEventListener("click", () => {
-  const startStr = prompt("Start time in seconds", "0");
+  const suggestedStart = Math.min(video.currentTime || 0, state.maxEditableEndSec || state.duration || 0);
+  const startStr = prompt("Start time in seconds", suggestedStart.toFixed(2));
   if (startStr === null) return;
-  const endStr = prompt("End time in seconds", "3");
+  const endStr = prompt("End time in seconds", Math.min(suggestedStart + 3, state.maxEditableEndSec || state.duration || suggestedStart + 3).toFixed(2));
   if (endStr === null) return;
   const start = parseFloat(startStr);
   const end   = parseFloat(endStr);
