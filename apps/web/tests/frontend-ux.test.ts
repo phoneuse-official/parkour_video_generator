@@ -326,6 +326,10 @@ describe("frontend UX boundaries", () => {
     assert.match(history, /label: "On hold"/);
     assert.match(history, /label: "Completed"/);
     assert.match(history, /<RemixTaskInspector/);
+    assert.match(
+      repoFile("apps/web/components/library/render-list.tsx"),
+      /data-remix-source-lineage/,
+    );
     assert.match(taskCard, /data-remix-task-card=\{group\.id\}/);
     assert.match(taskCard, /<RemixVariantStatusGrid/);
     assert.match(taskCard, /node\.indeterminate = groupPartiallySelected/);

@@ -524,6 +524,8 @@ export function RenderList() {
                         {group.sourceLineages.slice(0, 3).map((lineage) => (
                           <span
                             key={lineage.id}
+                            data-remix-source-lineage={lineage.id}
+                            aria-label={`${lineage.title} · ${lineage.id} · ${lineage.count}`}
                             title={`${lineage.title} · ${lineage.id}`}
                             className="max-w-48 truncate rounded-full border border-border/70 bg-muted/60 px-2 py-0.5 text-[10px] text-muted-foreground"
                           >
