@@ -4732,7 +4732,12 @@ def _fix_editor_row(job_id: str):
         return row
     error = str(row["error_message"] or "") if "error_message" in row.keys() else ""
     if status == "FAILED" and re.search(
-        r"B-roll extraction QA|background_leak|missing_material|overtrimmed|subtitle_leak|character_leak|wrong_region|undertrimmed",
+        r"B-roll extraction QA|"
+        r"background(?:_|[ -])leak(?:age|s)?|"
+        r"character(?:_|[ -])leak(?:s)?|"
+        r"subtitle(?:_|[ -])leak(?:s|age)?|"
+        r"missing(?:_|[ -])material|"
+        r"overtrimmed|undertrimmed|wrong(?:_|[ -])region",
         error,
         re.IGNORECASE,
     ):

@@ -71,6 +71,21 @@ class FixEditorManualRegionApiTests(unittest.TestCase):
                 worker_main._fix_editor_row("job-failed")
         self.assertEqual(caught.exception.status_code, 400)
 
+    def test_natural_language_broll_qa_failures_are_eligible(self) -> None:
+        errors = [
+            "Severe background leakage occurs from 12.0s to 28.8s.",
+            "There is one remaining character leak near the lower edge.",
+            "The crop has missing material and is overtrimmed.",
+        ]
+        for error in errors:
+            with self.subTest(error=error), mock.patch.object(
+                worker_main,
+                "get_job_row",
+                return_value=self._row(error=error),
+            ):
+                row = worker_main._fix_editor_row("job-failed")
+            self.assertEqual(row["status"], "FAILED")
+
     def test_manual_submit_rejects_stale_binding_and_starts_only_when_current(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             root = Path(tmp_dir)
