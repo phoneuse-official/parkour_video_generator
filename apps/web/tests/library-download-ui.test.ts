@@ -35,13 +35,17 @@ describe("Library download receipt UI", () => {
     assert.match(renderList, /Download group again/);
   });
 
-  it("offers only the undownloaded remainder for a partially delivered group", () => {
-    // Operator: a 27/49 group must never silently re-download all 49, and the
-    // delivered part should already be visible under Published.
+  it("removes downloaded Remix rows before rebuilding active 65-packs", () => {
+    // Downloaded Remix inventory must leave Ready immediately. It is grouped
+    // separately under Published, so no pickup pack mixes old and new rows.
+    assert.match(renderList, /render\.pipeline !== "remix" \|\| !render\.downloadedAt/);
+    assert.match(renderList, /render\.pipeline !== "remix" \|\| isRecentRemixDownload\(render\)/);
+    assert.match(renderList, /Download receipts partition[\s\S]*BEFORE 65-packs are built/);
+    // The non-Remix fallback still protects partially delivered authority
+    // batches, and stale clients still cannot re-download receipted rows.
     assert.match(renderList, /groupPartiallyDownloaded \? \{ skipDownloaded: true \} : undefined/);
     assert.match(renderList, /Download remaining \(\{n\}\)/);
     assert.match(renderList, /Partially delivered — \{n\} still pending/);
-    assert.match(renderList, /group\.groupDownload\.downloaded > 0 && !isPublishedArchive/);
     // Merged cards can only bundle visible rows, so their remainder must be
     // counted from those rows, not the authority-wide summary.
     assert.match(renderList, /groupIsMerged\s*\?\s*groupUndownloadedIds\.length/);
@@ -59,7 +63,7 @@ describe("Library download receipt UI", () => {
   it("treats a complete batch download as publication and archives it after three days", () => {
     assert.match(renderList, /PUBLISHED_RETENTION_MS = 3 \* 24 \* 60 \* 60 \* 1000/);
     assert.match(renderList, /isPublishedArchive/);
-    assert.match(renderList, /Batch published \{time\}/);
+    assert.match(renderList, /Batch downloaded \{time\}/);
     assert.doesNotMatch(renderList, /bestIds|bestOnly|toggleBest|BEST_RENDER/);
     assert.doesNotMatch(renderCard, /Mark best|best variant|onToggleBest/);
   });

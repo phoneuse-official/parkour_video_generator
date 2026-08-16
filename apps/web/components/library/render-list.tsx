@@ -28,7 +28,7 @@ const PUBLISHED_RETENTION_MS = 3 * 24 * 60 * 60 * 1000;
 type LibraryView = "active" | "delivered" | "publishedArchive" | "archive";
 const VIEW_TABS: Array<{ id: LibraryView; label: string }> = [
   { id: "active", label: "Ready to hand over" },
-  { id: "delivered", label: "Published" },
+  { id: "delivered", label: "Downloaded" },
   { id: "publishedArchive", label: "Archive" },
   { id: "archive", label: "Needs attention" },
 ];
@@ -193,34 +193,42 @@ export function RenderList() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pipeline, query, gate, view]);
 
-  const allGroups = useMemo(() => buildPublishingGroups(renders), [renders]);
-  const deliveredCount = useMemo(
-    () => allGroups.filter((group) => isFullyDownloaded(group) && !isPublishedArchive(group, retentionNow)).length,
-    [allGroups, retentionNow],
-  );
-  const publishedArchiveCount = useMemo(
-    () => allGroups.filter((group) => isPublishedArchive(group, retentionNow)).length,
-    [allGroups, retentionNow],
-  );
-  // A complete batch download is the business publication event. It moves the
-  // batch out of the working list without requiring a second approval step.
-  // Partially downloaded groups live in BOTH views: the delivered part is
-  // visible under Published while the remainder stays in the working list.
-  const groups = useMemo(() => {
-    if (view === "archive") return allGroups;
-    if (view === "delivered") {
-      return allGroups.filter((group) => group.groupDownload.downloaded > 0 && !isPublishedArchive(group, retentionNow));
-    }
-    if (view === "publishedArchive") return allGroups.filter((group) => isPublishedArchive(group, retentionNow));
-    return allGroups.filter((group) => !isFullyDownloaded(group));
-  }, [allGroups, retentionNow, view]);
-  const viewCounts = useMemo(() => ({
-    active: allGroups.length - deliveredCount - publishedArchiveCount,
-    delivered: allGroups.filter((group) => group.groupDownload.downloaded > 0
-      && !isPublishedArchive(group, retentionNow)).length,
-    publishedArchive: publishedArchiveCount,
+  const publishingViews = useMemo(() => {
+    const isRecentRemixDownload = (render: LibraryRender) => {
+      if (render.pipeline !== "remix" || !render.downloadedAt) return false;
+      const downloadedAt = Date.parse(render.downloadedAt);
+      return Number.isFinite(downloadedAt) && retentionNow - downloadedAt < PUBLISHED_RETENTION_MS;
+    };
+    const isArchivedRemixDownload = (render: LibraryRender) =>
+      render.pipeline === "remix" && Boolean(render.downloadedAt) && !isRecentRemixDownload(render);
+
+    // Remix videos are fungible posting inventory. Download receipts partition
+    // the rows BEFORE 65-packs are built: a downloaded row disappears from the
+    // pickup list immediately and can never contaminate a fresh hand-over pack.
+    // Exclusive/Production retain their established batch-level lifecycle.
+    const active = buildPublishingGroups(renders.filter((render) =>
+      render.pipeline !== "remix" || !render.downloadedAt)).filter((group) =>
+      group.pipeline === "remix" || !isFullyDownloaded(group));
+    const delivered = buildPublishingGroups(renders.filter((render) =>
+      render.pipeline !== "remix" || isRecentRemixDownload(render))).filter((group) =>
+      group.pipeline === "remix"
+        ? group.renders.length > 0
+        : group.groupDownload.downloaded > 0 && !isPublishedArchive(group, retentionNow));
+    const publishedArchive = buildPublishingGroups(renders.filter((render) =>
+      render.pipeline !== "remix" || isArchivedRemixDownload(render))).filter((group) =>
+      group.pipeline === "remix"
+        ? group.renders.length > 0
+        : isPublishedArchive(group, retentionNow));
+    return { active, delivered, publishedArchive };
+  }, [renders, retentionNow]);
+  const groups = view === "archive" ? buildPublishingGroups(renders)
+    : publishingViews[view];
+  const viewCounts = {
+    active: publishingViews.active.length,
+    delivered: publishingViews.delivered.length,
+    publishedArchive: publishingViews.publishedArchive.length,
     archive: summary.archived,
-  }), [allGroups, retentionNow, deliveredCount, publishedArchiveCount, summary.archived]);
+  };
 
   function toggleSelected(id: string) {
     setSelectedIds((current) => {
@@ -510,7 +518,7 @@ export function RenderList() {
                     </p>
                     {groupFullyDownloaded && groupDownloadedAt && (
                       <p className="mt-1 text-xs font-medium text-green-400">
-                        {t("Batch published {time}", { time: groupDownloadedAt })}
+                        {t("Batch downloaded {time}", { time: groupDownloadedAt })}
                       </p>
                     )}
                   </div>
@@ -587,11 +595,11 @@ export function RenderList() {
             );
           })}
           {groups.length === 0 && <div data-spatial-inset className="rounded-[18px] border border-dashed border-border p-12 text-center text-sm text-muted-foreground">{view === "delivered"
-            ? t("No published batches yet.")
+            ? t("No downloaded videos yet.")
             : view === "publishedArchive"
               ? t("Published batches move here after three days.")
-            : view === "active" && deliveredCount > 0 && renders.length > 0
-              ? t("Everything here has been published — switch to Published to review it.")
+            : view === "active" && (publishingViews.delivered.length > 0 || publishingViews.publishedArchive.length > 0) && renders.length > 0
+              ? t("Everything here has been downloaded — switch to Downloaded to review it.")
               : t("No final videos match these filters.")}</div>}
         </div>
       )}

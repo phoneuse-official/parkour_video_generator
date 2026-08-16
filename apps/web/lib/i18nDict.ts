@@ -982,6 +982,8 @@ export const ZH_DICT: Record<string, string> = {
   "Everything here has been published — switch to Published to review it.": "这里的批次都已发布，可切到「已发布」查看。",
   "Download again": "重新下载",
   "Downloaded {time} ({count} times)": "已下载于 {time}（共 {count} 次）",
+  "No downloaded videos yet.": "暂无已下载视频。",
+  "Everything here has been downloaded — switch to Downloaded to review it.": "这里的视频都已下载，可切到「已下载」查看。",
   "{downloaded}/{total} downloaded": "已下载 {downloaded}/{total}",
   "Batch downloaded {time}": "整组已下载于 {time}",
   "This group was fully downloaded at {time}. Download it again?":

@@ -130,6 +130,17 @@ describe("Remix publishing packs", () => {
     assert.equal(groups[0].rowSelection, true);
   });
 
+  it("can repack only undownloaded Remix inventory into clean pickup groups", () => {
+    const rows = Array.from({ length: 131 }, (_, index) => render({
+      id: `video-${String(index + 1).padStart(3, "0")}`,
+      updatedAt: new Date(Date.UTC(2026, 6, 20, 0, 0, index)).toISOString(),
+      ...(index < 56 ? { downloadedAt: "2026-07-21T00:00:00.000Z" } : {}),
+    }));
+    const pending = buildPublishingGroups(rows.filter((row) => !row.downloadedAt));
+    assert.deepEqual(pending.map((group) => group.renders.length), [10, 65]);
+    assert.equal(pending.flatMap((group) => group.renders).some((row) => row.downloadedAt), false);
+  });
+
   it("leaves Exclusive grouping semantics untouched", () => {
     const groups = buildPublishingGroups([
       render({ id: "e1", pipeline: "exclusive", groupId: "exday:cluely:2026-07-20", role: "render" }),
