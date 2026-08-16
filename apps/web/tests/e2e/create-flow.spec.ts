@@ -751,12 +751,13 @@ test("remix create keeps active work visible and opens the task center", async (
   page,
 }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
+  const recentUpdatedAt = new Date().toISOString();
   const baseJob = {
     title: "Active source batch",
     phase: "Rendering",
     renderEngine: "worker-ffmpeg",
     createdAt: "2026-07-15T07:00:00Z",
-    updatedAt: "2026-07-15T07:05:00Z",
+    updatedAt: recentUpdatedAt,
     sourceType: "video",
     sourceLabel: "Uploaded file",
     sourceRef: "",
@@ -794,7 +795,7 @@ test("remix create keeps active work visible and opens the task center", async (
             title: "Queued source batch",
             status: "QUEUED",
             progress: 0,
-            updatedAt: "2026-07-15T07:06:00Z",
+            updatedAt: recentUpdatedAt,
           },
           {
             ...baseJob,
@@ -804,7 +805,7 @@ test("remix create keeps active work visible and opens the task center", async (
             title: "Queued source batch",
             status: "QUEUED",
             progress: 0,
-            updatedAt: "2026-07-15T07:06:00Z",
+            updatedAt: recentUpdatedAt,
           },
           {
             ...baseJob,
@@ -813,7 +814,7 @@ test("remix create keeps active work visible and opens the task center", async (
             status: "FAILED",
             progress: 12,
             errorMessage: "Worker output was not created.",
-            updatedAt: "2026-07-15T07:07:00Z",
+            updatedAt: recentUpdatedAt,
           },
           {
             ...baseJob,
@@ -823,6 +824,15 @@ test("remix create keeps active work visible and opens the task center", async (
             progress: 100,
             finalPath: "/tmp/job_completed_history.mp4",
             updatedAt: "2026-07-14T07:07:00Z",
+          },
+          {
+            ...baseJob,
+            id: "job_held_capacity",
+            title: "Held capacity batch",
+            status: "PAUSED",
+            phase: "Paused by user",
+            progress: 0,
+            updatedAt: recentUpdatedAt,
           },
         ],
         characters: [
@@ -866,31 +876,38 @@ test("remix create keeps active work visible and opens the task center", async (
   await expect(page.getByText("Failed source batch")).toBeVisible();
   await expect(page.getByText("1/2 complete")).toBeVisible();
   await page.getByRole("link", { name: /Open Remix/i }).click();
-  await expect(page).toHaveURL(/\/remix$/);
+  await expect(page).toHaveURL(/\/jobs#remix-jobs$/);
   await expect(
     page.getByRole("tab", { name: /Running/i }),
   ).toHaveAttribute("aria-selected", "true");
   await expect(
-    page.getByRole("button", { name: /Active source batch Running/i }),
+    page.getByRole("article", { name: "Active source batch" }),
   ).toBeVisible();
   await expect(
-    page.getByRole("button", { name: /Failed source batch Failed/i }),
+    page.getByRole("article", { name: "Failed source batch" }),
   ).toHaveCount(0);
 
   await page.getByRole("tab", { name: /Needs attention/i }).click();
   await expect(
-    page.getByRole("button", { name: /Failed source batch Failed/i }),
+    page.getByRole("article", { name: "Failed source batch" }),
   ).toBeVisible();
   await expect(
-    page.getByRole("button", { name: /Active source batch Running/i }),
+    page.getByRole("article", { name: "Active source batch" }),
   ).toHaveCount(0);
+  await expect(page.getByText("Held capacity batch")).toHaveCount(0);
+
+  await page.getByRole("tab", { name: /On hold/i }).click();
+  await expect(
+    page.getByRole("article", { name: "Held capacity batch" }),
+  ).toBeVisible();
+  await expect(page.getByText("Failed source batch")).toHaveCount(0);
 
   await page.getByRole("tab", { name: /Completed/i }).click();
   await expect(
-    page.getByRole("button", { name: /Completed source batch Complete/i }),
+    page.getByRole("article", { name: "Completed source batch" }),
   ).toBeVisible();
   await expect(
-    page.getByRole("button", { name: /Failed source batch Failed/i }),
+    page.getByRole("article", { name: "Failed source batch" }),
   ).toHaveCount(0);
 });
 

@@ -516,6 +516,27 @@ export function RenderList() {
                     <p className="mt-2 text-xs text-muted-foreground">
                       {new Date(group.latestAt).toLocaleString(lang === "zh" ? "zh-CN" : undefined)}
                     </p>
+                    {group.pipeline === "remix" && group.sourceLineages.length > 0 && (
+                      <div className="mt-2 flex min-w-0 flex-wrap items-center gap-1.5">
+                        <span className="text-[11px] font-medium text-muted-foreground">
+                          {t("{n} source masters", { n: group.sourceLineages.length })}
+                        </span>
+                        {group.sourceLineages.slice(0, 3).map((lineage) => (
+                          <span
+                            key={lineage.id}
+                            title={`${lineage.title} · ${lineage.id}`}
+                            className="max-w-48 truncate rounded-full border border-border/70 bg-muted/60 px-2 py-0.5 text-[10px] text-muted-foreground"
+                          >
+                            {lineage.title} · {lineage.id.slice(0, 12)}{lineage.count > 1 ? ` · ${lineage.count}` : ""}
+                          </span>
+                        ))}
+                        {group.sourceLineages.length > 3 && (
+                          <span className="text-[10px] text-muted-foreground">
+                            +{group.sourceLineages.length - 3}
+                          </span>
+                        )}
+                      </div>
+                    )}
                     {groupFullyDownloaded && groupDownloadedAt && (
                       <p className="mt-1 text-xs font-medium text-green-400">
                         {t("Batch downloaded {time}", { time: groupDownloadedAt })}

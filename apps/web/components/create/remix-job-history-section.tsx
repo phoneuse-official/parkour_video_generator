@@ -20,7 +20,7 @@ import { useT } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 import type { Job } from "@/types";
 
-type TaskFilter = "active" | "attention" | "completed";
+type TaskFilter = "active" | "attention" | "held" | "completed";
 
 type RemixJobHistorySectionProps = {
   jobGroups: RemixJobGroup[];
@@ -128,7 +128,17 @@ export function RemixJobHistorySection({
     jobGroups.filter((group) => group.activeCount > 0),
   );
   const attentionGroups = sortGroups(
-    jobGroups.filter((group) => group.failedCount > 0 || group.pausedCount > 0),
+    jobGroups.filter(
+      (group) => group.activeCount === 0 && group.failedCount > 0,
+    ),
+  );
+  const heldGroups = sortGroups(
+    jobGroups.filter(
+      (group) =>
+        group.activeCount === 0 &&
+        group.failedCount === 0 &&
+        group.pausedCount > 0,
+    ),
   );
   const completedGroups = sortGroups(
     jobGroups.filter(
@@ -147,7 +157,9 @@ export function RemixJobHistorySection({
       ? activeGroups
       : filter === "attention"
         ? attentionGroups
-        : completedGroups;
+        : filter === "held"
+          ? heldGroups
+          : completedGroups;
   const activeGroupKey = activeGroups.map((group) => group.id).join("\u0000");
   const terminalAttentionGroupKey = attentionGroups
     .filter((group) => group.activeCount === 0)
@@ -156,6 +168,7 @@ export function RemixJobHistorySection({
   const completedGroupKey = completedGroups
     .map((group) => group.id)
     .join("\u0000");
+  const heldGroupKey = heldGroups.map((group) => group.id).join("\u0000");
   const visibleGroupKey = visibleGroups.map((group) => group.id).join("\u0000");
   useEffect(() => {
     const visibleGroupIds = visibleGroupKey
@@ -185,6 +198,7 @@ export function RemixJobHistorySection({
       const completedIds = completedGroupKey
         ? completedGroupKey.split("\u0000")
         : [];
+      const heldIds = heldGroupKey ? heldGroupKey.split("\u0000") : [];
       const attentionTransition =
         selectedGroupId &&
         previousActiveIds.has(selectedGroupId) &&
@@ -197,6 +211,12 @@ export function RemixJobHistorySection({
         completedIds.includes(selectedGroupId)
           ? selectedGroupId
           : null;
+      const heldTransition =
+        selectedGroupId &&
+        previousActiveIds.has(selectedGroupId) &&
+        heldIds.includes(selectedGroupId)
+          ? selectedGroupId
+          : null;
       if (resumedSelectedGroup) {
         clearSelectedJobs();
         setRequestedFilter("active");
@@ -205,6 +225,10 @@ export function RemixJobHistorySection({
         clearSelectedJobs();
         setRequestedFilter("attention");
         setSelectedGroupId(attentionTransition);
+      } else if (heldTransition) {
+        clearSelectedJobs();
+        setRequestedFilter("held");
+        setSelectedGroupId(heldTransition);
       } else if (completedTransition && currentActiveIds.size === 0) {
         clearSelectedJobs();
         setRequestedFilter("completed");
@@ -216,6 +240,7 @@ export function RemixJobHistorySection({
     activeGroupKey,
     clearSelectedJobs,
     completedGroupKey,
+    heldGroupKey,
     selectedGroupId,
     terminalAttentionGroupKey,
   ]);
@@ -232,7 +257,7 @@ export function RemixJobHistorySection({
   );
   const filters: Array<{
     id: TaskFilter;
-    label: "Running" | "Needs attention" | "Completed";
+    label: "Running" | "Needs attention" | "On hold" | "Completed";
     count: number;
   }> = [
     { id: "active", label: "Running", count: activeGroups.length },
@@ -241,6 +266,7 @@ export function RemixJobHistorySection({
       label: "Needs attention",
       count: attentionGroups.length,
     },
+    { id: "held", label: "On hold", count: heldGroups.length },
     { id: "completed", label: "Completed", count: completedGroups.length },
   ];
   const activeFilterIndex = Math.max(
@@ -272,7 +298,7 @@ export function RemixJobHistorySection({
             </span>
             <span className="inline-flex items-center gap-2">
               <span className="h-1.5 w-1.5 rounded-full bg-[#929AA7]" />
-              {t("{n} paused", { n: totals.paused })}
+              {t("{n} on hold", { n: totals.paused })}
             </span>
             <span className="inline-flex items-center gap-2">
               <span className="h-1.5 w-1.5 rounded-full bg-[#F06F73]" />
@@ -379,14 +405,14 @@ export function RemixJobHistorySection({
           data-spatial-segment
           role="tablist"
           aria-label={t("Review and export")}
-          className="relative grid max-w-[34rem] grid-cols-3 rounded-[15px] border border-white/[0.1] p-1"
+          className="relative grid max-w-[42rem] grid-cols-4 rounded-[15px] border border-white/[0.1] p-1"
         >
           <span
             data-spatial-segment-indicator
             aria-hidden="true"
             className="pointer-events-none absolute bottom-1 left-1 top-1 rounded-[11px] transition-transform duration-[260ms] ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none"
             style={{
-              width: "calc((100% - 0.5rem) / 3)",
+              width: "calc((100% - 0.5rem) / 4)",
               transform: `translateX(${activeFilterIndex * 100}%)`,
             }}
           />
@@ -503,6 +529,8 @@ export function RemixJobHistorySection({
                 ? t("No active workload")
                 : filter === "attention"
                   ? t("No blocked active work")
+                  : filter === "held"
+                    ? t("No work is intentionally on hold")
                   : t(
                       "Generate a remix to see progress, preview, and download controls here.",
                     )}

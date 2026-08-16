@@ -102,6 +102,18 @@ describe("Remix publishing packs", () => {
     assert.equal(groups.at(-1)?.renders[0]?.id, "video-065");
   });
 
+  it("keeps original master lineage visible inside fungible publishing packs", () => {
+    const groups = buildPublishingGroups([
+      render({ id: "a1", parentJobId: "job_master_a", groupTitle: "Remix publishing pack", title: "Source A · variant 1" }),
+      render({ id: "a2", parentJobId: "job_master_a", groupTitle: "Remix publishing pack", title: "Source A · variant 2" }),
+      render({ id: "b1", parentJobId: "job_master_b", groupTitle: "Remix publishing pack", title: "Source B · variant 1" }),
+    ]);
+    assert.deepEqual(groups[0].sourceLineages, [
+      { id: "job_master_a", title: "Source A", count: 2 },
+      { id: "job_master_b", title: "Source B", count: 1 },
+    ]);
+  });
+
   it("appends new Remix videos to the tail without moving completed packs", () => {
     const initial = Array.from({ length: 65 }, (_, index) => render({
       id: `video-${String(index + 1).padStart(3, "0")}`,

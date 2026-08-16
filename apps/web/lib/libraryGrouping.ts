@@ -19,12 +19,41 @@ export type RenderGroup = {
   coverUrl?: string | null;
   /** Longest clip in the batch, so the card can show a realistic length. */
   durationSec?: number;
+  /** Original Remix masters represented inside a fungible publishing pack.
+   * Delivery stays pack-based, while operators can still find the source. */
+  sourceLineages: Array<{
+    id: string;
+    title: string;
+    count: number;
+  }>;
   /** Virtual publishing packs must bundle their exact visible artifact rows,
    * never widen back to one lineage through its authority group id. */
   rowSelection?: boolean;
 };
 
 export const REMIX_PUBLISH_PACK_SIZE = 65;
+
+const REMIX_VARIANT_TITLE_PATTERN = /\s+[·-]\s*variant\s+\d+.*$/i;
+
+function sourceLineages(renders: LibraryRender[]): RenderGroup["sourceLineages"] {
+  const lineages = new Map<string, { id: string; title: string; count: number }>();
+  for (const render of renders) {
+    const id = render.parentJobId || render.jobId || render.sourceKey || render.groupId;
+    const groupTitle = render.groupTitle.trim();
+    const title = compactVideoTitle(
+      groupTitle && groupTitle !== "Remix publishing pack"
+        ? groupTitle
+        : render.title.replace(REMIX_VARIANT_TITLE_PATTERN, "").trim(),
+      "Remix source",
+    );
+    const current = lineages.get(id);
+    if (current) current.count += 1;
+    else lineages.set(id, { id, title, count: 1 });
+  }
+  return [...lineages.values()].sort(
+    (left, right) => right.count - left.count || left.title.localeCompare(right.title),
+  );
+}
 
 // A card is one concrete delivery batch. The source reel is useful metadata,
 // but a later re-run of that reel is a different delivery and must not merge.
@@ -69,6 +98,7 @@ export function buildGroups(renders: LibraryRender[]): RenderGroup[] {
         renders: [render],
         latestAt: render.updatedAt,
         groupDownload: render.groupDownload,
+        sourceLineages: sourceLineages([render]),
       });
     }
   }
@@ -116,6 +146,7 @@ export function buildGroups(renders: LibraryRender[]): RenderGroup[] {
       }
       group.renders.sort((left, right) => right.updatedAt.localeCompare(left.updatedAt));
     }
+    group.sourceLineages = sourceLineages(group.renders);
   }
 
   // Deliverable batches first — that is what a pickup run is looking for.
@@ -177,6 +208,7 @@ function remixPublishingPacks(
           : longest,
         undefined,
       ),
+      sourceLineages: sourceLineages(rows),
       rowSelection: true,
     });
   }

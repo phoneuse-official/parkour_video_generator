@@ -308,7 +308,7 @@ describe("frontend UX boundaries", () => {
     assert.match(history, /setRequestedFilter\("attention"\)/);
     assert.match(
       history,
-      /type TaskFilter = "active" \| "attention" \| "completed"/,
+      /type TaskFilter = "active" \| "attention" \| "held" \| "completed"/,
     );
     assert.match(history, /function groupPriority/);
     assert.match(history, /function sortGroups/);
@@ -323,6 +323,7 @@ describe("frontend UX boundaries", () => {
     assert.match(history, /event\.key === "ArrowRight"/);
     assert.match(history, /label: "Running"/);
     assert.match(history, /label: "Needs attention"/);
+    assert.match(history, /label: "On hold"/);
     assert.match(history, /label: "Completed"/);
     assert.match(history, /<RemixTaskInspector/);
     assert.match(taskCard, /data-remix-task-card=\{group\.id\}/);

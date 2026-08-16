@@ -75,6 +75,26 @@ describe("render artifact publish invariants", () => {
     assert.deepEqual(health.integrity, ["ok"]);
   });
 
+  it("finds Remix artifacts by parent job metadata", () => {
+    store.upsertRenderArtifact({
+      id: "remix:searchable-parent",
+      variantId: "searchable-parent-v1",
+      pipeline: "remix",
+      role: "variant",
+      groupId: "remix:publishing-pack:test",
+      title: "Unrelated visible title",
+      filePath: path.join(root, "searchable-parent.mp4"),
+      qaStatus: "unscored",
+      readyToPost: false,
+      repairRound: 0,
+      metadata: { workerParentJobId: "job_parent_lookup_123" },
+    });
+    assert.deepEqual(
+      store.listRenderArtifacts({ query: "job_parent_lookup_123" }).map((artifact) => artifact.id),
+      ["remix:searchable-parent"],
+    );
+  });
+
   it("keeps additive alias metadata readable and writable by a rollback v2 release", () => {
     store.upsertRenderArtifact({
       id: "production:rollback-v2-target",

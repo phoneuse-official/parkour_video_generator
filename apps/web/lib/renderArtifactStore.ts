@@ -1116,8 +1116,8 @@ export function listRenderArtifacts(options: {
   if (options.readyToPost !== undefined) { clauses.push("ready_to_post = ?"); values.push(options.readyToPost ? 1 : 0); }
   if (options.query?.trim()) {
     const query = `%${options.query.trim().toLowerCase()}%`;
-    clauses.push("(LOWER(title) LIKE ? OR LOWER(variant_id) LIKE ? OR LOWER(COALESCE(company_id, '')) LIKE ? OR LOWER(COALESCE(batch_id, '')) LIKE ? OR LOWER(group_id) LIKE ?)");
-    values.push(query, query, query, query, query);
+    clauses.push("(LOWER(title) LIKE ? OR LOWER(variant_id) LIKE ? OR LOWER(COALESCE(company_id, '')) LIKE ? OR LOWER(COALESCE(batch_id, '')) LIKE ? OR LOWER(group_id) LIKE ? OR LOWER(metadata_json) LIKE ?)");
+    values.push(query, query, query, query, query, query);
   }
   if (options.before && options.beforeId) {
     clauses.push("(updated_at < ? OR (updated_at = ? AND id < ?))");
