@@ -199,6 +199,83 @@ class FullVideoQaRepairTests(unittest.TestCase):
                 {key: region[key] for key in ("x", "y", "w", "h")},
             )
 
+    def test_operator_broll_rectangle_is_not_reclamped_by_the_disputed_profile(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir)
+            plan_path = root / "case.plan.json"
+            qa_path = root / "qa.json"
+            profile_path = root / "negative-profile.json"
+            output_path = root / "repaired.json"
+            original = {"shape": "rect", "x": 0.0, "y": 0.0, "w": 0.5, "h": 0.3}
+            manual = {
+                "shape": "rect",
+                "x": 0.4,
+                "y": 0.7,
+                "w": 0.55,
+                "h": 0.12,
+                "manual_broll_region": True,
+            }
+            plan_path.write_text(
+                json.dumps(
+                    {
+                        "frames": [
+                            {"time_sec": time_sec, "action": "keep_regions", "regions_norm": [original]}
+                            for time_sec in (1.0, 2.0, 3.0)
+                        ]
+                    }
+                ),
+                encoding="utf-8",
+            )
+            qa_path.write_text(
+                json.dumps(
+                    {
+                        "issues": [
+                            {
+                                "start": 1.0,
+                                "end": 3.0,
+                                "type": "character_leak",
+                                "suggested_action": "adjust_regions",
+                                "manual_operator_annotation": True,
+                                "suggested_regions_keyframes": [
+                                    {"t": 1.0, "regions_norm": [manual]},
+                                    {"t": 3.0, "regions_norm": [manual]},
+                                ],
+                            }
+                        ]
+                    }
+                ),
+                encoding="utf-8",
+            )
+            profile_path.write_text(
+                json.dumps(
+                    {
+                        "subtitle_tracks": [],
+                        "character_tracks": [
+                            {
+                                "start": 0.0,
+                                "end": 10.0,
+                                "bbox_norm": {"x": 0.35, "y": 0.65, "w": 0.62, "h": 0.2},
+                            }
+                        ],
+                    }
+                ),
+                encoding="utf-8",
+            )
+            args = argparse.Namespace(
+                full_plan=str(plan_path),
+                qa=str(qa_path),
+                output=str(output_path),
+                negative_profile=str(profile_path),
+                hard_ad_start_sec=None,
+            )
+
+            with mock.patch.object(repairs, "parse_args", return_value=args):
+                self.assertEqual(repairs.main(), 0)
+
+            payload = json.loads(output_path.read_text(encoding="utf-8"))
+            repaired = next(row for row in payload["frames"] if float(row["time_sec"]) == 2.0)
+            self.assertEqual(repaired["regions_norm"], [manual])
+
     def test_frames_creator_repair_does_not_modify_first_party_hard_ad(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             root = Path(tmp_dir)

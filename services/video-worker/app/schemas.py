@@ -63,6 +63,7 @@ class HardAdUpdateRequest(BaseModel):
 class FixSegmentsRequest(BaseModel):
     segments: list[dict[str, Any]] = Field(default_factory=list)
     force_recompose: bool = False
+    artifact_binding: dict[str, Any] | None = None
 
 
 class PageCaptureRequest(BaseModel):

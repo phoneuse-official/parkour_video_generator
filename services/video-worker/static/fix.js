@@ -7,7 +7,10 @@ const state = {
   job: null,
   downloadUrl: null,
   duration: 0,
-  markedSegments: [],   // [{start, end, issue_type}]
+  markedSegments: [],   // [{start, end, issue_type, regions_norm}]
+  artifactBinding: null,
+  activeSegmentIndex: null,
+  drawingRegion: false,
   fixStatus: null,      // null | "processing" | "completed" | "failed"
   pollTimer: null,
 };
@@ -16,6 +19,8 @@ const state = {
 const video        = document.getElementById("fixVideo");
 const canvas       = document.getElementById("timelineCanvas");
 const ctx          = canvas.getContext("2d");
+const regionCanvas = document.getElementById("regionCanvas");
+const regionCtx    = regionCanvas.getContext("2d");
 const tooltip      = document.getElementById("timelineTooltip");
 const segsList     = document.getElementById("segmentsList");
 const noSegsHint   = document.getElementById("noSegmentsHint");
@@ -71,17 +76,24 @@ function downloadDispositionUrl(href) {
     return;
   }
   try {
-    const payload = await api(`/api/jobs/${state.jobId}/fix-status`);
-    // Fetch full job via bootstrap to get title + previewUrl
-    const boot = await api("/api/bootstrap");
-    state.job = (boot.jobs || []).find(j => j.id === state.jobId) || null;
-    const signedVideoUrl = await refreshSignedDownloadUrl();
-    if (state.job) {
-      pageTitle.textContent = state.job.title || state.jobId;
-      video.src = signedVideoUrl;
-    } else {
-      pageTitle.textContent = state.jobId;
-      video.src = signedVideoUrl;
+    const [payload, context] = await Promise.all([
+      api(`/api/jobs/${state.jobId}/fix-status`),
+      api(`/api/jobs/${state.jobId}/fix-context`),
+    ]);
+    state.artifactBinding = context.artifactBinding;
+    pageTitle.textContent = context.title || state.jobId;
+    video.src = context.sourceUrl;
+    const qaIssues = Array.isArray(context.qaIssues) ? context.qaIssues : [];
+    if (!payload.fixState && qaIssues.length) {
+      qaIssues.slice(0, 20).forEach(issue => addSegment(
+        Number(issue.start) || 0,
+        Math.max(Number(issue.end) || 0, (Number(issue.start) || 0) + 0.25),
+        issue.issue_type || "wrong_region",
+        false,
+      ));
+      renderSegments();
+      drawTimeline();
+      updateSubmitBtn();
     }
 
     // If already fixing, resume polling; if completed/failed, show result but don't lock UI
@@ -103,18 +115,56 @@ video.addEventListener("loadedmetadata", () => {
   state.duration = video.duration || 0;
   durationLbl.textContent = fmt(state.duration);
   resizeCanvas();
+  resizeRegionCanvas();
   drawTimeline();
+  drawRegions();
 });
 
 video.addEventListener("timeupdate", () => {
   currentLbl.textContent = fmt(video.currentTime);
   drawTimeline();
+  drawRegions();
 });
 
 window.addEventListener("resize", () => {
   resizeCanvas();
+  resizeRegionCanvas();
   drawTimeline();
+  drawRegions();
 });
+
+function resizeRegionCanvas() {
+  const rect = video.getBoundingClientRect();
+  const ratio = window.devicePixelRatio || 1;
+  regionCanvas.width = Math.max(1, Math.round(rect.width * ratio));
+  regionCanvas.height = Math.max(1, Math.round(rect.height * ratio));
+  regionCanvas.style.width = `${rect.width}px`;
+  regionCanvas.style.height = `${rect.height}px`;
+  regionCtx.setTransform(ratio, 0, 0, ratio, 0, 0);
+}
+
+function drawRegions(preview = null) {
+  const width = regionCanvas.clientWidth;
+  const height = regionCanvas.clientHeight;
+  regionCtx.clearRect(0, 0, width, height);
+  const segment = Number.isInteger(state.activeSegmentIndex)
+    ? state.markedSegments[state.activeSegmentIndex]
+    : null;
+  const regions = [...(segment?.regions_norm || [])];
+  if (preview) regions.push(preview);
+  regions.forEach((region, index) => {
+    regionCtx.fillStyle = "rgba(42, 220, 145, 0.14)";
+    regionCtx.strokeStyle = "#61d5a1";
+    regionCtx.lineWidth = 3;
+    regionCtx.fillRect(region.x * width, region.y * height, region.w * width, region.h * height);
+    regionCtx.strokeRect(region.x * width, region.y * height, region.w * width, region.h * height);
+    regionCtx.fillStyle = "#06150f";
+    regionCtx.fillRect(region.x * width, region.y * height, 26, 20);
+    regionCtx.fillStyle = "#61d5a1";
+    regionCtx.font = "bold 12px sans-serif";
+    regionCtx.fillText(String(index + 1), region.x * width + 8, region.y * height + 14);
+  });
+}
 
 // ── Canvas timeline ───────────────────────────────────────────────────────────
 function resizeCanvas() {
@@ -282,18 +332,89 @@ canvas.addEventListener("touchend", e => {
   drawTimeline();
 }, { passive: false });
 
-// ── Segment management ────────────────────────────────────────────────────────
-function addSegment(start, end, issue_type = "") {
-  state.markedSegments.push({ start, end, issue_type });
+// ── Exact B-roll rectangle drawing ──────────────────────────────────────────
+const regionDrag = { active: false, x0: 0, y0: 0, x1: 0, y1: 0 };
+
+function regionPoint(event) {
+  const rect = regionCanvas.getBoundingClientRect();
+  return {
+    x: Math.max(0, Math.min(rect.width, event.clientX - rect.left)),
+    y: Math.max(0, Math.min(rect.height, event.clientY - rect.top)),
+    width: rect.width,
+    height: rect.height,
+  };
+}
+
+function previewRegion() {
+  const width = regionCanvas.clientWidth || 1;
+  const height = regionCanvas.clientHeight || 1;
+  const left = Math.min(regionDrag.x0, regionDrag.x1);
+  const top = Math.min(regionDrag.y0, regionDrag.y1);
+  return {
+    shape: "rect",
+    x: left / width,
+    y: top / height,
+    w: Math.abs(regionDrag.x1 - regionDrag.x0) / width,
+    h: Math.abs(regionDrag.y1 - regionDrag.y0) / height,
+  };
+}
+
+regionCanvas.addEventListener("pointerdown", event => {
+  if (!state.drawingRegion || !Number.isInteger(state.activeSegmentIndex)) return;
+  event.preventDefault();
+  regionCanvas.setPointerCapture(event.pointerId);
+  const point = regionPoint(event);
+  Object.assign(regionDrag, { active: true, x0: point.x, y0: point.y, x1: point.x, y1: point.y });
+});
+
+regionCanvas.addEventListener("pointermove", event => {
+  if (!regionDrag.active) return;
+  const point = regionPoint(event);
+  regionDrag.x1 = point.x;
+  regionDrag.y1 = point.y;
+  drawRegions(previewRegion());
+});
+
+regionCanvas.addEventListener("pointerup", event => {
+  if (!regionDrag.active) return;
+  const point = regionPoint(event);
+  regionDrag.x1 = point.x;
+  regionDrag.y1 = point.y;
+  regionDrag.active = false;
+  const region = previewRegion();
+  if (region.w >= 0.01 && region.h >= 0.01 && region.w * region.h >= 0.0004) {
+    const segment = state.markedSegments[state.activeSegmentIndex];
+    segment.regions_norm = segment.regions_norm || [];
+    if (segment.regions_norm.length < 8) {
+      segment.regions_norm.push(Object.fromEntries(
+        Object.entries(region).map(([key, value]) => [key, typeof value === "number" ? Number(value.toFixed(6)) : value]),
+      ));
+    }
+  }
+  state.drawingRegion = false;
+  regionCanvas.classList.remove("drawing");
   renderSegments();
-  drawTimeline();
+  drawRegions();
   updateSubmitBtn();
+});
+
+// ── Segment management ────────────────────────────────────────────────────────
+function addSegment(start, end, issue_type = "", rerender = true) {
+  state.markedSegments.push({ start, end, issue_type, regions_norm: [] });
+  if (rerender) {
+    renderSegments();
+    drawTimeline();
+    updateSubmitBtn();
+  }
 }
 
 function removeSegment(idx) {
   state.markedSegments.splice(idx, 1);
+  if (state.activeSegmentIndex === idx) state.activeSegmentIndex = null;
+  if (Number.isInteger(state.activeSegmentIndex) && state.activeSegmentIndex > idx) state.activeSegmentIndex -= 1;
   renderSegments();
   drawTimeline();
+  drawRegions();
   updateSubmitBtn();
 }
 
@@ -304,7 +425,8 @@ function renderSegments() {
 
   state.markedSegments.forEach((seg, i) => {
     const div = document.createElement("div");
-    div.className = "fix-segment-item";
+    const regionCount = (seg.regions_norm || []).length;
+    div.className = `fix-segment-item ${regionCount ? "has-regions" : ""}`;
     div.innerHTML = `
       <span class="fix-segment-time">${escHtml(fmt(seg.start))} → ${escHtml(fmt(seg.end))}</span>
       <select class="fix-segment-type" data-idx="${i}">
@@ -313,8 +435,13 @@ function renderSegments() {
         <option value="overtrimmed"       ${seg.issue_type==="overtrimmed"?"selected":""}>Source over-trimmed</option>
         <option value="subtitle_leak"     ${seg.issue_type==="subtitle_leak"?"selected":""}>Old subtitle remains</option>
         <option value="character_leak"    ${seg.issue_type==="character_leak"?"selected":""}>Character remains</option>
+        <option value="missing_material"  ${seg.issue_type==="missing_material"?"selected":""}>B-roll missing</option>
+        <option value="wrong_region"      ${seg.issue_type==="wrong_region"?"selected":""}>Wrong crop region</option>
         <option value="other"             ${seg.issue_type==="other"?"selected":""}>Other issue</option>
       </select>
+      <span class="fix-region-count">${regionCount ? `${regionCount} box${regionCount === 1 ? "" : "es"}` : "No box"}</span>
+      <button class="fix-region-draw ${state.activeSegmentIndex === i && state.drawingRegion ? "active" : ""}" data-idx="${i}" title="Draw exact intended B-roll">${regionCount ? "+ Box" : "Draw B-roll"}</button>
+      <button class="fix-region-clear" data-idx="${i}" title="Clear B-roll rectangles" ${regionCount ? "" : "disabled"}>Clear</button>
       <button class="fix-segment-seek" data-idx="${i}" title="Jump to this range">▶</button>
       <button class="fix-segment-del"  data-idx="${i}" title="Delete range">×</button>
     `;
@@ -324,6 +451,25 @@ function renderSegments() {
     div.querySelector(".fix-segment-seek").addEventListener("click", () => {
       video.currentTime = seg.start;
       video.play();
+    });
+    div.querySelector(".fix-region-draw").addEventListener("click", () => {
+      state.activeSegmentIndex = i;
+      state.drawingRegion = true;
+      video.pause();
+      video.currentTime = Math.min(seg.end, seg.start + Math.max(0.01, (seg.end - seg.start) / 2));
+      regionCanvas.classList.add("drawing");
+      renderSegments();
+      drawRegions();
+    });
+    div.querySelector(".fix-region-clear").addEventListener("click", () => {
+      seg.regions_norm = [];
+      if (state.activeSegmentIndex === i) {
+        state.drawingRegion = false;
+        regionCanvas.classList.remove("drawing");
+      }
+      renderSegments();
+      drawRegions();
+      updateSubmitBtn();
     });
     div.querySelector(".fix-segment-del").addEventListener("click", () => removeSegment(i));
     segsList.appendChild(div);
@@ -355,7 +501,11 @@ submitBtn.addEventListener("click", async () => {
     await api(`/api/jobs/${state.jobId}/fix-segments`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ segments: state.markedSegments, force_recompose: forceRecompose }),
+      body: JSON.stringify({
+        segments: state.markedSegments,
+        force_recompose: forceRecompose,
+        artifact_binding: state.artifactBinding,
+      }),
     });
     enterProcessingMode({ status: "processing", progress: 0, segments: state.markedSegments.map(s => ({ ...s, status: "pending", issues_found: 0 })) });
     startPolling();
@@ -372,6 +522,9 @@ function enterProcessingMode(fixState) {
   addBtn.disabled = true;
   canvas.style.pointerEvents = "none";
   canvas.style.opacity = "0.5";
+  state.drawingRegion = false;
+  regionCanvas.classList.remove("drawing");
+  regionCanvas.style.opacity = "0.5";
   renderStatusBody(fixState);
 }
 
@@ -385,8 +538,15 @@ function renderStatusBody(fixState) {
   `;
 
   segs.forEach((seg, i) => {
-    const dotClass = seg.status === "done" ? "done" : seg.status === "auditing" ? "auditing" : seg.status === "failed" ? "failed" : "pending";
-    const label = seg.status === "done" ? `${seg.issues_found || 0} issue(s) found` : seg.status === "auditing" ? "Analyzing..." : seg.status === "failed" ? "Failed" : "Waiting";
+    const active = seg.status === "auditing" || seg.status === "applying_annotation";
+    const dotClass = seg.status === "done" ? "done" : active ? "auditing" : seg.status === "failed" ? "failed" : "pending";
+    const label = seg.status === "done"
+      ? `${seg.issues_found || 0} issue(s) found`
+      : seg.status === "applying_annotation"
+        ? "Applying exact B-roll rectangles..."
+        : seg.status === "auditing"
+          ? "Analyzing..."
+          : seg.status === "failed" ? "Failed" : "Waiting";
     html += `
       <div class="fix-status-row">
         <div class="fix-status-dot ${escHtml(dotClass)}"></div>
@@ -434,6 +594,7 @@ function resetToAnnotateMode() {
   addBtn.disabled = false;
   canvas.style.pointerEvents = "";
   canvas.style.opacity = "";
+  regionCanvas.style.opacity = "";
   updateSubmitBtn();
 }
 
@@ -457,6 +618,8 @@ function startPolling() {
           const refreshed = new URL(signedVideoUrl, location.origin);
           refreshed.searchParams.set("ts", String(Date.now()));
           video.src = refreshed.toString();
+          state.activeSegmentIndex = null;
+          drawRegions();
         }
       }
     } catch (e) {

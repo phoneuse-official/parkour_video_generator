@@ -36,6 +36,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--mode", choices=("targeted-audit", "repair-plan"), default="targeted-audit")
     parser.add_argument("--issue-description", default="")
     parser.add_argument("--negative-profile")
+    parser.add_argument("--manual-region-evidence")
     parser.add_argument("--model", default="gemini-3-pro-preview")
     parser.add_argument("--fallback-models", default="gemini-3-flash-preview")
     parser.add_argument("--reviewer-temperature", type=float, default=0.0)
@@ -261,6 +262,29 @@ def main() -> int:
         content = build_repair_plan_prompt(focus_duration, plan_payload, learning_notes, negative_profile_notes, args.issue_description)
     else:
         content = build_targeted_audit_prompt(focus_duration, plan_payload, learning_notes, negative_profile_notes)
+    if args.manual_region_evidence:
+        evidence_path = Path(args.manual_region_evidence)
+        if not evidence_path.is_file():
+            raise RuntimeError("Manual B-roll region evidence is missing.")
+        manual_evidence = json.loads(evidence_path.read_text(encoding="utf-8") or "{}")
+        content.append(
+            {
+                "type": "text",
+                "text": (
+                    "HUMAN B-ROLL REGION AUTHORITY: the operator explicitly marked the rectangles in the "
+                    "following hash-bound evidence as the intended source B-roll for those exact intervals. "
+                    "Text, people, icons, game imagery, screenshots, and UI that are INSIDE those rectangles "
+                    "are intrinsic B-roll content and must not be labeled subtitle_leak, character_leak, or "
+                    "background_leak merely because of their semantic appearance. Still report any template "
+                    "character, template subtitle, or gameplay pixels OUTSIDE the rectangles, any dirty crop "
+                    "edge, any missing intended content caused by over-cropping, and any original creator "
+                    "handle, Follow prompt, profile overlay, or watermark even when it is inside a rectangle. "
+                    "Do not expand an operator rectangle. Return no issues when the rectangles are clean and "
+                    "complete. Evidence JSON:\n"
+                    + json.dumps(manual_evidence, ensure_ascii=False)
+                ),
+            }
+        )
     if args.start is not None or args.end is not None:
         content.append({"type": "text", "text": f"Focus only on the interval {focus_start:.2f}s to {focus_end:.2f}s from the full video timeline."})
     content.append({"type": "text", "text": "Reference 1: full original video."})

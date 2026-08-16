@@ -12,6 +12,7 @@ WORKER_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(WORKER_ROOT))
 
 from app import pipeline  # noqa: E402
+from app.broll_manual_annotations import artifact_binding  # noqa: E402
 
 
 class FixSegmentsSafetyTests(unittest.TestCase):
@@ -180,6 +181,105 @@ class FixSegmentsSafetyTests(unittest.TestCase):
             self.assertEqual(audit_calls, 2)
             self.assertTrue(any(state.get("status") == "failed" for state in fix_states))
             append.assert_not_called()
+            completed.assert_not_called()
+
+    def test_manual_regions_skip_guessing_and_fail_closed_on_fresh_qa_issue(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir)
+            work_dir = root / "job_fix"
+            work_dir.mkdir()
+            original = root / "original.mp4"
+            case_video = root / "case.mp4"
+            case_plan = root / "case.plan.json"
+            original.write_bytes(b"original")
+            case_video.write_bytes(b"case")
+            case_plan.write_text(json.dumps({"frames": []}), encoding="utf-8")
+            row = self._row(work_dir, original)
+            commands: list[list[str]] = []
+            fix_states: list[dict[str, object]] = []
+
+            def fake_process(command, **_kwargs):
+                values = [str(value) for value in command]
+                commands.append(values)
+                if str(pipeline.RUN_APPLY_FULL_VIDEO_QA_REPAIRS) in values:
+                    Path(values[values.index("--output") + 1]).write_text(
+                        case_plan.read_text(encoding="utf-8"), encoding="utf-8"
+                    )
+                    return json.dumps({"changed_segments": 1})
+                if str(pipeline.RUN_APPLY_FULL_VIDEO_PLAN) in values:
+                    Path(values[values.index("--output") + 1]).write_bytes(b"fixed-case")
+                    return ""
+                if str(pipeline.RUN_FULL_VIDEO_TARGETED_AUDIT) in values:
+                    self.assertIn("--manual-region-evidence", values)
+                    audit_dir = Path(values[values.index("--work-dir") + 1])
+                    audit_dir.mkdir(parents=True, exist_ok=True)
+                    audit = audit_dir / "audit.json"
+                    audit.write_text(
+                        json.dumps(
+                            {
+                                "issues": [
+                                    {
+                                        "type": "background_leak",
+                                        "description": "template pixels remain outside the manual rectangle",
+                                    }
+                                ]
+                            }
+                        ),
+                        encoding="utf-8",
+                    )
+                    return json.dumps({"audit": str(audit)})
+                raise AssertionError(values)
+
+            segment = {
+                "start": 1.0,
+                "end": 2.0,
+                "issue_type": "background_leak",
+                "regions_norm": [
+                    {
+                        "shape": "rect",
+                        "x": 0.4,
+                        "y": 0.7,
+                        "w": 0.5,
+                        "h": 0.1,
+                        "manual_broll_region": True,
+                    }
+                ],
+            }
+            with (
+                mock.patch.object(pipeline, "get_job_row", return_value=row),
+                mock.patch.object(
+                    pipeline,
+                    "_resolve_job_artifacts",
+                    return_value=(original, case_video, case_plan, None, work_dir),
+                ),
+                mock.patch.object(pipeline, "run_process", side_effect=fake_process),
+                mock.patch.object(pipeline, "_hard_ad_start_for_visual_qa", return_value=None),
+                mock.patch.object(pipeline, "_safe_video_duration", return_value=5.0),
+                mock.patch.object(
+                    pipeline,
+                    "_update_fix_state",
+                    side_effect=lambda _job_id, patch: fix_states.append(dict(patch)),
+                ),
+                mock.patch.object(pipeline, "handle_job_completed") as completed,
+            ):
+                pipeline.run_fix_segments_job(
+                    "job_fix",
+                    [segment],
+                    artifact_binding=artifact_binding(original, case_plan),
+                )
+
+            self.assertEqual(
+                [
+                    Path(command[1]).name
+                    for command in commands
+                ],
+                [
+                    Path(pipeline.RUN_APPLY_FULL_VIDEO_QA_REPAIRS).name,
+                    Path(pipeline.RUN_APPLY_FULL_VIDEO_PLAN).name,
+                    Path(pipeline.RUN_FULL_VIDEO_TARGETED_AUDIT).name,
+                ],
+            )
+            self.assertTrue(any(state.get("status") == "failed" for state in fix_states))
             completed.assert_not_called()
 
 

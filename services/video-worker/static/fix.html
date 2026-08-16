@@ -31,7 +31,12 @@
           <div class="panel-head"><h2>Video preview</h2></div>
           <div class="fix-player-wrap">
             <video id="fixVideo" controls playsinline></video>
+            <canvas id="regionCanvas" aria-label="Draw exact B-roll rectangles"></canvas>
           </div>
+          <p class="fix-region-help">
+            Choose a problem range, pause on a representative source frame, then draw the exact B-roll rectangle.
+            Text, people, icons, or game imagery inside your rectangle are treated as intentional B-roll content.
+          </p>
           <div class="fix-time-display">
             <span id="currentTimeLabel">0.00s</span>
             <span class="fix-time-sep">/</span>

@@ -122,6 +122,13 @@ from .broll_asset_ledger import (
     build_broll_asset_ledger,
     validate_standalone_broll_compose_debug,
 )
+from .broll_region_refinement import refine_broll_plan_regions
+from .broll_manual_annotations import (
+    artifact_binding as manual_artifact_binding,
+    binding_matches as manual_binding_matches,
+    manual_issue,
+    write_evidence as write_manual_broll_evidence,
+)
 from .job_completion import handle_job_completed
 from .remix_master_quality import (
     interviewcoder_master_quality_verdict,
@@ -6303,6 +6310,18 @@ def run_proven_extract(
             f"{restored_hard_ad_rows} hash-bound hard-ad B-roll plan row(s)",
             flush=True,
         )
+    pixel_refinement = refine_broll_plan_regions(
+        source=original_path,
+        plan_path=case_plan,
+        protected_start_sec=hard_ad_start_sec,
+    )
+    if int(pixel_refinement.get("changed") or 0) > 0:
+        report_payload["pixel_region_refinement"] = pixel_refinement
+        print(
+            "[proven-extract] pixel-boundary refinement replaced "
+            f"{pixel_refinement['changed']} broad semantic region(s) with proven card bounds",
+            flush=True,
+        )
     if coverage_guards:
         report_payload["wrapper_release_coverage_guards"] = coverage_guards
     final_qa_summary = selected_final_qa_summary
@@ -9121,7 +9140,12 @@ def _resolve_job_artifacts(job_id: str):
     return original_path, case_video, case_plan, negative_profile, work_dir
 
 
-def run_fix_segments_job(job_id: str, segments: list[dict], force_recompose: bool = False) -> None:
+def run_fix_segments_job(
+    job_id: str,
+    segments: list[dict],
+    force_recompose: bool = False,
+    artifact_binding: dict | None = None,
+) -> None:
     """Partially re-extract user-marked bad time ranges and recompose the final video.
 
     Segments is a list of {"start": float, "end": float, "issue_type": str}.
@@ -9150,16 +9174,47 @@ def run_fix_segments_job(job_id: str, segments: list[dict], force_recompose: boo
         _update_fix_state(job_id, {"status": "failed", "error": "Plan file not found"})
         return
 
+    manual_segments = [segment for segment in segments if segment.get("regions_norm")]
+    if manual_segments and not manual_binding_matches(artifact_binding, original_path, case_plan):
+        _update_fix_state(
+            job_id,
+            {
+                "status": "failed",
+                "error": "Manual B-roll evidence no longer matches the source and plan. Reload before retrying.",
+            },
+        )
+        return
+
     fix_dir = work_dir / "fix_segments"
     fix_dir.mkdir(parents=True, exist_ok=True)
 
-    seg_states = [{"start": s["start"], "end": s["end"], "issue_type": s.get("issue_type", ""), "status": "pending", "issues_found": 0} for s in segments]
+    manual_evidence_path: Path | None = None
+    if manual_segments:
+        manual_evidence_path = fix_dir / "manual_broll_evidence.json"
+        write_manual_broll_evidence(
+            manual_evidence_path,
+            job_id=job_id,
+            binding=manual_artifact_binding(original_path, case_plan),
+            segments=segments,
+        )
+
+    seg_states = [{"start": s["start"], "end": s["end"], "issue_type": s.get("issue_type", ""), "region_count": len(s.get("regions_norm") or []), "status": "pending", "issues_found": 0} for s in segments]
     _update_fix_state(job_id, {"status": "processing", "progress": 5, "segments": seg_states})
 
     # Step 1: Run targeted audit on each segment window
     all_audit_issues: list[dict] = []
     audit_errors: list[str] = []
     for i, seg in enumerate(segments):
+        if seg.get("regions_norm"):
+            seg_states[i]["status"] = "applying_annotation"
+            seg_states[i]["issues_found"] = 1
+            all_audit_issues.append(manual_issue(seg))
+            _update_fix_state(
+                job_id,
+                {"segments": seg_states, "progress": 5 + int((i + 1) / len(segments) * 40)},
+            )
+            seg_states[i]["status"] = "done"
+            continue
         seg_states[i]["status"] = "auditing"
         _update_fix_state(job_id, {"segments": seg_states, "progress": 5 + int(i / len(segments) * 40)})
 
@@ -9291,11 +9346,11 @@ def run_fix_segments_job(job_id: str, segments: list[dict], force_recompose: boo
         repaired_plan_path = case_plan
         _update_fix_state(job_id, {"progress": 75})
 
-    # A creator repair is not accepted merely because a plan file changed.
-    # Re-audit the complete repaired extraction before recomposition; provider
-    # failures and any remaining creator identity/profile/follow issue fail
-    # closed for protected Remix sources.
-    if protected_handles:
+    # A manual rectangle is operator authority over *what belongs inside the
+    # B-roll*, not permission to publish a dirty edge. Re-audit the complete
+    # repaired extraction with the exact hash-bound evidence attached. Creator
+    # cleanup repairs retain this same full-video fail-closed verification.
+    if protected_handles or manual_evidence_path is not None:
         verification_dir = fix_dir / "creator_verification"
         verification_dir.mkdir(parents=True, exist_ok=True)
         verification_args = [
@@ -9310,6 +9365,8 @@ def run_fix_segments_job(job_id: str, segments: list[dict], force_recompose: boo
         ]
         if negative_profile and negative_profile.exists():
             verification_args.extend(["--negative-profile", str(negative_profile)])
+        if manual_evidence_path is not None:
+            verification_args.extend(["--manual-region-evidence", str(manual_evidence_path)])
         try:
             verification_stdout = run_process(verification_args)
             verification_payload = json.loads(verification_stdout or "{}")
@@ -9332,6 +9389,16 @@ def run_fix_segments_job(job_id: str, segments: list[dict], force_recompose: boo
                 {
                     "status": "failed",
                     "error": "Creator profile, handle, Follow prompt, or watermark remains after repair.",
+                },
+            )
+            return
+        if manual_evidence_path is not None and list(verification_qa.get("issues") or []):
+            _update_fix_state(
+                job_id,
+                {
+                    "status": "failed",
+                    "error": "Fresh QA still found leakage or lost material outside the operator-marked B-roll rectangles.",
+                    "verification_issues": list(verification_qa.get("issues") or [])[:20],
                 },
             )
             return

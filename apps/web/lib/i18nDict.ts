@@ -267,6 +267,7 @@ export const ZH_DICT: Record<string, string> = {
   Stop: "停止",
   Retry: "重试",
   "Fix segments": "修复片段",
+  "Mark B-roll regions": "人工标注 B-roll 区域",
   Delete: "删除",
   "Hide details": "隐藏详情",
   "Show details": "显示详情",

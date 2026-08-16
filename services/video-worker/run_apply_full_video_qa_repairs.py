@@ -467,18 +467,27 @@ def main() -> int:
             keyframes = []
             issue_start = float(guarded.get("start", 0.0))
             issue_end = float(guarded.get("end", issue_start))
+            manual_operator_annotation = guarded.get("manual_operator_annotation") is True
             for keyframe in list(guarded.get("suggested_regions_keyframes") or []):
                 if not isinstance(keyframe, dict):
                     continue
+                proposed_regions = [
+                    dict(region)
+                    for region in list(keyframe.get("regions_norm") or [])
+                    if isinstance(region, dict)
+                ]
                 keyframes.append(
                     {
                         **keyframe,
-                        "regions_norm": clamp_regions_with_negative_profile(
-                            [
-                                dict(region)
-                                for region in list(keyframe.get("regions_norm") or [])
-                                if isinstance(region, dict)
-                            ],
+                        # Exact operator boxes are the escape hatch for a
+                        # false-positive subtitle/character/gameplay profile.
+                        # Re-clamping them with that same profile would erase
+                        # the correction. Bounds, hard-ad scoping, source/plan
+                        # hashes, fresh render, and fresh full QA still apply.
+                        "regions_norm": proposed_regions
+                        if manual_operator_annotation
+                        else clamp_regions_with_negative_profile(
+                            proposed_regions,
                             issue_start=issue_start,
                             issue_end=issue_end,
                             subtitle_tracks=subtitle_tracks,

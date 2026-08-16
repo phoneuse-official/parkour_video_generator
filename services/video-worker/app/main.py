@@ -154,7 +154,7 @@ from .remix_sources import (
     instagram_source_key,
     normalize_instagram_handle,
 )
-from .pipeline import committed_creator_sanitized_source, creator_sanitization_preappended_hard_ad, ffprobe_duration, render_batch_variant_job, render_soft_ad_job, resumable_subtitle_base_video_for_row, resolve_batch_case_artifacts, resume_subtitle_render_job, run_fix_segments_job, source_identity_handles, start_worker, stop_job, trigger_queue
+from .pipeline import _resolve_job_artifacts, committed_creator_sanitized_source, creator_sanitization_preappended_hard_ad, ffprobe_duration, render_batch_variant_job, render_soft_ad_job, resumable_subtitle_base_video_for_row, resolve_batch_case_artifacts, resume_subtitle_render_job, run_fix_segments_job, source_identity_handles, start_worker, stop_job, trigger_queue
 from .schemas import (
     BatchVariantsRequest,
     EditorStateRequest,
@@ -198,6 +198,7 @@ from .batch_master_snapshot import (
     batch_master_snapshot_work_dir,
     restore_batch_master_work_dir,
 )
+from .broll_manual_annotations import artifact_binding, normalize_segments
 from .storage_cleanup import (
     cleanup_completed_job_cache,
     cleanup_runtime_storage,
@@ -4720,25 +4721,146 @@ def fix_page() -> str:
     return (STATIC_DIR / "fix.html").read_text(encoding="utf-8")
 
 
-@app.post("/api/jobs/{job_id}/fix-segments")
-def fix_segments(job_id: str, request: FixSegmentsRequest) -> dict[str, Any]:
+def _fix_editor_row(job_id: str):
     row = get_job_row(job_id)
     if row is None:
         raise HTTPException(status_code=404, detail="Job not found.")
-    if str(row["status"] or "") != "COMPLETED":
-        raise HTTPException(status_code=400, detail="Only completed jobs can be fixed.")
     if str(row["project_mode"] or "growth") != "growth":
         raise HTTPException(status_code=400, detail="Fix segments is only available for Growth mode jobs.")
-    segments = [s for s in request.segments if isinstance(s, dict) and "start" in s and "end" in s]
-    if not segments:
-        raise HTTPException(status_code=400, detail="No valid segments provided.")
+    status = str(row["status"] or "")
+    if status == "COMPLETED":
+        return row
+    error = str(row["error_message"] or "") if "error_message" in row.keys() else ""
+    if status == "FAILED" and re.search(
+        r"B-roll extraction QA|background_leak|missing_material|overtrimmed|subtitle_leak|character_leak|wrong_region|undertrimmed",
+        error,
+        re.IGNORECASE,
+    ):
+        return row
+    raise HTTPException(
+        status_code=400,
+        detail="Only completed jobs or B-roll QA failures can be opened in the Fix Editor.",
+    )
+
+
+def _fix_context_issues(work_dir: Path) -> list[dict[str, Any]]:
+    if not work_dir.exists():
+        return []
+    reports = sorted(
+        (
+            path
+            for path in work_dir.glob("**/*.json")
+            if "qa" in path.name.lower() or "audit" in path.name.lower()
+        ),
+        key=lambda path: path.stat().st_mtime,
+        reverse=True,
+    )
+    issues: list[dict[str, Any]] = []
+    seen: set[tuple[float, float, str]] = set()
+    for report in reports[:20]:
+        try:
+            payload = json.loads(report.read_text(encoding="utf-8") or "{}")
+        except Exception:
+            continue
+        for issue in list(payload.get("issues") or []):
+            if not isinstance(issue, dict):
+                continue
+            try:
+                start = round(float(issue.get("start") or 0.0), 3)
+                end = round(float(issue.get("end") or start), 3)
+            except (TypeError, ValueError):
+                continue
+            issue_type = str(issue.get("type") or "").strip().lower()
+            if issue_type not in {
+                "background_leak",
+                "character_leak",
+                "missing_material",
+                "overtrimmed",
+                "subtitle_leak",
+                "undertrimmed",
+                "wrong_region",
+            }:
+                continue
+            identity = (start, end, issue_type)
+            if identity in seen:
+                continue
+            seen.add(identity)
+            issues.append(
+                {
+                    "start": start,
+                    "end": end,
+                    "issue_type": issue_type,
+                    "description": str(issue.get("description") or "")[:500],
+                    "severity": str(issue.get("severity") or ""),
+                }
+            )
+            if len(issues) >= 30:
+                return issues
+    return issues
+
+
+@app.get("/api/jobs/{job_id}/fix-context")
+def fix_context(job_id: str) -> dict[str, Any]:
+    row = _fix_editor_row(job_id)
+    original_path, case_video, case_plan, _negative_profile, work_dir = _resolve_job_artifacts(job_id)
+    if not original_path or not original_path.is_file():
+        raise HTTPException(status_code=409, detail="Creator-sanitized source is unavailable.")
+    if not case_video or not case_video.is_file() or not case_plan or not case_plan.is_file():
+        raise HTTPException(status_code=409, detail="The extraction plan needed for repair is unavailable.")
+    return {
+        "jobId": job_id,
+        "title": str(row["title"] or job_id),
+        "status": str(row["status"] or ""),
+        "durationSec": ffprobe_duration(original_path),
+        "sourceUrl": f"/api/jobs/{job_id}/fix-source",
+        "artifactBinding": artifact_binding(original_path, case_plan),
+        "qaIssues": _fix_context_issues(work_dir),
+    }
+
+
+@app.get("/api/jobs/{job_id}/fix-source")
+def fix_source(job_id: str) -> FileResponse:
+    _fix_editor_row(job_id)
+    original_path, _case_video, _case_plan, _negative_profile, _work_dir = _resolve_job_artifacts(job_id)
+    if not original_path or not original_path.is_file():
+        raise HTTPException(status_code=404, detail="Creator-sanitized source is unavailable.")
+    return FileResponse(
+        str(original_path),
+        media_type="video/mp4",
+        headers={"Cache-Control": "private, no-store", "Accept-Ranges": "bytes"},
+    )
+
+
+@app.post("/api/jobs/{job_id}/fix-segments")
+def fix_segments(job_id: str, request: FixSegmentsRequest) -> dict[str, Any]:
+    _fix_editor_row(job_id)
+    original_path, _case_video, case_plan, _negative_profile, _work_dir = _resolve_job_artifacts(job_id)
+    if not original_path or not original_path.is_file() or not case_plan or not case_plan.is_file():
+        raise HTTPException(status_code=409, detail="Repair artifacts are unavailable.")
+    try:
+        segments = normalize_segments(
+            request.segments,
+            duration_sec=ffprobe_duration(original_path),
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    has_manual_regions = any(segment.get("regions_norm") for segment in segments)
+    if has_manual_regions and request.artifact_binding != artifact_binding(original_path, case_plan):
+        raise HTTPException(
+            status_code=409,
+            detail="The source or extraction plan changed while you were annotating. Reload before submitting.",
+        )
     # Persist initial fix state
     fix_state = {"status": "processing", "progress": 0, "segments": [
-        {"start": s["start"], "end": s["end"], "issue_type": s.get("issue_type", ""), "status": "pending", "issues_found": 0}
+        {"start": s["start"], "end": s["end"], "issue_type": s.get("issue_type", ""), "region_count": len(s.get("regions_norm") or []), "status": "pending", "issues_found": 0}
         for s in segments
     ]}
     update_job(job_id, {"fix_state_json": json.dumps(fix_state, ensure_ascii=False)})
-    threading.Thread(target=run_fix_segments_job, args=(job_id, segments, request.force_recompose), daemon=True).start()
+    threading.Thread(
+        target=run_fix_segments_job,
+        args=(job_id, segments, request.force_recompose, request.artifact_binding),
+        daemon=True,
+    ).start()
     return {"ok": True, "jobId": job_id, "segmentCount": len(segments)}
 
 

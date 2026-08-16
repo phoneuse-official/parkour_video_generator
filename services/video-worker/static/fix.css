@@ -26,6 +26,25 @@
   display: block;
   object-fit: contain;
 }
+#regionCanvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+#regionCanvas.drawing {
+  pointer-events: auto;
+  cursor: crosshair;
+  background: rgba(0, 0, 0, 0.04);
+}
+.fix-region-help {
+  margin: 0;
+  padding: 9px 12px 2px;
+  color: #8f9bac;
+  font-size: 12px;
+  line-height: 1.5;
+}
 .fix-time-display {
   display: flex;
   align-items: center;
@@ -86,6 +105,32 @@
   border: 1px solid #2e2e2e;
   border-radius: 8px;
   padding: 8px 12px;
+}
+.fix-segment-item.has-regions {
+  border-color: rgba(54, 211, 153, 0.5);
+}
+.fix-region-count {
+  color: #61d5a1;
+  font-size: 11px;
+  white-space: nowrap;
+}
+.fix-region-draw,
+.fix-region-clear {
+  border: 1px solid #445064;
+  border-radius: 5px;
+  background: transparent;
+  color: #c6d0dd;
+  font-size: 11px;
+  padding: 4px 7px;
+  cursor: pointer;
+}
+.fix-region-draw.active {
+  border-color: #61d5a1;
+  color: #61d5a1;
+}
+.fix-region-clear:disabled {
+  opacity: 0.35;
+  cursor: default;
 }
 .fix-segment-time {
   font-size: 13px;

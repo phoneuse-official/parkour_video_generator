@@ -100,6 +100,17 @@ function remixErrorSummaryForUi(errorMessage?: string) {
   return summarizeRemixJobError(trimmed);
 }
 
+function canOpenBrollFixEditor(job: Job): boolean {
+  return (
+    job.status === "FAILED" &&
+    job.projectMode === "growth" &&
+    !job.parentJobId &&
+    /B-roll extraction QA|background_leak|missing_material|overtrimmed|subtitle_leak|character_leak|wrong_region|undertrimmed/i.test(
+      job.errorMessage ?? "",
+    )
+  );
+}
+
 type CompactRemixJobRowProps = {
   job: Job;
   selected: boolean;
@@ -141,6 +152,7 @@ export function CompactRemixJobRow({
   const progress = Math.max(0, Math.min(100, job.progress));
   const variantJob = isVariantJob(job);
   const showPrimaryCreateVariants = job.status === "COMPLETED" && !variantJob;
+  const brollFixable = canOpenBrollFixEditor(job);
 
   return (
     <div
@@ -299,7 +311,7 @@ export function CompactRemixJobRow({
                     {t("Top up this batch")}
                   </DropdownMenu.Item>
                 )}
-                {job.status === "COMPLETED" &&
+                {(job.status === "COMPLETED" || brollFixable) &&
                   job.projectMode === "growth" &&
                   !job.parentJobId && (
                     <DropdownMenu.Item asChild>
@@ -310,7 +322,7 @@ export function CompactRemixJobRow({
                         className="inline-flex h-11 cursor-pointer items-center gap-2 rounded-[10px] px-2.5 text-xs font-semibold outline-none hover:bg-white/[0.05] focus:bg-white/[0.05] [.light_&]:hover:bg-[#F4F6F8] [.light_&]:focus:bg-[#F4F6F8] lg:h-10"
                       >
                         <Wrench className="h-3.5 w-3.5" aria-hidden="true" />
-                        {t("Fix segments")}
+                        {t(brollFixable ? "Mark B-roll regions" : "Fix segments")}
                       </a>
                     </DropdownMenu.Item>
                   )}
@@ -353,6 +365,19 @@ export function CompactRemixJobRow({
               <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
               {t("Retry")}
             </button>
+            {brollFixable && (
+              <a
+                data-spatial-control
+                data-spatial-button="glass"
+                href={videoWorkerApi.fixUi(job.id)}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex min-h-11 items-center gap-1.5 rounded-[10px] border border-[#61D5A1]/40 px-2.5 py-1.5 text-xs font-semibold text-[#61D5A1] hover:bg-[#61D5A1]/10 lg:min-h-9"
+              >
+                <Wrench className="h-3.5 w-3.5" aria-hidden="true" />
+                {t("Mark B-roll regions")}
+              </a>
+            )}
             {errorSummary.canShowDetails && (
               <button
                 data-spatial-control

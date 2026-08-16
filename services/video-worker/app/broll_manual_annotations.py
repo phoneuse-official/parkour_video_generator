@@ -1,0 +1,183 @@
+"""Validation and evidence helpers for operator-authored B-roll rectangles."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import math
+from pathlib import Path
+from typing import Any
+
+
+MANUAL_BROLL_ANNOTATION_VERSION = 1
+FIXABLE_BROLL_ISSUE_TYPES = {
+    "background_leak",
+    "character_leak",
+    "missing_material",
+    "overtrimmed",
+    "subtitle_leak",
+    "undertrimmed",
+    "wrong_region",
+}
+
+
+def sha256_file(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def artifact_binding(source: Path, plan: Path) -> dict[str, Any]:
+    return {
+        "version": MANUAL_BROLL_ANNOTATION_VERSION,
+        "sourceSha256": sha256_file(source),
+        "sourceBytes": source.stat().st_size,
+        "planSha256": sha256_file(plan),
+        "planBytes": plan.stat().st_size,
+    }
+
+
+def binding_matches(binding: dict[str, Any] | None, source: Path, plan: Path) -> bool:
+    if not isinstance(binding, dict):
+        return False
+    expected = artifact_binding(source, plan)
+    return all(binding.get(key) == expected[key] for key in expected)
+
+
+def _number(value: object, label: str) -> float:
+    try:
+        parsed = float(value)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"{label} must be numeric") from exc
+    if not math.isfinite(parsed):
+        raise ValueError(f"{label} must be finite")
+    return parsed
+
+
+def normalize_regions(regions: object) -> list[dict[str, Any]]:
+    if not isinstance(regions, list):
+        return []
+    normalized: list[dict[str, Any]] = []
+    for index, raw in enumerate(regions):
+        if not isinstance(raw, dict):
+            raise ValueError(f"region {index + 1} must be an object")
+        if str(raw.get("shape") or "rect").strip().lower() != "rect":
+            raise ValueError("manual B-roll annotations currently support rectangles only")
+        x = _number(raw.get("x"), "region x")
+        y = _number(raw.get("y"), "region y")
+        width = _number(raw.get("w"), "region width")
+        height = _number(raw.get("h"), "region height")
+        if x < 0.0 or y < 0.0 or width <= 0.0 or height <= 0.0:
+            raise ValueError("manual B-roll rectangles must have positive in-frame bounds")
+        if x + width > 1.000001 or y + height > 1.000001:
+            raise ValueError("manual B-roll rectangles must stay inside the source frame")
+        if width < 0.01 or height < 0.01 or width * height < 0.0004:
+            raise ValueError("manual B-roll rectangle is too small to verify")
+        normalized.append(
+            {
+                "shape": "rect",
+                "x": round(x, 6),
+                "y": round(y, 6),
+                "w": round(width, 6),
+                "h": round(height, 6),
+                "manual_broll_region": True,
+                "manual_annotation_version": MANUAL_BROLL_ANNOTATION_VERSION,
+            }
+        )
+    if len(normalized) > 8:
+        raise ValueError("a marked interval may contain at most 8 B-roll rectangles")
+    return normalized
+
+
+def normalize_segments(
+    segments: list[dict[str, Any]],
+    *,
+    duration_sec: float,
+) -> list[dict[str, Any]]:
+    normalized: list[dict[str, Any]] = []
+    for index, raw in enumerate(segments):
+        if not isinstance(raw, dict):
+            continue
+        start = _number(raw.get("start"), "segment start")
+        end = _number(raw.get("end"), "segment end")
+        if start < 0.0 or end <= start or end > duration_sec + 0.05:
+            raise ValueError(f"segment {index + 1} is outside the source timeline")
+        issue_type = str(raw.get("issue_type") or "").strip().lower()
+        regions = normalize_regions(raw.get("regions_norm"))
+        if regions and issue_type not in FIXABLE_BROLL_ISSUE_TYPES:
+            issue_type = "wrong_region"
+        normalized.append(
+            {
+                "start": round(start, 3),
+                "end": round(end, 3),
+                "issue_type": issue_type,
+                "regions_norm": regions,
+            }
+        )
+    if not normalized:
+        raise ValueError("No valid segments provided")
+    if len(normalized) > 20:
+        raise ValueError("at most 20 repair intervals may be submitted at once")
+    return normalized
+
+
+def manual_issue(segment: dict[str, Any]) -> dict[str, Any]:
+    start = float(segment["start"])
+    end = float(segment["end"])
+    regions = list(segment.get("regions_norm") or [])
+    if not regions:
+        raise ValueError("manual issue requires at least one annotated B-roll rectangle")
+    return {
+        "start": start,
+        "end": end,
+        "severity": "high",
+        "type": str(segment.get("issue_type") or "wrong_region"),
+        "description": "Operator marked the exact intended B-roll pixels for this interval.",
+        "material_present": True,
+        "background_present": False,
+        "material_integrity_score": 100,
+        "background_leak_score": 0,
+        "safe_to_apply": True,
+        "suggested_action": "adjust_regions",
+        "suggested_regions_keyframes": [
+            {"t": start, "regions_norm": regions},
+            {"t": end, "regions_norm": regions},
+        ],
+        "manual_operator_annotation": True,
+        "manual_annotation_version": MANUAL_BROLL_ANNOTATION_VERSION,
+    }
+
+
+def write_evidence(
+    path: Path,
+    *,
+    job_id: str,
+    binding: dict[str, Any],
+    segments: list[dict[str, Any]],
+) -> dict[str, Any]:
+    payload = {
+        "version": MANUAL_BROLL_ANNOTATION_VERSION,
+        "jobId": job_id,
+        "artifactBinding": binding,
+        "segments": [segment for segment in segments if segment.get("regions_norm")],
+    }
+    canonical = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    payload["annotationSha256"] = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    staged = path.with_suffix(path.suffix + ".tmp")
+    staged.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+    staged.replace(path)
+    return payload
+
+
+__all__ = [
+    "FIXABLE_BROLL_ISSUE_TYPES",
+    "MANUAL_BROLL_ANNOTATION_VERSION",
+    "artifact_binding",
+    "binding_matches",
+    "manual_issue",
+    "normalize_segments",
+    "write_evidence",
+]
