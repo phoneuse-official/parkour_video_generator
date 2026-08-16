@@ -602,7 +602,7 @@ def prefer_dense_repairs(
             # can still be removed precisely.
             consumed_context_dense_ids.update(
                 id(dense)
-                for dense in overlapping_dense
+                for dense in overlapping_dense_geometry
                 if str(dense.get("suggested_action") or "").strip().lower()
                 in {"adjust_regions", "keep_regions"}
             )

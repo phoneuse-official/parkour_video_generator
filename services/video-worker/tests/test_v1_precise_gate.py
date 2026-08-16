@@ -191,6 +191,53 @@ class V1PreciseGateTests(unittest.TestCase):
 
         self.assertEqual(preferred, [final_issue, transition_issue])
 
+    def test_broad_background_contraction_consumes_overlapping_dense_overtrim_expansion(self) -> None:
+        final_issue = {
+            "type": "background_leak",
+            "start": 69.0,
+            "end": 72.0,
+            "severity": "high",
+            "suggested_action": "adjust_regions",
+            "suggested_regions_keyframes": [
+                {
+                    "t": 70.5,
+                    "regions_norm": [
+                        {"shape": "rect", "x": 0.06, "y": 0.1, "w": 0.88, "h": 0.22}
+                    ],
+                }
+            ],
+        }
+        conflicting_dense_overtrim = {
+            "type": "overtrimmed",
+            "start": 70.795,
+            "end": 70.955,
+            "severity": "medium",
+            "suggested_action": "adjust_regions",
+            "safe_to_apply": True,
+            "material_present": True,
+            "background_present": False,
+            "suggested_regions_keyframes": [
+                {
+                    "t": 70.795,
+                    "regions_norm": [
+                        {"shape": "rect", "x": 0.018, "y": 0.088, "w": 0.964, "h": 0.288}
+                    ],
+                },
+                {
+                    "t": 70.955,
+                    "regions_norm": [
+                        {"shape": "rect", "x": 0.018, "y": 0.088, "w": 0.964, "h": 0.288}
+                    ],
+                },
+            ],
+        }
+
+        preferred = precise_v1.prefer_dense_repairs(
+            [final_issue], [conflicting_dense_overtrim]
+        )
+
+        self.assertEqual(preferred, [final_issue])
+
     def test_dense_geometry_supersedes_broad_full_video_crop_guess(self) -> None:
         final_issues = [
             {
