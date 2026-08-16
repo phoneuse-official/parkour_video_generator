@@ -903,7 +903,7 @@ function renderJobs() {
     const isVariant = Boolean(job.parentJobId);
     const isFixableBrollFailure = job.status === "FAILED" &&
       job.projectMode === "growth" && !isVariant &&
-      /B-roll extraction QA|background_leak|missing_material|overtrimmed|subtitle_leak|character_leak|wrong_region|undertrimmed/i.test(job.errorMessage || "");
+      /B-roll extraction QA|background(?:_|[ -])leak(?:age|s)?|character(?:_|[ -])leak(?:s)?|subtitle(?:_|[ -])leak(?:s|age)?|missing(?:_|[ -])material|overtrimmed|undertrimmed|wrong(?:_|[ -])region/i.test(job.errorMessage || "");
     if (job.status === "COMPLETED") {
       if (job.projectMode === "ad") {
         actionSpecs.push({ key: "edit", label: "Edit", className: "action-btn" });

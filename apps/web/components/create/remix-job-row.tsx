@@ -105,7 +105,7 @@ function canOpenBrollFixEditor(job: Job): boolean {
     job.status === "FAILED" &&
     job.projectMode === "growth" &&
     !job.parentJobId &&
-    /B-roll extraction QA|background_leak|missing_material|overtrimmed|subtitle_leak|character_leak|wrong_region|undertrimmed/i.test(
+    /B-roll extraction QA|background(?:_|[ -])leak(?:age|s)?|character(?:_|[ -])leak(?:s)?|subtitle(?:_|[ -])leak(?:s|age)?|missing(?:_|[ -])material|overtrimmed|undertrimmed|wrong(?:_|[ -])region/i.test(
       job.errorMessage ?? "",
     )
   );
