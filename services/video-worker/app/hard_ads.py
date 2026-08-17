@@ -29,39 +29,45 @@ HARD_AD_MAX_PIXELS = 4096 * 2160
 INTERVIEWCODER_HARD_AD_REMIX_VERSION = 2
 INTERVIEWCODER_HARD_AD_BROLL_VERSION = 1
 CLUELY_HARD_AD_REMIX_VERSION = 1
-CLUELY_HARD_AD_BROLL_VERSION = 3
+CLUELY_HARD_AD_BROLL_VERSION = 5
 CLUELY_HARD_AD_ID = "ad_cluely_v1"
 CLUELY_HARD_AD_FILENAME = "ad_cluely_v1_cluely-hard-ad-v1.mp4"
 CLUELY_HARD_AD_MANIFEST_FILENAME = "ad_cluely_v1_manifest.json"
 CLUELY_HARD_AD_SOURCE_SHA256 = (
-    "2b10200e1de8b61c8b95600d626e7fb26729a6daebdcf90be1bc6507b3d5862b"
+    "dcd241467052a7a75cb85e81f7fcee32a4014ce7f843be56d4bd3eab2645b3ef"
 )
-CLUELY_HARD_AD_VISUAL_STRATEGY = "curated_cluely_broll_timeline_recomposition_v2"
+CLUELY_HARD_AD_VISUAL_STRATEGY = "curated_cluely_broll_timeline_recomposition_v4"
 CLUELY_HARD_AD_COUPON = {"code": "CLUELYPETER20", "discount": "20% OFF"}
-# These crop rectangles are bound to the bundled, reviewed source hash above.
-# They extract only the three clean product/coupon panels; the surrounding
-# dark stage is not B-roll and is replaced by the normal Remix background.
+# Cluely follows the same durable-asset contract as InterviewCoder: TTS and
+# reviewed product B-roll are separate inputs. Runtime rendering must never
+# re-extract these assets from the composed hard-ad carrier video.
+CLUELY_HARD_AD_BROLL_DIRNAME = "cluely-v1-broll"
 CLUELY_HARD_AD_BROLL_SPECS = (
     {
-        "id": "reviewed_assist_live_flow",
+        "id": "official_whole_product_demo",
         "mediaType": "video",
-        "sourceStartSec": 0.0,
-        "sourceEndSec": 5.785,
-        "crop": {"x": 40, "y": 650, "width": 1000, "height": 620},
+        "filename": "01-official-product-demo.mp4",
+        "sha256": "ee87e1e0f338fbcd4d43aa4ded7304c103cc8f00c2a54cf25b87a76778859c40",
+        # Stewie asks the question over Minecraft alone. Product visuals begin
+        # only when Peter starts answering.
+        "targetStartSec": 2.463,
+        "targetEndSec": 5.785,
     },
     {
         "id": "official_meeting_notes_ui",
         "mediaType": "image",
-        "sourceStartSec": 5.785,
-        "sourceEndSec": 8.766,
-        "crop": {"x": 40, "y": 668, "width": 1000, "height": 584},
+        "filename": "02-official-meeting-notes.png",
+        "sha256": "2edbde07e6a1d7405a04127e410693e0157c3745bb3f5751f25d046d06e81315",
+        "targetStartSec": 5.785,
+        "targetEndSec": 8.766,
     },
     {
         "id": "deterministic_coupon_card",
         "mediaType": "image",
-        "sourceStartSec": 8.766,
-        "sourceEndSec": 11.167,
-        "crop": {"x": 40, "y": 367, "width": 1000, "height": 1186},
+        "filename": "03-discount-code-card.png",
+        "sha256": "de48b7a46334b1632d988e74a6fb00f0831ab9c6c45935521ef6d2997367b21f",
+        "targetStartSec": 8.766,
+        "targetEndSec": 11.167,
     },
 )
 # The crop rectangles below were frame-by-frame authored for exactly this
@@ -165,6 +171,16 @@ def ensure_hard_ads() -> None:
                 shutil.copy2(bundled_video, runtime_video)
             if not runtime_manifest.is_file() or _sha256(runtime_manifest) != _sha256(bundled_manifest):
                 shutil.copy2(bundled_manifest, runtime_manifest)
+            bundled_broll_dir = bundled_dir / "broll"
+            runtime_broll_dir = HARD_ADS_DIR / CLUELY_HARD_AD_BROLL_DIRNAME
+            runtime_broll_dir.mkdir(parents=True, exist_ok=True)
+            for spec in CLUELY_HARD_AD_BROLL_SPECS:
+                bundled_asset = bundled_broll_dir / str(spec["filename"])
+                runtime_asset = runtime_broll_dir / str(spec["filename"])
+                if not bundled_asset.is_file() or _sha256(bundled_asset) != str(spec["sha256"]):
+                    raise RuntimeError(f"Bundled Cluely B-roll asset failed validation: {bundled_asset}")
+                if not runtime_asset.is_file() or _sha256(runtime_asset) != str(spec["sha256"]):
+                    shutil.copy2(bundled_asset, runtime_asset)
             meta = probe_video(runtime_video)
             now = _now_iso()
             record = next((item for item in ads if str(item.get("id") or "") == CLUELY_HARD_AD_ID), None)
@@ -631,12 +647,13 @@ def _read_valid_cluely_broll_package(
             if (
                 spec is None
                 or str(row.get("mediaType") or "") != str(spec["mediaType"])
-                or dict(row.get("crop") or {}) != dict(spec["crop"])
-                or float(row.get("sourceStartSec", -1.0)) != float(spec["sourceStartSec"])
-                or float(row.get("sourceEndSec", -1.0)) != float(spec["sourceEndSec"])
+                or str(row.get("filename") or "") != str(spec["filename"])
+                or float(row.get("targetStartSec", -1.0)) != float(spec["targetStartSec"])
+                or float(row.get("targetEndSec", -1.0)) != float(spec["targetEndSec"])
                 or asset.parent.resolve() != package_dir.resolve()
                 or not asset.is_file()
                 or asset.stat().st_size <= 1024
+                or str(row.get("sha256") or "") != str(spec["sha256"])
                 or str(row.get("sha256") or "") != _sha256(asset)
             ):
                 return None
@@ -650,7 +667,7 @@ def _prepare_cluely_broll_package(
     ad: dict[str, Any],
     source: Path,
 ) -> dict[str, Any]:
-    """Extract the three reviewed Cluely panels into durable clean assets."""
+    """Materialize the three reviewed Cluely assets without re-extraction."""
 
     if _sha256(source) != CLUELY_HARD_AD_SOURCE_SHA256:
         raise RuntimeError(
@@ -666,36 +683,16 @@ def _prepare_cluely_broll_package(
         staged_dir.mkdir(parents=True, exist_ok=False)
         try:
             rows: list[dict[str, Any]] = []
-            for index, spec in enumerate(CLUELY_HARD_AD_BROLL_SPECS, start=1):
-                media_type = str(spec["mediaType"])
-                output = staged_dir / f"{index:02d}-{spec['id']}{'.png' if media_type == 'image' else '.mp4'}"
-                crop = dict(spec["crop"])
-                crop_filter = (
-                    f"crop={int(crop['width'])}:{int(crop['height'])}:"
-                    f"{int(crop['x'])}:{int(crop['y'])},setsar=1"
-                )
-                if media_type == "image":
-                    command = [
-                        "ffmpeg", "-y", "-ss", f"{float(spec['sourceStartSec']):.3f}",
-                        "-i", str(source), "-frames:v", "1", "-vf", crop_filter, str(output),
-                    ]
-                else:
-                    duration = float(spec["sourceEndSec"]) - float(spec["sourceStartSec"])
-                    command = [
-                        "ffmpeg", "-y", "-ss", f"{float(spec['sourceStartSec']):.3f}",
-                        "-i", str(source), "-t", f"{duration:.3f}", "-an", "-vf",
-                        f"{crop_filter},fps=30,format=yuv420p", "-c:v", "libx264",
-                        "-preset", "veryfast", "-crf", "18", "-pix_fmt", "yuv420p",
-                        "-movflags", "+faststart", str(output),
-                    ]
-                result = subprocess.run(command, capture_output=True, text=True, stdin=subprocess.DEVNULL)
-                if result.returncode != 0 or not output.is_file() or output.stat().st_size <= 1024:
-                    detail = (result.stderr or result.stdout or "").strip()
-                    raise RuntimeError(f"Cluely hard-ad B-roll extraction failed: {detail[-1200:]}")
+            runtime_assets = HARD_ADS_DIR / CLUELY_HARD_AD_BROLL_DIRNAME
+            for spec in CLUELY_HARD_AD_BROLL_SPECS:
+                input_asset = runtime_assets / str(spec["filename"])
+                output = staged_dir / str(spec["filename"])
+                if not input_asset.is_file() or _sha256(input_asset) != str(spec["sha256"]):
+                    raise RuntimeError(f"Reviewed Cluely B-roll asset is missing or changed: {input_asset}")
+                shutil.copy2(input_asset, output)
                 rows.append({
                     **spec,
                     "path": str((package_dir / output.name).resolve()),
-                    "sha256": _sha256(output),
                 })
             payload = {
                 "version": CLUELY_HARD_AD_BROLL_VERSION,
@@ -703,6 +700,7 @@ def _prepare_cluely_broll_package(
                 "adId": str(ad.get("id") or ""),
                 "sourceAdPath": str(source.resolve()),
                 "sourceAdSha256": CLUELY_HARD_AD_SOURCE_SHA256,
+                "materialization": "direct_reviewed_assets_no_source_reextraction",
                 "items": rows,
             }
             (staged_dir / HARD_AD_BROLL_PACKAGE_MANIFEST).write_text(
@@ -781,6 +779,17 @@ def _validate_cluely_hard_ad_remix_manifest(
     windows = [item for item in list(payload.get("productVisualWindows") or []) if isinstance(item, dict)]
     if len(windows) != len(CLUELY_HARD_AD_BROLL_SPECS):
         return {"ok": False, "reason": "Cluely hard ad lacks three product visual windows."}
+    for window, spec in zip(windows, CLUELY_HARD_AD_BROLL_SPECS, strict=True):
+        try:
+            if (
+                str(window.get("brollId") or "") != str(spec["id"])
+                or str(window.get("mediaType") or "") != str(spec["mediaType"])
+                or float(window.get("startSec", -1.0)) != float(spec["targetStartSec"])
+                or float(window.get("endSec", -1.0)) != float(spec["targetEndSec"])
+            ):
+                return {"ok": False, "reason": "Cluely product visual timeline changed from its reviewed speaker timing."}
+        except (TypeError, ValueError):
+            return {"ok": False, "reason": "Cluely product visual timeline is malformed."}
     output = Path(str(payload.get("remixedAdPath") or ""))
     try:
         if (
@@ -935,8 +944,9 @@ def _prepare_cluely_hard_ad_remix(
     work_dir: Path,
     job_id: str,
 ) -> Path:
-    """Re-author Cluely's three clean panels with a job-specific presentation.
+    """Re-author Cluely TTS with three durable, reviewed B-roll assets.
 
+    The source carrier supplies audio only; its pixels are not re-extracted.
     The voice/copy and official product panels remain source-accurate. Layout
     width and a bounded color treatment are deterministically keyed by job ID;
     variant rendering adds its own second presentation layer later. Therefore
@@ -974,8 +984,8 @@ def _prepare_cluely_hard_ad_remix(
     presentation = f"center-{render_width}-sat-{saturation:.2f}-contrast-{contrast:.2f}"
     product_windows = tuple(
         {
-            "startSec": float(item["sourceStartSec"]),
-            "endSec": duration if index == len(items) - 1 else float(item["sourceEndSec"]),
+            "startSec": float(item["targetStartSec"]),
+            "endSec": duration if index == len(items) - 1 else float(item["targetEndSec"]),
             "item": item,
         }
         for index, item in enumerate(items)

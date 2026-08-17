@@ -299,7 +299,7 @@ class InterviewCoderExtractedBrollTests(unittest.TestCase):
 
 
 class CluelyCuratedHardAdTests(unittest.TestCase):
-    def test_curated_cluely_ad_extracts_three_clean_assets_and_varies_by_job(self) -> None:
+    def test_curated_cluely_ad_uses_three_direct_assets_and_varies_by_job(self) -> None:
         from app import hard_ads
 
         bundled = WORKER_ROOT / "assets" / "hard_ads" / "cluely-v1"
@@ -316,11 +316,13 @@ class CluelyCuratedHardAdTests(unittest.TestCase):
         self.assertEqual(source_provenance["voiceDirection"]["speechSpeed"], 1.28)
         self.assertEqual(
             [row["role"] for row in source_provenance["visualWindows"]],
-            ["assist-live-flow", "meeting-notes-ui", "deterministic-coupon-card"],
+            ["whole-product-demo", "meeting-notes-ui", "deterministic-coupon-card"],
         )
+        self.assertEqual(source_provenance["officialSources"][0]["role"], "whole-product-demo")
+        self.assertEqual(source_provenance["visualWindows"][0]["startSec"], 2.463)
         self.assertEqual(
-            [row["sourceFrame"] for row in source_provenance["visualWindows"]],
-            [dict(spec["crop"]) for spec in hard_ads.CLUELY_HARD_AD_BROLL_SPECS],
+            [row["sha256"] for row in source_provenance["brollAssets"]],
+            [str(spec["sha256"]) for spec in hard_ads.CLUELY_HARD_AD_BROLL_SPECS],
         )
         with tempfile.TemporaryDirectory() as tmp_dir:
             root = Path(tmp_dir)
@@ -328,6 +330,8 @@ class CluelyCuratedHardAdTests(unittest.TestCase):
             provenance = root / hard_ads.CLUELY_HARD_AD_MANIFEST_FILENAME
             shutil.copy2(bundled / "cluely-hard-ad-v1.mp4", source)
             shutil.copy2(bundled / "manifest.json", provenance)
+            runtime_broll = root / hard_ads.CLUELY_HARD_AD_BROLL_DIRNAME
+            shutil.copytree(bundled / "broll", runtime_broll)
             ad = {
                 "id": hard_ads.CLUELY_HARD_AD_ID,
                 "filename": source.name,
@@ -356,7 +360,16 @@ class CluelyCuratedHardAdTests(unittest.TestCase):
                     self.assertEqual(len(manifest["productVisualWindows"]), 3)
                     self.assertEqual(
                         [row["startSec"] for row in manifest["productVisualWindows"]],
-                        [float(spec["sourceStartSec"]) for spec in hard_ads.CLUELY_HARD_AD_BROLL_SPECS],
+                        [float(spec["targetStartSec"]) for spec in hard_ads.CLUELY_HARD_AD_BROLL_SPECS],
+                    )
+                    self.assertEqual(
+                        manifest["productVisualWindows"][0]["startSec"],
+                        source_provenance["dialogue"][1]["startSec"],
+                    )
+                    package = json.loads(Path(manifest["brollPackagePath"]).read_text())
+                    self.assertEqual(
+                        package["materialization"],
+                        "direct_reviewed_assets_no_source_reextraction",
                     )
                     self.assertEqual(
                         manifest["visualStrategy"],
@@ -379,6 +392,20 @@ class CluelyCuratedHardAdTests(unittest.TestCase):
                 )
                 self.assertFalse(verdict["ok"])
                 self.assertIn("coupon", verdict["reason"].lower())
+
+                beta_manifest_path = hard_ads.hard_ad_master_remix_manifest_path(
+                    root / "job_cluely_beta"
+                )
+                tampered = json.loads(beta_manifest_path.read_text())
+                tampered["productVisualWindows"][0]["startSec"] = 0.0
+                beta_manifest_path.write_text(json.dumps(tampered))
+                verdict = hard_ads.validate_interviewcoder_hard_ad_remix_manifest(
+                    beta_manifest_path,
+                    ad_id=ad["id"],
+                    job_id="job_cluely_beta",
+                )
+                self.assertFalse(verdict["ok"])
+                self.assertIn("timeline", verdict["reason"].lower())
 
 
 class HardAdVariantTests(unittest.TestCase):

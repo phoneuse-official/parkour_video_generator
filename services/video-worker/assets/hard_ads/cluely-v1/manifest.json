@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "createdAt": "2026-08-17T09:11:46Z",
+  "createdAt": "2026-08-17T23:00:00Z",
   "adId": "ad_cluely_v1",
   "brand": "Cluely",
   "durationSec": 11.167,
@@ -44,9 +44,9 @@
   "officialSources": [
     {
       "url": "https://cluely.com/",
-      "sha256": "7749a1499a47f62a03540fa3b5393ef907f9bd8814160fc6182b26dfa2b1cca2",
-      "role": "assist-ui-reference",
-      "capture": "reviewed exact element screenshot; reference only, not rendered"
+      "sha256": "ee87e1e0f338fbcd4d43aa4ded7304c103cc8f00c2a54cf25b87a76778859c40",
+      "role": "whole-product-demo",
+      "capture": "reviewed exact homepage product-demo crop; meeting, people, Cluely overlay, and call controls retained together"
     },
     {
       "url": "https://cluely.com/_next/static/media/mobile-notes.5dc13f8d.png",
@@ -61,14 +61,14 @@
   ],
   "visualWindows": [
     {
-      "startSec": 0,
+      "startSec": 2.463,
       "endSec": 5.785,
-      "role": "assist-live-flow",
+      "role": "whole-product-demo",
       "sourceFrame": {
         "x": 40,
-        "y": 650,
+        "y": 620,
         "width": 1000,
-        "height": 620
+        "height": 680
       }
     },
     {
@@ -94,7 +94,27 @@
       }
     }
   ],
+  "brollAssets": [
+    {
+      "id": "official_whole_product_demo",
+      "mediaType": "video",
+      "path": "broll/01-official-product-demo.mp4",
+      "sha256": "ee87e1e0f338fbcd4d43aa4ded7304c103cc8f00c2a54cf25b87a76778859c40"
+    },
+    {
+      "id": "official_meeting_notes_ui",
+      "mediaType": "image",
+      "path": "broll/02-official-meeting-notes.png",
+      "sha256": "2edbde07e6a1d7405a04127e410693e0157c3745bb3f5751f25d046d06e81315"
+    },
+    {
+      "id": "deterministic_coupon_card",
+      "mediaType": "image",
+      "path": "broll/03-discount-code-card.png",
+      "sha256": "de48b7a46334b1632d988e74a6fb00f0831ab9c6c45935521ef6d2997367b21f"
+    }
+  ],
   "renderedVideo": "cluely-hard-ad-v1.mp4",
-  "renderedSha256": "2b10200e1de8b61c8b95600d626e7fb26729a6daebdcf90be1bc6507b3d5862b",
-  "strategy": "clean_assist_flow_plus_official_notes_and_coupon_v3"
+  "renderedSha256": "dcd241467052a7a75cb85e81f7fcee32a4014ce7f843be56d4bd3eab2645b3ef",
+  "strategy": "tts_plus_direct_reviewed_broll_assets_v5"
 }

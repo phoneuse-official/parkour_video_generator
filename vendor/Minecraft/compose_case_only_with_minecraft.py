@@ -2845,6 +2845,7 @@ class StandaloneBrollAssets:
         self.hard_ad_character_scale_multiplier = 1.0
         self.body_asset_frames = 0
         self.hard_ad_frames = 0
+        self.hard_ad_expected_frames = 0
         for raw in list(payload.get("items") or []):
             if not isinstance(raw, dict):
                 continue
@@ -2885,6 +2886,8 @@ class StandaloneBrollAssets:
             (2, "extracted_source_broll_timeline_recomposition_v1"): ["image", "video", "video"],
             (1, "curated_cluely_broll_timeline_recomposition_v1"): ["image", "image", "video"],
             (1, "curated_cluely_broll_timeline_recomposition_v2"): ["image", "image", "video"],
+            (1, "curated_cluely_broll_timeline_recomposition_v3"): ["image", "image", "video"],
+            (1, "curated_cluely_broll_timeline_recomposition_v4"): ["image", "image", "video"],
         }
         contract_key = (
             int(payload.get("version") or 0),
@@ -2931,7 +2934,13 @@ class StandaloneBrollAssets:
             timeline.append((start_rel, end_rel, asset))
         timeline.sort(key=lambda row: (row[0], row[1]))
         cursor = 0.0
-        for start_rel, end_rel, _asset in timeline:
+        allow_intro_without_product = contract_key == (
+            1,
+            "curated_cluely_broll_timeline_recomposition_v4",
+        )
+        for index, (start_rel, end_rel, _asset) in enumerate(timeline):
+            if index == 0 and allow_intro_without_product:
+                cursor = start_rel
             if abs(start_rel - cursor) > 0.02:
                 raise RuntimeError("Hard-ad B-roll windows do not continuously cover the CTA.")
             cursor = end_rel
@@ -2952,7 +2961,11 @@ class StandaloneBrollAssets:
                 raise RuntimeError(f"Hard-ad B-roll asset is missing: {asset_path}")
             self._open_media(item, asset_path)
             self.hard_ad_items.append(item)
-        self.hard_ad_render_strategy = "minecraft_plus_extracted_product_broll"
+        self.hard_ad_render_strategy = (
+            "minecraft_plus_reviewed_product_broll"
+            if contract_key == (1, "curated_cluely_broll_timeline_recomposition_v4")
+            else "minecraft_plus_extracted_product_broll"
+        )
 
     def close(self) -> None:
         for item in self.items + self.hard_ad_items:
@@ -3001,11 +3014,14 @@ class StandaloneBrollAssets:
         active_items = self.hard_ad_items if in_hard_ad else self.items
         if in_hard_ad and not active_items:
             raise RuntimeError("Extracted hard-ad B-roll assets are required for the protected tail.")
+        expected_product_frame = False
         for item in active_items:
             start = float(item.get("targetStartSec") or 0.0)
             end = float(item.get("targetEndSec") or start)
             if not (start <= t < end):
                 continue
+            if in_hard_ad:
+                expected_product_frame = True
             frame = self._frame(item, t - start)
             bbox = normalize_bbox(item.get("targetBbox"))
             if frame is None:
@@ -3058,6 +3074,8 @@ class StandaloneBrollAssets:
             out[y : y + height, x : x + width] = asset
             out = draw_source_border(out, x, y, width, height, "thin_outline")
             accepted = True
+        if expected_product_frame:
+            self.hard_ad_expected_frames += 1
         if accepted and in_hard_ad:
             self.hard_ad_frames += 1
         elif accepted:
@@ -3701,7 +3719,6 @@ def main() -> int:
     last_time_sec = -1.0
     last_bg_frame: np.ndarray | None = None
     hard_ad_character_frames = 0
-    hard_ad_timeline_frames = 0
     peter_allow_horizontal_flip = peter_asset_allows_horizontal_flip(args.peter_asset)
     hard_ad_character_scale_multiplier = (
         standalone_assets.hard_ad_character_scale_multiplier
@@ -3714,14 +3731,6 @@ def main() -> int:
         if not ok_source or source_frame is None:
             break
         last_time_sec = t
-        if (
-            standalone_assets is not None
-            and standalone_assets.protected_start_sec is not None
-            and standalone_assets.hard_ad_manifest_path
-            and t >= float(standalone_assets.protected_start_sec)
-        ):
-            hard_ad_timeline_frames += 1
-
         ok_bg, bg_frame = bg_cap.read()
         if ok_bg and bg_frame is not None:
             bg_frame = grade_bgr(
@@ -3853,7 +3862,9 @@ def main() -> int:
                 standalone_assets.hard_ad_render_strategy if standalone_assets is not None else "none"
             ),
             "hard_ad_character_frames": hard_ad_character_frames,
-            "hard_ad_expected_frames": hard_ad_timeline_frames,
+            "hard_ad_expected_frames": (
+                standalone_assets.hard_ad_expected_frames if standalone_assets is not None else 0
+            ),
             "source_mask_manifest": args.mask_manifest,
             "masked_source_region_frames": int(
                 compose_debug_stats.get("masked_source_region_frames", 0) or 0

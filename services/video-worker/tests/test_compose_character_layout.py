@@ -114,7 +114,7 @@ class ComposeCharacterLayoutTests(unittest.TestCase):
             self.assertTrue(np.array_equal(hard_ad[99, 99], background[99, 99]))
             self.assertFalse(np.array_equal(hard_ad, original))
 
-    def test_cluely_hard_ad_manifest_accepts_one_video_and_two_reviewed_images(self) -> None:
+    def test_cluely_hard_ad_leaves_stewie_intro_clear_then_starts_product_broll(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             root = Path(tmp_dir)
             body_asset = root / "body.png"
@@ -152,7 +152,7 @@ class ComposeCharacterLayoutTests(unittest.TestCase):
                 json.dumps(
                     {
                         "version": 1,
-                        "visualStrategy": "curated_cluely_broll_timeline_recomposition_v2",
+                        "visualStrategy": "curated_cluely_broll_timeline_recomposition_v4",
                         "hardAdStartSec": 0.0,
                         "durationSec": 1.0,
                         "brollAssets": [
@@ -161,9 +161,9 @@ class ComposeCharacterLayoutTests(unittest.TestCase):
                             {"id": "coupon", "mediaType": "image", "path": str(coupon_asset)},
                         ],
                         "productVisualWindows": [
-                            {"startSec": 0.0, "endSec": 0.3, "brollId": "meeting"},
-                            {"startSec": 0.3, "endSec": 0.6, "brollId": "transcript"},
-                            {"startSec": 0.6, "endSec": 1.0, "brollId": "coupon"},
+                            {"startSec": 0.25, "endSec": 0.5, "brollId": "meeting"},
+                            {"startSec": 0.5, "endSec": 0.75, "brollId": "transcript"},
+                            {"startSec": 0.75, "endSec": 1.0, "brollId": "coupon"},
                         ],
                     }
                 ),
@@ -175,14 +175,23 @@ class ComposeCharacterLayoutTests(unittest.TestCase):
                 provider.hard_ad_character_scale_multiplier,
                 compose.HARD_AD_CHARACTER_SCALE_MULTIPLIER,
             )
+            self.assertEqual(
+                provider.hard_ad_render_strategy,
+                "minecraft_plus_reviewed_product_broll",
+            )
             background = np.zeros((100, 100, 3), dtype=np.uint8)
             original = np.full((100, 100, 3), 170, dtype=np.uint8)
             try:
-                transcript, transcript_accepted = provider.composite(background, original, 0.45, None)
+                intro, intro_accepted = provider.composite(background, original, 0.1, None)
+                meeting, meeting_accepted = provider.composite(background, original, 0.35, None)
+                transcript, transcript_accepted = provider.composite(background, original, 0.6, None)
                 coupon, coupon_accepted = provider.composite(background, original, 0.8, None)
             finally:
                 provider.close()
 
+            self.assertFalse(intro_accepted)
+            self.assertTrue(np.array_equal(intro, background))
+            self.assertTrue(meeting_accepted)
             self.assertTrue(transcript_accepted)
             self.assertTrue(coupon_accepted)
             self.assertGreater(int(transcript[20, 50, 0]), 200)
