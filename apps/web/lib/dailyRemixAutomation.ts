@@ -209,12 +209,11 @@ function availableCluelyHardAd(ads: HardAd[]): HardAd | undefined {
   });
 }
 
-function sourcePayload(source: RemixSource): Record<string, unknown> {
+export function dailyRemixSourcePayload(source: RemixSource): Record<string, unknown> {
   return {
     ...source,
     selected: true,
     autoDiscovered: true,
-    sourceRef: source.sourceUrl,
   };
 }
 
@@ -279,7 +278,7 @@ export async function reconcileDailyRemixAutomation(now = new Date()): Promise<D
       const result = await workerJson<{ created?: boolean; jobs?: WorkerJob[] }>("/api/jobs", {
         method: "POST",
         body: JSON.stringify({
-          sourceVideos: [sourcePayload(source)],
+          sourceVideos: [dailyRemixSourcePayload(source)],
           selectedCharacterIds: [obligation.stewieAssetId, obligation.peterAssetId],
           subtitleTemplateId: "signal-yellow",
           subtitlePosition: "safe",

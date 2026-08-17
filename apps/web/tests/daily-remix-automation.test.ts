@@ -3,6 +3,7 @@ import { describe, it } from "node:test";
 
 import {
   buildDailyRemixObligations,
+  dailyRemixSourcePayload,
   dailyRemixWorkerAccess,
   nextDailyRemixRequestKey,
 } from "@/lib/dailyRemixAutomation";
@@ -71,5 +72,17 @@ describe("daily Remix obligations", () => {
       () => dailyRemixWorkerAccess({}),
       /WORKER_PROXY_TOKEN is required/,
     );
+  });
+
+  it("preserves the catalog-issued Reel identity when selecting a source", () => {
+    const selected = dailyRemixSourcePayload({
+      id: "remix_DX5CXyBNaBH",
+      sourceKey: "instagram:DX5CXyBNaBH",
+      sourceRef: "https://www.instagram.com/reel/DX5CXyBNaBH/",
+      autoDiscovered: true,
+    });
+    assert.equal(selected.sourceKey, "instagram:DX5CXyBNaBH");
+    assert.equal(selected.sourceRef, "https://www.instagram.com/reel/DX5CXyBNaBH/");
+    assert.equal(selected.selected, true);
   });
 });
