@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -295,6 +296,66 @@ class InterviewCoderExtractedBrollTests(unittest.TestCase):
             )
             self.assertEqual(validate.call_count, 2)
             self.assertEqual(validate.call_args_list[-1].kwargs["appended_source_path"], sanitized)
+
+
+class CluelyCuratedHardAdTests(unittest.TestCase):
+    def test_curated_cluely_ad_extracts_three_clean_assets_and_varies_by_job(self) -> None:
+        from app import hard_ads
+
+        bundled = WORKER_ROOT / "assets" / "hard_ads" / "cluely-v1"
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir)
+            source = root / hard_ads.CLUELY_HARD_AD_FILENAME
+            provenance = root / hard_ads.CLUELY_HARD_AD_MANIFEST_FILENAME
+            shutil.copy2(bundled / "cluely-hard-ad-v1.mp4", source)
+            shutil.copy2(bundled / "manifest.json", provenance)
+            ad = {
+                "id": hard_ads.CLUELY_HARD_AD_ID,
+                "filename": source.name,
+                "brand": "Cluely",
+                "provenanceManifestFilename": provenance.name,
+            }
+            outputs: list[Path] = []
+            presentations: list[dict[str, object]] = []
+            with mock.patch.object(hard_ads, "HARD_ADS_DIR", root):
+                for job_id in ("job_cluely_alpha", "job_cluely_beta"):
+                    work_dir = root / job_id
+                    output = hard_ads.prepare_interviewcoder_hard_ad_remix(
+                        ad=ad,
+                        work_dir=work_dir,
+                        job_id=job_id,
+                    )
+                    proof = hard_ads.validate_interviewcoder_hard_ad_remix_manifest(
+                        hard_ads.hard_ad_master_remix_manifest_path(work_dir),
+                        ad_id=ad["id"],
+                        job_id=job_id,
+                    )
+                    self.assertTrue(proof["ok"], proof)
+                    manifest = proof["manifest"]
+                    self.assertEqual(manifest["coupon"], {"code": "CLUELYPETER20", "discount": "20% OFF"})
+                    self.assertEqual(len(manifest["brollAssets"]), 3)
+                    self.assertEqual(len(manifest["productVisualWindows"]), 3)
+                    self.assertEqual(
+                        manifest["visualStrategy"],
+                        hard_ads.CLUELY_HARD_AD_VISUAL_STRATEGY,
+                    )
+                    outputs.append(output)
+                    presentations.append(manifest["presentation"])
+
+                self.assertNotEqual(hard_ads._sha256(outputs[0]), hard_ads._sha256(outputs[1]))
+                self.assertNotEqual(presentations[0], presentations[1])
+
+                manifest_path = hard_ads.hard_ad_master_remix_manifest_path(root / "job_cluely_alpha")
+                tampered = json.loads(manifest_path.read_text())
+                tampered["coupon"]["code"] = "WRONG"
+                manifest_path.write_text(json.dumps(tampered))
+                verdict = hard_ads.validate_interviewcoder_hard_ad_remix_manifest(
+                    manifest_path,
+                    ad_id=ad["id"],
+                    job_id="job_cluely_alpha",
+                )
+                self.assertFalse(verdict["ok"])
+                self.assertIn("coupon", verdict["reason"].lower())
 
 
 class HardAdVariantTests(unittest.TestCase):

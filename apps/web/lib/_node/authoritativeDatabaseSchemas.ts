@@ -559,6 +559,7 @@ function videoWorkerSpec(): DatabaseSchemaSpec {
       { type: "table", name: "remix_source_claims" },
       { type: "table", name: "remix_source_refresh_state" },
       { type: "index", name: "remix_source_catalog_rank_idx" },
+      { type: "index", name: "remix_jobs_request_key_uidx" },
     ],
     columns: {
       workspace_user: [

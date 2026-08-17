@@ -21,10 +21,6 @@ def diversify_opening_enabled() -> bool:
 BUILTIN_STEWIE_POSE_IDS = [
     "stewie_clean",
     "stewie_nano",
-    "stewie_tux_shocked",
-    "stewie_tux_excited",
-    "stewie_sweater_shocked",
-    "stewie_tux_smirk",
 ]
 
 CHARACTER_SCALE_CYCLE = [0.78, 0.75, 0.80, 0.73, 0.76]

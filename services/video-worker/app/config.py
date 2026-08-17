@@ -44,6 +44,7 @@ MEDIA_LIBRARY_DIR = RUNTIME_DIR / "media_library"
 MEDIA_LIBRARY_INDEX = MEDIA_LIBRARY_DIR / "library.json"
 HARD_ADS_DIR = RUNTIME_DIR / "hard_ads"
 HARD_ADS_INDEX = HARD_ADS_DIR / "hard_ads.json"
+BUNDLED_HARD_ADS_DIR = ROOT_DIR / "assets" / "hard_ads"
 CHARACTER_UPLOADS_DIR = RUNTIME_DIR / "character_uploads"
 CHARACTER_UPLOADS_INDEX = CHARACTER_UPLOADS_DIR / "characters.json"
 DB_PATH = RUNTIME_DIR / "codex_video.sqlite"
@@ -195,6 +196,11 @@ CHARACTER_OPTIONS = [
         "description": "Black Dapital outfit Peter for the right track.",
     },
 ]
+
+# New Remix contracts may only select these two Stewie appearances.  The
+# remaining legacy rows stay in CHARACTER_OPTIONS so already-created jobs can
+# still render/retry with the exact asset they were authored against.
+REMIX_SELECTABLE_STEWIE_IDS = frozenset({"stewie_clean", "stewie_nano"})
 
 SUBTITLE_TEMPLATES = [
     {

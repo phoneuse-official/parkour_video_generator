@@ -7,6 +7,8 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+from fastapi import HTTPException
+
 
 WORKER_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(WORKER_ROOT))
@@ -19,6 +21,7 @@ from app.main import (  # noqa: E402
     _queue_job_payload,
     _renamed_job_title_for_parent,
     _stop_job_from_row,
+    _validate_hard_ad_character_contract,
     _validated_character_ids,
     _validated_hard_ad_id,
     _variant_selected_character_ids,
@@ -132,6 +135,33 @@ class JobCreationTests(unittest.TestCase):
                 _validated_hard_ad_id("ad_other"),
                 "ad_other",
             )
+
+    def test_new_remix_rejects_legacy_stewie_pose(self) -> None:
+        available = {
+            "stewie_tux_smirk": {"id": "stewie_tux_smirk", "slot": "left"},
+            "peter_cluely": {"id": "peter_cluely", "slot": "right"},
+        }
+        with self.assertRaises(HTTPException) as caught:
+            _validated_character_ids(
+                ["stewie_tux_smirk", "peter_cluely"],
+                available,
+            )
+        self.assertEqual(caught.exception.status_code, 400)
+        self.assertIn("Stewie Clean or Stewie Nano", str(caught.exception.detail))
+
+    def test_brand_hard_ads_require_the_matching_peter_before_spend(self) -> None:
+        for brand, peter in (("InterviewCoder", "peter_interviewcoder"), ("Cluely", "peter_cluely")):
+            with mock.patch(
+                "app.main.get_hard_ad",
+                return_value={"id": "ad_demo", "brand": brand, "label": f"{brand} CTA"},
+            ):
+                _validate_hard_ad_character_contract("ad_demo", ["stewie_clean", peter])
+                with self.assertRaises(HTTPException) as caught:
+                    _validate_hard_ad_character_contract(
+                        "ad_demo", ["stewie_clean", "peter_clean"]
+                    )
+                self.assertEqual(caught.exception.status_code, 400)
+                self.assertIn(peter, str(caught.exception.detail))
 
     def test_parent_rename_helpers_normalize_and_variant_titles(self) -> None:
         self.assertEqual(_normalized_parent_title("  New\nParent   Name  "), "New Parent Name")
@@ -308,7 +338,7 @@ class JobCreationTests(unittest.TestCase):
         )
         self.assertEqual(
             [json.loads(item["selected_character_ids"])[0] for item in payloads],
-            ["stewie_clean", "stewie_nano", "stewie_tux_shocked", "stewie_tux_excited"],
+            ["stewie_clean", "stewie_nano", "stewie_clean", "stewie_nano"],
         )
         self.assertEqual(
             [json.loads(item["selected_character_ids"])[1] for item in payloads],

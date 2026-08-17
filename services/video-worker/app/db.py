@@ -339,6 +339,15 @@ def init_db() -> None:
         )
         conn.execute(
             """
+            CREATE UNIQUE INDEX IF NOT EXISTS remix_jobs_request_key_uidx
+              ON jobs(request_key)
+              WHERE request_key IS NOT NULL
+                AND COALESCE(pipeline, 'remix') = 'remix'
+                AND parent_job_id IS NULL
+            """
+        )
+        conn.execute(
+            """
             CREATE INDEX IF NOT EXISTS jobs_pipeline_status_idx
               ON jobs(pipeline, status)
               WHERE pipeline IS NOT NULL
@@ -965,6 +974,40 @@ def list_jobs(limit: int | None = None) -> list[dict[str, Any]]:
 def get_job_row(job_id: str) -> sqlite3.Row | None:
     with connect() as conn:
         return conn.execute("SELECT * FROM jobs WHERE id = ?", (job_id,)).fetchone()
+
+
+def get_remix_job_row_by_request_key(request_key: str) -> sqlite3.Row | None:
+    clean_key = str(request_key or "").strip()
+    if not clean_key:
+        return None
+    with connect() as conn:
+        return conn.execute(
+            """
+            SELECT * FROM jobs
+            WHERE request_key = ?
+              AND COALESCE(pipeline, 'remix') = 'remix'
+              AND parent_job_id IS NULL
+            ORDER BY rowid ASC
+            LIMIT 1
+            """,
+            (clean_key,),
+        ).fetchone()
+
+
+def list_daily_remix_job_rows(start_day: str) -> list[sqlite3.Row]:
+    clean_day = str(start_day or "").strip()
+    with connect() as conn:
+        return conn.execute(
+            """
+            SELECT * FROM jobs
+            WHERE request_key LIKE 'daily-remix:%'
+              AND COALESCE(pipeline, 'remix') = 'remix'
+              AND parent_job_id IS NULL
+              AND batch_day_key >= ?
+            ORDER BY batch_day_key ASC, request_key ASC
+            """,
+            (clean_day,),
+        ).fetchall()
 
 
 def list_job_rows() -> list[sqlite3.Row]:

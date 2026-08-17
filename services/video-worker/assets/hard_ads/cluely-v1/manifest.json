@@ -1,0 +1,58 @@
+{
+  "version": 1,
+  "createdAt": "2026-08-17T05:26:17Z",
+  "adId": "ad_cluely_v1",
+  "brand": "Cluely",
+  "durationSec": 9.367,
+  "dialogue": [
+    {
+      "speaker": "stewie",
+      "text": "How do you not panic on dates, meetings, or interviews?"
+    },
+    {
+      "speaker": "peter",
+      "text": "Cluely gives me real-time help while I talk. Use CluelyPeter20 for 20 percent off."
+    }
+  ],
+  "coupon": {
+    "code": "CLUELYPETER20",
+    "discount": "20% OFF"
+  },
+  "officialSources": [
+    {
+      "url": "https://cluely.com/videos/home/hero-v2/pro-res-vp9-chrome.webm",
+      "sha256": "4153f3a76973c093beff8e543ce5b139918cb33a9dabf4c1d9863a60613929f9",
+      "role": "meeting-video"
+    },
+    {
+      "url": "https://cluely.com/_next/static/media/transcript-tab.1c48d5b2.png",
+      "sha256": "39b51678666fe8379df494981246c4dfb1f5f9404760d544423a54b31e45db17",
+      "role": "product-ui"
+    },
+    {
+      "url": "https://cluely.com/favicon/dark/favicon-512x512.png",
+      "sha256": "24bc42d46516556e1c06762c8ebde5c17c3c2b8e895f79f3722bd41ca515c344",
+      "role": "brand-icon"
+    }
+  ],
+  "visualWindows": [
+    {
+      "startSec": 0,
+      "endSec": 3.553,
+      "role": "meeting-video"
+    },
+    {
+      "startSec": 3.553,
+      "endSec": 6.732,
+      "role": "product-ui"
+    },
+    {
+      "startSec": 6.732,
+      "endSec": 9.35,
+      "role": "deterministic-coupon-card"
+    }
+  ],
+  "renderedVideo": "cluely-hard-ad-v1.mp4",
+  "renderedSha256": "02c98b675c86947c5ba439a3e42219c83452e5aaae66506a48056b4cf55ade13",
+  "strategy": "official_product_broll_plus_deterministic_coupon_v1"
+}

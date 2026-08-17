@@ -20,6 +20,7 @@ import subprocess
 import sys
 import base64
 import socket
+import sqlite3
 import time
 import zipfile
 import urllib.error
@@ -50,6 +51,7 @@ from .config import (
     MINECRAFT_BACKGROUNDS,
     PREVIEWS_DIR,
     PROJECTX_ROOT,
+    REMIX_SELECTABLE_STEWIE_IDS,
     RUN_PROVEN_PIPELINE,
     RUN_REMIX_SOURCE_ADMISSIBILITY,
     RUNTIME_DIR,
@@ -87,12 +89,14 @@ from .db import (
     finish_remix_source_refresh_attempt,
     get_exclusive_goal_summary,
     get_job_row,
+    get_remix_job_row_by_request_key,
     get_user,
     init_db,
     insert_batch_variant_jobs,
     insert_job,
     insert_transaction,
     list_job_rows,
+    list_daily_remix_job_rows,
     row_to_job,
     now_iso,
     requeue_processing_job_if_unchanged,
@@ -129,6 +133,8 @@ from .hard_ads import (
     get_hard_ad,
     hard_ad_path,
     hard_ad_source_path,
+    is_cluely_hard_ad,
+    is_interviewcoder_hard_ad,
     list_hard_ads,
     row_hard_ad_id,
     row_has_preappended_hard_ad_source,
@@ -1275,6 +1281,13 @@ def refresh_remix_source_catalog(limit: int = Query(24, ge=1, le=100)) -> JSONRe
     return JSONResponse(payload, status_code=202 if started else 200)
 
 
+@app.get("/api/remix/daily/jobs")
+def daily_remix_jobs(startDay: str = Query(..., pattern=r"^\d{4}-\d{2}-\d{2}$")) -> dict[str, Any]:
+    return {
+        "jobs": [row_to_job(row) for row in list_daily_remix_job_rows(startDay)],
+    }
+
+
 def _preflight_check(check_id: str, label: str, ok: bool, required: bool, message: str) -> dict[str, Any]:
     return {
         "id": check_id,
@@ -1936,6 +1949,7 @@ def bootstrap() -> dict[str, Any]:
             "previewUrl": f"/api/characters/{item['id']}/preview",
         }
         for item in _all_character_options()
+        if item.get("slot") != "left" or str(item.get("id") or "") in REMIX_SELECTABLE_STEWIE_IDS
     ]
     return {
         "user": get_user(),
@@ -3580,6 +3594,27 @@ def _validated_hard_ad_id(value: str) -> str | None:
     return hard_ad_id
 
 
+def _validate_hard_ad_character_contract(
+    hard_ad_id: str | None,
+    character_ids: list[str],
+) -> None:
+    if not hard_ad_id:
+        return
+    ad = get_hard_ad(hard_ad_id)
+    required_peter = (
+        "peter_interviewcoder"
+        if ad and is_interviewcoder_hard_ad(ad)
+        else "peter_cluely"
+        if ad and is_cluely_hard_ad(ad)
+        else ""
+    )
+    if required_peter and required_peter not in set(character_ids):
+        raise HTTPException(
+            status_code=400,
+            detail=f"Selected hard ad requires the {required_peter} asset.",
+        )
+
+
 def _validated_character_ids(
     character_ids: list[str],
     available_characters: dict[str, dict[str, Any]] | None = None,
@@ -3601,6 +3636,11 @@ def _validated_character_ids(
         (item for item in valid if available[item].get("slot") == "right"),
         "",
     )
+    if left_id not in REMIX_SELECTABLE_STEWIE_IDS:
+        raise HTTPException(
+            status_code=400,
+            detail="New Remix jobs may use only Stewie Clean or Stewie Nano.",
+        )
     return [left_id, right_id]
 
 
@@ -3847,7 +3887,30 @@ def _queue_job_payload(
         "remix_source_key": remix_source_key,
         "source_identity_json": source_identity_json,
         "delivery_root_id": delivery_root_id or f"remix:{job_id}",
+        "request_key": str(request.requestKey or "").strip() or None,
+        "company_id": str(request.companyId or "").strip() or None,
+        "batch_day_key": str(request.batchDayKey or "").strip() or None,
     }
+
+
+def _remix_automation_contract_matches(
+    row: Any,
+    request: JobCreateRequest,
+    *,
+    company_id: str,
+    batch_day_key: str,
+) -> bool:
+    try:
+        selected = json.loads(str(row["selected_character_ids"] or "[]"))
+    except (KeyError, TypeError, ValueError):
+        return False
+    return bool(
+        str(row["company_id"] or "") == company_id
+        and str(row["batch_day_key"] or "") == batch_day_key
+        and selected == request.selectedCharacterIds
+        and str(row["hard_ad_id"] or "") == str(request.hardAdId or "").strip()
+        and int(row["batch_variant_target"] or 0) == int(request.batchVariantTarget or 0)
+    )
 
 
 @app.post("/api/jobs")
@@ -3857,6 +3920,37 @@ def create_jobs(request: JobCreateRequest) -> dict[str, Any]:
         raise HTTPException(status_code=400, detail="Select at least one video.")
     request.selectedCharacterIds = _validated_character_ids(request.selectedCharacterIds)
     variant_count = max(1, min(100, int(request.variantCount or 1)))
+    request_key = str(request.requestKey or "").strip()
+    company_id = str(request.companyId or "").strip().lower()
+    batch_day_key = str(request.batchDayKey or "").strip()
+    if request_key:
+        if (
+            len(selected_videos) != 1
+            or variant_count != 1
+            or len(request_key) > 160
+            or company_id not in {"interviewcoder", "cluely"}
+            or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", batch_day_key)
+        ):
+            raise HTTPException(
+                status_code=400,
+                detail="Automated Remix identity requires one master, a supported company, and a UTC YYYY-MM-DD batch day.",
+            )
+        existing = get_remix_job_row_by_request_key(request_key)
+        if existing is not None:
+            if not _remix_automation_contract_matches(
+                existing,
+                request,
+                company_id=company_id,
+                batch_day_key=batch_day_key,
+            ):
+                raise HTTPException(status_code=409, detail="Remix request key already belongs to a different contract.")
+            return {
+                "ok": True,
+                "created": False,
+                "jobs": [row_to_job(existing)],
+                "user": get_user(),
+                "transactions": list_transactions(),
+            }
     if int(request.batchVariantTarget) > 0 and (
         variant_count != 1 or request.projectMode != "growth"
     ):
@@ -3875,6 +3969,7 @@ def create_jobs(request: JobCreateRequest) -> dict[str, Any]:
     if len(selected_source_keys) != len(set(selected_source_keys)):
         raise HTTPException(status_code=400, detail="Each automatically discovered Reel can only be selected once.")
     hard_ad_id = _validated_hard_ad_id(request.hardAdId)
+    _validate_hard_ad_character_contract(hard_ad_id, request.selectedCharacterIds)
     payloads: list[dict[str, Any]] = []
     for video in selected_videos:
         delivery_payloads = [
@@ -3902,8 +3997,37 @@ def create_jobs(request: JobCreateRequest) -> dict[str, Any]:
             status_code=409,
             detail="This automatically discovered Reel was already queued or used. Refresh sources to pick a new one.",
         ) from exc
+    except sqlite3.IntegrityError as exc:
+        # The daily scheduler is a singleton, but this keeps idempotency atomic
+        # if an operator/API replay races it between the pre-check and INSERT.
+        existing = get_remix_job_row_by_request_key(request_key) if request_key else None
+        if existing is None:
+            raise
+        if not _remix_automation_contract_matches(
+            existing,
+            request,
+            company_id=company_id,
+            batch_day_key=batch_day_key,
+        ):
+            raise HTTPException(
+                status_code=409,
+                detail="Remix request key was concurrently claimed by a different contract.",
+            ) from exc
+        return {
+            "ok": True,
+            "created": False,
+            "jobs": [row_to_job(existing)],
+            "user": get_user(),
+            "transactions": list_transactions(),
+        }
     trigger_queue()
-    return {"ok": True, "jobs": list_jobs(), "user": get_user(), "transactions": list_transactions()}
+    return {
+        "ok": True,
+        "created": True,
+        "jobs": list_jobs(),
+        "user": get_user(),
+        "transactions": list_transactions(),
+    }
 
 
 def _exclusive_job_payload(

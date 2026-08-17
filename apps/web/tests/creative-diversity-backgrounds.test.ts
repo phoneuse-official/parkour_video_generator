@@ -47,7 +47,7 @@ describe("background diversity scoring", () => {
       stewieAssetVariants.add(style.stewieAssetVariant);
     }
 
-    assert.equal(stewieAssetVariants.size, 6);
+    assert.deepEqual(stewieAssetVariants, new Set(["stewie_clean", "stewie_nano"]));
   });
 
   it("penalizes backgrounds recently used by the same company across profile slots", () => {

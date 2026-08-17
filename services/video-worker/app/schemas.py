@@ -25,6 +25,13 @@ class JobCreateRequest(BaseModel):
     targetAudience: str = ""
     ctaText: str = ""
     hardAdId: str = ""
+    # Optional server-visible identity for durable automation. Interactive
+    # requests leave these blank. A non-empty request key is one Remix master,
+    # allowing a crashed/restarted daily reconciler to replay without creating
+    # or charging for a duplicate source claim.
+    requestKey: str = ""
+    companyId: str = ""
+    batchDayKey: str = ""
     # A growth master can declare its complete downstream delivery count.
     # Completion consumes this target atomically; 0 preserves the interactive
     # one-off behaviour and avoids surprising fan-out for ordinary requests.

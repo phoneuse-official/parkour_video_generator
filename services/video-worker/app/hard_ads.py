@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import hashlib
+import os
 import re
 import shutil
 import subprocess
@@ -12,10 +13,11 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from .config import HARD_ADS_DIR, HARD_ADS_INDEX
+from .config import BUNDLED_HARD_ADS_DIR, HARD_ADS_DIR, HARD_ADS_INDEX
 from .variant_visual_profile import profile_hard_ad_mode
 
 
+DEFAULT_HARD_ADS_DIR = HARD_ADS_DIR
 VIDEO_EXTENSIONS = {".mp4", ".mov", ".m4v", ".webm"}
 HARD_AD_HEALTH_AVAILABLE = "available"
 HARD_AD_HEALTH_MISSING = "missing"
@@ -26,6 +28,42 @@ HARD_AD_MAX_DIMENSION = 4096
 HARD_AD_MAX_PIXELS = 4096 * 2160
 INTERVIEWCODER_HARD_AD_REMIX_VERSION = 2
 INTERVIEWCODER_HARD_AD_BROLL_VERSION = 1
+CLUELY_HARD_AD_REMIX_VERSION = 1
+CLUELY_HARD_AD_BROLL_VERSION = 1
+CLUELY_HARD_AD_ID = "ad_cluely_v1"
+CLUELY_HARD_AD_FILENAME = "ad_cluely_v1_cluely-hard-ad-v1.mp4"
+CLUELY_HARD_AD_MANIFEST_FILENAME = "ad_cluely_v1_manifest.json"
+CLUELY_HARD_AD_SOURCE_SHA256 = (
+    "02c98b675c86947c5ba439a3e42219c83452e5aaae66506a48056b4cf55ade13"
+)
+CLUELY_HARD_AD_VISUAL_STRATEGY = "curated_cluely_broll_timeline_recomposition_v1"
+CLUELY_HARD_AD_COUPON = {"code": "CLUELYPETER20", "discount": "20% OFF"}
+# These crop rectangles are bound to the bundled, reviewed source hash above.
+# They extract only the three clean product/coupon panels; the surrounding
+# dark stage is not B-roll and is replaced by the normal Remix background.
+CLUELY_HARD_AD_BROLL_SPECS = (
+    {
+        "id": "official_meeting_demo",
+        "mediaType": "video",
+        "sourceStartSec": 0.0,
+        "sourceEndSec": 3.553,
+        "crop": {"x": 56, "y": 643, "width": 968, "height": 620},
+    },
+    {
+        "id": "official_transcript_ui",
+        "mediaType": "image",
+        "sourceStartSec": 4.8,
+        "sourceEndSec": 6.732,
+        "crop": {"x": 100, "y": 364, "width": 818, "height": 1192},
+    },
+    {
+        "id": "deterministic_coupon_card",
+        "mediaType": "image",
+        "sourceStartSec": 7.8,
+        "sourceEndSec": 9.367,
+        "crop": {"x": 40, "y": 526, "width": 1000, "height": 1024},
+    },
+)
 # The crop rectangles below were frame-by-frame authored for exactly this
 # uploaded source. A cache key that merely includes an arbitrary new hash is
 # unsafe: it would faithfully run the old coordinates against different
@@ -88,16 +126,68 @@ def _ratio_to_float(value: Any) -> float:
 
 
 def ensure_hard_ads() -> None:
-    HARD_ADS_DIR.mkdir(parents=True, exist_ok=True)
-    stale_before = time.time() - 6 * 3600
-    for staged in HARD_ADS_DIR.glob(".direct-upload-*.part"):
+    with HARD_ADS_LOCK:
+        HARD_ADS_DIR.mkdir(parents=True, exist_ok=True)
+        stale_before = time.time() - 6 * 3600
+        for staged in HARD_ADS_DIR.glob(".direct-upload-*.part"):
+            try:
+                if staged.is_file() and staged.stat().st_mtime < stale_before:
+                    staged.unlink(missing_ok=True)
+            except OSError:
+                continue
         try:
-            if staged.is_file() and staged.stat().st_mtime < stale_before:
-                staged.unlink(missing_ok=True)
-        except OSError:
-            continue
-    if not HARD_ADS_INDEX.exists():
-        HARD_ADS_INDEX.write_text(json.dumps({"ads": []}, ensure_ascii=False, indent=2), encoding="utf-8")
+            payload = json.loads(HARD_ADS_INDEX.read_text(encoding="utf-8"))
+        except Exception:
+            payload = {"ads": []}
+        ads = [dict(item) for item in list(payload.get("ads") or []) if isinstance(item, dict)]
+
+        bundled_dir = BUNDLED_HARD_ADS_DIR / "cluely-v1"
+        bundled_video = bundled_dir / "cluely-hard-ad-v1.mp4"
+        bundled_manifest = bundled_dir / "manifest.json"
+        seed_bundled = HARD_ADS_DIR == DEFAULT_HARD_ADS_DIR or str(
+            os.getenv("PARKOURFORGE_SEED_BUNDLED_HARD_ADS_IN_CUSTOM_RUNTIME", "")
+        ).strip().casefold() in {"1", "true", "yes", "on"}
+        if seed_bundled and bundled_video.is_file() and bundled_manifest.is_file():
+            if _sha256(bundled_video) != CLUELY_HARD_AD_SOURCE_SHA256:
+                raise RuntimeError("Bundled Cluely hard-ad video does not match its reviewed hash.")
+            try:
+                source_manifest = json.loads(bundled_manifest.read_text(encoding="utf-8"))
+            except (OSError, TypeError, ValueError) as exc:
+                raise RuntimeError("Bundled Cluely hard-ad manifest is unreadable.") from exc
+            if (
+                str(source_manifest.get("renderedSha256") or "") != CLUELY_HARD_AD_SOURCE_SHA256
+                or dict(source_manifest.get("coupon") or {}) != CLUELY_HARD_AD_COUPON
+            ):
+                raise RuntimeError("Bundled Cluely hard-ad manifest failed exact-content validation.")
+            runtime_video = HARD_ADS_DIR / CLUELY_HARD_AD_FILENAME
+            runtime_manifest = HARD_ADS_DIR / CLUELY_HARD_AD_MANIFEST_FILENAME
+            if not runtime_video.is_file() or _sha256(runtime_video) != CLUELY_HARD_AD_SOURCE_SHA256:
+                shutil.copy2(bundled_video, runtime_video)
+            if not runtime_manifest.is_file() or _sha256(runtime_manifest) != _sha256(bundled_manifest):
+                shutil.copy2(bundled_manifest, runtime_manifest)
+            meta = probe_video(runtime_video)
+            now = _now_iso()
+            record = next((item for item in ads if str(item.get("id") or "") == CLUELY_HARD_AD_ID), None)
+            created_at = str((record or {}).get("createdAt") or now)
+            seeded = {
+                "id": CLUELY_HARD_AD_ID,
+                "label": "Cluely · Real-time help · CLUELYPETER20",
+                "brand": "Cluely",
+                "variant": "official-product-broll-v1",
+                "filename": CLUELY_HARD_AD_FILENAME,
+                "originalName": "cluely-hard-ad-v1.mp4",
+                "provenanceManifestFilename": CLUELY_HARD_AD_MANIFEST_FILENAME,
+                "enabled": True,
+                "bundled": True,
+                "createdAt": created_at,
+                "updatedAt": now,
+                **meta,
+            }
+            ads = [seeded, *[item for item in ads if str(item.get("id") or "") != CLUELY_HARD_AD_ID]]
+
+        staged_index = HARD_ADS_INDEX.with_name(f".{HARD_ADS_INDEX.name}.{uuid.uuid4().hex}.tmp")
+        staged_index.write_text(json.dumps({"ads": ads}, ensure_ascii=False, indent=2), encoding="utf-8")
+        staged_index.replace(HARD_ADS_INDEX)
 
 
 def _read_index() -> list[dict[str, Any]]:
@@ -286,8 +376,20 @@ def _is_interviewcoder_ad(ad: dict[str, Any]) -> bool:
     return "interviewcoder" in re.sub(r"[^a-z0-9]+", "", identity)
 
 
+def _is_cluely_ad(ad: dict[str, Any]) -> bool:
+    identity = " ".join(
+        str(ad.get(key) or "")
+        for key in ("id", "brand", "label", "variant", "originalName", "filename")
+    ).casefold()
+    return "cluely" in re.sub(r"[^a-z0-9]+", "", identity)
+
+
 def is_interviewcoder_hard_ad(ad: dict[str, Any]) -> bool:
     return _is_interviewcoder_ad(ad)
+
+
+def is_cluely_hard_ad(ad: dict[str, Any]) -> bool:
+    return _is_cluely_ad(ad)
 
 
 def hard_ad_master_remix_manifest_path(work_dir: Path) -> Path:
@@ -306,7 +408,10 @@ def hard_ad_remix_uses_extracted_broll_only(work_dir: Path) -> bool:
     return bool(
         isinstance(payload, dict)
         and str(payload.get("visualStrategy") or "")
-        == "extracted_source_broll_timeline_recomposition_v1"
+        in {
+            "extracted_source_broll_timeline_recomposition_v1",
+            CLUELY_HARD_AD_VISUAL_STRATEGY,
+        }
     )
 
 
@@ -483,6 +588,225 @@ def _prepare_interviewcoder_broll_package(
                 shutil.rmtree(staged_dir, ignore_errors=True)
 
 
+def _cluely_broll_package_dir(*, ad_id: str) -> Path:
+    return (
+        HARD_ADS_DIR
+        / ".derived-broll"
+        / _safe_slug(ad_id, "cluely")
+        / f"v{CLUELY_HARD_AD_BROLL_VERSION}-{CLUELY_HARD_AD_SOURCE_SHA256[:16]}"
+    )
+
+
+def _read_valid_cluely_broll_package(
+    package_dir: Path,
+    *,
+    source: Path,
+) -> dict[str, Any] | None:
+    manifest_path = package_dir / HARD_AD_BROLL_PACKAGE_MANIFEST
+    try:
+        payload = json.loads(manifest_path.read_text(encoding="utf-8"))
+    except (OSError, TypeError, ValueError):
+        return None
+    if not isinstance(payload, dict):
+        return None
+    if int(payload.get("version") or 0) != CLUELY_HARD_AD_BROLL_VERSION:
+        return None
+    try:
+        if (
+            source.resolve() != Path(str(payload.get("sourceAdPath") or "")).resolve()
+            or _sha256(source) != CLUELY_HARD_AD_SOURCE_SHA256
+            or str(payload.get("sourceAdSha256") or "") != CLUELY_HARD_AD_SOURCE_SHA256
+        ):
+            return None
+    except OSError:
+        return None
+    expected = {str(item["id"]): item for item in CLUELY_HARD_AD_BROLL_SPECS}
+    rows = [item for item in list(payload.get("items") or []) if isinstance(item, dict)]
+    if len(rows) != len(expected):
+        return None
+    for row in rows:
+        spec = expected.get(str(row.get("id") or ""))
+        asset = Path(str(row.get("path") or ""))
+        try:
+            if (
+                spec is None
+                or str(row.get("mediaType") or "") != str(spec["mediaType"])
+                or dict(row.get("crop") or {}) != dict(spec["crop"])
+                or float(row.get("sourceStartSec", -1.0)) != float(spec["sourceStartSec"])
+                or float(row.get("sourceEndSec", -1.0)) != float(spec["sourceEndSec"])
+                or asset.parent.resolve() != package_dir.resolve()
+                or not asset.is_file()
+                or asset.stat().st_size <= 1024
+                or str(row.get("sha256") or "") != _sha256(asset)
+            ):
+                return None
+        except OSError:
+            return None
+    return payload
+
+
+def _prepare_cluely_broll_package(
+    *,
+    ad: dict[str, Any],
+    source: Path,
+) -> dict[str, Any]:
+    """Extract the three reviewed Cluely panels into durable clean assets."""
+
+    if _sha256(source) != CLUELY_HARD_AD_SOURCE_SHA256:
+        raise RuntimeError(
+            "Cluely hard-ad source changed; the reviewed product-panel crop spec does not apply."
+        )
+    package_dir = _cluely_broll_package_dir(ad_id=str(ad.get("id") or CLUELY_HARD_AD_ID))
+    with HARD_ADS_LOCK:
+        cached = _read_valid_cluely_broll_package(package_dir, source=source)
+        if cached is not None:
+            return cached
+        package_dir.parent.mkdir(parents=True, exist_ok=True)
+        staged_dir = package_dir.with_name(f".{package_dir.name}.{uuid.uuid4().hex}.tmp")
+        staged_dir.mkdir(parents=True, exist_ok=False)
+        try:
+            rows: list[dict[str, Any]] = []
+            for index, spec in enumerate(CLUELY_HARD_AD_BROLL_SPECS, start=1):
+                media_type = str(spec["mediaType"])
+                output = staged_dir / f"{index:02d}-{spec['id']}{'.png' if media_type == 'image' else '.mp4'}"
+                crop = dict(spec["crop"])
+                crop_filter = (
+                    f"crop={int(crop['width'])}:{int(crop['height'])}:"
+                    f"{int(crop['x'])}:{int(crop['y'])},setsar=1"
+                )
+                if media_type == "image":
+                    command = [
+                        "ffmpeg", "-y", "-ss", f"{float(spec['sourceStartSec']):.3f}",
+                        "-i", str(source), "-frames:v", "1", "-vf", crop_filter, str(output),
+                    ]
+                else:
+                    duration = float(spec["sourceEndSec"]) - float(spec["sourceStartSec"])
+                    command = [
+                        "ffmpeg", "-y", "-ss", f"{float(spec['sourceStartSec']):.3f}",
+                        "-i", str(source), "-t", f"{duration:.3f}", "-an", "-vf",
+                        f"{crop_filter},fps=30,format=yuv420p", "-c:v", "libx264",
+                        "-preset", "veryfast", "-crf", "18", "-pix_fmt", "yuv420p",
+                        "-movflags", "+faststart", str(output),
+                    ]
+                result = subprocess.run(command, capture_output=True, text=True, stdin=subprocess.DEVNULL)
+                if result.returncode != 0 or not output.is_file() or output.stat().st_size <= 1024:
+                    detail = (result.stderr or result.stdout or "").strip()
+                    raise RuntimeError(f"Cluely hard-ad B-roll extraction failed: {detail[-1200:]}")
+                rows.append({
+                    **spec,
+                    "path": str((package_dir / output.name).resolve()),
+                    "sha256": _sha256(output),
+                })
+            payload = {
+                "version": CLUELY_HARD_AD_BROLL_VERSION,
+                "createdAt": _now_iso(),
+                "adId": str(ad.get("id") or ""),
+                "sourceAdPath": str(source.resolve()),
+                "sourceAdSha256": CLUELY_HARD_AD_SOURCE_SHA256,
+                "items": rows,
+            }
+            (staged_dir / HARD_AD_BROLL_PACKAGE_MANIFEST).write_text(
+                json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8"
+            )
+            if package_dir.exists():
+                shutil.rmtree(package_dir)
+            staged_dir.replace(package_dir)
+            validated = _read_valid_cluely_broll_package(package_dir, source=source)
+            if validated is None:
+                raise RuntimeError("Cluely hard-ad B-roll package failed validation.")
+            return validated
+        finally:
+            if staged_dir.exists():
+                shutil.rmtree(staged_dir, ignore_errors=True)
+
+
+def _validate_cluely_hard_ad_remix_manifest(
+    payload: dict[str, Any],
+    *,
+    ad_id: str,
+    job_id: str,
+    appended_source_path: Path | None,
+) -> dict[str, Any]:
+    if int(payload.get("version") or 0) != CLUELY_HARD_AD_REMIX_VERSION:
+        return {"ok": False, "reason": "Cluely hard-ad remix proof version is stale."}
+    if str(payload.get("adId") or "") != str(ad_id or ""):
+        return {"ok": False, "reason": "Cluely hard-ad remix proof targets another ad."}
+    if job_id and str(payload.get("jobId") or "") != str(job_id):
+        return {"ok": False, "reason": "Cluely hard-ad remix proof targets another job."}
+    if dict(payload.get("coupon") or {}) != CLUELY_HARD_AD_COUPON:
+        return {"ok": False, "reason": "Cluely coupon proof changed from CLUELYPETER20 / 20% OFF."}
+    source = Path(str(payload.get("sourceAdPath") or ""))
+    try:
+        if (
+            not source.is_file()
+            or _sha256(source) != CLUELY_HARD_AD_SOURCE_SHA256
+            or str(payload.get("sourceAdSha256") or "") != CLUELY_HARD_AD_SOURCE_SHA256
+        ):
+            return {"ok": False, "reason": "Cluely source hard-ad proof is stale."}
+    except OSError:
+        return {"ok": False, "reason": "Cluely source hard ad is unavailable."}
+    provenance = Path(str(payload.get("sourceManifestPath") or ""))
+    try:
+        provenance_payload = json.loads(provenance.read_text(encoding="utf-8"))
+        if (
+            str(payload.get("sourceManifestSha256") or "") != _sha256(provenance)
+            or str(provenance_payload.get("renderedSha256") or "") != CLUELY_HARD_AD_SOURCE_SHA256
+            or dict(provenance_payload.get("coupon") or {}) != CLUELY_HARD_AD_COUPON
+        ):
+            return {"ok": False, "reason": "Cluely official-source/coupon manifest is stale."}
+    except (OSError, TypeError, ValueError):
+        return {"ok": False, "reason": "Cluely official-source/coupon manifest is unavailable."}
+    package_path = Path(str(payload.get("brollPackagePath") or ""))
+    package = _read_valid_cluely_broll_package(package_path.parent, source=source)
+    if package is None or package_path.name != HARD_AD_BROLL_PACKAGE_MANIFEST:
+        return {"ok": False, "reason": "Cluely extracted B-roll package proof is stale."}
+    packaged = {str(item.get("id") or ""): item for item in list(package.get("items") or [])}
+    rows = [item for item in list(payload.get("brollAssets") or []) if isinstance(item, dict)]
+    if len(rows) != len(CLUELY_HARD_AD_BROLL_SPECS):
+        return {"ok": False, "reason": "Cluely hard ad lacks its three clean B-roll assets."}
+    for row in rows:
+        expected = packaged.get(str(row.get("id") or "")) or {}
+        asset = Path(str(row.get("path") or ""))
+        try:
+            if (
+                str(row.get("path") or "") != str(expected.get("path") or "")
+                or str(row.get("sha256") or "") != str(expected.get("sha256") or "")
+                or not asset.is_file()
+                or asset.stat().st_size <= 1024
+                or str(row.get("sha256") or "") != _sha256(asset)
+            ):
+                return {"ok": False, "reason": "Cluely extracted B-roll proof is stale."}
+        except OSError:
+            return {"ok": False, "reason": "Cluely extracted B-roll is unavailable."}
+    windows = [item for item in list(payload.get("productVisualWindows") or []) if isinstance(item, dict)]
+    if len(windows) != len(CLUELY_HARD_AD_BROLL_SPECS):
+        return {"ok": False, "reason": "Cluely hard ad lacks three product visual windows."}
+    output = Path(str(payload.get("remixedAdPath") or ""))
+    try:
+        if (
+            not output.is_file()
+            or output.stat().st_size <= 1024
+            or str(payload.get("remixedAdSha256") or "") != _sha256(output)
+            or not probe_video(output).get("hasAudio")
+        ):
+            return {"ok": False, "reason": "Cluely remixed hard-ad file does not match its proof."}
+    except OSError:
+        return {"ok": False, "reason": "Cluely remixed hard-ad file is unavailable."}
+    if appended_source_path is not None:
+        try:
+            recorded = Path(str(payload.get("appendedSourcePath") or ""))
+            if (
+                recorded.resolve() != appended_source_path.resolve()
+                or not appended_source_path.is_file()
+                or int(payload.get("appendedSourceBytes") or -1) != appended_source_path.stat().st_size
+                or str(payload.get("appendedSourceSha256") or "") != _sha256(appended_source_path)
+            ):
+                return {"ok": False, "reason": "Cluely proof is not bound to this master source."}
+        except OSError:
+            return {"ok": False, "reason": "Cluely master-source binding is invalid."}
+    return {"ok": True, "reason": "", "manifest": payload}
+
+
 def validate_interviewcoder_hard_ad_remix_manifest(
     manifest_path: Path,
     *,
@@ -504,6 +828,13 @@ def validate_interviewcoder_hard_ad_remix_manifest(
         return {"ok": False, "reason": "InterviewCoder hard-ad remix proof is missing or unreadable."}
     if not isinstance(payload, dict):
         return {"ok": False, "reason": "InterviewCoder hard-ad remix proof is malformed."}
+    if str(payload.get("visualStrategy") or "") == CLUELY_HARD_AD_VISUAL_STRATEGY:
+        return _validate_cluely_hard_ad_remix_manifest(
+            payload,
+            ad_id=ad_id,
+            job_id=job_id,
+            appended_source_path=appended_source_path,
+        )
     try:
         version = int(payload.get("version") or 0)
     except (TypeError, ValueError):
@@ -598,6 +929,141 @@ def validate_interviewcoder_hard_ad_remix_manifest(
     return {"ok": True, "reason": "", "manifest": payload}
 
 
+def _prepare_cluely_hard_ad_remix(
+    *,
+    ad: dict[str, Any],
+    work_dir: Path,
+    job_id: str,
+) -> Path:
+    """Re-author Cluely's three clean panels with a job-specific presentation.
+
+    The voice/copy and official product panels remain source-accurate. Layout
+    width and a bounded color treatment are deterministically keyed by job ID;
+    variant rendering adds its own second presentation layer later. Therefore
+    a hard ad is never appended as identical raw footage across every output.
+    """
+
+    source = hard_ad_path(ad)
+    if not source.is_file():
+        raise RuntimeError(f"Cluely hard-ad source is missing: {source}")
+    if _sha256(source) != CLUELY_HARD_AD_SOURCE_SHA256:
+        raise RuntimeError("Cluely hard-ad source changed from the reviewed asset.")
+    metadata = probe_video(source)
+    duration = float(metadata.get("durationSec") or 0.0)
+    if duration <= 0.0 or not metadata.get("hasAudio"):
+        raise RuntimeError("Cluely hard-ad source lacks valid duration/audio.")
+    work_dir.mkdir(parents=True, exist_ok=True)
+    output = work_dir / f"{job_id}_cluely_hard_ad_master_remix.mp4"
+    manifest_path = hard_ad_master_remix_manifest_path(work_dir)
+    cached = validate_interviewcoder_hard_ad_remix_manifest(
+        manifest_path,
+        ad_id=str(ad.get("id") or ""),
+        job_id=job_id,
+    )
+    if cached.get("ok") and output.is_file():
+        return output
+
+    package = _prepare_cluely_broll_package(ad=ad, source=source)
+    items = [item for item in list(package.get("items") or []) if isinstance(item, dict)]
+    if len(items) != len(CLUELY_HARD_AD_BROLL_SPECS):
+        raise RuntimeError("Cluely hard-ad B-roll package is incomplete.")
+    seed = int(hashlib.sha256(job_id.encode("utf-8")).hexdigest()[:12], 16)
+    render_width = 1000 + (seed % 41) * 2
+    saturation = 0.97 + ((seed // 41) % 7) * 0.01
+    contrast = 0.99 + ((seed // 287) % 5) * 0.01
+    presentation = f"center-{render_width}-sat-{saturation:.2f}-contrast-{contrast:.2f}"
+    product_windows = (
+        {"startSec": 0.0, "endSec": 3.553, "item": items[0]},
+        {"startSec": 3.553, "endSec": 6.732, "item": items[1]},
+        {"startSec": 6.732, "endSec": duration, "item": items[2]},
+    )
+    command = ["ffmpeg", "-y", "-i", str(source)]
+    for item in items:
+        asset = Path(str(item.get("path") or ""))
+        if str(item.get("mediaType") or "") == "image":
+            command.extend(["-loop", "1", "-framerate", "30", "-i", str(asset)])
+        else:
+            command.extend(["-stream_loop", "-1", "-i", str(asset)])
+    filters = [f"color=c=0x030B12:s=1080x1920:r=30:d={duration:.3f},format=yuv420p[bg]"]
+    for index, window in enumerate(product_windows):
+        window_duration = float(window["endSec"]) - float(window["startSec"])
+        filters.append(
+            f"[{index + 1}:v]scale={render_width}:-2:flags=lanczos,setsar=1,fps=30,"
+            f"eq=saturation={saturation:.3f}:contrast={contrast:.3f},"
+            f"trim=duration={window_duration:.3f},"
+            f"setpts=PTS-STARTPTS+{float(window['startSec']):.3f}/TB,format=rgba[ui{index}]"
+        )
+    filters.extend([
+        f"[bg][ui0]overlay=(W-w)/2:(H-h)/2:enable='between(t,0,3.553)'[stage0]",
+        f"[stage0][ui1]overlay=(W-w)/2:(H-h)/2:enable='between(t,3.553,6.732)'[stage1]",
+        f"[stage1][ui2]overlay=(W-w)/2:(H-h)/2:enable='between(t,6.732,{duration + 0.05:.3f})',format=yuv420p[v]",
+    ])
+    command.extend([
+        "-filter_complex", ";".join(filters), "-map", "[v]", "-map", "0:a:0",
+        "-t", f"{duration:.3f}", "-c:v", "libx264", "-preset", "veryfast",
+        "-crf", "19", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "160k",
+        "-movflags", "+faststart", str(output),
+    ])
+    result = subprocess.run(command, capture_output=True, text=True, stdin=subprocess.DEVNULL)
+    if result.returncode != 0 or not output.is_file() or output.stat().st_size <= 1024:
+        detail = (result.stderr or result.stdout or "").strip()
+        raise RuntimeError(f"Cluely hard-ad remix failed: {detail[-1200:]}")
+    output_meta = probe_video(output)
+    if (
+        abs(float(output_meta.get("durationSec") or 0.0) - duration) > max(0.5, duration * 0.03)
+        or not output_meta.get("hasAudio")
+    ):
+        raise RuntimeError("Cluely hard-ad remix failed duration/audio validation.")
+    source_manifest = HARD_ADS_DIR / str(ad.get("provenanceManifestFilename") or "")
+    if not source_manifest.is_file():
+        raise RuntimeError("Cluely hard-ad official-source manifest is missing.")
+    broll_package_path = Path(str(items[0]["path"])).parent / HARD_AD_BROLL_PACKAGE_MANIFEST
+    manifest = {
+        "version": CLUELY_HARD_AD_REMIX_VERSION,
+        "jobId": job_id,
+        "adId": str(ad.get("id") or ""),
+        "sourceAdPath": str(source.resolve()),
+        "sourceAdSha256": CLUELY_HARD_AD_SOURCE_SHA256,
+        "sourceManifestPath": str(source_manifest.resolve()),
+        "sourceManifestSha256": _sha256(source_manifest),
+        "remixedAdPath": str(output.resolve()),
+        "remixedAdSha256": _sha256(output),
+        "durationSec": round(duration, 3),
+        "brollPackageVersion": int(package.get("version") or 0),
+        "brollPackagePath": str(broll_package_path.resolve()),
+        "brollAssets": items,
+        "productVisualWindows": [
+            {
+                "startSec": round(float(window["startSec"]), 3),
+                "endSec": round(float(window["endSec"]), 3),
+                "brollId": str(window["item"].get("id") or ""),
+                "mediaType": str(window["item"].get("mediaType") or ""),
+                "renderWidth": render_width,
+            }
+            for window in product_windows
+        ],
+        "coupon": dict(CLUELY_HARD_AD_COUPON),
+        "presentation": {
+            "id": presentation,
+            "renderWidth": render_width,
+            "saturation": round(saturation, 3),
+            "contrast": round(contrast, 3),
+        },
+        "visualStrategy": CLUELY_HARD_AD_VISUAL_STRATEGY,
+    }
+    staged = manifest_path.with_suffix(".tmp")
+    staged.write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
+    staged.replace(manifest_path)
+    proof = validate_interviewcoder_hard_ad_remix_manifest(
+        manifest_path,
+        ad_id=str(ad.get("id") or ""),
+        job_id=job_id,
+    )
+    if not proof.get("ok"):
+        raise RuntimeError(str(proof.get("reason") or "Cluely hard-ad remix proof failed."))
+    return output
+
+
 def prepare_interviewcoder_hard_ad_remix(
     *,
     ad: dict[str, Any],
@@ -615,6 +1081,8 @@ def prepare_interviewcoder_hard_ad_remix(
     green-screen/full-frame recovery path.
     """
 
+    if _is_cluely_ad(ad):
+        return _prepare_cluely_hard_ad_remix(ad=ad, work_dir=work_dir, job_id=job_id)
     source = hard_ad_path(ad)
     if not _is_interviewcoder_ad(ad):
         return source

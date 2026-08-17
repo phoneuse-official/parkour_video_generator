@@ -5113,18 +5113,21 @@ def _hard_ad_manifest_region_rows(
             crop_height = float(crop.get("height") or 0.0)
             start = hard_ad_start_sec + float(window.get("startSec") or 0.0)
             end = hard_ad_start_sec + float(window.get("endSec") or 0.0)
+            render_width = float(window.get("renderWidth") or 1080.0)
         except (TypeError, ValueError):
             continue
         if crop_width <= 0.0 or crop_height <= 0.0 or end <= start:
             continue
-        scaled_height = max(2, int(round((1080.0 * crop_height / crop_width) / 2.0)) * 2)
+        render_width = min(1080.0, max(2.0, render_width))
+        scaled_height = max(2, int(round((render_width * crop_height / crop_width) / 2.0)) * 2)
         scaled_height = min(1920, scaled_height)
+        x = (1080.0 - render_width) / 2.0 / 1080.0
         y = (1920 - scaled_height) / 2.0 / 1920.0
         region = {
             "shape": "rect",
-            "x": 0.0,
+            "x": round(x, 6),
             "y": round(y, 6),
-            "w": 1.0,
+            "w": round(render_width / 1080.0, 6),
             "h": round(scaled_height / 1920.0, 6),
             "temporal_refine": False,
         }

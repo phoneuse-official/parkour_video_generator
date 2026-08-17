@@ -12,6 +12,7 @@ import {
   vpsSchedulerStatePath,
 } from "@/lib/vpsRenderScheduler";
 import { loadEnvFiles } from "@/lib/_node/loadEnv";
+import { reconcileDailyRemixAutomation } from "@/lib/dailyRemixAutomation";
 
 const WEB_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const REPO_ROOT = path.resolve(WEB_ROOT, "..", "..");
@@ -166,6 +167,16 @@ async function status(): Promise<void> {
 }
 
 async function tick(): Promise<void> {
+  try {
+    const daily = await reconcileDailyRemixAutomation();
+    if (daily.created.length > 0 || daily.hardAdBlocked.length > 0 || daily.sourceBlocked > 0) {
+      console.log(`daily-remix: ${JSON.stringify(daily)}`);
+    }
+  } catch (error) {
+    // Daily source intake must never take down the render scheduler. Its state
+    // file preserves the error for operators and the next bounded tick retries.
+    console.error(`daily-remix held: ${error instanceof Error ? error.message : String(error)}`);
+  }
   const result = await tickVpsRenderScheduler();
   if (result.startedTasks.length > 0) {
     for (const task of result.startedTasks) {

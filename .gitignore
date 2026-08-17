@@ -27,6 +27,10 @@ vendor/replicate/.env
 vendor/codex-video/.env
 vendor/projectX/runtime
 *.mp4
+!services/video-worker/assets/hard_ads/
+!services/video-worker/assets/hard_ads/cluely-v1/
+!services/video-worker/assets/hard_ads/cluely-v1/cluely-hard-ad-v1.mp4
+services/video-worker/assets/hard_ads/**/.build-cache/
 !apps/web/public/generated/backgrounds/
 !apps/web/public/generated/backgrounds/background-201.mp4
 !apps/web/public/generated/backgrounds/background-202.mp4
