@@ -27,6 +27,13 @@ from temporal_region_tracker import (
 )
 
 CHARACTER_SAFE_BOTTOM_RATIO = 0.68
+# IC hard-ad reference contract: product media stays in the upper stage and
+# the active character stays below it.  Landscape IC clips naturally fit well
+# above this line; the cap matters for tall product cards (for example Cluely's
+# transcript panel) and keeps every shared IC/Cluely variant profile from
+# covering product content.
+HARD_AD_PRODUCT_SAFE_BOTTOM_RATIO = 0.39
+HARD_AD_PRODUCT_BORDER_CLEARANCE_PX = 8
 SHORT_FULL_GREEN_GAP_MAX_SEC = 0.6
 SHORT_FULL_GREEN_GAP_BBOX_TOLERANCE = 0.04
 KEEP_RUN_RECT_LOCK_MIN_IOU = 0.55
@@ -3000,6 +3007,22 @@ class StandaloneBrollAssets:
                 asset_height, asset_width = frame.shape[:2]
                 max_width = frame_width * 0.90
                 max_height = frame_height * 0.34
+                base_y = int(round(frame_height * 0.07)) + (
+                    variation.source_y_offset_px if variation else 0
+                )
+                if in_hard_ad:
+                    product_safe_bottom = int(
+                        round(frame_height * HARD_AD_PRODUCT_SAFE_BOTTOM_RATIO)
+                    )
+                    max_height = min(
+                        max_height,
+                        max(
+                            2,
+                            product_safe_bottom
+                            - base_y
+                            - HARD_AD_PRODUCT_BORDER_CLEARANCE_PX,
+                        ),
+                    )
                 fit_scale = min(max_width / max(1, asset_width), max_height / max(1, asset_height))
                 fit_scale *= max(0.72, min(1.18, variation.source_scale if variation else 1.0))
                 width = max(2, min(frame_width, int(round(asset_width * fit_scale))))
@@ -3007,9 +3030,7 @@ class StandaloneBrollAssets:
                 x = int(round((frame_width - width) / 2.0)) + (
                     variation.source_x_offset_px if variation else 0
                 )
-                y = int(round(frame_height * 0.07)) + (
-                    variation.source_y_offset_px if variation else 0
-                )
+                y = base_y
                 x = max(0, min(frame_width - width, x))
                 y = max(0, min(frame_height - height, y))
             asset = grade_bgr(

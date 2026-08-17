@@ -183,6 +183,72 @@ class ComposeCharacterLayoutTests(unittest.TestCase):
             self.assertGreater(int(transcript[20, 50, 0]), 200)
             self.assertLess(int(coupon[20, 50, 0]), 80)
 
+    def test_tall_hard_ad_product_card_stays_above_character_stage(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir)
+            body_asset = root / "body.png"
+            portrait_asset = root / "portrait.png"
+            compose.cv2.imwrite(str(body_asset), np.full((30, 40, 3), 80, dtype=np.uint8))
+            compose.cv2.imwrite(
+                str(portrait_asset), np.full((160, 80, 3), (220, 220, 220), dtype=np.uint8)
+            )
+            video_one = _write_short_video(root / "one.mp4", (210, 60, 30))
+            video_two = _write_short_video(root / "two.mp4", (30, 180, 220))
+            ledger = root / "ledger.json"
+            ledger.write_text(
+                json.dumps(
+                    {
+                        "version": 4,
+                        "renderStrategy": "standalone_image_video_assets_no_chroma_key",
+                        "protectedHardAdStartSec": 0.0,
+                        "items": [
+                            {
+                                "mediaType": "image",
+                                "assetPath": str(body_asset),
+                                "targetStartSec": 0.0,
+                                "targetEndSec": 1.0,
+                            }
+                        ],
+                    }
+                ),
+                encoding="utf-8",
+            )
+            manifest = root / "hard-ad.json"
+            manifest.write_text(
+                json.dumps(
+                    {
+                        "version": 2,
+                        "visualStrategy": "extracted_source_broll_timeline_recomposition_v1",
+                        "hardAdStartSec": 0.0,
+                        "durationSec": 1.0,
+                        "brollAssets": [
+                            {"id": "one", "mediaType": "video", "path": str(video_one)},
+                            {"id": "two", "mediaType": "video", "path": str(video_two)},
+                            {"id": "portrait", "mediaType": "image", "path": str(portrait_asset)},
+                        ],
+                        "productVisualWindows": [
+                            {"startSec": 0.0, "endSec": 0.3, "brollId": "one"},
+                            {"startSec": 0.3, "endSec": 0.6, "brollId": "two"},
+                            {"startSec": 0.6, "endSec": 1.0, "brollId": "portrait"},
+                        ],
+                    }
+                ),
+                encoding="utf-8",
+            )
+
+            provider = compose.StandaloneBrollAssets(str(ledger), str(manifest))
+            background = np.zeros((200, 100, 3), dtype=np.uint8)
+            try:
+                rendered, accepted = provider.composite(background, background, 0.8, None)
+            finally:
+                provider.close()
+
+            self.assertTrue(accepted)
+            safe_bottom = int(round(200 * compose.HARD_AD_PRODUCT_SAFE_BOTTOM_RATIO))
+            # Border feathering may touch the boundary itself, but product
+            # pixels must never enter the character stage below it.
+            self.assertTrue(np.array_equal(rendered[safe_bottom + 1 :], background[safe_bottom + 1 :]))
+
     def test_shadow_tracker_records_candidate_without_changing_compose_mode(self) -> None:
         background = np.full((100, 140, 3), (10, 20, 30), dtype=np.uint8)
         original = np.full((100, 140, 3), 28, dtype=np.uint8)
