@@ -308,15 +308,15 @@ class CluelyCuratedHardAdTests(unittest.TestCase):
             [row["text"] for row in source_provenance["dialogue"]],
             [
                 "How do you never panic on dates, meetings, or interviews?",
-                "Oh, I panic. Cluely feeds me the next move before anyone notices.",
-                "Then it saves the notes.",
+                "Oh, I panic. Cluely just feeds me the next move before anyone notices.",
+                "Then it saves the notes and action items I was pretending to remember.",
                 "Use code Cluely Peter twenty for twenty percent off.",
             ],
         )
         self.assertEqual(source_provenance["voiceDirection"]["speechSpeed"], 1.28)
         self.assertEqual(
             [row["role"] for row in source_provenance["visualWindows"]],
-            ["assist-answer-ui", "meeting-notes-ui", "deterministic-coupon-card"],
+            ["assist-live-flow", "meeting-notes-ui", "deterministic-coupon-card"],
         )
         self.assertEqual(
             [row["sourceFrame"] for row in source_provenance["visualWindows"]],

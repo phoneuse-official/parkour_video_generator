@@ -34,6 +34,11 @@ CHARACTER_SAFE_BOTTOM_RATIO = 0.68
 # covering product content.
 HARD_AD_PRODUCT_SAFE_BOTTOM_RATIO = 0.39
 HARD_AD_PRODUCT_BORDER_CLEARANCE_PX = 8
+# Cluely's reviewed Notes panel is taller than the landscape InterviewCoder
+# product clips.  Its protected CTA uses this multiplier so the character
+# remains in a separate lower stage; body Remix and InterviewCoder keep their
+# existing scale.
+HARD_AD_CHARACTER_SCALE_MULTIPLIER = 0.72
 SHORT_FULL_GREEN_GAP_MAX_SEC = 0.6
 SHORT_FULL_GREEN_GAP_BBOX_TOLERANCE = 0.04
 KEEP_RUN_RECT_LOCK_MIN_IOU = 0.55
@@ -2837,6 +2842,7 @@ class StandaloneBrollAssets:
         self.hard_ad_items: list[dict[str, object]] = []
         self.hard_ad_manifest_path = str(hard_ad_manifest_path or "")
         self.hard_ad_render_strategy = "none"
+        self.hard_ad_character_scale_multiplier = 1.0
         self.body_asset_frames = 0
         self.hard_ad_frames = 0
         for raw in list(payload.get("items") or []):
@@ -2878,6 +2884,7 @@ class StandaloneBrollAssets:
         manifest_contracts = {
             (2, "extracted_source_broll_timeline_recomposition_v1"): ["image", "video", "video"],
             (1, "curated_cluely_broll_timeline_recomposition_v1"): ["image", "image", "video"],
+            (1, "curated_cluely_broll_timeline_recomposition_v2"): ["image", "image", "video"],
         }
         contract_key = (
             int(payload.get("version") or 0),
@@ -2886,6 +2893,10 @@ class StandaloneBrollAssets:
         expected_media_types = manifest_contracts.get(contract_key)
         if expected_media_types is None:
             raise RuntimeError("Hard-ad B-roll manifest does not describe extracted source assets.")
+        if str(payload.get("visualStrategy") or "").startswith(
+            "curated_cluely_broll_timeline_recomposition_"
+        ):
+            self.hard_ad_character_scale_multiplier = HARD_AD_CHARACTER_SCALE_MULTIPLIER
         raw_boundary = payload.get("hardAdStartSec")
         boundary = float(raw_boundary) if raw_boundary is not None else -1.0
         if boundary < 0.0 or self.protected_start_sec is None or abs(
@@ -3692,6 +3703,11 @@ def main() -> int:
     hard_ad_character_frames = 0
     hard_ad_timeline_frames = 0
     peter_allow_horizontal_flip = peter_asset_allows_horizontal_flip(args.peter_asset)
+    hard_ad_character_scale_multiplier = (
+        standalone_assets.hard_ad_character_scale_multiplier
+        if standalone_assets is not None
+        else 1.0
+    )
     while True:
         t = read_frame_time_sec(source_cap, frame_index, fps, last_time_sec)
         ok_source, source_frame = source_cap.read()
@@ -3758,12 +3774,12 @@ def main() -> int:
         else:
             frame = composite_case_only(bg_frame, source_frame)
         frame_tracks = active_tracks(tracks, t)
-        if (
+        in_hard_ad_timeline = bool(
             standalone_assets is not None
             and standalone_assets.protected_start_sec is not None
             and t >= float(standalone_assets.protected_start_sec)
-            and frame_tracks
-        ):
+        )
+        if in_hard_ad_timeline and frame_tracks:
             hard_ad_character_frames += 1
         for track in frame_tracks:
             asset = stewie_asset if track.name == "stewie" else peter_asset
@@ -3773,7 +3789,11 @@ def main() -> int:
                 track,
                 asset,
                 character_layout=character_layout,
-                character_scale=character_scale,
+                character_scale=(
+                    character_scale * hard_ad_character_scale_multiplier
+                    if in_hard_ad_timeline
+                    else character_scale
+                ),
                 stewie_scale=stewie_scale,
                 peter_scale=peter_scale,
                 peter_allow_horizontal_flip=peter_allow_horizontal_flip,
@@ -3899,6 +3919,7 @@ def main() -> int:
             "negative_profile": args.negative_profile,
             "character_layout": character_layout,
             "character_scale": character_scale,
+            "hard_ad_character_scale_multiplier": hard_ad_character_scale_multiplier,
             "stewie_scale": stewie_scale,
             "peter_scale": peter_scale,
             "peter_horizontal_flip_allowed": peter_allow_horizontal_flip,

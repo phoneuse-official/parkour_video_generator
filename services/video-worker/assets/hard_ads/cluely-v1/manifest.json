@@ -1,33 +1,33 @@
 {
   "version": 1,
-  "createdAt": "2026-08-17T08:14:52Z",
+  "createdAt": "2026-08-17T09:11:46Z",
   "adId": "ad_cluely_v1",
   "brand": "Cluely",
-  "durationSec": 9.808,
+  "durationSec": 11.167,
   "dialogue": [
     {
       "speaker": "stewie",
       "text": "How do you never panic on dates, meetings, or interviews?",
       "startSec": 0,
-      "endSec": 2.847
+      "endSec": 2.403
     },
     {
       "speaker": "peter",
-      "text": "Oh, I panic. Cluely feeds me the next move before anyone notices.",
-      "startSec": 2.907,
-      "endSec": 6.199
+      "text": "Oh, I panic. Cluely just feeds me the next move before anyone notices.",
+      "startSec": 2.463,
+      "endSec": 5.755
     },
     {
       "speaker": "peter",
-      "text": "Then it saves the notes.",
-      "startSec": 6.229,
-      "endSec": 7.378
+      "text": "Then it saves the notes and action items I was pretending to remember.",
+      "startSec": 5.785,
+      "endSec": 8.736
     },
     {
       "speaker": "peter",
       "text": "Use code Cluely Peter twenty for twenty percent off.",
-      "startSec": 7.408,
-      "endSec": 9.628
+      "startSec": 8.766,
+      "endSec": 10.987
     }
   ],
   "voiceDirection": {
@@ -35,7 +35,7 @@
     "speechSpeed": 1.28,
     "dialogueGapSec": 0.06,
     "peterBeatGapSec": 0.03,
-    "cacheVersion": 3
+    "cacheVersion": 4
   },
   "coupon": {
     "code": "CLUELYPETER20",
@@ -45,8 +45,8 @@
     {
       "url": "https://cluely.com/",
       "sha256": "7749a1499a47f62a03540fa3b5393ef907f9bd8814160fc6182b26dfa2b1cca2",
-      "role": "assist-answer-ui",
-      "capture": "reviewed exact element screenshot"
+      "role": "assist-ui-reference",
+      "capture": "reviewed exact element screenshot; reference only, not rendered"
     },
     {
       "url": "https://cluely.com/_next/static/media/mobile-notes.5dc13f8d.png",
@@ -62,18 +62,18 @@
   "visualWindows": [
     {
       "startSec": 0,
-      "endSec": 6.229,
-      "role": "assist-answer-ui",
+      "endSec": 5.785,
+      "role": "assist-live-flow",
       "sourceFrame": {
         "x": 40,
-        "y": 705,
+        "y": 650,
         "width": 1000,
-        "height": 510
+        "height": 620
       }
     },
     {
-      "startSec": 6.229,
-      "endSec": 7.408,
+      "startSec": 5.785,
+      "endSec": 8.766,
       "role": "meeting-notes-ui",
       "sourceFrame": {
         "x": 40,
@@ -83,8 +83,8 @@
       }
     },
     {
-      "startSec": 7.408,
-      "endSec": 9.808,
+      "startSec": 8.766,
+      "endSec": 11.167,
       "role": "deterministic-coupon-card",
       "sourceFrame": {
         "x": 40,
@@ -95,6 +95,6 @@
     }
   ],
   "renderedVideo": "cluely-hard-ad-v1.mp4",
-  "renderedSha256": "c259151801569a1e6d727f7efeebd5d0a6345804221738c1e6d0d0e2c2367f58",
-  "strategy": "official_clean_product_actions_plus_deterministic_coupon_v2"
+  "renderedSha256": "2b10200e1de8b61c8b95600d626e7fb26729a6daebdcf90be1bc6507b3d5862b",
+  "strategy": "clean_assist_flow_plus_official_notes_and_coupon_v3"
 }

@@ -94,6 +94,7 @@ class ComposeCharacterLayoutTests(unittest.TestCase):
                 encoding="utf-8",
             )
             provider = compose.StandaloneBrollAssets(str(ledger), str(hard_ad_manifest))
+            self.assertEqual(provider.hard_ad_character_scale_multiplier, 1.0)
             background = np.zeros((100, 100, 3), dtype=np.uint8)
             original = np.full((100, 100, 3), 170, dtype=np.uint8)
             try:
@@ -151,7 +152,7 @@ class ComposeCharacterLayoutTests(unittest.TestCase):
                 json.dumps(
                     {
                         "version": 1,
-                        "visualStrategy": "curated_cluely_broll_timeline_recomposition_v1",
+                        "visualStrategy": "curated_cluely_broll_timeline_recomposition_v2",
                         "hardAdStartSec": 0.0,
                         "durationSec": 1.0,
                         "brollAssets": [
@@ -170,6 +171,10 @@ class ComposeCharacterLayoutTests(unittest.TestCase):
             )
 
             provider = compose.StandaloneBrollAssets(str(ledger), str(hard_ad_manifest))
+            self.assertEqual(
+                provider.hard_ad_character_scale_multiplier,
+                compose.HARD_AD_CHARACTER_SCALE_MULTIPLIER,
+            )
             background = np.zeros((100, 100, 3), dtype=np.uint8)
             original = np.full((100, 100, 3), 170, dtype=np.uint8)
             try:

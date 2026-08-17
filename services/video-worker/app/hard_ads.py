@@ -29,38 +29,38 @@ HARD_AD_MAX_PIXELS = 4096 * 2160
 INTERVIEWCODER_HARD_AD_REMIX_VERSION = 2
 INTERVIEWCODER_HARD_AD_BROLL_VERSION = 1
 CLUELY_HARD_AD_REMIX_VERSION = 1
-CLUELY_HARD_AD_BROLL_VERSION = 2
+CLUELY_HARD_AD_BROLL_VERSION = 3
 CLUELY_HARD_AD_ID = "ad_cluely_v1"
 CLUELY_HARD_AD_FILENAME = "ad_cluely_v1_cluely-hard-ad-v1.mp4"
 CLUELY_HARD_AD_MANIFEST_FILENAME = "ad_cluely_v1_manifest.json"
 CLUELY_HARD_AD_SOURCE_SHA256 = (
-    "c259151801569a1e6d727f7efeebd5d0a6345804221738c1e6d0d0e2c2367f58"
+    "2b10200e1de8b61c8b95600d626e7fb26729a6daebdcf90be1bc6507b3d5862b"
 )
-CLUELY_HARD_AD_VISUAL_STRATEGY = "curated_cluely_broll_timeline_recomposition_v1"
+CLUELY_HARD_AD_VISUAL_STRATEGY = "curated_cluely_broll_timeline_recomposition_v2"
 CLUELY_HARD_AD_COUPON = {"code": "CLUELYPETER20", "discount": "20% OFF"}
 # These crop rectangles are bound to the bundled, reviewed source hash above.
 # They extract only the three clean product/coupon panels; the surrounding
 # dark stage is not B-roll and is replaced by the normal Remix background.
 CLUELY_HARD_AD_BROLL_SPECS = (
     {
-        "id": "official_assist_answer_ui",
+        "id": "reviewed_assist_live_flow",
         "mediaType": "video",
         "sourceStartSec": 0.0,
-        "sourceEndSec": 6.229,
-        "crop": {"x": 40, "y": 705, "width": 1000, "height": 510},
+        "sourceEndSec": 5.785,
+        "crop": {"x": 40, "y": 650, "width": 1000, "height": 620},
     },
     {
         "id": "official_meeting_notes_ui",
         "mediaType": "image",
-        "sourceStartSec": 6.229,
-        "sourceEndSec": 7.408,
+        "sourceStartSec": 5.785,
+        "sourceEndSec": 8.766,
         "crop": {"x": 40, "y": 668, "width": 1000, "height": 584},
     },
     {
         "id": "deterministic_coupon_card",
         "mediaType": "image",
-        "sourceStartSec": 7.408,
-        "sourceEndSec": 9.808,
+        "sourceStartSec": 8.766,
+        "sourceEndSec": 11.167,
         "crop": {"x": 40, "y": 367, "width": 1000, "height": 1186},
     },
 )
