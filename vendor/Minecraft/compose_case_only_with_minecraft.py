@@ -2867,11 +2867,19 @@ class StandaloneBrollAssets:
 
     def _load_hard_ad_manifest(self, manifest_path: str) -> None:
         payload = json.loads(Path(manifest_path).read_text(encoding="utf-8"))
-        if int(payload.get("version") or 0) != 2:
-            raise RuntimeError("Hard-ad B-roll manifest is missing or stale.")
-        if payload.get("visualStrategy") != "extracted_source_broll_timeline_recomposition_v1":
+        manifest_contracts = {
+            (2, "extracted_source_broll_timeline_recomposition_v1"): ["image", "video", "video"],
+            (1, "curated_cluely_broll_timeline_recomposition_v1"): ["image", "image", "video"],
+        }
+        contract_key = (
+            int(payload.get("version") or 0),
+            str(payload.get("visualStrategy") or ""),
+        )
+        expected_media_types = manifest_contracts.get(contract_key)
+        if expected_media_types is None:
             raise RuntimeError("Hard-ad B-roll manifest does not describe extracted source assets.")
-        boundary = float(payload.get("hardAdStartSec") or -1.0)
+        raw_boundary = payload.get("hardAdStartSec")
+        boundary = float(raw_boundary) if raw_boundary is not None else -1.0
         if boundary < 0.0 or self.protected_start_sec is None or abs(
             boundary - float(self.protected_start_sec)
         ) > 0.05:
@@ -2883,12 +2891,12 @@ class StandaloneBrollAssets:
         }
         windows = list(payload.get("productVisualWindows") or [])
         if len(assets) != 3 or len(windows) != 3:
-            raise RuntimeError("Hard-ad B-roll package must contain exactly two videos and one image.")
+            raise RuntimeError("Hard-ad B-roll package must contain exactly three reviewed product assets.")
         duration = float(payload.get("durationSec") or 0.0)
         if duration <= 0.0:
             raise RuntimeError("Hard-ad B-roll package duration is invalid.")
         media_types = sorted(str(item.get("mediaType") or "") for item in assets.values())
-        if media_types != ["image", "video", "video"]:
+        if media_types != expected_media_types:
             raise RuntimeError("Hard-ad B-roll package media types are invalid.")
         timeline: list[tuple[float, float, dict[str, object]]] = []
         for raw_window in windows:

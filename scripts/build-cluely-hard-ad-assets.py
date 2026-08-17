@@ -26,11 +26,17 @@ from PIL import Image, ImageDraw, ImageFont
 OFFICIAL_HERO_URL = "https://cluely.com/videos/home/hero-v2/pro-res-vp9-chrome.webm"
 OFFICIAL_TRANSCRIPT_URL = "https://cluely.com/_next/static/media/transcript-tab.1c48d5b2.png"
 OFFICIAL_ICON_URL = "https://cluely.com/favicon/dark/favicon-512x512.png"
-STEWIE_LINE = "How do you not panic on dates, meetings, or interviews?"
-PETER_LINE = "Cluely gives me real-time help while I talk. Use CluelyPeter20 for 20 percent off."
+STEWIE_LINE = "How are you this calm on dates, meetings, and interviews?"
+PETER_LINE = (
+    "Cluely listens live, then gives me instant answers, notes, and next steps while I talk. "
+    "Use CluelyPeter20 for 20 percent off."
+)
 COUPON_CODE = "CLUELYPETER20"
 FISH_URL = "https://api.fish.audio/v1/tts"
 FISH_MODEL = "s2-pro"
+FISH_SPEECH_SPEED = 1.24
+DIALOGUE_GAP_SEC = 0.08
+AUDIO_CACHE_VERSION = 2
 
 
 def run(command: list[str]) -> None:
@@ -62,7 +68,7 @@ def tts(text: str, voice_id: str, target: Path, api_key: str) -> None:
             "text": text,
             "reference_id": voice_id,
             "format": "mp3",
-            "prosody": {"speed": 1.08, "volume": 0},
+            "prosody": {"speed": FISH_SPEECH_SPEED, "volume": 0},
         }
     ).encode("utf-8")
     request = urllib.request.Request(
@@ -136,8 +142,11 @@ def build(output_dir: Path) -> dict[str, object]:
         icon = temp / "official-icon.png"
         cache_dir = output_dir / ".build-cache"
         cache_dir.mkdir(parents=True, exist_ok=True)
-        stewie_mp3 = cache_dir / "stewie-v1.mp3"
-        peter_mp3 = cache_dir / "peter-v1.mp3"
+        # The cache version is part of the authored voice contract. Bump it
+        # whenever copy or prosody changes so a rebuild cannot silently reuse
+        # stale speech from an earlier ad.
+        stewie_mp3 = cache_dir / f"stewie-v{AUDIO_CACHE_VERSION}.mp3"
+        peter_mp3 = cache_dir / f"peter-v{AUDIO_CACHE_VERSION}.mp3"
         silence = temp / "silence.wav"
         dialogue = temp / "dialogue.m4a"
         coupon = temp / "coupon.png"
@@ -150,7 +159,12 @@ def build(output_dir: Path) -> dict[str, object]:
             tts(STEWIE_LINE, stewie_voice, stewie_mp3, api_key)
         if not peter_mp3.is_file() or peter_mp3.stat().st_size <= 1024:
             tts(PETER_LINE, peter_voice, peter_mp3, api_key)
-        run(["ffmpeg", "-y", "-f", "lavfi", "-i", "anullsrc=r=48000:cl=mono", "-t", "0.18", str(silence)])
+        run(
+            [
+                "ffmpeg", "-y", "-f", "lavfi", "-i", "anullsrc=r=48000:cl=mono",
+                "-t", f"{DIALOGUE_GAP_SEC:.2f}", str(silence),
+            ]
+        )
         run(
             [
                 "ffmpeg", "-y", "-i", str(stewie_mp3), "-i", str(silence), "-i", str(peter_mp3),
@@ -179,7 +193,8 @@ def build(output_dir: Path) -> dict[str, object]:
                     f"[s1][ui]overlay=(W-w)/2:(H-h)/2:enable='between(t,{transcript_start:.3f},{coupon_start:.3f})'[s2];"
                     f"[s2][card]overlay=(W-w)/2:(H-h)/2:enable='between(t,{coupon_start:.3f},{duration + 0.05:.3f})',format=yuv420p[v]"
                 ),
-                "-map", "[v]", "-map", "3:a:0", "-t", f"{duration:.3f}",
+                "-map", "[v]", "-map", "3:a:0", "-af", "apad=pad_dur=0.5",
+                "-t", f"{duration:.3f}",
                 "-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-pix_fmt", "yuv420p",
                 "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", str(output),
             ]
@@ -195,6 +210,12 @@ def build(output_dir: Path) -> dict[str, object]:
                 {"speaker": "stewie", "text": STEWIE_LINE},
                 {"speaker": "peter", "text": PETER_LINE},
             ],
+            "voiceDirection": {
+                "model": FISH_MODEL,
+                "speechSpeed": FISH_SPEECH_SPEED,
+                "dialogueGapSec": DIALOGUE_GAP_SEC,
+                "cacheVersion": AUDIO_CACHE_VERSION,
+            },
             "coupon": {"code": COUPON_CODE, "discount": "20% OFF"},
             "officialSources": [
                 {"url": OFFICIAL_HERO_URL, "sha256": sha256(hero), "role": "meeting-video"},

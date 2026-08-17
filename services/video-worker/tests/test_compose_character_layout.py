@@ -113,6 +113,76 @@ class ComposeCharacterLayoutTests(unittest.TestCase):
             self.assertTrue(np.array_equal(hard_ad[99, 99], background[99, 99]))
             self.assertFalse(np.array_equal(hard_ad, original))
 
+    def test_cluely_hard_ad_manifest_accepts_one_video_and_two_reviewed_images(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir)
+            body_asset = root / "body.png"
+            transcript_asset = root / "transcript.png"
+            coupon_asset = root / "coupon.png"
+            compose.cv2.imwrite(str(body_asset), np.full((30, 40, 3), (20, 90, 220), dtype=np.uint8))
+            compose.cv2.imwrite(
+                str(transcript_asset), np.full((30, 40, 3), (230, 230, 230), dtype=np.uint8)
+            )
+            compose.cv2.imwrite(
+                str(coupon_asset), np.full((30, 40, 3), (25, 40, 60), dtype=np.uint8)
+            )
+            meeting_video = _write_short_video(root / "meeting.mp4", (210, 60, 30))
+            ledger = root / "ledger.json"
+            ledger.write_text(
+                json.dumps(
+                    {
+                        "version": 4,
+                        "renderStrategy": "standalone_image_video_assets_no_chroma_key",
+                        "protectedHardAdStartSec": 0.0,
+                        "items": [
+                            {
+                                "mediaType": "image",
+                                "assetPath": str(body_asset),
+                                "targetStartSec": 0.0,
+                                "targetEndSec": 1.5,
+                            }
+                        ],
+                    }
+                ),
+                encoding="utf-8",
+            )
+            hard_ad_manifest = root / "cluely-hard-ad.json"
+            hard_ad_manifest.write_text(
+                json.dumps(
+                    {
+                        "version": 1,
+                        "visualStrategy": "curated_cluely_broll_timeline_recomposition_v1",
+                        "hardAdStartSec": 0.0,
+                        "durationSec": 1.0,
+                        "brollAssets": [
+                            {"id": "meeting", "mediaType": "video", "path": str(meeting_video)},
+                            {"id": "transcript", "mediaType": "image", "path": str(transcript_asset)},
+                            {"id": "coupon", "mediaType": "image", "path": str(coupon_asset)},
+                        ],
+                        "productVisualWindows": [
+                            {"startSec": 0.0, "endSec": 0.3, "brollId": "meeting"},
+                            {"startSec": 0.3, "endSec": 0.6, "brollId": "transcript"},
+                            {"startSec": 0.6, "endSec": 1.0, "brollId": "coupon"},
+                        ],
+                    }
+                ),
+                encoding="utf-8",
+            )
+
+            provider = compose.StandaloneBrollAssets(str(ledger), str(hard_ad_manifest))
+            background = np.zeros((100, 100, 3), dtype=np.uint8)
+            original = np.full((100, 100, 3), 170, dtype=np.uint8)
+            try:
+                transcript, transcript_accepted = provider.composite(background, original, 0.45, None)
+                coupon, coupon_accepted = provider.composite(background, original, 0.8, None)
+            finally:
+                provider.close()
+
+            self.assertTrue(transcript_accepted)
+            self.assertTrue(coupon_accepted)
+            self.assertGreater(int(transcript[20, 50, 0]), 200)
+            self.assertLess(int(coupon[20, 50, 0]), 80)
+
     def test_shadow_tracker_records_candidate_without_changing_compose_mode(self) -> None:
         background = np.full((100, 140, 3), (10, 20, 30), dtype=np.uint8)
         original = np.full((100, 140, 3), 28, dtype=np.uint8)

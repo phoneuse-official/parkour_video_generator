@@ -34,7 +34,7 @@ CLUELY_HARD_AD_ID = "ad_cluely_v1"
 CLUELY_HARD_AD_FILENAME = "ad_cluely_v1_cluely-hard-ad-v1.mp4"
 CLUELY_HARD_AD_MANIFEST_FILENAME = "ad_cluely_v1_manifest.json"
 CLUELY_HARD_AD_SOURCE_SHA256 = (
-    "02c98b675c86947c5ba439a3e42219c83452e5aaae66506a48056b4cf55ade13"
+    "e38bb6421a705d9213c8248cbc57c24921d37ce0ac747b8441d575feda867072"
 )
 CLUELY_HARD_AD_VISUAL_STRATEGY = "curated_cluely_broll_timeline_recomposition_v1"
 CLUELY_HARD_AD_COUPON = {"code": "CLUELYPETER20", "discount": "20% OFF"}
@@ -46,21 +46,21 @@ CLUELY_HARD_AD_BROLL_SPECS = (
         "id": "official_meeting_demo",
         "mediaType": "video",
         "sourceStartSec": 0.0,
-        "sourceEndSec": 3.553,
+        "sourceEndSec": 3.705,
         "crop": {"x": 56, "y": 643, "width": 968, "height": 620},
     },
     {
         "id": "official_transcript_ui",
         "mediaType": "image",
-        "sourceStartSec": 4.8,
-        "sourceEndSec": 6.732,
+        "sourceStartSec": 5.2,
+        "sourceEndSec": 7.02,
         "crop": {"x": 100, "y": 364, "width": 818, "height": 1192},
     },
     {
         "id": "deterministic_coupon_card",
         "mediaType": "image",
-        "sourceStartSec": 7.8,
-        "sourceEndSec": 9.367,
+        "sourceStartSec": 8.2,
+        "sourceEndSec": 9.767,
         "crop": {"x": 40, "y": 526, "width": 1000, "height": 1024},
     },
 )
@@ -973,9 +973,9 @@ def _prepare_cluely_hard_ad_remix(
     contrast = 0.99 + ((seed // 287) % 5) * 0.01
     presentation = f"center-{render_width}-sat-{saturation:.2f}-contrast-{contrast:.2f}"
     product_windows = (
-        {"startSec": 0.0, "endSec": 3.553, "item": items[0]},
-        {"startSec": 3.553, "endSec": 6.732, "item": items[1]},
-        {"startSec": 6.732, "endSec": duration, "item": items[2]},
+        {"startSec": 0.0, "endSec": 3.705, "item": items[0]},
+        {"startSec": 3.705, "endSec": 7.02, "item": items[1]},
+        {"startSec": 7.02, "endSec": duration, "item": items[2]},
     )
     command = ["ffmpeg", "-y", "-i", str(source)]
     for item in items:
@@ -994,9 +994,9 @@ def _prepare_cluely_hard_ad_remix(
             f"setpts=PTS-STARTPTS+{float(window['startSec']):.3f}/TB,format=rgba[ui{index}]"
         )
     filters.extend([
-        f"[bg][ui0]overlay=(W-w)/2:(H-h)/2:enable='between(t,0,3.553)'[stage0]",
-        f"[stage0][ui1]overlay=(W-w)/2:(H-h)/2:enable='between(t,3.553,6.732)'[stage1]",
-        f"[stage1][ui2]overlay=(W-w)/2:(H-h)/2:enable='between(t,6.732,{duration + 0.05:.3f})',format=yuv420p[v]",
+        f"[bg][ui0]overlay=(W-w)/2:(H-h)/2:enable='between(t,0,3.705)'[stage0]",
+        f"[stage0][ui1]overlay=(W-w)/2:(H-h)/2:enable='between(t,3.705,7.020)'[stage1]",
+        f"[stage1][ui2]overlay=(W-w)/2:(H-h)/2:enable='between(t,7.020,{duration + 0.05:.3f})',format=yuv420p[v]",
     ])
     command.extend([
         "-filter_complex", ";".join(filters), "-map", "[v]", "-map", "0:a:0",

@@ -1,19 +1,25 @@
 {
   "version": 1,
-  "createdAt": "2026-08-17T05:26:17Z",
+  "createdAt": "2026-08-17T06:54:39Z",
   "adId": "ad_cluely_v1",
   "brand": "Cluely",
-  "durationSec": 9.367,
+  "durationSec": 9.767,
   "dialogue": [
     {
       "speaker": "stewie",
-      "text": "How do you not panic on dates, meetings, or interviews?"
+      "text": "How are you this calm on dates, meetings, and interviews?"
     },
     {
       "speaker": "peter",
-      "text": "Cluely gives me real-time help while I talk. Use CluelyPeter20 for 20 percent off."
+      "text": "Cluely listens live, then gives me instant answers, notes, and next steps while I talk. Use CluelyPeter20 for 20 percent off."
     }
   ],
+  "voiceDirection": {
+    "model": "s2-pro",
+    "speechSpeed": 1.24,
+    "dialogueGapSec": 0.08,
+    "cacheVersion": 2
+  },
   "coupon": {
     "code": "CLUELYPETER20",
     "discount": "20% OFF"
@@ -38,21 +44,21 @@
   "visualWindows": [
     {
       "startSec": 0,
-      "endSec": 3.553,
+      "endSec": 3.705,
       "role": "meeting-video"
     },
     {
-      "startSec": 3.553,
-      "endSec": 6.732,
+      "startSec": 3.705,
+      "endSec": 7.02,
       "role": "product-ui"
     },
     {
-      "startSec": 6.732,
-      "endSec": 9.35,
+      "startSec": 7.02,
+      "endSec": 9.75,
       "role": "deterministic-coupon-card"
     }
   ],
   "renderedVideo": "cluely-hard-ad-v1.mp4",
-  "renderedSha256": "02c98b675c86947c5ba439a3e42219c83452e5aaae66506a48056b4cf55ade13",
+  "renderedSha256": "e38bb6421a705d9213c8248cbc57c24921d37ce0ac747b8441d575feda867072",
   "strategy": "official_product_broll_plus_deterministic_coupon_v1"
 }
