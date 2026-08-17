@@ -173,10 +173,14 @@ async function workerJson<T>(
   pathname: string,
   init: RequestInit = {},
 ): Promise<T> {
-  const baseUrl = process.env.REMIX_DAILY_WORKER_BASE_URL?.trim() || "http://127.0.0.1:4312";
+  const { baseUrl, proxyToken } = dailyRemixWorkerAccess();
+  const headers = new Headers(init.headers);
+  headers.set("Content-Type", "application/json");
+  headers.set("X-ParkourForge-Worker-Proxy", "1");
+  headers.set("X-ParkourForge-Worker-Proxy-Token", proxyToken);
   const response = await fetch(`${baseUrl}${pathname}`, {
     ...init,
-    headers: { "Content-Type": "application/json", ...(init.headers ?? {}) },
+    headers,
     signal: AbortSignal.timeout(12_000),
   });
   const payload = await response.json().catch(() => ({})) as T & { detail?: string };
@@ -184,6 +188,18 @@ async function workerJson<T>(
     throw new Error(payload.detail || `Worker request ${pathname} failed with ${response.status}`);
   }
   return payload;
+}
+
+export function dailyRemixWorkerAccess(
+  env: Readonly<Record<string, string | undefined>> = process.env,
+): { baseUrl: string; proxyToken: string } {
+  const baseUrl = (env.REMIX_DAILY_WORKER_BASE_URL?.trim() || "http://127.0.0.1:8789")
+    .replace(/\/+$/, "");
+  const proxyToken = env.WORKER_PROXY_TOKEN?.trim() || "";
+  if (!proxyToken) {
+    throw new Error("WORKER_PROXY_TOKEN is required for daily Remix worker access");
+  }
+  return { baseUrl, proxyToken };
 }
 
 function availableCluelyHardAd(ads: HardAd[]): HardAd | undefined {

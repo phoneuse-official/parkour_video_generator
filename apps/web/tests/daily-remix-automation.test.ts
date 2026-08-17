@@ -1,7 +1,11 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { buildDailyRemixObligations, nextDailyRemixRequestKey } from "@/lib/dailyRemixAutomation";
+import {
+  buildDailyRemixObligations,
+  dailyRemixWorkerAccess,
+  nextDailyRemixRequestKey,
+} from "@/lib/dailyRemixAutomation";
 
 describe("daily Remix obligations", () => {
   it("creates exactly three IC and three Cluely masters per UTC day", () => {
@@ -49,5 +53,23 @@ describe("daily Remix obligations", () => {
       { id: "failed", status: "FAILED", requestKey: obligation.requestKey },
       { id: "failed2", status: "FAILED", requestKey: `${obligation.requestKey}:replacement:1` },
     ]), `${obligation.requestKey}:replacement:2`);
+  });
+
+  it("uses the authenticated loopback video worker by default", () => {
+    assert.deepEqual(dailyRemixWorkerAccess({ WORKER_PROXY_TOKEN: "  proxy-secret  " }), {
+      baseUrl: "http://127.0.0.1:8789",
+      proxyToken: "proxy-secret",
+    });
+    assert.deepEqual(dailyRemixWorkerAccess({
+      REMIX_DAILY_WORKER_BASE_URL: "http://127.0.0.1:9999/",
+      WORKER_PROXY_TOKEN: "proxy-secret",
+    }), {
+      baseUrl: "http://127.0.0.1:9999",
+      proxyToken: "proxy-secret",
+    });
+    assert.throws(
+      () => dailyRemixWorkerAccess({}),
+      /WORKER_PROXY_TOKEN is required/,
+    );
   });
 });
