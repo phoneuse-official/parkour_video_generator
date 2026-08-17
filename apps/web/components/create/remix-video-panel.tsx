@@ -624,6 +624,7 @@ export function RemixVideoPanel({ view = "create" }: RemixVideoPanelProps) {
       selectedCharacterIds.find(
         (id) => characterById.get(id)?.slot === "right",
       ) ??
+      peterCharacters.find((character) => character.id === "peter_interviewcoder")?.id ??
       peterCharacters[0]?.id ??
       "";
     const next = [left, right].filter(Boolean);
@@ -1168,7 +1169,9 @@ export function RemixVideoPanel({ view = "create" }: RemixVideoPanelProps) {
       peterCharacterId,
       subtitleTemplateId: job.subtitleTemplateId || subtitleTemplateId,
       subtitlePosition: job.subtitlePosition || subtitlePosition,
-      hardAdId: job.hardAdId || hardAdId || "",
+      // A top-up inherits only the master's ad contract. Never let a separate
+      // create-form selection silently attach an ad to an ad-free lineage.
+      hardAdId: job.hardAdId || "",
     });
   };
 
@@ -1930,7 +1933,7 @@ export function RemixVideoPanel({ view = "create" }: RemixVideoPanelProps) {
 
                       <div className="sm:col-span-2 xl:col-span-1 2xl:col-span-2">
                         <div className="mb-2 text-[13px] font-medium text-[#AAB2BE] [.light_&]:text-[#596575]">
-                          {t("Tail Hard Ad")}
+                          {t("Hard ad (optional and independent)")}
                         </div>
                         <div
                           className={cn(

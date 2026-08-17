@@ -114,6 +114,35 @@ describe("Remix publishing packs", () => {
     ]);
   });
 
+  it("never mixes different company Peter assets in one 65-video pack", () => {
+    const rows = [
+      ...Array.from({ length: 70 }, (_, index) => render({
+        id: `interview-${index + 1}`,
+        peterAssetId: "peter_interviewcoder",
+        updatedAt: new Date(Date.UTC(2026, 6, 20, 0, 0, index)).toISOString(),
+      })),
+      ...Array.from({ length: 70 }, (_, index) => render({
+        id: `cluely-${index + 1}`,
+        peterAssetId: "peter_cluely",
+        updatedAt: new Date(Date.UTC(2026, 6, 21, 0, 0, index)).toISOString(),
+      })),
+    ];
+    const groups = buildPublishingGroups(rows);
+    assert.deepEqual(
+      groups.map((group) => [group.peterAssetId, group.renders.length]),
+      [
+        ["peter_cluely", 5],
+        ["peter_cluely", 65],
+        ["peter_interviewcoder", 5],
+        ["peter_interviewcoder", 65],
+      ],
+    );
+    assert.ok(groups.every((group) =>
+      group.renders.every((row) => row.peterAssetId === group.peterAssetId)));
+    assert.ok(groups.some((group) => group.peterAssetLabel === "Cluely Peter"));
+    assert.ok(groups.some((group) => group.peterAssetLabel === "InterviewCoder Peter"));
+  });
+
   it("appends new Remix videos to the tail without moving completed packs", () => {
     const initial = Array.from({ length: 65 }, (_, index) => render({
       id: `video-${String(index + 1).padStart(3, "0")}`,

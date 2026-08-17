@@ -25,6 +25,7 @@ import {
 } from "@/lib/renderArtifactStore";
 import type { TwelveLabsGateIssue } from "@/lib/types";
 import { compactVideoTitle } from "@/lib/videoTitles";
+import { peterAssetIdFromCharacterIds } from "@/lib/remixIdentity";
 import {
   WORKER_PROXY_HEADER,
   WORKER_PROXY_HEADER_VALUE,
@@ -56,6 +57,10 @@ export type RemixWorkerJob = {
   updated_at?: string;
   createdAt?: string;
   created_at?: string;
+  selectedCharacterIds?: string[];
+  selected_character_ids?: string[];
+  hardAdId?: string | null;
+  hard_ad_id?: string | null;
   brollQa?: {
     version?: number;
     reportPath?: string;
@@ -63,6 +68,23 @@ export type RemixWorkerJob = {
     issues?: unknown[];
   };
 };
+
+function selectedCharacterIds(job: RemixWorkerJob): string[] {
+  const value = job.selectedCharacterIds ?? job.selected_character_ids;
+  if (!Array.isArray(value)) return [];
+  return value.map((item) => String(item ?? "").trim()).filter(Boolean);
+}
+
+function remixIdentityMetadata(job: RemixWorkerJob): Record<string, unknown> {
+  const characterIds = selectedCharacterIds(job);
+  const hardAdId = stringValue(job.hardAdId, job.hard_ad_id);
+  return {
+    workerSelectedCharacterIds: characterIds,
+    workerPeterAssetId: peterAssetIdFromCharacterIds(characterIds),
+    workerHasHardAd: Boolean(hardAdId),
+    ...(hardAdId ? { workerHardAdId: hardAdId } : {}),
+  };
+}
 
 export type RemixArtifactSyncSummary = {
   scanned: number;
@@ -634,6 +656,18 @@ export async function syncRemixArtifactsFromJobs(
         if ((sourceKey && current.sourceKey !== sourceKey) || current.deliveryRootId !== deliveryRoot) {
           current = upsertRenderArtifact({ ...current, sourceKey, deliveryRootId: deliveryRoot });
         }
+        const identityMetadata = remixIdentityMetadata(job);
+        if (
+          JSON.stringify(current.metadata.workerSelectedCharacterIds ?? []) !==
+            JSON.stringify(identityMetadata.workerSelectedCharacterIds) ||
+          current.metadata.workerPeterAssetId !== identityMetadata.workerPeterAssetId ||
+          current.metadata.workerHasHardAd !== identityMetadata.workerHasHardAd ||
+          current.metadata.workerHardAdId !== identityMetadata.workerHardAdId
+        ) {
+          const metadata = { ...current.metadata, ...identityMetadata };
+          if (!identityMetadata.workerHardAdId) delete metadata.workerHardAdId;
+          current = upsertRenderArtifact({ ...current, metadata });
+        }
         if (
           brollQa &&
           JSON.stringify(current.metadata.extractionGateIssues ?? []) !== JSON.stringify(brollQa.issues)
@@ -752,6 +786,7 @@ export async function syncRemixArtifactsFromJobs(
             ? { workerUpdatedAt: stringValue(job.updatedAt, job.updated_at) }
             : {}),
           remixGroupTitle: aliasGroupTitle,
+          ...remixIdentityMetadata(job),
           ...(brollQa ? {
             extractionGateIssues: brollQa.issues,
             extractionGateReportPath: brollQa.reportPath,

@@ -1,5 +1,9 @@
 import type { LibraryPipeline, LibraryRender } from "@/lib/libraryRenders";
 import { compactVideoTitle } from "@/lib/videoTitles";
+import {
+  remixPeterAssetLabel,
+  UNKNOWN_REMIX_PETER_ASSET,
+} from "@/lib/remixIdentity";
 
 export type RenderGroup = {
   id: string;
@@ -29,6 +33,9 @@ export type RenderGroup = {
   /** Virtual publishing packs must bundle their exact visible artifact rows,
    * never widen back to one lineage through its authority group id. */
   rowSelection?: boolean;
+  /** Remix packs never cross this company/Peter identity boundary. */
+  peterAssetId?: string;
+  peterAssetLabel?: string;
 };
 
 export const REMIX_PUBLISH_PACK_SIZE = 65;
@@ -163,13 +170,14 @@ function compareOldestFirst(left: LibraryRender, right: LibraryRender): number {
 function remixPublishingPacks(
   renders: LibraryRender[],
   packSize: number,
+  peterAssetId: string,
 ): RenderGroup[] {
   const ordered = [...renders].sort(compareOldestFirst);
   const groups: RenderGroup[] = [];
   for (let offset = 0; offset < ordered.length; offset += packSize) {
     const rows = ordered.slice(offset, offset + packSize);
     const packNumber = Math.floor(offset / packSize) + 1;
-    const id = `remix:publishing-pack:${String(packNumber).padStart(4, "0")}`;
+    const id = `remix:publishing-pack:${peterAssetId}:${String(packNumber).padStart(4, "0")}`;
     const downloadedRows = rows.filter((render) => Boolean(render.downloadedAt));
     const lastDownloadedAt = downloadedRows.reduce<string | undefined>(
       (latest, render) => !latest || (render.downloadedAt ?? "") > latest
@@ -210,6 +218,8 @@ function remixPublishingPacks(
       ),
       sourceLineages: sourceLineages(rows),
       rowSelection: true,
+      peterAssetId,
+      peterAssetLabel: remixPeterAssetLabel(peterAssetId),
     });
   }
   return groups;
@@ -223,10 +233,15 @@ export function buildPublishingGroups(
   remixPackSize = REMIX_PUBLISH_PACK_SIZE,
 ): RenderGroup[] {
   const normalizedPackSize = Math.max(1, Math.floor(remixPackSize));
-  const remix = remixPublishingPacks(
-    renders.filter((render) => render.pipeline === "remix"),
-    normalizedPackSize,
-  );
+  const remixBuckets = new Map<string, LibraryRender[]>();
+  for (const render of renders.filter((item) => item.pipeline === "remix")) {
+    const peterAssetId = render.peterAssetId || UNKNOWN_REMIX_PETER_ASSET;
+    const bucket = remixBuckets.get(peterAssetId) ?? [];
+    bucket.push(render);
+    remixBuckets.set(peterAssetId, bucket);
+  }
+  const remix = [...remixBuckets.entries()].flatMap(([peterAssetId, rows]) =>
+    remixPublishingPacks(rows, normalizedPackSize, peterAssetId));
   const other = buildGroups(renders.filter((render) => render.pipeline !== "remix"));
   return [...remix, ...other].sort((left, right) => {
     if (left.kind !== right.kind) return left.kind === "batch" ? -1 : 1;

@@ -16,6 +16,7 @@ import {
   type RenderArtifactDownloadSummary,
 } from "@/lib/renderArtifactStore";
 import { signedDownloadUrl } from "@/lib/signedDownload";
+import { peterAssetIdFromCharacterIds } from "@/lib/remixIdentity";
 
 export type LibraryPipeline = "remix" | "exclusive" | "production";
 
@@ -48,6 +49,8 @@ export type LibraryRender = {
   downloadCount: number;
   groupDownload: LibraryGroupDownloadSummary;
   parentJobId?: string;
+  /** Exact Peter/company asset used by this immutable Remix artifact. */
+  peterAssetId?: string;
   jobId?: string;
   role: "master" | "variant" | "render" | "repair";
   clientId?: string;
@@ -229,6 +232,11 @@ async function artifactToLibraryRender(
     groupDownload: { total: 0, downloaded: 0 },
     parentJobId: artifact.pipeline === "remix" && typeof artifact.metadata.workerParentJobId === "string"
       ? artifact.metadata.workerParentJobId
+      : undefined,
+    peterAssetId: artifact.pipeline === "remix"
+      ? typeof artifact.metadata.workerPeterAssetId === "string" && artifact.metadata.workerPeterAssetId.trim()
+        ? artifact.metadata.workerPeterAssetId.trim()
+        : peterAssetIdFromCharacterIds(artifact.metadata.workerSelectedCharacterIds)
       : undefined,
     jobId: workerJobId,
     role: artifact.pipeline === "remix"

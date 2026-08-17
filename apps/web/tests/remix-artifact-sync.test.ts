@@ -64,6 +64,8 @@ describe("Remix artifact authority sync", () => {
         variant_index: 1,
         created_at: "2026-07-01T02:00:00.000Z",
         updated_at: "2026-07-01T03:00:00.000Z",
+        selectedCharacterIds: ["stewie_nano", "peter_interviewcoder"],
+        hardAdId: "ad_interviewcoder",
       },
       {
         id: "job-master",
@@ -73,6 +75,8 @@ describe("Remix artifact authority sync", () => {
         sourceVideoId: "source-one",
         createdAt: "2026-07-01T00:00:00.000Z",
         updatedAt: "2026-07-01T01:00:00.000Z",
+        selectedCharacterIds: ["stewie_clean", "peter_interviewcoder"],
+        hardAdId: "ad_interviewcoder",
         brollQa: {
           version: 1,
           reportPath: path.join(root, "job-master-v1-precise-report.json"),
@@ -118,6 +122,10 @@ describe("Remix artifact authority sync", () => {
     assert.equal(master.metadata.workerJobId, "job-master");
     assert.equal(master.metadata.workerFinalPath, await realpath(masterPath));
     assert.equal(master.metadata.workerUpdatedAt, "2026-07-01T01:00:00.000Z");
+    assert.deepEqual(master.metadata.workerSelectedCharacterIds, ["stewie_clean", "peter_interviewcoder"]);
+    assert.equal(master.metadata.workerPeterAssetId, "peter_interviewcoder");
+    assert.equal(master.metadata.workerHasHardAd, true);
+    assert.equal(master.metadata.workerHardAdId, "ad_interviewcoder");
     assert.equal(master.gateIssues[0]?.type, "background_leak");
     assert.equal(
       (master.metadata.extractionGateIssues as Array<{ type?: string }>)[0]?.type,
@@ -132,6 +140,7 @@ describe("Remix artifact authority sync", () => {
     assert.equal(variant.metadata.workerRootJobId, "job-master");
     assert.equal(variant.metadata.workerParentJobId, "job-master");
     assert.equal(variant.metadata.workerVariantIndex, 1);
+    assert.equal(variant.metadata.workerPeterAssetId, "peter_interviewcoder");
 
     const sqliteModule = (process as unknown as {
       getBuiltinModule?: (id: string) => { DatabaseSync?: new (filename: string) => {
@@ -151,6 +160,16 @@ describe("Remix artifact authority sync", () => {
     assert.equal(store.getRenderArtifact("remix:job-master")?.updatedAt, "2026-01-01T00:00:00.000Z");
     assert.equal(store.getRenderArtifact("remix:job-variant")?.updatedAt, "2026-01-01T00:00:00.000Z");
     assert.equal((await stat(master.filePath)).mtimeMs, authorityMtimeMs);
+
+    const adFreeIdentity = await sync.syncRemixArtifactsFromJobs(jobs.map((job) =>
+      job.id === "job-master"
+        ? { ...job, selectedCharacterIds: ["stewie_clean", "peter_cluely"], hardAdId: null }
+        : job));
+    assert.equal(adFreeIdentity.unchanged, 2);
+    const identityUpdated = store.getRenderArtifact("remix:job-master")!;
+    assert.equal(identityUpdated.metadata.workerPeterAssetId, "peter_cluely");
+    assert.equal(identityUpdated.metadata.workerHasHardAd, false);
+    assert.equal(identityUpdated.metadata.workerHardAdId, undefined);
 
     store.upsertRenderArtifact({
       ...master,

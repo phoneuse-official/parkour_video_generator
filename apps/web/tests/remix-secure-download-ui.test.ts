@@ -29,6 +29,9 @@ describe("Create Remix secure downloads", () => {
   it("allows every available Peter and makes hard ads optional", () => {
     assert.match(panel, /characters\.filter\(\(character\) => character\.slot === "right"\)/);
     assert.match(panel, /const \[hardAdId, setHardAdId\] = useState\(""\)/);
+    assert.match(panel, /peterCharacters\.find\(\(character\) => character\.id === "peter_interviewcoder"\)/);
+    assert.match(panel, /hardAdId: job\.hardAdId \|\| ""/);
+    assert.doesNotMatch(panel, /hardAdId: job\.hardAdId \|\| hardAdId/);
     assert.match(panel, /hardAds\.filter\(\(ad\) => ad\.enabled\)/);
     assert.match(panel, /onClick=\{\(\) => setHardAdId\(""\)\}/);
     assert.match(panel, /t\("No Ad"\)/);

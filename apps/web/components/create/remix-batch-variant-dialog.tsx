@@ -155,7 +155,7 @@ export function RemixBatchVariantDialog({
 
               <label className="block text-sm">
                 <span className="mb-2 block text-xs font-medium text-[#A4ADB8] [.light_&]:text-[#667085]">
-                  {t("Peter appearance")}
+                  {t("Company Peter asset")}
                 </span>
                 <select
                   value={batchVariantDraft.peterCharacterId}
@@ -178,7 +178,7 @@ export function RemixBatchVariantDialog({
 
               <label className="block text-sm">
                 <span className="mb-2 block text-xs font-medium text-[#A4ADB8] [.light_&]:text-[#667085]">
-                  {t("Tail Hard Ad")}
+                  {t("Hard ad (optional and independent)")}
                 </span>
                 <select
                   value={batchVariantDraft.hardAdId}

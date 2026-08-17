@@ -490,6 +490,11 @@ export function RenderList() {
                         {t(group.title)}{group.batchLabel ? ` · ${group.batchLabel}` : ""}
                       </h2>
                       <span className="rounded-full border border-border/70 bg-muted/60 px-2 py-0.5 text-[10px] uppercase tracking-wide text-muted-foreground">{t(PIPELINE_META[group.pipeline].label)}</span>
+                      {group.pipeline === "remix" && group.peterAssetLabel ? (
+                        <span className="rounded-full border border-[#667CF3]/30 bg-[#667CF3]/10 px-2 py-0.5 text-[10px] font-medium text-[#AEB8FF] [.light_&]:text-[#4053B8]">
+                          {t(group.peterAssetLabel)}
+                        </span>
+                      ) : null}
                       {group.kind === "master" && (
                         <span className="rounded-full border border-border/70 bg-muted/60 px-2.5 py-1 text-[11px] text-muted-foreground">{t("Master only")}</span>
                       )}
