@@ -23,20 +23,24 @@ from pathlib import Path
 from PIL import Image, ImageDraw, ImageFont
 
 
-OFFICIAL_HERO_URL = "https://cluely.com/videos/home/hero-v2/pro-res-vp9-chrome.webm"
-OFFICIAL_TRANSCRIPT_URL = "https://cluely.com/_next/static/media/transcript-tab.1c48d5b2.png"
+OFFICIAL_HOME_URL = "https://cluely.com/"
+OFFICIAL_NOTES_URL = "https://cluely.com/_next/static/media/mobile-notes.5dc13f8d.png"
 OFFICIAL_ICON_URL = "https://cluely.com/favicon/dark/favicon-512x512.png"
-STEWIE_LINE = "How are you this calm on dates, meetings, and interviews?"
-PETER_LINE = (
-    "Cluely listens live, then gives me instant answers, notes, and next steps while I talk. "
-    "Use CluelyPeter20 for 20 percent off."
+OFFICIAL_ASSIST_CAPTURE = (
+    Path(__file__).resolve().parents[1]
+    / "services/video-worker/assets/hard_ads/cluely-v1/source/official-assist-answer.png"
 )
+STEWIE_LINE = "How do you never panic on dates, meetings, or interviews?"
+PETER_ASSIST_LINE = "Oh, I panic. Cluely feeds me the next move before anyone notices."
+PETER_NOTES_LINE = "Then it saves the notes."
+PETER_CTA_LINE = "Use code Cluely Peter twenty for twenty percent off."
 COUPON_CODE = "CLUELYPETER20"
 FISH_URL = "https://api.fish.audio/v1/tts"
 FISH_MODEL = "s2-pro"
-FISH_SPEECH_SPEED = 1.24
-DIALOGUE_GAP_SEC = 0.08
-AUDIO_CACHE_VERSION = 2
+FISH_SPEECH_SPEED = 1.28
+DIALOGUE_GAP_SEC = 0.06
+PETER_BEAT_GAP_SEC = 0.03
+AUDIO_CACHE_VERSION = 3
 
 
 def run(command: list[str]) -> None:
@@ -110,6 +114,8 @@ def build_coupon_card(icon_path: Path, target: Path) -> None:
     if not font_path.exists():
         font_path = Path("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf")
     if not font_path.exists():
+        font_path = Path("/usr/share/fonts/truetype/lato/Lato-Bold.ttf")
+    if not font_path.exists():
         raise RuntimeError("A reviewed bold font is required for the deterministic coupon card.")
     brand_font = ImageFont.truetype(str(font_path), 88)
     code_font = ImageFont.truetype(str(font_path), 86)
@@ -137,8 +143,9 @@ def build(output_dir: Path) -> dict[str, object]:
     output_dir.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="cluely-hard-ad-") as temp_value:
         temp = Path(temp_value)
-        hero = temp / "official-hero.webm"
-        transcript = temp / "official-transcript.png"
+        assist = temp / "official-assist-answer.png"
+        notes_full = temp / "official-notes.png"
+        notes = temp / "official-notes-clean.png"
         icon = temp / "official-icon.png"
         cache_dir = output_dir / ".build-cache"
         cache_dir.mkdir(parents=True, exist_ok=True)
@@ -146,51 +153,108 @@ def build(output_dir: Path) -> dict[str, object]:
         # whenever copy or prosody changes so a rebuild cannot silently reuse
         # stale speech from an earlier ad.
         stewie_mp3 = cache_dir / f"stewie-v{AUDIO_CACHE_VERSION}.mp3"
-        peter_mp3 = cache_dir / f"peter-v{AUDIO_CACHE_VERSION}.mp3"
-        silence = temp / "silence.wav"
+        peter_assist_mp3 = cache_dir / f"peter-assist-v{AUDIO_CACHE_VERSION}.mp3"
+        peter_notes_mp3 = cache_dir / f"peter-notes-v{AUDIO_CACHE_VERSION}.mp3"
+        peter_cta_mp3 = cache_dir / f"peter-cta-v{AUDIO_CACHE_VERSION}.mp3"
+        dialogue_silence = temp / "dialogue-silence.wav"
+        beat_silence = temp / "beat-silence.wav"
         dialogue = temp / "dialogue.m4a"
         coupon = temp / "coupon.png"
         output = output_dir / "cluely-hard-ad-v1.mp4"
 
-        download(OFFICIAL_HERO_URL, hero)
-        download(OFFICIAL_TRANSCRIPT_URL, transcript)
+        if not OFFICIAL_ASSIST_CAPTURE.is_file() or OFFICIAL_ASSIST_CAPTURE.stat().st_size <= 1024:
+            raise RuntimeError("The reviewed Cluely Assist capture is missing.")
+        shutil.copy2(OFFICIAL_ASSIST_CAPTURE, assist)
+        download(OFFICIAL_NOTES_URL, notes_full)
         download(OFFICIAL_ICON_URL, icon)
+        notes_source = Image.open(notes_full).convert("RGBA")
+        # Reviewed clean crop: the notes title, tabs and first Action Items.
+        # It excludes the surrounding page and avoids shrinking a full long
+        # transcript into an unreadable portrait card.
+        notes_source.crop((80, 120, 1880, 1170)).save(notes, format="PNG", optimize=True)
         if not stewie_mp3.is_file() or stewie_mp3.stat().st_size <= 1024:
             tts(STEWIE_LINE, stewie_voice, stewie_mp3, api_key)
-        if not peter_mp3.is_file() or peter_mp3.stat().st_size <= 1024:
-            tts(PETER_LINE, peter_voice, peter_mp3, api_key)
+        if not peter_assist_mp3.is_file() or peter_assist_mp3.stat().st_size <= 1024:
+            tts(PETER_ASSIST_LINE, peter_voice, peter_assist_mp3, api_key)
+        if not peter_notes_mp3.is_file() or peter_notes_mp3.stat().st_size <= 1024:
+            tts(PETER_NOTES_LINE, peter_voice, peter_notes_mp3, api_key)
+        if not peter_cta_mp3.is_file() or peter_cta_mp3.stat().st_size <= 1024:
+            tts(PETER_CTA_LINE, peter_voice, peter_cta_mp3, api_key)
         run(
             [
                 "ffmpeg", "-y", "-f", "lavfi", "-i", "anullsrc=r=48000:cl=mono",
-                "-t", f"{DIALOGUE_GAP_SEC:.2f}", str(silence),
+                "-t", f"{DIALOGUE_GAP_SEC:.2f}", str(dialogue_silence),
             ]
         )
         run(
             [
-                "ffmpeg", "-y", "-i", str(stewie_mp3), "-i", str(silence), "-i", str(peter_mp3),
-                "-filter_complex", "[0:a]aresample=48000[a0];[1:a]aresample=48000[a1];[2:a]aresample=48000[a2];[a0][a1][a2]concat=n=3:v=0:a=1,loudnorm=I=-16:LRA=7:TP=-1.5[a]",
+                "ffmpeg", "-y", "-f", "lavfi", "-i", "anullsrc=r=48000:cl=mono",
+                "-t", f"{PETER_BEAT_GAP_SEC:.2f}", str(beat_silence),
+            ]
+        )
+        run(
+            [
+                "ffmpeg", "-y",
+                "-i", str(stewie_mp3),
+                "-i", str(dialogue_silence),
+                "-i", str(peter_assist_mp3),
+                "-i", str(beat_silence),
+                "-i", str(peter_notes_mp3),
+                "-i", str(beat_silence),
+                "-i", str(peter_cta_mp3),
+                "-filter_complex",
+                (
+                    "[0:a]aresample=48000[a0];[1:a]aresample=48000[a1];"
+                    "[2:a]aresample=48000[a2];[3:a]aresample=48000[a3];"
+                    "[4:a]aresample=48000[a4];[5:a]aresample=48000[a5];"
+                    "[6:a]aresample=48000[a6];"
+                    "[a0][a1][a2][a3][a4][a5][a6]concat=n=7:v=0:a=1,"
+                    "loudnorm=I=-16:LRA=7:TP=-1.5[a]"
+                ),
                 "-map", "[a]", "-c:a", "aac", "-b:a", "160k", str(dialogue),
             ]
         )
-        duration = max(8.0, probe_duration(dialogue) + 0.25)
-        final_card_sec = min(2.8, max(2.2, duration * 0.28))
-        transcript_start = min(3.8, max(3.0, duration * 0.38))
-        coupon_start = duration - final_card_sec
+        stewie_duration = probe_duration(stewie_mp3)
+        assist_duration = probe_duration(peter_assist_mp3)
+        notes_duration = probe_duration(peter_notes_mp3)
+        cta_duration = probe_duration(peter_cta_mp3)
+        assist_start = stewie_duration + DIALOGUE_GAP_SEC
+        assist_end = assist_start + assist_duration
+        notes_start = assist_end + PETER_BEAT_GAP_SEC
+        notes_end = notes_start + notes_duration
+        coupon_start = notes_start + notes_duration + PETER_BEAT_GAP_SEC
+        cta_end = coupon_start + cta_duration
+        duration = max(8.0, coupon_start + cta_duration + 0.18)
 
         build_coupon_card(icon, coupon)
 
+        def centered_source_geometry(path: Path) -> dict[str, int]:
+            with Image.open(path) as source_image:
+                source_width, source_height = source_image.size
+            scaled_height = round((source_height * 1000 / source_width) / 2) * 2
+            return {
+                "x": 40,
+                "y": (1920 - scaled_height) // 2,
+                "width": 1000,
+                "height": scaled_height,
+            }
+
+        assist_geometry = centered_source_geometry(assist)
+        notes_geometry = centered_source_geometry(notes)
+        coupon_geometry = centered_source_geometry(coupon)
+
         run(
             [
-                "ffmpeg", "-y", "-stream_loop", "-1", "-i", str(hero), "-loop", "1", "-i", str(transcript),
+                "ffmpeg", "-y", "-loop", "1", "-i", str(assist), "-loop", "1", "-i", str(notes),
                 "-loop", "1", "-i", str(coupon), "-i", str(dialogue),
                 "-filter_complex",
                 (
                     f"color=c=0x030B12:s=1080x1920:r=30:d={duration:.3f}[bg];"
-                    f"[0:v]trim=duration={transcript_start:.3f},setpts=PTS-STARTPTS,scale=1080:-2:flags=lanczos,format=rgba[hero];"
-                    f"[1:v]scale=1000:-2:flags=lanczos,format=rgba[ui];"
+                    f"[0:v]scale=1000:-2:flags=lanczos,format=rgba[assist];"
+                    f"[1:v]scale=1000:-2:flags=lanczos,format=rgba[notes];"
                     f"[2:v]scale=1000:-2:flags=lanczos,format=rgba[card];"
-                    f"[bg][hero]overlay=0:(H-h)/2:enable='between(t,0,{transcript_start:.3f})'[s1];"
-                    f"[s1][ui]overlay=(W-w)/2:(H-h)/2:enable='between(t,{transcript_start:.3f},{coupon_start:.3f})'[s2];"
+                    f"[bg][assist]overlay=(W-w)/2:(H-h)/2:enable='between(t,0,{notes_start:.3f})'[s1];"
+                    f"[s1][notes]overlay=(W-w)/2:(H-h)/2:enable='between(t,{notes_start:.3f},{coupon_start:.3f})'[s2];"
                     f"[s2][card]overlay=(W-w)/2:(H-h)/2:enable='between(t,{coupon_start:.3f},{duration + 0.05:.3f})',format=yuv420p[v]"
                 ),
                 "-map", "[v]", "-map", "3:a:0", "-af", "apad=pad_dur=0.5",
@@ -207,29 +271,72 @@ def build(output_dir: Path) -> dict[str, object]:
             "brand": "Cluely",
             "durationSec": round(probe_duration(output), 3),
             "dialogue": [
-                {"speaker": "stewie", "text": STEWIE_LINE},
-                {"speaker": "peter", "text": PETER_LINE},
+                {
+                    "speaker": "stewie",
+                    "text": STEWIE_LINE,
+                    "startSec": 0,
+                    "endSec": round(stewie_duration, 3),
+                },
+                {
+                    "speaker": "peter",
+                    "text": PETER_ASSIST_LINE,
+                    "startSec": round(assist_start, 3),
+                    "endSec": round(assist_end, 3),
+                },
+                {
+                    "speaker": "peter",
+                    "text": PETER_NOTES_LINE,
+                    "startSec": round(notes_start, 3),
+                    "endSec": round(notes_end, 3),
+                },
+                {
+                    "speaker": "peter",
+                    "text": PETER_CTA_LINE,
+                    "startSec": round(coupon_start, 3),
+                    "endSec": round(cta_end, 3),
+                },
             ],
             "voiceDirection": {
                 "model": FISH_MODEL,
                 "speechSpeed": FISH_SPEECH_SPEED,
                 "dialogueGapSec": DIALOGUE_GAP_SEC,
+                "peterBeatGapSec": PETER_BEAT_GAP_SEC,
                 "cacheVersion": AUDIO_CACHE_VERSION,
             },
             "coupon": {"code": COUPON_CODE, "discount": "20% OFF"},
             "officialSources": [
-                {"url": OFFICIAL_HERO_URL, "sha256": sha256(hero), "role": "meeting-video"},
-                {"url": OFFICIAL_TRANSCRIPT_URL, "sha256": sha256(transcript), "role": "product-ui"},
+                {
+                    "url": OFFICIAL_HOME_URL,
+                    "sha256": sha256(assist),
+                    "role": "assist-answer-ui",
+                    "capture": "reviewed exact element screenshot",
+                },
+                {"url": OFFICIAL_NOTES_URL, "sha256": sha256(notes_full), "role": "meeting-notes-ui"},
                 {"url": OFFICIAL_ICON_URL, "sha256": sha256(icon), "role": "brand-icon"},
             ],
             "visualWindows": [
-                {"startSec": 0, "endSec": round(transcript_start, 3), "role": "meeting-video"},
-                {"startSec": round(transcript_start, 3), "endSec": round(coupon_start, 3), "role": "product-ui"},
-                {"startSec": round(coupon_start, 3), "endSec": round(duration, 3), "role": "deterministic-coupon-card"},
+                {
+                    "startSec": 0,
+                    "endSec": round(notes_start, 3),
+                    "role": "assist-answer-ui",
+                    "sourceFrame": assist_geometry,
+                },
+                {
+                    "startSec": round(notes_start, 3),
+                    "endSec": round(coupon_start, 3),
+                    "role": "meeting-notes-ui",
+                    "sourceFrame": notes_geometry,
+                },
+                {
+                    "startSec": round(coupon_start, 3),
+                    "endSec": round(duration, 3),
+                    "role": "deterministic-coupon-card",
+                    "sourceFrame": coupon_geometry,
+                },
             ],
             "renderedVideo": output.name,
             "renderedSha256": sha256(output),
-            "strategy": "official_product_broll_plus_deterministic_coupon_v1",
+            "strategy": "official_clean_product_actions_plus_deterministic_coupon_v2",
         }
         manifest_path = output_dir / "manifest.json"
         manifest_path.write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")

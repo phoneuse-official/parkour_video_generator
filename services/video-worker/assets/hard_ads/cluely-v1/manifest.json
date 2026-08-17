@@ -1,24 +1,41 @@
 {
   "version": 1,
-  "createdAt": "2026-08-17T06:54:39Z",
+  "createdAt": "2026-08-17T08:14:52Z",
   "adId": "ad_cluely_v1",
   "brand": "Cluely",
-  "durationSec": 9.767,
+  "durationSec": 9.808,
   "dialogue": [
     {
       "speaker": "stewie",
-      "text": "How are you this calm on dates, meetings, and interviews?"
+      "text": "How do you never panic on dates, meetings, or interviews?",
+      "startSec": 0,
+      "endSec": 2.847
     },
     {
       "speaker": "peter",
-      "text": "Cluely listens live, then gives me instant answers, notes, and next steps while I talk. Use CluelyPeter20 for 20 percent off."
+      "text": "Oh, I panic. Cluely feeds me the next move before anyone notices.",
+      "startSec": 2.907,
+      "endSec": 6.199
+    },
+    {
+      "speaker": "peter",
+      "text": "Then it saves the notes.",
+      "startSec": 6.229,
+      "endSec": 7.378
+    },
+    {
+      "speaker": "peter",
+      "text": "Use code Cluely Peter twenty for twenty percent off.",
+      "startSec": 7.408,
+      "endSec": 9.628
     }
   ],
   "voiceDirection": {
     "model": "s2-pro",
-    "speechSpeed": 1.24,
-    "dialogueGapSec": 0.08,
-    "cacheVersion": 2
+    "speechSpeed": 1.28,
+    "dialogueGapSec": 0.06,
+    "peterBeatGapSec": 0.03,
+    "cacheVersion": 3
   },
   "coupon": {
     "code": "CLUELYPETER20",
@@ -26,14 +43,15 @@
   },
   "officialSources": [
     {
-      "url": "https://cluely.com/videos/home/hero-v2/pro-res-vp9-chrome.webm",
-      "sha256": "4153f3a76973c093beff8e543ce5b139918cb33a9dabf4c1d9863a60613929f9",
-      "role": "meeting-video"
+      "url": "https://cluely.com/",
+      "sha256": "7749a1499a47f62a03540fa3b5393ef907f9bd8814160fc6182b26dfa2b1cca2",
+      "role": "assist-answer-ui",
+      "capture": "reviewed exact element screenshot"
     },
     {
-      "url": "https://cluely.com/_next/static/media/transcript-tab.1c48d5b2.png",
-      "sha256": "39b51678666fe8379df494981246c4dfb1f5f9404760d544423a54b31e45db17",
-      "role": "product-ui"
+      "url": "https://cluely.com/_next/static/media/mobile-notes.5dc13f8d.png",
+      "sha256": "1d70a80ad3b018e34078fb5dca14b0fe25e0a421d10b36df4236a70729276627",
+      "role": "meeting-notes-ui"
     },
     {
       "url": "https://cluely.com/favicon/dark/favicon-512x512.png",
@@ -44,21 +62,39 @@
   "visualWindows": [
     {
       "startSec": 0,
-      "endSec": 3.705,
-      "role": "meeting-video"
+      "endSec": 6.229,
+      "role": "assist-answer-ui",
+      "sourceFrame": {
+        "x": 40,
+        "y": 705,
+        "width": 1000,
+        "height": 510
+      }
     },
     {
-      "startSec": 3.705,
-      "endSec": 7.02,
-      "role": "product-ui"
+      "startSec": 6.229,
+      "endSec": 7.408,
+      "role": "meeting-notes-ui",
+      "sourceFrame": {
+        "x": 40,
+        "y": 668,
+        "width": 1000,
+        "height": 584
+      }
     },
     {
-      "startSec": 7.02,
-      "endSec": 9.75,
-      "role": "deterministic-coupon-card"
+      "startSec": 7.408,
+      "endSec": 9.808,
+      "role": "deterministic-coupon-card",
+      "sourceFrame": {
+        "x": 40,
+        "y": 367,
+        "width": 1000,
+        "height": 1186
+      }
     }
   ],
   "renderedVideo": "cluely-hard-ad-v1.mp4",
-  "renderedSha256": "e38bb6421a705d9213c8248cbc57c24921d37ce0ac747b8441d575feda867072",
-  "strategy": "official_product_broll_plus_deterministic_coupon_v1"
+  "renderedSha256": "c259151801569a1e6d727f7efeebd5d0a6345804221738c1e6d0d0e2c2367f58",
+  "strategy": "official_clean_product_actions_plus_deterministic_coupon_v2"
 }

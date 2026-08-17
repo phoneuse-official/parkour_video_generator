@@ -714,12 +714,15 @@ class ComposeCharacterLayoutTests(unittest.TestCase):
         self.assertTrue(compose.should_flip_peter_on_right("peter", 700, 300, 1080))
         self.assertFalse(compose.should_flip_peter_on_right("stewie", 700, 300, 1080))
 
-    def test_interview_peter_never_flips_readable_shirt_branding(self) -> None:
-        self.assertFalse(
-            compose.peter_asset_allows_horizontal_flip(
-                "/assets/peter_interviewcoder_yellow_transparent.png"
-            )
-        )
+    def test_branded_peter_never_flips_readable_shirt_branding(self) -> None:
+        for asset in (
+            "/assets/peter_interviewcoder_yellow_transparent.png",
+            "/assets/peter_cluely_blue.png",
+            "/assets/peter_dapital_black.png",
+            "/assets/peter_levels_fyi_hoodie.png",
+            "/assets/peter_kled_white.png",
+        ):
+            self.assertFalse(compose.peter_asset_allows_horizontal_flip(asset))
         self.assertTrue(compose.peter_asset_allows_horizontal_flip("/assets/peter_default.png"))
 
     def test_source_destination_rect_preserves_size_and_applies_safe_offset(self) -> None:

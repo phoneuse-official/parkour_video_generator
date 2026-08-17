@@ -2207,8 +2207,9 @@ def should_flip_peter_on_right(track_name: str, x: int, w: int, frame_width: int
 
 
 def peter_asset_allows_horizontal_flip(asset_path: str) -> bool:
-    """Keep readable Interview Peter shirt lettering in its authored direction."""
-    return "interviewcoder" not in Path(str(asset_path or "")).stem.casefold()
+    """Keep readable branded Peter shirt lettering in its authored direction."""
+    stem = Path(str(asset_path or "")).stem.casefold()
+    return not any(brand in stem for brand in ("interviewcoder", "cluely", "dapital", "levels", "kled"))
 
 
 def smoothstep(edge0: float, edge1: float, x: np.ndarray) -> np.ndarray:

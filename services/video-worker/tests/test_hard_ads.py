@@ -303,6 +303,25 @@ class CluelyCuratedHardAdTests(unittest.TestCase):
         from app import hard_ads
 
         bundled = WORKER_ROOT / "assets" / "hard_ads" / "cluely-v1"
+        source_provenance = json.loads((bundled / "manifest.json").read_text())
+        self.assertEqual(
+            [row["text"] for row in source_provenance["dialogue"]],
+            [
+                "How do you never panic on dates, meetings, or interviews?",
+                "Oh, I panic. Cluely feeds me the next move before anyone notices.",
+                "Then it saves the notes.",
+                "Use code Cluely Peter twenty for twenty percent off.",
+            ],
+        )
+        self.assertEqual(source_provenance["voiceDirection"]["speechSpeed"], 1.28)
+        self.assertEqual(
+            [row["role"] for row in source_provenance["visualWindows"]],
+            ["assist-answer-ui", "meeting-notes-ui", "deterministic-coupon-card"],
+        )
+        self.assertEqual(
+            [row["sourceFrame"] for row in source_provenance["visualWindows"]],
+            [dict(spec["crop"]) for spec in hard_ads.CLUELY_HARD_AD_BROLL_SPECS],
+        )
         with tempfile.TemporaryDirectory() as tmp_dir:
             root = Path(tmp_dir)
             source = root / hard_ads.CLUELY_HARD_AD_FILENAME
@@ -335,6 +354,10 @@ class CluelyCuratedHardAdTests(unittest.TestCase):
                     self.assertEqual(manifest["coupon"], {"code": "CLUELYPETER20", "discount": "20% OFF"})
                     self.assertEqual(len(manifest["brollAssets"]), 3)
                     self.assertEqual(len(manifest["productVisualWindows"]), 3)
+                    self.assertEqual(
+                        [row["startSec"] for row in manifest["productVisualWindows"]],
+                        [float(spec["sourceStartSec"]) for spec in hard_ads.CLUELY_HARD_AD_BROLL_SPECS],
+                    )
                     self.assertEqual(
                         manifest["visualStrategy"],
                         hard_ads.CLUELY_HARD_AD_VISUAL_STRATEGY,

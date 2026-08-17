@@ -29,12 +29,12 @@ HARD_AD_MAX_PIXELS = 4096 * 2160
 INTERVIEWCODER_HARD_AD_REMIX_VERSION = 2
 INTERVIEWCODER_HARD_AD_BROLL_VERSION = 1
 CLUELY_HARD_AD_REMIX_VERSION = 1
-CLUELY_HARD_AD_BROLL_VERSION = 1
+CLUELY_HARD_AD_BROLL_VERSION = 2
 CLUELY_HARD_AD_ID = "ad_cluely_v1"
 CLUELY_HARD_AD_FILENAME = "ad_cluely_v1_cluely-hard-ad-v1.mp4"
 CLUELY_HARD_AD_MANIFEST_FILENAME = "ad_cluely_v1_manifest.json"
 CLUELY_HARD_AD_SOURCE_SHA256 = (
-    "e38bb6421a705d9213c8248cbc57c24921d37ce0ac747b8441d575feda867072"
+    "c259151801569a1e6d727f7efeebd5d0a6345804221738c1e6d0d0e2c2367f58"
 )
 CLUELY_HARD_AD_VISUAL_STRATEGY = "curated_cluely_broll_timeline_recomposition_v1"
 CLUELY_HARD_AD_COUPON = {"code": "CLUELYPETER20", "discount": "20% OFF"}
@@ -43,25 +43,25 @@ CLUELY_HARD_AD_COUPON = {"code": "CLUELYPETER20", "discount": "20% OFF"}
 # dark stage is not B-roll and is replaced by the normal Remix background.
 CLUELY_HARD_AD_BROLL_SPECS = (
     {
-        "id": "official_meeting_demo",
+        "id": "official_assist_answer_ui",
         "mediaType": "video",
         "sourceStartSec": 0.0,
-        "sourceEndSec": 3.705,
-        "crop": {"x": 56, "y": 643, "width": 968, "height": 620},
+        "sourceEndSec": 6.229,
+        "crop": {"x": 40, "y": 705, "width": 1000, "height": 510},
     },
     {
-        "id": "official_transcript_ui",
+        "id": "official_meeting_notes_ui",
         "mediaType": "image",
-        "sourceStartSec": 5.2,
-        "sourceEndSec": 7.02,
-        "crop": {"x": 100, "y": 364, "width": 818, "height": 1192},
+        "sourceStartSec": 6.229,
+        "sourceEndSec": 7.408,
+        "crop": {"x": 40, "y": 668, "width": 1000, "height": 584},
     },
     {
         "id": "deterministic_coupon_card",
         "mediaType": "image",
-        "sourceStartSec": 8.2,
-        "sourceEndSec": 9.767,
-        "crop": {"x": 40, "y": 526, "width": 1000, "height": 1024},
+        "sourceStartSec": 7.408,
+        "sourceEndSec": 9.808,
+        "crop": {"x": 40, "y": 367, "width": 1000, "height": 1186},
     },
 )
 # The crop rectangles below were frame-by-frame authored for exactly this
@@ -972,10 +972,13 @@ def _prepare_cluely_hard_ad_remix(
     saturation = 0.97 + ((seed // 41) % 7) * 0.01
     contrast = 0.99 + ((seed // 287) % 5) * 0.01
     presentation = f"center-{render_width}-sat-{saturation:.2f}-contrast-{contrast:.2f}"
-    product_windows = (
-        {"startSec": 0.0, "endSec": 3.705, "item": items[0]},
-        {"startSec": 3.705, "endSec": 7.02, "item": items[1]},
-        {"startSec": 7.02, "endSec": duration, "item": items[2]},
+    product_windows = tuple(
+        {
+            "startSec": float(item["sourceStartSec"]),
+            "endSec": duration if index == len(items) - 1 else float(item["sourceEndSec"]),
+            "item": item,
+        }
+        for index, item in enumerate(items)
     )
     command = ["ffmpeg", "-y", "-i", str(source)]
     for item in items:
@@ -993,11 +996,18 @@ def _prepare_cluely_hard_ad_remix(
             f"trim=duration={window_duration:.3f},"
             f"setpts=PTS-STARTPTS+{float(window['startSec']):.3f}/TB,format=rgba[ui{index}]"
         )
-    filters.extend([
-        f"[bg][ui0]overlay=(W-w)/2:(H-h)/2:enable='between(t,0,3.705)'[stage0]",
-        f"[stage0][ui1]overlay=(W-w)/2:(H-h)/2:enable='between(t,3.705,7.020)'[stage1]",
-        f"[stage1][ui2]overlay=(W-w)/2:(H-h)/2:enable='between(t,7.020,{duration + 0.05:.3f})',format=yuv420p[v]",
-    ])
+    stage_label = "bg"
+    for index, window in enumerate(product_windows):
+        final_window = index == len(product_windows) - 1
+        output_label = "v" if final_window else f"stage{index}"
+        end_sec = duration + 0.05 if final_window else float(window["endSec"])
+        output_format = ",format=yuv420p" if final_window else ""
+        filters.append(
+            f"[{stage_label}][ui{index}]overlay=(W-w)/2:(H-h)/2:"
+            f"enable='between(t,{float(window['startSec']):.3f},{end_sec:.3f})'"
+            f"{output_format}[{output_label}]"
+        )
+        stage_label = output_label
     command.extend([
         "-filter_complex", ";".join(filters), "-map", "[v]", "-map", "0:a:0",
         "-t", f"{duration:.3f}", "-c:v", "libx264", "-preset", "veryfast",

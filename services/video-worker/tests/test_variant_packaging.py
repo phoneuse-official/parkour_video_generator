@@ -68,15 +68,21 @@ class VariantCharacterMirrorTests(unittest.TestCase):
                     str(source),
                 )
 
-    def test_interviewcoder_peter_stays_left_and_unmirrored_for_every_variant_seed(self) -> None:
-        for parent_job_id in ("job_9ffe1e01", "job_e07dd9cd"):
+    def test_branded_peter_stays_left_and_unmirrored_for_every_variant_seed(self) -> None:
+        for parent_job_id, peter_id in (
+            ("job_9ffe1e01", "peter_interviewcoder"),
+            ("job_e07dd9cd", "peter_cluely"),
+            ("job_dapital", "peter_dapital"),
+            ("job_levels", "peter_levels_fyi"),
+            ("job_kled", "peter_kled"),
+        ):
             for variant_index in range(1, 13):
                 profile = pipeline.variant_visual_profile_for_row(
                     f"{parent_job_id}_v{variant_index}_test",
                     {
                         "parent_job_id": parent_job_id,
                         "variant_index": variant_index,
-                        "selected_character_ids": json.dumps(["stewie_clean", "peter_interviewcoder"]),
+                        "selected_character_ids": json.dumps(["stewie_clean", peter_id]),
                         "subtitle_template_id": "studio-white",
                         "subtitle_position": "safe",
                     },

@@ -222,8 +222,15 @@ def variant_visual_profile_for_row(job_id: str, row: Any | None) -> dict[str, An
             selected_character_ids = set()
     except (TypeError, ValueError):
         selected_character_ids = set()
-    if "peter_interviewcoder" in selected_character_ids:
-        # The InterviewCoder asset contains readable shirt text. Both the
+    branded_peter_ids = {
+        "peter_interviewcoder",
+        "peter_cluely",
+        "peter_dapital",
+        "peter_levels_fyi",
+        "peter_kled",
+    }
+    if selected_character_ids.intersection(branded_peter_ids):
+        # Branded Peter assets contain readable shirt text. Both the
         # variant PNG mirror and the compose script's right-side orientation
         # flip would reverse that brand text, so keep it left and unmirrored.
         profile["character_layout"] = "normal"
