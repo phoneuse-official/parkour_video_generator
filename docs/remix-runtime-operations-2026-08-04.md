@@ -1427,3 +1427,10 @@
 
 - `job_308afc37` remained in active repair at 78% with no terminal verification result yet. The original variant wave advanced to `78 COMPLETED / 1 PROCESSING / 246 PAUSED / 0 FAILED` while free disk fell to about `9.9 GiB`.
 - The official storage cleanup was dry-run first and identified exactly `9,048,495,695` bytes, entirely completed-job cache; orphan and snapshot sections were both zero. The identical production request reclaimed those bytes. Final artifacts, live repair/master work and protected snapshots remained intact; free disk returned to about `19 GiB`, and all four worker/monitor/dispatcher services remained active.
+
+## 2026-08-18 10:02–10:07 UTC — repaired Cluely master accepted and final continuation master resumed
+
+- Fourth-round verification accepted `job_308afc37` at `completed / 100`. The final artifact is `/data/parkourforge/runtime/video-worker/jobs/job_308afc37/fix_segments/job_308afc37_fixed_signal-yellow_subtitled.mp4` (`56,512,728` bytes, `103.862993s`, H.264 `720x1280` plus AAC), with `peter_cluely` and null hard ad.
+- Contact sheet `/data/parkourforge/runtime/ops/job_308afc37-fixed-contact.jpg` was inspected manually across the full runtime. Its retained B-roll consists of clean standalone product/infographic cards over the new gameplay; no old source character, subtitle, gameplay layer or transition remnant is visible. This is visual acceptance evidence in addition to the fresh whole-video verifier result.
+- The last queued continuation master `job_bc3077f2` was resumed through authenticated `POST /api/jobs/batch-action`; the API returned it in `changed`, with no skipped or missing rows. The first continuation-monitor observation after claim is `PROCESSING / Subtitle Analysis / 8%`, with `peter_cluely`, null hard ad and no error.
+- The original five-parent variant wave independently advanced to `82 COMPLETED / 1 PROCESSING / 242 PAUSED / 0 FAILED` under the one-global-variant coexistence bound. Worker, web, exclusive-worker, both monitors and dispatcher remain active; free disk is about `17 GiB`, above the `8 GiB` dispatch stop.
