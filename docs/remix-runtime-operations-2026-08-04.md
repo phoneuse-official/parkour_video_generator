@@ -1417,3 +1417,8 @@
 - Second-round whole-video verification reduced `job_308afc37` to nine findings: eight exact transition/keyframe boundaries plus the transparent padlock interval. Several findings were single-frame timestamps where a region expanded between adjacent plan keys; they were converted into narrow executable windows because the repair API correctly rejects zero-duration annotations.
 - The latest verifier reversed its prior padlock omission recommendation after the repaired plan cropped it too tightly and reported no background leak in that result; the third payload therefore follows the current evidence and uses the standard inset square rectangle for `75.000–88.699s`. The other eight windows exactly preserve or remove the boundary frame as directed.
 - The new normalized plan binding was refreshed before submission. The official API accepted nine intervals; no status or DB mutation bypass occurred. The variant wave was `72 COMPLETED / 1 PROCESSING / 252 PAUSED / 0 FAILED` with all services active and about `12.7 GiB` free.
+
+## 2026-08-18 09:43–09:47 UTC — Cluely third repair reduced findings to three transitions
+
+- Third-round full-video verification accepted all card geometry and the padlock interval, leaving only three background-leaking transition windows: `64.199–64.599`, `97.300–97.999` and `99.400–99.949s`. Each verifier action is unambiguously `full_green`; no stable panel finding remains.
+- A fresh normalized-plan binding was obtained and a three-window fourth repair was accepted through the official API. No previously passing interval was touched. The original variant wave was `75 COMPLETED / 1 PROCESSING / 249 PAUSED / 0 FAILED`; services were active and free disk was about `11.4 GiB`.
