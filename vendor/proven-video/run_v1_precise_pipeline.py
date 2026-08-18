@@ -322,6 +322,32 @@ def write_json(path: Path, payload: dict[str, object]) -> None:
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
 
 
+def source_admissibility_requires_broll(report_path: str | None) -> bool:
+    """Whether this run has a signed production contract for source B-roll.
+
+    A no-hard-ad Remix is still a Remix: the source-admission contract requires
+    a minimum amount of clean extracted material. Historically the recovery
+    ladder inferred ``production_broll_required`` solely from the presence of
+    a hard-ad boundary. No-ad jobs therefore skipped bounded residual cleanup
+    and fell through to the diagnostic strip-all rung, turning otherwise good
+    B-roll plans into zero-second plans. The admission report is the authority.
+    """
+
+    value = str(report_path or "").strip()
+    if not value:
+        return False
+    path = Path(value)
+    if not path.is_file():
+        return False
+    try:
+        payload = read_json(path)
+        required = float(payload.get("requiredCleanBrollSec") or 0.0)
+        clean_segments = list(payload.get("cleanSegments") or [])
+    except (OSError, TypeError, ValueError, json.JSONDecodeError):
+        return False
+    return payload.get("admissible") is True and required > 0.0 and bool(clean_segments)
+
+
 def ensure_hard_ad_scope_cache_version(
     run_dir: Path,
     stem: str,
@@ -3678,7 +3704,7 @@ def run_bounded_residual_cleanup_round(
     stem: str,
     selected_plan: Path,
     selected_final_qa_payload: dict[str, object],
-    hard_ad_start_sec: float,
+    hard_ad_start_sec: float | None,
     model: str,
     fallback_models: str,
     final_qa_timeout_sec: int | None,
@@ -3753,8 +3779,11 @@ def run_bounded_residual_cleanup_round(
         str(model),
         "--fallback-models",
         str(fallback_models),
-        "--hard-ad-start-sec",
-        f"{hard_ad_start_sec:.3f}",
+        *(
+            ["--hard-ad-start-sec", f"{hard_ad_start_sec:.3f}"]
+            if hard_ad_start_sec is not None
+            else []
+        ),
     ]
     try:
         steps.append(
@@ -4065,6 +4094,10 @@ def main() -> int:
         )
     else:
         os.environ.pop("PROVEN_SOURCE_ADMISSIBILITY_REPORT", None)
+    production_broll_required = (
+        args.hard_ad_start_sec is not None
+        or source_admissibility_requires_broll(source_admissibility_report)
+    )
 
     tag = args.tag.strip() or original.stem
     work_root = Path(args.work_dir).resolve()
@@ -4621,7 +4654,7 @@ def main() -> int:
         }
 
     # ------------------------------------------------------------------
-    # v7 — one bounded residual cleanup for authored-hard-ad remixes.
+    # v7 — one bounded residual cleanup for production B-roll remixes.
     #
     # A real production run can expose one new edge after v6 tightens several
     # neighboring regions.  Going straight from that single local finding to
@@ -4637,7 +4670,7 @@ def main() -> int:
     residual_bookkeeping_path: Path | None = None
     residual_events: list[dict[str, object]] = []
     if (
-        args.hard_ad_start_sec is not None
+        production_broll_required
         and not bool(gate_result.get("release_ready"))
         and not fatal_recovery_blocked
     ):
@@ -4706,8 +4739,11 @@ def main() -> int:
                 str(args.model),
                 "--fallback-models",
                 str(args.fallback_models),
-                "--hard-ad-start-sec",
-                f"{args.hard_ad_start_sec:.3f}",
+                *(
+                    ["--hard-ad-start-sec", f"{args.hard_ad_start_sec:.3f}"]
+                    if args.hard_ad_start_sec is not None
+                    else []
+                ),
             ]
             try:
                 steps.append(
@@ -4804,7 +4840,7 @@ def main() -> int:
         args.hard_ad_start_sec,
     )
     if (
-        args.hard_ad_start_sec is not None
+        production_broll_required
         and bool(residual_events)
         and not bool(gate_result.get("release_ready"))
         and not fatal_recovery_blocked
@@ -4870,7 +4906,7 @@ def main() -> int:
         args.hard_ad_start_sec,
     )
     if (
-        args.hard_ad_start_sec is not None
+        production_broll_required
         and bool(second_residual_cleanup)
         and not bool(gate_result.get("release_ready"))
         and not fatal_recovery_blocked
@@ -5074,7 +5110,7 @@ def main() -> int:
         dense_plan_payload,
     )
     if (
-        args.hard_ad_start_sec is not None
+        production_broll_required
         and not bool(gate_result.get("release_ready"))
         and not fatal_recovery_blocked
         and overtrim_issues
@@ -5104,8 +5140,11 @@ def main() -> int:
                     str(negative_profile_path),
                     "--output",
                     str(overtrim_plan_path),
-                    "--hard-ad-start-sec",
-                    f"{args.hard_ad_start_sec:.3f}",
+                    *(
+                        ["--hard-ad-start-sec", f"{args.hard_ad_start_sec:.3f}"]
+                        if args.hard_ad_start_sec is not None
+                        else []
+                    ),
                 ],
             )
         )
@@ -5140,8 +5179,11 @@ def main() -> int:
             str(args.model),
             "--fallback-models",
             str(args.fallback_models),
-            "--hard-ad-start-sec",
-            f"{args.hard_ad_start_sec:.3f}",
+            *(
+                ["--hard-ad-start-sec", f"{args.hard_ad_start_sec:.3f}"]
+                if args.hard_ad_start_sec is not None
+                else []
+            ),
         ]
         try:
             steps.append(
@@ -5280,7 +5322,7 @@ def main() -> int:
             args.hard_ad_start_sec,
         )
     if (
-        args.hard_ad_start_sec is not None
+        production_broll_required
         and not bool(gate_result.get("release_ready"))
         and not fatal_recovery_blocked
         and character_crop_issues
@@ -5314,8 +5356,11 @@ def main() -> int:
                     str(negative_profile_path),
                     "--output",
                     str(character_plan_path),
-                    "--hard-ad-start-sec",
-                    f"{args.hard_ad_start_sec:.3f}",
+                    *(
+                        ["--hard-ad-start-sec", f"{args.hard_ad_start_sec:.3f}"]
+                        if args.hard_ad_start_sec is not None
+                        else []
+                    ),
                 ],
             )
         )
@@ -5350,8 +5395,11 @@ def main() -> int:
             str(args.model),
             "--fallback-models",
             str(args.fallback_models),
-            "--hard-ad-start-sec",
-            f"{args.hard_ad_start_sec:.3f}",
+            *(
+                ["--hard-ad-start-sec", f"{args.hard_ad_start_sec:.3f}"]
+                if args.hard_ad_start_sec is not None
+                else []
+            ),
         ]
         try:
             steps.append(
@@ -5481,7 +5529,7 @@ def main() -> int:
             args.hard_ad_start_sec,
         )
     if (
-        args.hard_ad_start_sec is not None
+        production_broll_required
         and not bool(gate_result.get("release_ready"))
         and not fatal_recovery_blocked
         and second_character_crop_issues
@@ -5517,8 +5565,11 @@ def main() -> int:
                     str(negative_profile_path),
                     "--output",
                     str(second_character_plan_path),
-                    "--hard-ad-start-sec",
-                    f"{args.hard_ad_start_sec:.3f}",
+                    *(
+                        ["--hard-ad-start-sec", f"{args.hard_ad_start_sec:.3f}"]
+                        if args.hard_ad_start_sec is not None
+                        else []
+                    ),
                 ],
             )
         )
@@ -5556,8 +5607,11 @@ def main() -> int:
             str(args.model),
             "--fallback-models",
             str(args.fallback_models),
-            "--hard-ad-start-sec",
-            f"{args.hard_ad_start_sec:.3f}",
+            *(
+                ["--hard-ad-start-sec", f"{args.hard_ad_start_sec:.3f}"]
+                if args.hard_ad_start_sec is not None
+                else []
+            ),
         ]
         try:
             steps.append(
@@ -5694,7 +5748,7 @@ def main() -> int:
             args.hard_ad_start_sec,
         )
     if (
-        args.hard_ad_start_sec is not None
+        production_broll_required
         and not bool(gate_result.get("release_ready"))
         and not fatal_recovery_blocked
         and inverse_conflict_issues
@@ -5728,8 +5782,11 @@ def main() -> int:
                     str(negative_profile_path),
                     "--output",
                     str(conflict_plan_path),
-                    "--hard-ad-start-sec",
-                    f"{args.hard_ad_start_sec:.3f}",
+                    *(
+                        ["--hard-ad-start-sec", f"{args.hard_ad_start_sec:.3f}"]
+                        if args.hard_ad_start_sec is not None
+                        else []
+                    ),
                 ],
             )
         )
@@ -5764,8 +5821,11 @@ def main() -> int:
             str(args.model),
             "--fallback-models",
             str(args.fallback_models),
-            "--hard-ad-start-sec",
-            f"{args.hard_ad_start_sec:.3f}",
+            *(
+                ["--hard-ad-start-sec", f"{args.hard_ad_start_sec:.3f}"]
+                if args.hard_ad_start_sec is not None
+                else []
+            ),
         ]
         try:
             steps.append(
@@ -5900,7 +5960,7 @@ def main() -> int:
         fatal_recovery_blocked=fatal_recovery_blocked,
         qa_payload=selected_final_qa_payload,
         dense_payload=dict(selected_dense_keep.get("payload") or {}),
-        production_broll_required=args.hard_ad_start_sec is not None,
+        production_broll_required=production_broll_required,
     )
 
     if terminal_candidate:

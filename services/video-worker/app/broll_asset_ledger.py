@@ -593,9 +593,74 @@ def validate_standalone_broll_compose_debug(debug_path: Path) -> dict[str, Any]:
     return {"ok": True, "reason": "", "debug": payload}
 
 
+def validate_authoritative_speaker_compose_debug(
+    debug_path: Path,
+    speaker_track_path: Path,
+) -> dict[str, Any]:
+    """Prove compose used the final TTS-bound Peter/Stewie timeline.
+
+    The compositor still has visual/template fallbacks for legacy callers.  A
+    Remix render with a confirmed speaker track must never silently take one of
+    those fallbacks: that is how the wrong character used to appear for most of
+    a line even though the TTS itself was correct.
+    """
+
+    try:
+        debug = json.loads(debug_path.read_text(encoding="utf-8"))
+        expected = json.loads(speaker_track_path.read_text(encoding="utf-8"))
+    except (OSError, TypeError, ValueError):
+        return {"ok": False, "reason": "Authoritative speaker compose proof is missing or unreadable."}
+    if not isinstance(debug, dict) or str(debug.get("track_source") or "") != "explicit_speaker_track":
+        return {
+            "ok": False,
+            "reason": "Final render did not use the authoritative Peter/Stewie TTS timeline.",
+        }
+    try:
+        rendered_track_path = Path(str(debug.get("speaker_track") or "")).resolve()
+        expected_track_path = speaker_track_path.resolve()
+    except OSError:
+        return {"ok": False, "reason": "Final render speaker-track binding is invalid."}
+    if rendered_track_path != expected_track_path:
+        return {"ok": False, "reason": "Final render used a different speaker track."}
+
+    expected_rows = expected.get("segments") if isinstance(expected, dict) else expected
+    rendered_rows = debug.get("tracks")
+    expected_signature: list[tuple[str, float, float]] = []
+    rendered_signature: list[tuple[str, float, float]] = []
+    for row, target in ((row, expected_signature) for row in list(expected_rows or [])):
+        if not isinstance(row, dict):
+            continue
+        speaker = str(row.get("speaker") or row.get("name") or "").strip().lower()
+        if speaker not in {"peter", "stewie"}:
+            continue
+        try:
+            target.append((speaker, float(row.get("start")), float(row.get("end"))))
+        except (TypeError, ValueError):
+            continue
+    for row, target in ((row, rendered_signature) for row in list(rendered_rows or [])):
+        if not isinstance(row, dict):
+            continue
+        speaker = str(row.get("name") or row.get("speaker") or "").strip().lower()
+        if speaker not in {"peter", "stewie"}:
+            continue
+        try:
+            target.append((speaker, float(row.get("start")), float(row.get("end"))))
+        except (TypeError, ValueError):
+            continue
+    if not expected_signature or len(rendered_signature) != len(expected_signature):
+        return {"ok": False, "reason": "Final render speaker timeline is incomplete."}
+    for expected_row, rendered_row in zip(expected_signature, rendered_signature):
+        if expected_row[0] != rendered_row[0] or any(
+            abs(expected_row[index] - rendered_row[index]) > 0.05 for index in (1, 2)
+        ):
+            return {"ok": False, "reason": "Final render speaker timing differs from the TTS timeline."}
+    return {"ok": True, "reason": "", "debug": debug}
+
+
 __all__ = [
     "BROLL_ASSET_LEDGER_NAME",
     "build_broll_asset_ledger",
+    "validate_authoritative_speaker_compose_debug",
     "validate_broll_asset_ledger",
     "validate_standalone_broll_compose_debug",
 ]

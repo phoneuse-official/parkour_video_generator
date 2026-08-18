@@ -120,6 +120,7 @@ from .batch_master_snapshot import (
 from .broll_asset_ledger import (
     BROLL_ASSET_LEDGER_NAME,
     build_broll_asset_ledger,
+    validate_authoritative_speaker_compose_debug,
     validate_standalone_broll_compose_debug,
 )
 from .broll_region_refinement import refine_broll_plan_regions
@@ -1381,6 +1382,119 @@ def speaker_track_path_for_job(work_dir: Path) -> Path:
     return work_dir / "speaker_track.json"
 
 
+SPEAKER_TRACK_CONTRACT_VERSION = 2
+
+
+def _confirmed_speaker_track_is_current(
+    path: Path,
+    original_path: Path,
+    subtitle_track: Path,
+) -> bool:
+    if not path.is_file() or not original_path.is_file() or not subtitle_track.is_file():
+        return False
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8") or "{}")
+        segments = list(payload.get("segments") or [])
+        return (
+            int(payload.get("contractVersion") or 0) == SPEAKER_TRACK_CONTRACT_VERSION
+            and str(payload.get("sourceSha256") or "") == _sha256_file(original_path)
+            and str(payload.get("subtitleTrackSha256") or "") == _sha256_file(subtitle_track)
+            and bool(segments)
+            and all(
+                isinstance(segment, dict)
+                and str(segment.get("speaker") or "") in {"peter", "stewie"}
+                for segment in segments
+            )
+        )
+    except (OSError, TypeError, ValueError, json.JSONDecodeError):
+        return False
+
+
+def align_reviewed_speakers_to_subtitles(
+    reviewed_segments: list[dict[str, object]],
+    subtitle_segments: list[dict[str, object]],
+) -> list[dict[str, object]]:
+    """Bind every spoken subtitle word to Peter or Stewie.
+
+    The multimodal review determines voice identity, while the ASR word track
+    is the authoritative TTS timing. Any voice that is not explicitly Peter is
+    intentionally rendered as Stewie, per the operator contract. This also
+    prevents silent holes or an unknown third speaker from falling back to
+    visual template matching during composition.
+    """
+
+    reviewed: list[dict[str, object]] = []
+    for row in reviewed_segments:
+        if not isinstance(row, dict):
+            continue
+        try:
+            start = float(row.get("start"))
+            end = float(row.get("end"))
+        except (TypeError, ValueError):
+            continue
+        if end <= start:
+            continue
+        raw_speaker = str(row.get("speaker") or "").strip().lower()
+        reviewed.append(
+            {
+                "start": start,
+                "end": end,
+                "speaker": "peter" if raw_speaker == "peter" else "stewie",
+                "reviewedSpeaker": raw_speaker or "other",
+                "confidence": float(row.get("confidence") or 0.0),
+                "reason": str(row.get("reason") or "multimodal speaker review"),
+            }
+        )
+
+    aligned: list[dict[str, object]] = []
+    for word in subtitle_segments:
+        if not isinstance(word, dict):
+            continue
+        try:
+            start = float(word.get("start"))
+            end = float(word.get("end"))
+        except (TypeError, ValueError):
+            continue
+        if end <= start:
+            continue
+        overlaps = [
+            (
+                max(0.0, min(end, float(row["end"])) - max(start, float(row["start"]))),
+                row,
+            )
+            for row in reviewed
+        ]
+        overlap, selected = max(overlaps, key=lambda item: item[0], default=(0.0, None))
+        if selected is None or overlap <= 0.0:
+            # A reviewer may omit a brief third-party interjection. The
+            # operator-defined default is Stewie, never Peter and never a
+            # template-derived guess.
+            speaker = "stewie"
+            confidence = 0.0
+            reason = "unclassified TTS mapped to Stewie"
+        else:
+            speaker = str(selected["speaker"])
+            confidence = float(selected.get("confidence") or 0.0)
+            reason = str(selected.get("reason") or "multimodal speaker review")
+
+        if aligned and aligned[-1]["speaker"] == speaker and start - float(aligned[-1]["end"]) <= 0.85:
+            aligned[-1]["end"] = round(max(float(aligned[-1]["end"]), end), 3)
+            aligned[-1]["confidence"] = round(
+                min(float(aligned[-1]["confidence"]), confidence), 3
+            )
+            continue
+        aligned.append(
+            {
+                "start": round(start, 3),
+                "end": round(end, 3),
+                "speaker": speaker,
+                "confidence": round(confidence, 3),
+                "reason": reason,
+            }
+        )
+    return aligned
+
+
 def speaker_review_max_video_bytes() -> int:
     raw = os.getenv("SPEAKER_REVIEW_MAX_VIDEO_BYTES", "").strip()
     if not raw:
@@ -1520,7 +1634,7 @@ def ensure_gemini_speaker_track(
     will consume with --speaker-track.
     """
     confirmed = work_dir / "speaker_track.confirmed.json"
-    if confirmed.exists():
+    if _confirmed_speaker_track_is_current(confirmed, original_path, subtitle_track):
         return confirmed
 
     from .video_case_loop import chat_completion, model_sequence, read_env_file, video_content
@@ -1548,11 +1662,12 @@ def ensure_gemini_speaker_track(
 
     prompt = (
         "You are verifying speaker identity for a short Peter Griffin / Stewie style reel. "
-        "Watch and listen to the source video. Determine who is speaking at each time range: peter or stewie. "
+        "Watch and listen to the source video. Determine who is speaking at each time range: peter, stewie, or other. "
         "Use the audio voice, visible character/host, and transcript timing together. "
         "Do not assume alternation. Do not rely on template matching. "
+        "Classify any Brian, Lois, narrator, interview guest, or any voice that is not definitely Peter or Stewie as other. "
         "Return STRICT JSON only with this schema: "
-        '{"segments":[{"start":0.0,"end":1.23,"speaker":"peter|stewie","confidence":0.0,"reason":"short"}],'
+        '{"segments":[{"start":0.0,"end":1.23,"speaker":"peter|stewie|other","confidence":0.0,"reason":"short"}],'
         '"summary":"short","uncertain_ranges":[]}. '
         "Segments should cover all spoken parts and merge adjacent same-speaker ranges when safe. "
         "Transcript word timings for reference:\n"
@@ -1585,13 +1700,11 @@ def ensure_gemini_speaker_track(
     segments = payload.get("segments")
     if not isinstance(segments, list) or not segments:
         raise RuntimeError("Gemini speaker review returned no speaker segments")
-    cleaned_segments: list[dict[str, object]] = []
+    reviewed_segments: list[dict[str, object]] = []
     for row in segments:
         if not isinstance(row, dict):
             continue
         speaker = str(row.get("speaker") or "").strip().lower()
-        if speaker not in {"peter", "stewie"}:
-            continue
         try:
             start = float(row.get("start"))
             end = float(row.get("end"))
@@ -1599,27 +1712,37 @@ def ensure_gemini_speaker_track(
             continue
         if end <= start:
             continue
-        cleaned_segments.append(
+        reviewed_segments.append(
             {
                 "start": round(start, 3),
                 "end": round(end, 3),
-                "speaker": speaker,
+                "speaker": speaker or "other",
                 "confidence": float(row.get("confidence") or 0.0),
                 "reason": str(row.get("reason") or "Gemini multimodal speaker review"),
             }
         )
+    if not reviewed_segments:
+        raise RuntimeError("Gemini speaker review produced no valid timed speaker segments")
+    cleaned_segments = align_reviewed_speakers_to_subtitles(
+        reviewed_segments,
+        [row for row in list(subtitle_payload.get("segments") or []) if isinstance(row, dict)],
+    )
     if not cleaned_segments:
-        raise RuntimeError("Gemini speaker review produced no valid Peter/Stewie segments")
+        raise RuntimeError("Speaker review could not be aligned to the final TTS timing")
 
     review_path = work_dir / "speaker_track.gemini_review.json"
     review_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
     confirmed.write_text(
         json.dumps(
             {
+                "contractVersion": SPEAKER_TRACK_CONTRACT_VERSION,
                 "method": "gemini_multimodal_audio_video_review",
                 "source": str(original_path),
+                "sourceSha256": _sha256_file(original_path),
+                "subtitleTrackSha256": _sha256_file(subtitle_track),
                 "review_source": str(review_source),
                 "review": str(review_path),
+                "unknownSpeakerPolicy": "stewie",
                 "segments": cleaned_segments,
             },
             ensure_ascii=False,
@@ -6929,7 +7052,7 @@ def process_queued_job(job_id: str) -> None:
                     subtitle_track = ensured_track
         subtitle_track = subtitle_track_path_for_job(work_dir)
         has_subtitle_segments = _subtitle_track_has_segments(subtitle_track)
-        if has_subtitle_segments and not speaker_track.exists():
+        if has_subtitle_segments:
             update_job(
                 job_id,
                 {
@@ -7022,6 +7145,15 @@ def process_queued_job(job_id: str) -> None:
             compose_proof = validate_standalone_broll_compose_debug(debug_json)
             if not compose_proof.get("ok"):
                 raise RuntimeError(str(compose_proof.get("reason") or "Standalone B-roll compose proof failed."))
+            if has_subtitle_segments:
+                speaker_proof = validate_authoritative_speaker_compose_debug(
+                    debug_json,
+                    compose_speaker_track,
+                )
+                if not speaker_proof.get("ok"):
+                    raise RuntimeError(
+                        str(speaker_proof.get("reason") or "Authoritative speaker compose proof failed.")
+                    )
             compose_ok, compose_note, validation_payload = validate_composite_preserves_material(case_plan, case_video, compose_output)
             _, residue_note, residue_payload = detect_background_residue_in_composite(case_plan, Path(str(summary["original"])))
             validation_payload = {**validation_payload, "background_residue": residue_payload}
@@ -8872,6 +9004,15 @@ def render_batch_variant_job(variant_job_id: str) -> None:
         compose_proof = validate_standalone_broll_compose_debug(debug_json)
         if not compose_proof.get("ok"):
             raise RuntimeError(str(compose_proof.get("reason") or "Standalone B-roll compose proof failed."))
+        if _subtitle_track_has_segments(compose_subtitle_track):
+            speaker_proof = validate_authoritative_speaker_compose_debug(
+                debug_json,
+                compose_speaker_track,
+            )
+            if not speaker_proof.get("ok"):
+                raise RuntimeError(
+                    str(speaker_proof.get("reason") or "Authoritative speaker compose proof failed.")
+                )
         validate_render_duration(case_video, compose_output, "Batch composite")
 
         packaging_source = compose_output
@@ -9495,6 +9636,27 @@ def run_fix_segments_job(
     )
     subtitle_track = subtitle_track_path_for_job(work_dir)
     speaker_track = speaker_track_path_for_job(work_dir)
+    if _subtitle_track_has_segments(subtitle_track):
+        try:
+            _update_fix_state(
+                job_id,
+                {"progress": 78, "note": "Aligning Peter/Stewie assets to the final TTS timeline…"},
+            )
+            speaker_track = ensure_gemini_speaker_track(
+                job_id,
+                original_path,
+                work_dir,
+                subtitle_track,
+            )
+        except Exception as exc:
+            _update_fix_state(
+                job_id,
+                {
+                    "status": "failed",
+                    "error": f"Speaker/TTS alignment failed: {str(exc)[:300]}",
+                },
+            )
+            return
 
     compose_args = [
         sys.executable,
@@ -9523,6 +9685,15 @@ def run_fix_segments_job(
 
     try:
         run_process(compose_args)
+        if _subtitle_track_has_segments(subtitle_track):
+            speaker_proof = validate_authoritative_speaker_compose_debug(
+                debug_json,
+                speaker_track,
+            )
+            if not speaker_proof.get("ok"):
+                raise RuntimeError(
+                    str(speaker_proof.get("reason") or "Authoritative speaker compose proof failed.")
+                )
     except Exception as exc:
         _update_fix_state(job_id, {"status": "failed", "error": f"Compose failed: {exc}"})
         return

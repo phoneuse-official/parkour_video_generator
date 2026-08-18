@@ -17,6 +17,7 @@ sys.path.insert(0, str(WORKER_ROOT))
 from app.broll_asset_ledger import (  # noqa: E402
     BROLL_ASSET_LEDGER_NAME,
     build_broll_asset_ledger,
+    validate_authoritative_speaker_compose_debug,
     validate_broll_asset_ledger,
     validate_standalone_broll_compose_debug,
 )
@@ -58,6 +59,41 @@ def _write_circle_source(path: Path, duration_sec: float = 2.0, fps: int = 10) -
 
 
 class BrollAssetLedgerTests(unittest.TestCase):
+    def test_speaker_compose_proof_rejects_template_fallback_and_timing_drift(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir)
+            track = root / "speaker.json"
+            debug = root / "compose.json"
+            track.write_text(
+                json.dumps(
+                    {
+                        "segments": [
+                            {"speaker": "peter", "start": 0.1, "end": 1.0},
+                            {"speaker": "stewie", "start": 1.1, "end": 2.0},
+                        ]
+                    }
+                ),
+                encoding="utf-8",
+            )
+            payload = {
+                "track_source": "template_match",
+                "speaker_track": str(track),
+                "tracks": [
+                    {"name": "peter", "start": 0.1, "end": 1.0},
+                    {"name": "stewie", "start": 1.1, "end": 2.0},
+                ],
+            }
+            debug.write_text(json.dumps(payload), encoding="utf-8")
+            self.assertFalse(validate_authoritative_speaker_compose_debug(debug, track)["ok"])
+
+            payload["track_source"] = "explicit_speaker_track"
+            debug.write_text(json.dumps(payload), encoding="utf-8")
+            self.assertTrue(validate_authoritative_speaker_compose_debug(debug, track)["ok"])
+
+            payload["tracks"][1]["start"] = 1.5
+            debug.write_text(json.dumps(payload), encoding="utf-8")
+            self.assertFalse(validate_authoritative_speaker_compose_debug(debug, track)["ok"])
+
     def test_compose_proof_rejects_green_fallback_and_accepts_asset_renderer(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             debug = Path(tmp_dir) / "compose.json"
