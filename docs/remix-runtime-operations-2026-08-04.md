@@ -1434,3 +1434,9 @@
 - Contact sheet `/data/parkourforge/runtime/ops/job_308afc37-fixed-contact.jpg` was inspected manually across the full runtime. Its retained B-roll consists of clean standalone product/infographic cards over the new gameplay; no old source character, subtitle, gameplay layer or transition remnant is visible. This is visual acceptance evidence in addition to the fresh whole-video verifier result.
 - The last queued continuation master `job_bc3077f2` was resumed through authenticated `POST /api/jobs/batch-action`; the API returned it in `changed`, with no skipped or missing rows. The first continuation-monitor observation after claim is `PROCESSING / Subtitle Analysis / 8%`, with `peter_cluely`, null hard ad and no error.
 - The original five-parent variant wave independently advanced to `82 COMPLETED / 1 PROCESSING / 242 PAUSED / 0 FAILED` under the one-global-variant coexistence bound. Worker, web, exclusive-worker, both monitors and dispatcher remain active; free disk is about `17 GiB`, above the `8 GiB` dispatch stop.
+
+## 2026-08-18 10:54–10:57 UTC — third pressure cleanup protected the final live master
+
+- The last continuation Cluely master `job_bc3077f2` remained live in the V5 negative-profile/final-QA ladder, while the original variant wave reached `96 COMPLETED / 1 PROCESSING / 228 PAUSED / 0 FAILED`. Free disk had fallen to about `9.8 GiB`, close to the dispatcher's `8 GiB` hard stop.
+- An authenticated official storage-cleanup dry-run identified exactly `8,541,664,987` reclaimable bytes in completed-job caches (`2,482` files), with zero orphan-directory bytes and zero batch-master snapshot bytes. The identical production request reclaimed exactly those completed caches (`382` cache directories). No final artifact, live work directory or master snapshot was selected.
+- Free disk returned to about `18 GiB`. Worker, web, both monitors and the bounded dispatcher all remained active after cleanup.
