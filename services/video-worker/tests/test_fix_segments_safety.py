@@ -247,8 +247,11 @@ class FixSegmentsSafetyTests(unittest.TestCase):
                     )
                     return json.dumps({"changed_segments": 1})
                 if str(pipeline.RUN_APPLY_FULL_VIDEO_PLAN) in values:
-                    Path(values[values.index("--output") + 1]).write_bytes(b"fixed-case")
-                    return ""
+                    output = Path(values[values.index("--output") + 1])
+                    output.write_bytes(b"fixed-case")
+                    applied_plan = output.with_suffix(".plan.json")
+                    applied_plan.write_text(case_plan.read_text(encoding="utf-8"), encoding="utf-8")
+                    return json.dumps({"video": str(output), "plan": str(applied_plan)})
                 if str(pipeline.RUN_FULL_VIDEO_TARGETED_AUDIT) in values:
                     self.assertIn("--manual-region-evidence", values)
                     audit_dir = Path(values[values.index("--work-dir") + 1])

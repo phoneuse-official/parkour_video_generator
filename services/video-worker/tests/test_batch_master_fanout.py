@@ -178,6 +178,49 @@ class BatchMasterSnapshotTests(unittest.TestCase):
             self.assertTrue(Path(str(payload["sourcePath"])).is_file())
             self.assertTrue(Path(str(payload["planPath"])).is_file())
 
+    def test_repaired_master_ledger_rebinds_its_applied_plan_from_snapshot(self) -> None:
+        """Add Missing B-roll must remain fan-outable after live-dir reclaim."""
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            tmp = Path(tmp_dir)
+            jobs_dir = tmp / "jobs"
+            snapshot_dir = tmp / "batch_masters"
+            row = build_master(jobs_dir)
+            live_work_dir = Path(str(row["work_dir"]))
+            applied_plan = write_file(
+                live_work_dir / "fix_segments" / "fixed_case.plan.json",
+                b'{"frames":[]}',
+            )
+            ledger_path = live_work_dir / "broll_asset_ledger.json"
+            ledger = json.loads(ledger_path.read_text(encoding="utf-8"))
+            ledger["planPath"] = str(applied_plan.resolve())
+            ledger_path.write_text(json.dumps(ledger), encoding="utf-8")
+
+            with (
+                mock.patch.object(storage_cleanup, "JOBS_DIR", jobs_dir),
+                mock.patch.object(batch_master_snapshot, "JOBS_DIR", jobs_dir),
+                mock.patch.object(batch_master_snapshot, "BATCH_MASTER_SNAPSHOT_DIR", snapshot_dir),
+            ):
+                snapshot = batch_master_snapshot.snapshot_batch_master(row)
+                self.assertTrue(snapshot["ok"], snapshot)
+                stable_work_dir = batch_master_snapshot.batch_master_snapshot_work_dir(
+                    "job_master"
+                )
+                self.assertIsNotNone(stable_work_dir)
+                shutil.rmtree(live_work_dir)
+                rebound = pipeline._write_variant_snapshot_broll_ledger(
+                    ledger_path=stable_work_dir / "broll_asset_ledger.json",
+                    live_work_dir=live_work_dir,
+                    stable_work_dir=stable_work_dir,
+                    output_path=jobs_dir / "job_master_v1" / "broll_asset_ledger.snapshot.json",
+                )
+
+            payload = json.loads(rebound.read_text(encoding="utf-8"))
+            rebound_plan = Path(str(payload["planPath"]))
+            self.assertTrue(rebound_plan.is_file())
+            self.assertEqual(rebound_plan.name, "fixed_case.plan.json")
+            rebound_plan.resolve().relative_to(snapshot_dir.resolve())
+
     def test_snapshot_costs_no_extra_bytes(self) -> None:
         """Hard links, not copies: the reclaimer's pressure is real."""
 

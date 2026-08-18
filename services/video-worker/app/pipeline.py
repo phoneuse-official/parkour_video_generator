@@ -9546,7 +9546,7 @@ def run_fix_segments_job(
             "--output", str(fixed_case_video),
         ]
         try:
-            run_process(apply_args)
+            apply_stdout = run_process(apply_args)
         except Exception as exc:
             _update_fix_state(job_id, {"status": "failed", "error": f"Plan apply failed: {exc}"})
             return
@@ -9554,6 +9554,32 @@ def run_fix_segments_job(
         if not fixed_case_video.exists():
             _update_fix_state(job_id, {"status": "failed", "error": "Fixed case video was not produced"})
             return
+
+        # run_apply_full_video_plan normalizes the executable plan beside the
+        # rendered case video.  That paired ``*.plan.json`` is the artifact
+        # which actually produced fixed_case.mp4, and (unlike the intermediate
+        # repaired_plan.json) it is part of the durable batch-master snapshot.
+        # Binding the ledger to the intermediate file made repaired masters
+        # work only until the live job directory was reclaimed; every variant
+        # then failed because its snapshot could not rebind ledger.planPath.
+        applied_plan_path = fixed_case_video.with_suffix(".plan.json")
+        try:
+            apply_payload = json.loads(apply_stdout or "{}")
+            reported_plan = Path(str(apply_payload.get("plan") or ""))
+            if reported_plan.is_file():
+                applied_plan_path = reported_plan
+        except (TypeError, ValueError, json.JSONDecodeError):
+            pass
+        if not applied_plan_path.is_file():
+            _update_fix_state(
+                job_id,
+                {
+                    "status": "failed",
+                    "error": "Fixed case plan was not produced for durable variant fan-out.",
+                },
+            )
+            return
+        repaired_plan_path = applied_plan_path
 
         _update_fix_state(job_id, {"progress": 75})
     else:
