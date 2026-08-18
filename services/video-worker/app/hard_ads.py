@@ -29,14 +29,14 @@ HARD_AD_MAX_PIXELS = 4096 * 2160
 INTERVIEWCODER_HARD_AD_REMIX_VERSION = 2
 INTERVIEWCODER_HARD_AD_BROLL_VERSION = 1
 CLUELY_HARD_AD_REMIX_VERSION = 1
-CLUELY_HARD_AD_BROLL_VERSION = 5
+CLUELY_HARD_AD_BROLL_VERSION = 6
 CLUELY_HARD_AD_ID = "ad_cluely_v1"
 CLUELY_HARD_AD_FILENAME = "ad_cluely_v1_cluely-hard-ad-v1.mp4"
 CLUELY_HARD_AD_MANIFEST_FILENAME = "ad_cluely_v1_manifest.json"
 CLUELY_HARD_AD_SOURCE_SHA256 = (
-    "dcd241467052a7a75cb85e81f7fcee32a4014ce7f843be56d4bd3eab2645b3ef"
+    "f8781a124f0e1058b4ecdc28e27bbe3dc51d3e8e7a74427bdf793e3871d46361"
 )
-CLUELY_HARD_AD_VISUAL_STRATEGY = "curated_cluely_broll_timeline_recomposition_v4"
+CLUELY_HARD_AD_VISUAL_STRATEGY = "curated_cluely_broll_timeline_recomposition_v5"
 CLUELY_HARD_AD_COUPON = {"code": "CLUELYPETER20", "discount": "20% OFF"}
 # Cluely follows the same durable-asset contract as InterviewCoder: TTS and
 # reviewed product B-roll are separate inputs. Runtime rendering must never
@@ -51,14 +51,6 @@ CLUELY_HARD_AD_BROLL_SPECS = (
         # Stewie asks the question over Minecraft alone. Product visuals begin
         # only when Peter starts answering.
         "targetStartSec": 2.463,
-        "targetEndSec": 5.785,
-    },
-    {
-        "id": "official_meeting_notes_ui",
-        "mediaType": "image",
-        "filename": "02-official-meeting-notes.png",
-        "sha256": "2edbde07e6a1d7405a04127e410693e0157c3745bb3f5751f25d046d06e81315",
-        "targetStartSec": 5.785,
         "targetEndSec": 8.766,
     },
     {
@@ -174,6 +166,10 @@ def ensure_hard_ads() -> None:
             bundled_broll_dir = bundled_dir / "broll"
             runtime_broll_dir = HARD_ADS_DIR / CLUELY_HARD_AD_BROLL_DIRNAME
             runtime_broll_dir.mkdir(parents=True, exist_ok=True)
+            # This former Notes card was explicitly retired from the authored
+            # CTA. Remove the exact stale runtime copy so it cannot be selected
+            # by an operator or an older cache after deployment.
+            (runtime_broll_dir / "02-official-meeting-notes.png").unlink(missing_ok=True)
             for spec in CLUELY_HARD_AD_BROLL_SPECS:
                 bundled_asset = bundled_broll_dir / str(spec["filename"])
                 runtime_asset = runtime_broll_dir / str(spec["filename"])
@@ -667,7 +663,7 @@ def _prepare_cluely_broll_package(
     ad: dict[str, Any],
     source: Path,
 ) -> dict[str, Any]:
-    """Materialize the three reviewed Cluely assets without re-extraction."""
+    """Materialize the reviewed Cluely assets without re-extraction."""
 
     if _sha256(source) != CLUELY_HARD_AD_SOURCE_SHA256:
         raise RuntimeError(
@@ -761,7 +757,7 @@ def _validate_cluely_hard_ad_remix_manifest(
     packaged = {str(item.get("id") or ""): item for item in list(package.get("items") or [])}
     rows = [item for item in list(payload.get("brollAssets") or []) if isinstance(item, dict)]
     if len(rows) != len(CLUELY_HARD_AD_BROLL_SPECS):
-        return {"ok": False, "reason": "Cluely hard ad lacks its three clean B-roll assets."}
+        return {"ok": False, "reason": "Cluely hard ad lacks its reviewed B-roll assets."}
     for row in rows:
         expected = packaged.get(str(row.get("id") or "")) or {}
         asset = Path(str(row.get("path") or ""))
@@ -778,7 +774,7 @@ def _validate_cluely_hard_ad_remix_manifest(
             return {"ok": False, "reason": "Cluely extracted B-roll is unavailable."}
     windows = [item for item in list(payload.get("productVisualWindows") or []) if isinstance(item, dict)]
     if len(windows) != len(CLUELY_HARD_AD_BROLL_SPECS):
-        return {"ok": False, "reason": "Cluely hard ad lacks three product visual windows."}
+        return {"ok": False, "reason": "Cluely hard ad lacks its reviewed product visual windows."}
     for window, spec in zip(windows, CLUELY_HARD_AD_BROLL_SPECS, strict=True):
         try:
             if (

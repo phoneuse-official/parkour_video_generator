@@ -24,7 +24,6 @@ from PIL import Image, ImageDraw, ImageFont
 
 
 OFFICIAL_HOME_URL = "https://cluely.com/"
-OFFICIAL_NOTES_URL = "https://cluely.com/_next/static/media/mobile-notes.5dc13f8d.png"
 OFFICIAL_ICON_URL = "https://cluely.com/favicon/dark/favicon-512x512.png"
 OFFICIAL_PRODUCT_DEMO_CAPTURE = (
     Path(__file__).resolve().parents[1]
@@ -144,8 +143,6 @@ def build(output_dir: Path) -> dict[str, object]:
     with tempfile.TemporaryDirectory(prefix="cluely-hard-ad-") as temp_value:
         temp = Path(temp_value)
         product_demo = temp / "official-product-demo.mp4"
-        notes_full = temp / "official-notes.png"
-        notes = temp / "official-notes-clean.png"
         icon = temp / "official-icon.png"
         cache_dir = output_dir / ".build-cache"
         cache_dir.mkdir(parents=True, exist_ok=True)
@@ -163,6 +160,7 @@ def build(output_dir: Path) -> dict[str, object]:
         output = output_dir / "cluely-hard-ad-v1.mp4"
         broll_dir = output_dir / "broll"
         broll_dir.mkdir(parents=True, exist_ok=True)
+        (broll_dir / "02-official-meeting-notes.png").unlink(missing_ok=True)
 
         if (
             not OFFICIAL_PRODUCT_DEMO_CAPTURE.is_file()
@@ -170,13 +168,7 @@ def build(output_dir: Path) -> dict[str, object]:
         ):
             raise RuntimeError("The reviewed whole Cluely product demo capture is missing.")
         shutil.copy2(OFFICIAL_PRODUCT_DEMO_CAPTURE, product_demo)
-        download(OFFICIAL_NOTES_URL, notes_full)
         download(OFFICIAL_ICON_URL, icon)
-        notes_source = Image.open(notes_full).convert("RGBA")
-        # Reviewed clean crop: the notes title, tabs and first Action Items.
-        # It excludes the surrounding page and avoids shrinking a full long
-        # transcript into an unreadable portrait card.
-        notes_source.crop((80, 120, 1880, 1170)).save(notes, format="PNG", optimize=True)
         if not stewie_mp3.is_file() or stewie_mp3.stat().st_size <= 1024:
             tts(STEWIE_LINE, stewie_voice, stewie_mp3, api_key)
         if not peter_assist_mp3.is_file() or peter_assist_mp3.stat().st_size <= 1024:
@@ -233,7 +225,6 @@ def build(output_dir: Path) -> dict[str, object]:
 
         build_coupon_card(icon, coupon)
         shutil.copy2(product_demo, broll_dir / "01-official-product-demo.mp4")
-        shutil.copy2(notes, broll_dir / "02-official-meeting-notes.png")
         shutil.copy2(coupon, broll_dir / "03-discount-code-card.png")
 
         def centered_source_geometry(path: Path) -> dict[str, int]:
@@ -248,27 +239,23 @@ def build(output_dir: Path) -> dict[str, object]:
             }
 
         assist_geometry = {"x": 40, "y": 620, "width": 1000, "height": 680}
-        notes_geometry = centered_source_geometry(notes)
         coupon_geometry = centered_source_geometry(coupon)
 
         run(
             [
                 "ffmpeg", "-y",
                 "-stream_loop", "-1", "-i", str(product_demo),
-                "-loop", "1", "-i", str(notes),
                 "-loop", "1", "-i", str(coupon),
                 "-i", str(dialogue),
                 "-filter_complex",
                 (
                     f"color=c=0x030B12:s=1080x1920:r=30:d={duration:.3f}[bg];"
                     f"[0:v]scale=1000:680:flags=lanczos,format=rgba[demo];"
-                    f"[1:v]scale=1000:-2:flags=lanczos,format=rgba[notes];"
-                    f"[2:v]scale=1000:-2:flags=lanczos,format=rgba[card];"
-                    f"[bg][demo]overlay=(W-w)/2:(H-h)/2:enable='between(t,{assist_start:.3f},{notes_start:.3f})'[s1];"
-                    f"[s1][notes]overlay=(W-w)/2:(H-h)/2:enable='between(t,{notes_start:.3f},{coupon_start:.3f})'[s2];"
-                    f"[s2][card]overlay=(W-w)/2:(H-h)/2:enable='between(t,{coupon_start:.3f},{duration + 0.05:.3f})',format=yuv420p[v]"
+                    f"[1:v]scale=1000:-2:flags=lanczos,format=rgba[card];"
+                    f"[bg][demo]overlay=(W-w)/2:(H-h)/2:enable='between(t,{assist_start:.3f},{coupon_start:.3f})'[s1];"
+                    f"[s1][card]overlay=(W-w)/2:(H-h)/2:enable='between(t,{coupon_start:.3f},{duration + 0.05:.3f})',format=yuv420p[v]"
                 ),
-                "-map", "[v]", "-map", "3:a:0", "-af", "apad=pad_dur=0.5",
+                "-map", "[v]", "-map", "2:a:0", "-af", "apad=pad_dur=0.5",
                 "-t", f"{duration:.3f}",
                 "-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-pix_fmt", "yuv420p",
                 "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", str(output),
@@ -325,21 +312,14 @@ def build(output_dir: Path) -> dict[str, object]:
                         "and call controls retained together"
                     ),
                 },
-                {"url": OFFICIAL_NOTES_URL, "sha256": sha256(notes_full), "role": "meeting-notes-ui"},
                 {"url": OFFICIAL_ICON_URL, "sha256": sha256(icon), "role": "brand-icon"},
             ],
             "visualWindows": [
                 {
                     "startSec": round(assist_start, 3),
-                    "endSec": round(notes_start, 3),
+                    "endSec": round(coupon_start, 3),
                     "role": "whole-product-demo",
                     "sourceFrame": assist_geometry,
-                },
-                {
-                    "startSec": round(notes_start, 3),
-                    "endSec": round(coupon_start, 3),
-                    "role": "meeting-notes-ui",
-                    "sourceFrame": notes_geometry,
                 },
                 {
                     "startSec": round(coupon_start, 3),
@@ -356,12 +336,6 @@ def build(output_dir: Path) -> dict[str, object]:
                     "sha256": sha256(broll_dir / "01-official-product-demo.mp4"),
                 },
                 {
-                    "id": "official_meeting_notes_ui",
-                    "mediaType": "image",
-                    "path": "broll/02-official-meeting-notes.png",
-                    "sha256": sha256(broll_dir / "02-official-meeting-notes.png"),
-                },
-                {
                     "id": "deterministic_coupon_card",
                     "mediaType": "image",
                     "path": "broll/03-discount-code-card.png",
@@ -370,7 +344,7 @@ def build(output_dir: Path) -> dict[str, object]:
             ],
             "renderedVideo": output.name,
             "renderedSha256": sha256(output),
-            "strategy": "tts_plus_direct_reviewed_broll_assets_v5",
+            "strategy": "tts_plus_direct_reviewed_broll_assets_v6",
         }
         manifest_path = output_dir / "manifest.json"
         manifest_path.write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")

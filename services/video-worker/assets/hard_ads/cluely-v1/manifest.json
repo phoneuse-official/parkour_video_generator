@@ -49,11 +49,6 @@
       "capture": "reviewed exact homepage product-demo crop; meeting, people, Cluely overlay, and call controls retained together"
     },
     {
-      "url": "https://cluely.com/_next/static/media/mobile-notes.5dc13f8d.png",
-      "sha256": "1d70a80ad3b018e34078fb5dca14b0fe25e0a421d10b36df4236a70729276627",
-      "role": "meeting-notes-ui"
-    },
-    {
       "url": "https://cluely.com/favicon/dark/favicon-512x512.png",
       "sha256": "24bc42d46516556e1c06762c8ebde5c17c3c2b8e895f79f3722bd41ca515c344",
       "role": "brand-icon"
@@ -62,24 +57,13 @@
   "visualWindows": [
     {
       "startSec": 2.463,
-      "endSec": 5.785,
+      "endSec": 8.766,
       "role": "whole-product-demo",
       "sourceFrame": {
         "x": 40,
         "y": 620,
         "width": 1000,
         "height": 680
-      }
-    },
-    {
-      "startSec": 5.785,
-      "endSec": 8.766,
-      "role": "meeting-notes-ui",
-      "sourceFrame": {
-        "x": 40,
-        "y": 668,
-        "width": 1000,
-        "height": 584
       }
     },
     {
@@ -102,12 +86,6 @@
       "sha256": "ee87e1e0f338fbcd4d43aa4ded7304c103cc8f00c2a54cf25b87a76778859c40"
     },
     {
-      "id": "official_meeting_notes_ui",
-      "mediaType": "image",
-      "path": "broll/02-official-meeting-notes.png",
-      "sha256": "2edbde07e6a1d7405a04127e410693e0157c3745bb3f5751f25d046d06e81315"
-    },
-    {
       "id": "deterministic_coupon_card",
       "mediaType": "image",
       "path": "broll/03-discount-code-card.png",
@@ -115,6 +93,6 @@
     }
   ],
   "renderedVideo": "cluely-hard-ad-v1.mp4",
-  "renderedSha256": "dcd241467052a7a75cb85e81f7fcee32a4014ce7f843be56d4bd3eab2645b3ef",
-  "strategy": "tts_plus_direct_reviewed_broll_assets_v5"
+  "renderedSha256": "f8781a124f0e1058b4ecdc28e27bbe3dc51d3e8e7a74427bdf793e3871d46361",
+  "strategy": "tts_plus_direct_reviewed_broll_assets_v6"
 }

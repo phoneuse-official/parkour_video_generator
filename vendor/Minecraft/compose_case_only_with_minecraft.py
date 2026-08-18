@@ -2888,6 +2888,7 @@ class StandaloneBrollAssets:
             (1, "curated_cluely_broll_timeline_recomposition_v2"): ["image", "image", "video"],
             (1, "curated_cluely_broll_timeline_recomposition_v3"): ["image", "image", "video"],
             (1, "curated_cluely_broll_timeline_recomposition_v4"): ["image", "image", "video"],
+            (1, "curated_cluely_broll_timeline_recomposition_v5"): ["image", "video"],
         }
         contract_key = (
             int(payload.get("version") or 0),
@@ -2912,8 +2913,8 @@ class StandaloneBrollAssets:
             if isinstance(item, dict) and str(item.get("id") or "")
         }
         windows = list(payload.get("productVisualWindows") or [])
-        if len(assets) != 3 or len(windows) != 3:
-            raise RuntimeError("Hard-ad B-roll package must contain exactly three reviewed product assets.")
+        if len(assets) != len(expected_media_types) or len(windows) != len(expected_media_types):
+            raise RuntimeError("Hard-ad B-roll package does not match its reviewed product-asset contract.")
         duration = float(payload.get("durationSec") or 0.0)
         if duration <= 0.0:
             raise RuntimeError("Hard-ad B-roll package duration is invalid.")
@@ -2934,10 +2935,10 @@ class StandaloneBrollAssets:
             timeline.append((start_rel, end_rel, asset))
         timeline.sort(key=lambda row: (row[0], row[1]))
         cursor = 0.0
-        allow_intro_without_product = contract_key == (
-            1,
-            "curated_cluely_broll_timeline_recomposition_v4",
-        )
+        allow_intro_without_product = contract_key in {
+            (1, "curated_cluely_broll_timeline_recomposition_v4"),
+            (1, "curated_cluely_broll_timeline_recomposition_v5"),
+        }
         for index, (start_rel, end_rel, _asset) in enumerate(timeline):
             if index == 0 and allow_intro_without_product:
                 cursor = start_rel
@@ -2963,7 +2964,10 @@ class StandaloneBrollAssets:
             self.hard_ad_items.append(item)
         self.hard_ad_render_strategy = (
             "minecraft_plus_reviewed_product_broll"
-            if contract_key == (1, "curated_cluely_broll_timeline_recomposition_v4")
+            if contract_key in {
+                (1, "curated_cluely_broll_timeline_recomposition_v4"),
+                (1, "curated_cluely_broll_timeline_recomposition_v5"),
+            }
             else "minecraft_plus_extracted_product_broll"
         )
 

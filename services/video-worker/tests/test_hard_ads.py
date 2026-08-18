@@ -299,7 +299,7 @@ class InterviewCoderExtractedBrollTests(unittest.TestCase):
 
 
 class CluelyCuratedHardAdTests(unittest.TestCase):
-    def test_curated_cluely_ad_uses_three_direct_assets_and_varies_by_job(self) -> None:
+    def test_curated_cluely_ad_uses_two_direct_assets_and_varies_by_job(self) -> None:
         from app import hard_ads
 
         bundled = WORKER_ROOT / "assets" / "hard_ads" / "cluely-v1"
@@ -316,7 +316,7 @@ class CluelyCuratedHardAdTests(unittest.TestCase):
         self.assertEqual(source_provenance["voiceDirection"]["speechSpeed"], 1.28)
         self.assertEqual(
             [row["role"] for row in source_provenance["visualWindows"]],
-            ["whole-product-demo", "meeting-notes-ui", "deterministic-coupon-card"],
+            ["whole-product-demo", "deterministic-coupon-card"],
         )
         self.assertEqual(source_provenance["officialSources"][0]["role"], "whole-product-demo")
         self.assertEqual(source_provenance["visualWindows"][0]["startSec"], 2.463)
@@ -356,8 +356,8 @@ class CluelyCuratedHardAdTests(unittest.TestCase):
                     self.assertTrue(proof["ok"], proof)
                     manifest = proof["manifest"]
                     self.assertEqual(manifest["coupon"], {"code": "CLUELYPETER20", "discount": "20% OFF"})
-                    self.assertEqual(len(manifest["brollAssets"]), 3)
-                    self.assertEqual(len(manifest["productVisualWindows"]), 3)
+                    self.assertEqual(len(manifest["brollAssets"]), 2)
+                    self.assertEqual(len(manifest["productVisualWindows"]), 2)
                     self.assertEqual(
                         [row["startSec"] for row in manifest["productVisualWindows"]],
                         [float(spec["targetStartSec"]) for spec in hard_ads.CLUELY_HARD_AD_BROLL_SPECS],
@@ -365,6 +365,10 @@ class CluelyCuratedHardAdTests(unittest.TestCase):
                     self.assertEqual(
                         manifest["productVisualWindows"][0]["startSec"],
                         source_provenance["dialogue"][1]["startSec"],
+                    )
+                    self.assertEqual(
+                        manifest["productVisualWindows"][0]["endSec"],
+                        source_provenance["dialogue"][3]["startSec"],
                     )
                     package = json.loads(Path(manifest["brollPackagePath"]).read_text())
                     self.assertEqual(

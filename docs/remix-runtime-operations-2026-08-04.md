@@ -1304,3 +1304,10 @@
 - The product timeline now has an intentional no-B-roll intro: `0.000–2.463s` renders Minecraft + Stewie only. The full official product demo begins with Peter at `2.463s`, Notes begins at `5.785s`, and the exact coupon card begins at `8.766s`. The compositor contract was versioned to v4 and permits only this declared introductory gap; all declared product windows remain fail-closed.
 - Full local 1080x1920 evidence is `/private/tmp/cluely-direct-assets-v5b/work/final-composite.mp4`; its review frames are `01-stewie-no-product.png`, `02-peter-demo.png`, `03-peter-notes.png`, `04-peter-coupon.png`, plus `contact-sheet.jpg` in the same directory. The proof records `260/260` declared product frames, `330` character frames, zero source-card/chroma fallback, and `minecraft_plus_reviewed_product_broll` (not source extraction).
 - Focused contracts pass `98/98`; the complete worker suite passes `925/925`. This remains local and undeployed.
+
+## 2026-08-18 00:23–00:31 UTC — Notes card retired; official demo now runs continuously to coupon
+
+- Operator review rejected the standalone Notes/Action Items card. It is removed from the bundled asset set, runtime seed, build script, proof manifest and product timeline; the exact stale runtime filename is deleted during seeding so an old cache cannot reselect it.
+- The final two-asset timeline is now exact: no product media during Stewie (`0.000–2.463s`), the full official Cluely demo continuously during both Peter explanation beats (`2.463–8.766s`), then the deterministic `CLUELYPETER20 / 20% OFF` card (`8.766–11.167s`).
+- Local proof is `/private/tmp/cluely-two-assets-v6/work/final-composite.mp4`; `/private/tmp/cluely-two-assets-v6/work/03-demo-still-playing.png` confirms the official demo is still present at `6.5s`, where the rejected Notes card previously appeared. Product-window proof is `260/260`, characters `330`, and source-card/chroma fallback `0`.
+- Focused contracts and the complete worker suite pass (`98/98`, `925/925`); Python compilation, JSON validation and `git diff --check` are clean. This correction remains local and undeployed.

@@ -114,16 +114,12 @@ class ComposeCharacterLayoutTests(unittest.TestCase):
             self.assertTrue(np.array_equal(hard_ad[99, 99], background[99, 99]))
             self.assertFalse(np.array_equal(hard_ad, original))
 
-    def test_cluely_hard_ad_leaves_stewie_intro_clear_then_starts_product_broll(self) -> None:
+    def test_cluely_hard_ad_keeps_demo_until_coupon_after_clear_stewie_intro(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             root = Path(tmp_dir)
             body_asset = root / "body.png"
-            transcript_asset = root / "transcript.png"
             coupon_asset = root / "coupon.png"
             compose.cv2.imwrite(str(body_asset), np.full((30, 40, 3), (20, 90, 220), dtype=np.uint8))
-            compose.cv2.imwrite(
-                str(transcript_asset), np.full((30, 40, 3), (230, 230, 230), dtype=np.uint8)
-            )
             compose.cv2.imwrite(
                 str(coupon_asset), np.full((30, 40, 3), (25, 40, 60), dtype=np.uint8)
             )
@@ -152,17 +148,15 @@ class ComposeCharacterLayoutTests(unittest.TestCase):
                 json.dumps(
                     {
                         "version": 1,
-                        "visualStrategy": "curated_cluely_broll_timeline_recomposition_v4",
+                        "visualStrategy": "curated_cluely_broll_timeline_recomposition_v5",
                         "hardAdStartSec": 0.0,
                         "durationSec": 1.0,
                         "brollAssets": [
                             {"id": "meeting", "mediaType": "video", "path": str(meeting_video)},
-                            {"id": "transcript", "mediaType": "image", "path": str(transcript_asset)},
                             {"id": "coupon", "mediaType": "image", "path": str(coupon_asset)},
                         ],
                         "productVisualWindows": [
-                            {"startSec": 0.25, "endSec": 0.5, "brollId": "meeting"},
-                            {"startSec": 0.5, "endSec": 0.75, "brollId": "transcript"},
+                            {"startSec": 0.25, "endSec": 0.75, "brollId": "meeting"},
                             {"startSec": 0.75, "endSec": 1.0, "brollId": "coupon"},
                         ],
                     }
@@ -184,7 +178,9 @@ class ComposeCharacterLayoutTests(unittest.TestCase):
             try:
                 intro, intro_accepted = provider.composite(background, original, 0.1, None)
                 meeting, meeting_accepted = provider.composite(background, original, 0.35, None)
-                transcript, transcript_accepted = provider.composite(background, original, 0.6, None)
+                continued_demo, continued_demo_accepted = provider.composite(
+                    background, original, 0.6, None
+                )
                 coupon, coupon_accepted = provider.composite(background, original, 0.8, None)
             finally:
                 provider.close()
@@ -192,9 +188,10 @@ class ComposeCharacterLayoutTests(unittest.TestCase):
             self.assertFalse(intro_accepted)
             self.assertTrue(np.array_equal(intro, background))
             self.assertTrue(meeting_accepted)
-            self.assertTrue(transcript_accepted)
+            self.assertTrue(continued_demo_accepted)
             self.assertTrue(coupon_accepted)
-            self.assertGreater(int(transcript[20, 50, 0]), 200)
+            self.assertGreater(int(continued_demo[20, 50, 0]), 180)
+            self.assertLess(int(continued_demo[20, 50, 1]), 90)
             self.assertLess(int(coupon[20, 50, 0]), 80)
 
     def test_tall_hard_ad_product_card_stays_above_character_stage(self) -> None:
