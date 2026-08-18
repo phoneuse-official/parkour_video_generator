@@ -36,6 +36,10 @@ class JobCreateRequest(BaseModel):
     # Completion consumes this target atomically; 0 preserves the interactive
     # one-off behaviour and avoids surprising fan-out for ordinary requests.
     batchVariantTarget: int = Field(default=0, ge=0, le=100)
+    # Optional staged release for automated production. When non-zero, only
+    # this many variants are admitted first; all must complete before the
+    # declared target is filled. It is immutable with the request key.
+    batchVariantCanary: int = Field(default=0, ge=0, le=10)
 
 
 class TopUpRequest(BaseModel):

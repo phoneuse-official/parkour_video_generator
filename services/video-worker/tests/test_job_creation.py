@@ -265,6 +265,7 @@ class JobCreationTests(unittest.TestCase):
             scriptInputMode="remix",
             hardAdId="ad_interviewcoder",
             batchVariantTarget=65,
+            batchVariantCanary=3,
         )
         inserted: list[dict[str, object]] = []
         with (
@@ -280,6 +281,28 @@ class JobCreationTests(unittest.TestCase):
 
         self.assertEqual(len(inserted), 1)
         self.assertEqual(inserted[0]["batch_variant_target"], 65)
+        self.assertEqual(inserted[0]["batch_variant_canary"], 3)
+
+    def test_declared_canary_cannot_exceed_target(self) -> None:
+        request = JobCreateRequest(
+            sourceVideos=[
+                {"id": "source_a", "title": "A", "sourceRef": "/uploads/a.mp4", "selected": True},
+            ],
+            selectedCharacterIds=["stewie_clean", "peter_interviewcoder"],
+            subtitleTemplateId="signal-yellow",
+            subtitlePosition="safe",
+            variantCount=1,
+            projectMode="growth",
+            scriptInputMode="remix",
+            batchVariantTarget=2,
+            batchVariantCanary=3,
+        )
+        with mock.patch("app.main._validated_character_ids", side_effect=lambda value: value):
+            with self.assertRaises(HTTPException) as caught:
+                create_jobs(request)
+
+        self.assertEqual(caught.exception.status_code, 400)
+        self.assertIn("cannot exceed", str(caught.exception.detail))
 
     def test_declared_target_rejects_immediate_multi_variant_request(self) -> None:
         from fastapi import HTTPException

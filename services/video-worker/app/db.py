@@ -12,6 +12,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Callable
 
 from .config import CREDIT_PACKS, DB_PATH, DEFAULT_USER, RUNTIME_DIR
+from .remix_failure import remix_failure_record
 
 
 DB_LOCK = threading.RLock()
@@ -28,6 +29,12 @@ EXCLUSIVE_WORKER_LOST_ERROR = (
     "Exclusive worker lost contact mid-job. This attempt remains failed. "
     "A managed success goal creates a fresh replacement; legacy jobs require manual retry."
 )
+
+FANOUT_STATE_CANARY = "canary"
+FANOUT_STATE_FANOUT = "fanout"
+FANOUT_STATE_READY = "ready"
+FANOUT_STATE_COMPLETE = "complete"
+FANOUT_STATE_BLOCKED = "blocked"
 
 
 class ExclusiveRetryCooldownError(RuntimeError):
@@ -300,6 +307,11 @@ def init_db() -> None:
             # decision to fan and the decision to reclaim both need a durable
             # mark instead. NULL means "not yet fanned".
             ("batch_variant_target", "INTEGER"),
+            # New automated Remix masters stage a small, immutable canary
+            # wave before the remaining variants are admitted. NULL/0 keeps
+            # historical and interactive jobs on their original immediate
+            # fan-out contract.
+            ("batch_variant_canary", "INTEGER"),
             ("fanout_state", "TEXT"),
             ("fanout_blocked_reason", "TEXT"),
         ]:
@@ -902,6 +914,9 @@ def row_to_job(row: sqlite3.Row) -> dict[str, Any]:
         "batchVariantTarget": (
             row["batch_variant_target"] if "batch_variant_target" in row.keys() else None
         ),
+        "batchVariantCanary": (
+            row["batch_variant_canary"] if "batch_variant_canary" in row.keys() else None
+        ),
         "fanoutState": row["fanout_state"] if "fanout_state" in row.keys() else None,
         "fanoutBlockedReason": (
             row["fanout_blocked_reason"] if "fanout_blocked_reason" in row.keys() else None
@@ -1010,6 +1025,137 @@ def list_daily_remix_job_rows(start_day: str) -> list[sqlite3.Row]:
         ).fetchall()
 
 
+def list_batch_variant_status_rows(
+    parent_job_id: str,
+    *,
+    through_index: int | None = None,
+) -> list[sqlite3.Row]:
+    """Return the small authoritative status projection used by fan-out gates.
+
+    Keeping this query in the database layer avoids loading full job payloads
+    or relying on the capped bootstrap feed. ``through_index`` makes the
+    canary decision independent from any later/manual variants.
+    """
+
+    params: list[Any] = [str(parent_job_id)]
+    index_clause = ""
+    if through_index is not None:
+        index_clause = "AND variant_index <= ?"
+        params.append(max(0, int(through_index)))
+    with connect() as conn:
+        return conn.execute(
+            f"""
+            SELECT id, status, phase, error_message, variant_index, updated_at
+            FROM jobs
+            WHERE parent_job_id = ?
+              AND variant_index IS NOT NULL
+              {index_clause}
+            ORDER BY variant_index ASC
+            """,
+            tuple(params),
+        ).fetchall()
+
+
+def list_daily_remix_pack_manifests(start_day: str) -> list[dict[str, Any]]:
+    """Project daily master lineages into delivery-oriented pack manifests."""
+
+    attempts: list[dict[str, Any]] = []
+    for master in list_daily_remix_job_rows(start_day):
+        master_id = str(master["id"])
+        children = list_batch_variant_status_rows(master_id)
+        counts = {
+            status: sum(_status == status for _status in [
+                str(row["status"] or "").upper() for row in children
+            ])
+            for status in ("COMPLETED", "QUEUED", "PROCESSING", "PAUSED", "FAILED", "CANCELLED")
+        }
+        master_status = str(master["status"] or "").upper()
+        failure_fingerprints: dict[str, int] = {}
+        for child in children:
+            if str(child["status"] or "").upper() not in {"FAILED", "CANCELLED"}:
+                continue
+            failure = remix_failure_record(
+                child["error_message"],
+                is_variant=True,
+                phase=child["phase"],
+            )
+            fingerprint = str(failure["fingerprint"])
+            failure_fingerprints[fingerprint] = failure_fingerprints.get(fingerprint, 0) + 1
+        if master_status in {"FAILED", "CANCELLED"}:
+            failure = remix_failure_record(
+                master["error_message"],
+                is_variant=False,
+                phase=master["phase"],
+            )
+            fingerprint = str(failure["fingerprint"])
+            failure_fingerprints[fingerprint] = failure_fingerprints.get(fingerprint, 0) + 1
+        target = max(0, int(master["batch_variant_target"] or 0))
+        canary = max(0, int(master["batch_variant_canary"] or 0))
+        fanout_state = str(master["fanout_state"] or "")
+        if master_status != "COMPLETED":
+            status = f"master_{master_status.casefold()}"
+        elif fanout_state == FANOUT_STATE_BLOCKED:
+            status = FANOUT_STATE_BLOCKED
+        elif target > 0 and counts["COMPLETED"] >= target:
+            status = FANOUT_STATE_READY
+        elif canary > 0 and len(children) <= canary:
+            status = FANOUT_STATE_CANARY
+        elif children:
+            status = FANOUT_STATE_FANOUT
+        else:
+            status = "awaiting_fanout"
+        request_key = str(master["request_key"] or "")
+        replacement_match = re.search(r":replacement:(\d+)$", request_key)
+        attempt = int(replacement_match.group(1)) if replacement_match else 0
+        obligation_key = re.sub(r":replacement:\d+$", "", request_key)
+        attempts.append(
+            {
+                "manifestVersion": 1,
+                "packId": f"remix:{master_id}",
+                "masterId": master_id,
+                "day": str(master["batch_day_key"] or ""),
+                "companyId": str(master["company_id"] or ""),
+                "requestKey": request_key,
+                "obligationKey": obligation_key,
+                "attempt": attempt,
+                "target": target,
+                "canaryTarget": canary,
+                "status": status,
+                "fanoutState": fanout_state or None,
+                "blockedReason": str(master["fanout_blocked_reason"] or "") or None,
+                "failureFingerprints": failure_fingerprints,
+                "attempts": len(children),
+                "completed": counts["COMPLETED"],
+                "queued": counts["QUEUED"],
+                "processing": counts["PROCESSING"],
+                "paused": counts["PAUSED"],
+                "failed": counts["FAILED"],
+                "cancelled": counts["CANCELLED"],
+                "successDeficit": max(0, target - counts["COMPLETED"]),
+                "attemptBudgetRemaining": max(0, target * 2 - len(children)) if target else 0,
+                "ready": status == FANOUT_STATE_READY,
+            }
+        )
+    # Failed/cancelled masters are immutable attempts; the daily reconciler
+    # creates a fresh source with :replacement:N. The production goal counts
+    # the obligation once, while the selected manifest keeps how many prior
+    # attempts exist for auditability.
+    current_by_obligation: dict[str, dict[str, Any]] = {}
+    attempt_counts: dict[str, int] = {}
+    for manifest in attempts:
+        key = str(manifest["obligationKey"])
+        attempt_counts[key] = attempt_counts.get(key, 0) + 1
+        current = current_by_obligation.get(key)
+        if current is None or int(manifest["attempt"]) >= int(current["attempt"]):
+            current_by_obligation[key] = manifest
+    manifests = []
+    for key in sorted(current_by_obligation):
+        manifest = dict(current_by_obligation[key])
+        manifest["priorAttemptCount"] = max(0, attempt_counts[key] - 1)
+        manifests.append(manifest)
+    return manifests
+
+
 def list_job_rows() -> list[sqlite3.Row]:
     """Raw job rows, snake_case columns intact.
 
@@ -1031,8 +1177,9 @@ JOB_INSERT_SQL = """
       remix_source_key, source_identity_json, contamination_manifest_path, delivery_root_id,
       pipeline, company_id, script_json, contract_json, provenance_json, batch_day_key,
       request_key, generate_post_intent, goal_target, goal_status, goal_circuit_reason,
-      replacement_for_job_id, batch_variant_target, fanout_state, fanout_blocked_reason
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      replacement_for_job_id, batch_variant_target, batch_variant_canary,
+      fanout_state, fanout_blocked_reason
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 """
 
 
@@ -1059,6 +1206,7 @@ def _job_insert_params(payload: dict[str, Any]) -> tuple[Any, ...]:
         payload.get("goal_circuit_reason"),
         payload.get("replacement_for_job_id"),
         payload.get("batch_variant_target"),
+        payload.get("batch_variant_canary"),
         payload.get("fanout_state"),
         payload.get("fanout_blocked_reason"),
     )
@@ -1075,6 +1223,7 @@ def insert_batch_variant_jobs(
     payload_factory: Callable[[int], dict[str, Any]],
     *,
     target_total: int | None = None,
+    completed_fanout_state: str = FANOUT_STATE_COMPLETE,
 ) -> dict[str, Any]:
     """Allocate variant indexes and insert the whole wave atomically.
 
@@ -1144,7 +1293,7 @@ def insert_batch_variant_jobs(
                 SET fanout_state = ?, fanout_blocked_reason = NULL, updated_at = ?
                 WHERE id = ?
                 """,
-                (FANOUT_STATE_COMPLETE, now_iso(), parent_job_id),
+                (str(completed_fanout_state), now_iso(), parent_job_id),
             )
         return {
             "created": created,
@@ -1153,6 +1302,101 @@ def insert_batch_variant_jobs(
             "totalCount": total_after,
             "targetTotal": desired_total,
             "targetSatisfied": target_satisfied,
+        }
+
+
+def insert_batch_variant_replacement_jobs(
+    parent_job_id: str,
+    success_target: int,
+    max_attempts: int,
+    payload_factory: Callable[[int], dict[str, Any]],
+) -> dict[str, Any]:
+    """Atomically keep enough viable children to reach a success target.
+
+    ``insert_batch_variant_jobs(target_total=...)`` deliberately counts rows;
+    that is correct for the initial deterministic wave. Production delivery,
+    however, needs 65 successful videos. This allocator counts COMPLETED plus
+    still-viable children under one ``BEGIN IMMEDIATE`` and fills only the
+    deficit, so concurrent completion callbacks cannot over-create retries.
+    """
+
+    target = max(1, min(100, int(success_target)))
+    attempt_limit = max(target, min(300, int(max_attempts)))
+    viable_statuses = {"COMPLETED", "QUEUED", "PROCESSING", "PAUSED"}
+    with connect() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        parent = conn.execute(
+            "SELECT status FROM jobs WHERE id = ?",
+            (parent_job_id,),
+        ).fetchone()
+        if parent is None:
+            raise ValueError("Parent job not found.")
+        if str(parent["status"] or "") != "COMPLETED":
+            raise ValueError("Only completed jobs can be batch-varied.")
+        rows = conn.execute(
+            """
+            SELECT status, variant_index
+            FROM jobs
+            WHERE parent_job_id = ?
+            ORDER BY variant_index ASC
+            """,
+            (parent_job_id,),
+        ).fetchall()
+        completed = sum(str(row["status"] or "").upper() == "COMPLETED" for row in rows)
+        viable = sum(str(row["status"] or "").upper() in viable_statuses for row in rows)
+        deficit = max(0, target - viable)
+        remaining_budget = max(0, attempt_limit - len(rows))
+        create_count = min(deficit, remaining_budget)
+        existing_indexes = [
+            int(row["variant_index"])
+            for row in rows
+            if row["variant_index"] is not None
+        ]
+        start_index = (max(existing_indexes) if existing_indexes else 0) + 1
+        created: list[dict[str, Any]] = []
+        for offset in range(create_count):
+            variant_index = start_index + offset
+            payload = payload_factory(variant_index)
+            payload["parent_job_id"] = parent_job_id
+            payload["variant_index"] = variant_index
+            conn.execute(JOB_INSERT_SQL, _job_insert_params(payload))
+            created.append(payload)
+
+        viable_after = viable + len(created)
+        ready = completed >= target
+        budget_exhausted = viable_after < target and remaining_budget <= create_count
+        state = (
+            FANOUT_STATE_READY
+            if ready
+            else FANOUT_STATE_BLOCKED
+            if budget_exhausted
+            else FANOUT_STATE_FANOUT
+        )
+        reason = (
+            f"variant_replacement_budget_exhausted:{completed}/{target}:attempts={len(rows)}"
+            if budget_exhausted
+            else None
+        )
+        conn.execute(
+            """
+            UPDATE jobs
+            SET fanout_state = ?, fanout_blocked_reason = ?, updated_at = ?
+            WHERE id = ?
+            """,
+            (state, reason, now_iso(), parent_job_id),
+        )
+        return {
+            "created": created,
+            "count": len(created),
+            "existingCount": len(rows),
+            "totalCount": len(rows) + len(created),
+            "targetTotal": target,
+            "targetSatisfied": ready,
+            "completedCount": completed,
+            "viableCount": viable_after,
+            "budgetExhausted": budget_exhausted,
+            "fanoutState": state,
+            "blockedReason": reason,
         }
 
 
@@ -1542,10 +1786,6 @@ def update_job_progress_if_processing(
             (*params, job_id),
         )
         return int(result.rowcount or 0) == 1
-
-
-FANOUT_STATE_COMPLETE = "complete"
-FANOUT_STATE_BLOCKED = "blocked"
 
 
 def update_job_fanout(

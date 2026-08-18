@@ -93,10 +93,12 @@ from .db import (
     get_user,
     init_db,
     insert_batch_variant_jobs,
+    insert_batch_variant_replacement_jobs,
     insert_job,
     insert_transaction,
     list_job_rows,
     list_daily_remix_job_rows,
+    list_daily_remix_pack_manifests,
     row_to_job,
     now_iso,
     requeue_processing_job_if_unchanged,
@@ -150,7 +152,7 @@ from .intake import (
     single_video_from_url,
     validate_instagram_shortcode,
 )
-from .job_completion import handle_job_completed
+from .job_completion import handle_job_completed, reconcile_declared_fanout
 from .media_library import ensure_media_library, list_media_library_assets, media_library_asset_from_file
 from .page_capture import PageCaptureError, capture_page_screenshot, render_page_clip
 from .remix_sources import (
@@ -214,6 +216,7 @@ from .storage_cleanup import (
 from .url_safety import PublicUrlError, validate_public_http_url
 from .variant_visual_profile import (
     build_variant_visual_profile,
+    generation_recipe_snapshot,
     select_variant_character_ids,
     select_variant_subtitle_position,
     select_variant_subtitle_template,
@@ -1288,6 +1291,29 @@ def daily_remix_jobs(startDay: str = Query(..., pattern=r"^\d{4}-\d{2}-\d{2}$"))
     }
 
 
+@app.get("/api/remix/daily/packs")
+def daily_remix_packs(startDay: str = Query(..., pattern=r"^\d{4}-\d{2}-\d{2}$")) -> dict[str, Any]:
+    packs = list_daily_remix_pack_manifests(startDay)
+    ready = sum(bool(pack["ready"]) for pack in packs)
+    completed_videos = sum(
+        min(int(pack["target"]), int(pack["completed"]))
+        for pack in packs
+    )
+    return {
+        "contractVersion": 1,
+        "dailyTargetPacks": 8,
+        "dailyTargetVideos": 520,
+        "packs": packs,
+        "summary": {
+            "trackedPacks": len(packs),
+            "readyPacks": ready,
+            "completedVideos": completed_videos,
+            "blockedPacks": sum(pack["status"] == "blocked" for pack in packs),
+            "successDeficit": sum(int(pack["successDeficit"]) for pack in packs),
+        },
+    }
+
+
 def _preflight_check(check_id: str, label: str, ok: bool, required: bool, message: str) -> dict[str, Any]:
     return {
         "id": check_id,
@@ -1931,6 +1957,9 @@ def worker_job_fail(
         },
     )
     refund_failed_job_credits(job_id, "Refunded failed remote Remix job")
+    parent_job_id = str(_worker_row_value(row, "parent_job_id", "") or "").strip()
+    if parent_job_id:
+        reconcile_declared_fanout(parent_job_id)
     return {"ok": True, "ignored": False}
 
 
@@ -3884,6 +3913,14 @@ def _queue_job_payload(
             and int(request.batchVariantTarget) > 0
             else None
         ),
+        "batch_variant_canary": (
+            min(int(request.batchVariantCanary), int(request.batchVariantTarget))
+            if variant_count == 1
+            and request.projectMode == "growth"
+            and int(request.batchVariantTarget) > 0
+            and int(request.batchVariantCanary) > 0
+            else None
+        ),
         "remix_source_key": remix_source_key,
         "source_identity_json": source_identity_json,
         "delivery_root_id": delivery_root_id or f"remix:{job_id}",
@@ -3910,6 +3947,14 @@ def _remix_automation_contract_matches(
         and selected == request.selectedCharacterIds
         and str(row["hard_ad_id"] or "") == str(request.hardAdId or "").strip()
         and int(row["batch_variant_target"] or 0) == int(request.batchVariantTarget or 0)
+        and int(
+            (
+                row["batch_variant_canary"]
+                if "batch_variant_canary" in row.keys()
+                else 0
+            )
+            or 0
+        ) == int(request.batchVariantCanary or 0)
     )
 
 
@@ -3957,6 +4002,11 @@ def create_jobs(request: JobCreateRequest) -> dict[str, Any]:
         raise HTTPException(
             status_code=400,
             detail="A batch variant target requires one growth master per selected source.",
+        )
+    if int(request.batchVariantCanary) > int(request.batchVariantTarget):
+        raise HTTPException(
+            status_code=400,
+            detail="A batch variant canary cannot exceed its declared target.",
         )
     if len(selected_videos) * variant_count > 100:
         raise HTTPException(status_code=400, detail="Queue up to 100 remix jobs at once.")
@@ -4634,6 +4684,9 @@ def _create_batch_variants(
     request: BatchVariantsRequest,
     *,
     target_total: int | None = None,
+    completed_fanout_state: str = "complete",
+    successful_target: int | None = None,
+    max_attempts: int | None = None,
 ) -> dict[str, Any]:
     row = get_job_row(job_id)
     if row is None:
@@ -4740,6 +4793,8 @@ def _create_batch_variants(
         base_selected_character_ids,
         available_characters,
     )
+    company_id = str(row["company_id"] or "").strip().casefold() if "company_id" in row.keys() else ""
+    recipe_snapshot = generation_recipe_snapshot(company_id)
     def build_variant_payload(variant_index: int) -> dict[str, Any]:
         variant_id = f"{job_id}_v{variant_index}_{uuid.uuid4().hex[:6]}"
         variant_character_ids = _variant_selected_character_ids(
@@ -4747,8 +4802,19 @@ def _create_batch_variants(
             variant_index,
             available_characters,
         )
-        subtitle_template = select_variant_subtitle_template(base_subtitle_template, variant_index)
-        subtitle_position = select_variant_subtitle_position(base_subtitle_position, variant_index)
+        recipe_seed = f"{job_id}:{variant_index}"
+        subtitle_template = select_variant_subtitle_template(
+            base_subtitle_template,
+            variant_index,
+            recipe_seed,
+            company_id,
+        )
+        subtitle_position = select_variant_subtitle_position(
+            base_subtitle_position,
+            variant_index,
+            recipe_seed,
+            company_id,
+        )
         now = now_iso()
         return {
                 "id": variant_id,
@@ -4800,15 +4866,42 @@ def _create_batch_variants(
                     if "delivery_root_id" in row.keys()
                     else f"remix:{job_id}"
                 ) or f"remix:{job_id}",
+                "company_id": company_id or None,
+                "batch_day_key": row["batch_day_key"] if "batch_day_key" in row.keys() else None,
+                "contract_json": (
+                    json.dumps(
+                        {"remixRecipe": recipe_snapshot},
+                        ensure_ascii=False,
+                        sort_keys=True,
+                    )
+                    if recipe_snapshot.get("enabled")
+                    else row["contract_json"] if "contract_json" in row.keys() else None
+                ),
             }
 
     try:
-        inserted = insert_batch_variant_jobs(
-            job_id,
-            count,
-            build_variant_payload,
-            target_total=target_total,
-        )
+        if successful_target is not None:
+            inserted = insert_batch_variant_replacement_jobs(
+                job_id,
+                successful_target,
+                max_attempts or max(int(successful_target), int(successful_target) * 2),
+                build_variant_payload,
+            )
+        elif completed_fanout_state == "complete":
+            inserted = insert_batch_variant_jobs(
+                job_id,
+                count,
+                build_variant_payload,
+                target_total=target_total,
+            )
+        else:
+            inserted = insert_batch_variant_jobs(
+                job_id,
+                count,
+                build_variant_payload,
+                target_total=target_total,
+                completed_fanout_state=completed_fanout_state,
+            )
     except ValueError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     created_ids = [str(payload["id"]) for payload in inserted["created"]]
@@ -4823,6 +4916,11 @@ def _create_batch_variants(
         "totalCount": inserted["totalCount"],
         "targetTotal": inserted["targetTotal"],
         "targetSatisfied": inserted["targetSatisfied"],
+        "completedCount": inserted.get("completedCount"),
+        "viableCount": inserted.get("viableCount"),
+        "budgetExhausted": inserted.get("budgetExhausted", False),
+        "fanoutState": inserted.get("fanoutState"),
+        "blockedReason": inserted.get("blockedReason"),
     }
 
 
@@ -4831,13 +4929,51 @@ def create_batch_variants(job_id: str, request: BatchVariantsRequest) -> dict[st
     return _create_batch_variants(job_id, request)
 
 
+@app.post("/api/jobs/{job_id}/reconcile-fanout")
+def reconcile_batch_variants(job_id: str) -> dict[str, Any]:
+    """Idempotent scheduler backstop for staged Remix fan-out."""
+
+    row = get_job_row(job_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail="Job not found.")
+    if str(row["parent_job_id"] or "").strip():
+        raise HTTPException(status_code=400, detail="Only a Remix master can reconcile fan-out.")
+    return reconcile_declared_fanout(job_id)
+
+
 def create_declared_batch_variants(
     job_id: str,
     request: BatchVariantsRequest,
+    *,
+    target_total: int | None = None,
+    completed_fanout_state: str = "complete",
 ) -> dict[str, Any]:
     """Fill a master's declared target without adding a duplicate wave."""
 
-    return _create_batch_variants(job_id, request, target_total=int(request.count))
+    return _create_batch_variants(
+        job_id,
+        request,
+        target_total=int(request.count) if target_total is None else int(target_total),
+        completed_fanout_state=completed_fanout_state,
+    )
+
+
+def reconcile_declared_batch_replacements(
+    job_id: str,
+    request: BatchVariantsRequest,
+    *,
+    success_target: int,
+    max_attempts: int,
+) -> dict[str, Any]:
+    """Fill only the deficit between viable children and required successes."""
+
+    return _create_batch_variants(
+        job_id,
+        request,
+        successful_target=success_target,
+        max_attempts=max_attempts,
+        completed_fanout_state="fanout",
+    )
 
 
 @app.get("/fix", response_class=HTMLResponse)

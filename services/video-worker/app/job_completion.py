@@ -17,8 +17,14 @@ from .batch_master_snapshot import (
     sweep_batch_master_snapshots,
 )
 from .db import (
+    FANOUT_STATE_BLOCKED,
+    FANOUT_STATE_CANARY,
+    FANOUT_STATE_COMPLETE,
+    FANOUT_STATE_FANOUT,
     get_job_row,
+    list_batch_variant_status_rows,
     row_to_job,
+    update_job_fanout,
 )
 from .storage_cleanup import (
     cleanup_after_job_completed,
@@ -256,6 +262,49 @@ def _declared_variant_target(row: Any) -> int:
     return _env_int("BATCH_AUTO_FANOUT_COUNT", 0, 0, 100)
 
 
+def _declared_canary_target(row: Any, target: int) -> int:
+    raw = _row_value(row, "batch_variant_canary")
+    try:
+        value = int(raw or 0)
+    except (TypeError, ValueError):
+        value = 0
+    return max(0, min(int(target), value))
+
+
+def _variant_status(row: Any) -> str:
+    return str(_row_value(row, "status", "") or "").strip().upper()
+
+
+def _canary_gate(job_id: str, canary_target: int) -> dict[str, Any]:
+    rows = list_batch_variant_status_rows(job_id, through_index=canary_target)
+    failures = [row for row in rows if _variant_status(row) in {"FAILED", "CANCELLED"}]
+    if failures:
+        failed_ids = [str(_row_value(row, "id", "")) for row in failures]
+        fingerprint = "canary_variant_failed:" + ",".join(failed_ids[:3])
+        update_job_fanout(
+            job_id,
+            state=FANOUT_STATE_BLOCKED,
+            blocked_reason=fingerprint,
+        )
+        return {
+            "state": FANOUT_STATE_BLOCKED,
+            "ready": False,
+            "failedJobIds": failed_ids,
+            "completed": sum(_variant_status(row) == "COMPLETED" for row in rows),
+            "observed": len(rows),
+            "target": canary_target,
+            "reason": fingerprint,
+        }
+    completed = sum(_variant_status(row) == "COMPLETED" for row in rows)
+    return {
+        "state": FANOUT_STATE_CANARY,
+        "ready": len(rows) >= canary_target and completed >= canary_target,
+        "completed": completed,
+        "observed": len(rows),
+        "target": canary_target,
+    }
+
+
 def _fan_out_declared_variants(row: Any) -> dict[str, Any]:
     """Create a growth master's variants the moment it completes.
 
@@ -284,10 +333,53 @@ def _fan_out_declared_variants(row: Any) -> dict[str, Any]:
     target = _declared_variant_target(row)
     if target <= 0:
         return {"ok": False, "skipped": True, "reason": "no declared variant target"}
+    canary_target = _declared_canary_target(row, target)
+    stage_target = target
+    completed_fanout_state = FANOUT_STATE_COMPLETE
+    replacement_reconcile = False
+    canary: dict[str, Any] | None = None
+    if canary_target > 0:
+        canary = _canary_gate(job_id, canary_target)
+        if canary["state"] == FANOUT_STATE_BLOCKED:
+            return {
+                "ok": False,
+                "skipped": True,
+                "stage": FANOUT_STATE_BLOCKED,
+                "reason": canary["reason"],
+                "canary": canary,
+                "finalTarget": target,
+            }
+        if int(canary["observed"]) >= canary_target and not bool(canary["ready"]):
+            # Every observed canary must be a successful terminal render. A
+            # queued/processing/paused child holds the gate without creating
+            # any of the remaining variants.
+            update_job_fanout(
+                job_id,
+                state=FANOUT_STATE_CANARY,
+                blocked_reason="",
+            )
+            return {
+                "ok": True,
+                "skipped": True,
+                "stage": "canary_waiting",
+                "canary": canary,
+                "finalTarget": target,
+            }
+        if not bool(canary["ready"]):
+            stage_target = canary_target
+            completed_fanout_state = FANOUT_STATE_CANARY
+        else:
+            all_children = list_batch_variant_status_rows(job_id)
+            completed_fanout_state = FANOUT_STATE_FANOUT
+            replacement_reconcile = len(all_children) >= target
     try:
         # Deferred import: app.main imports this module at load time, so the
         # fan-out entry point can only be reached lazily.
-        from .main import BatchVariantsRequest, create_declared_batch_variants
+        from .main import (
+            BatchVariantsRequest,
+            create_declared_batch_variants,
+            reconcile_declared_batch_replacements,
+        )
 
         raw_character_ids = _row_value(row, "selected_character_ids", "[]")
         try:
@@ -299,27 +391,71 @@ def _fan_out_declared_variants(row: Any) -> dict[str, Any]:
             if isinstance(parsed_character_ids, list)
             else []
         )
-        result = create_declared_batch_variants(
-            job_id,
-            BatchVariantsRequest(
-                count=target,
+        request = BatchVariantsRequest(
+                count=stage_target,
                 subtitleTemplateId=str(_row_value(row, "subtitle_template_id", "") or ""),
                 subtitlePosition=str(_row_value(row, "subtitle_position", "") or ""),
                 selectedCharacterIds=character_ids,
                 hardAdId=str(_row_value(row, "hard_ad_id", "") or ""),
-            ),
-        )
+            )
+        if replacement_reconcile:
+            result = reconcile_declared_batch_replacements(
+                job_id,
+                request,
+                success_target=target,
+                max_attempts=target * 2,
+            )
+        elif canary_target > 0:
+            result = create_declared_batch_variants(
+                job_id,
+                request,
+                target_total=stage_target,
+                completed_fanout_state=completed_fanout_state,
+            )
+        else:
+            # Preserve the exact legacy call shape for interactive and
+            # historical masters that never declared a canary contract.
+            result = create_declared_batch_variants(job_id, request)
     except Exception as exc:
         return {"ok": False, "skipped": False, "reason": str(exc)}
     created = int(result.get("count") or 0) if isinstance(result, dict) else 0
     target_satisfied = bool(result.get("targetSatisfied")) if isinstance(result, dict) else False
+    budget_exhausted = bool(result.get("budgetExhausted")) if isinstance(result, dict) else False
+    result_state = (
+        str(result.get("fanoutState") or completed_fanout_state)
+        if isinstance(result, dict)
+        else completed_fanout_state
+    )
     return {
-        "ok": target_satisfied,
+        "ok": not budget_exhausted if replacement_reconcile else target_satisfied,
         "skipped": False,
         "count": created,
         "totalCount": int(result.get("totalCount") or 0) if isinstance(result, dict) else 0,
         "targetSatisfied": target_satisfied,
+        "stage": result_state,
+        "canary": canary,
+        "finalTarget": target,
+        "completedCount": result.get("completedCount") if isinstance(result, dict) else None,
+        "viableCount": result.get("viableCount") if isinstance(result, dict) else None,
+        "budgetExhausted": budget_exhausted,
+        "reason": result.get("blockedReason") if isinstance(result, dict) else None,
     }
+
+
+def reconcile_declared_fanout(job_id: str) -> dict[str, Any]:
+    """Idempotent operator/scheduler backstop for a staged master."""
+
+    row = get_job_row(job_id)
+    if row is None:
+        return {"ok": False, "skipped": True, "reason": "job not found"}
+    return _fan_out_declared_variants(row)
+
+
+def _reconcile_parent_fanout_after_variant(row: Any) -> dict[str, Any]:
+    parent_job_id = str(_row_value(row, "parent_job_id") or "").strip()
+    if not parent_job_id:
+        return {"ok": False, "skipped": True, "reason": "row is not a variant"}
+    return reconcile_declared_fanout(parent_job_id)
 
 
 def _release_master_snapshot_if_fanout_finished(row: Any) -> dict[str, Any]:
@@ -379,6 +515,7 @@ def handle_job_completed(job_id: str) -> dict[str, Any]:
         snapshot = {"ok": False, "skipped": False, "reason": str(exc)}
 
     fanout = _fan_out_declared_variants(row)
+    parent_fanout = _reconcile_parent_fanout_after_variant(row)
     snapshot_release = _release_master_snapshot_if_fanout_finished(row)
     snapshot_sweep = _sweep_master_snapshots()
     cleanup = cleanup_after_job_completed(job_id)
@@ -391,4 +528,5 @@ def handle_job_completed(job_id: str) -> dict[str, Any]:
         "snapshotRelease": snapshot_release,
         "snapshotSweep": snapshot_sweep,
         "fanout": fanout,
+        "parentFanout": parent_fanout,
     }

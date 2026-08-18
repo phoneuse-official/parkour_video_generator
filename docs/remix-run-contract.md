@@ -17,16 +17,43 @@ New Remix jobs may select only `stewie_clean` or `stewie_nano`. The other histor
 
 ## Daily automatic obligations
 
-The singleton VPS scheduler reconciles six UTC-day master obligations:
+The singleton VPS scheduler reconciles eight UTC-day master obligations (520
+downstream variants, meeting the internal 500+ daily production floor):
 
-- three InterviewCoder masters with `peter_interviewcoder` and no hard ad;
-- three Cluely masters with `peter_cluely`, of which slot 1 uses the reviewed Cluely hard ad and slots 2–3 use no hard ad;
+- four InterviewCoder masters with `peter_interviewcoder` and no hard ad;
+- four Cluely masters with `peter_cluely`, of which slot 1 uses the reviewed Cluely hard ad and slots 2–4 use no hard ad;
 - every master declares exactly 65 downstream variants;
+- every master first admits exactly three canary variants; only three successful
+  terminal renders release the remaining 62, while any failed/cancelled canary
+  blocks that lineage with a stable failure fingerprint;
 - Stewie alternates only between `stewie_clean` and `stewie_nano`.
 
-The first enabled tick establishes the activation UTC day; it does not backfill older days. A later day adds six new obligations even if earlier work is still queued or paused, so unfinished work accumulates. `COMPLETED`, `QUEUED`, `PROCESSING`, and `PAUSED` each cover one obligation and cannot produce a duplicate. A failed/cancelled master is not replayed: the reconciler selects a fresh source and creates an auditable `:replacement:N` request key. A unique partial database index makes request-key replays atomic.
+The first enabled tick establishes the activation UTC day; it does not backfill older days. From `eightPackActivatedDay` onward, each later day adds eight new obligations even if earlier work is still queued or paused, so unfinished work accumulates. `COMPLETED`, `QUEUED`, `PROCESSING`, and `PAUSED` each cover one obligation and cannot produce a duplicate. A failed/cancelled master is not replayed: the reconciler selects a fresh source and creates an auditable `:replacement:N` request key. A unique partial database index makes request-key replays atomic.
 
-The scheduler admits at most two new masters per reconciliation and observes a 12-live-job bound. Missing source supply or a missing/unhealthy Cluely hard ad holds only the affected obligation; it cannot terminate the scheduler tick.
+The state-v1 to state-v2 migration records a separate `eightPackActivatedDay`.
+Dates before that day retain their historical 3+3 obligations; the fourth
+InterviewCoder and Cluely slots begin only on the upgrade UTC day. Deploying
+this contract therefore cannot manufacture a retrospective slot-4 backlog.
+
+The scheduler admits at most two new masters per reconciliation. Master and
+Variant capacity are independent: by default no more than two live masters are
+admitted while up to 130 live variants (two 65-video waves) provide bounded
+pipeline overlap. A full Variant backlog applies backpressure to new masters.
+Missing source supply or a missing/unhealthy Cluely hard ad holds only the
+affected obligation; it cannot terminate the scheduler tick.
+
+## Controlled performance feedback
+
+`forge:pull-weights` atomically refreshes the local generation-weight cache.
+When `PARKOURFORGE_USE_FORGE_WEIGHTS=1`, Remix consumes only the approved
+`subtitle_template` and `subtitle_position` dimensions. Weights are clamped to
+`0.5..2.0`, choices remain deterministic per master/variant, malformed or
+missing caches fall back to the existing cycle, and the selected row plus the
+cache SHA-derived Recipe version are persisted for replay and attribution.
+The scoring SQL keeps every dimension neutral until it has at least three
+posts and at least two distinct values. Promotion remains an explicit env
+rollout; the cache cannot modify source admission, Master QA, identity, hard-ad
+contracts, fan-out counts, or retry budgets.
 
 ## Cluely hard-ad asset
 

@@ -100,6 +100,8 @@ post_features as (
       ('script_angle', f.script_angle),
       ('hook_family', f.hook_family),
       ('background_series', f.background_series),
+      ('subtitle_template', f.features->>'subtitle_template'),
+      ('subtitle_position', f.features->>'subtitle_position'),
       ('pipeline', f.pipeline)
   ) as d(dimension, value)
   where d.value is not null

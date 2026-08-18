@@ -164,6 +164,11 @@ describe("forge feature row building", () => {
       pipeline: "remix",
       scriptJson: null,
       selectedCharacterIds: ["peter"],
+      subtitleTemplateId: "studio-white",
+      subtitlePosition: "safe",
+      contractJson: {
+        remixRecipe: { weightsVersion: "0123456789abcdef" },
+      },
       remixSourceKey: "ig:reel:abc",
       batchDayKey: "2026-07-27",
     });
@@ -173,6 +178,9 @@ describe("forge feature row building", () => {
     assert.equal(row.remix_source_key, "ig:reel:abc");
     assert.equal(row.batch_day_key, "2026-07-27");
     assert.equal(row.features.worker_job_id, "job-rmx-9");
+    assert.equal(row.features.subtitle_template, "studio-white");
+    assert.equal(row.features.subtitle_position, "safe");
+    assert.equal(row.features.generation_recipe_version, "0123456789abcdef");
   });
 
   it("falls back to the artifact batch_id, normalized to the plain day key", () => {
@@ -366,9 +374,13 @@ describe("forge sqlite row mapping", () => {
       pipeline: "exclusive",
       script_json: '{"variantId":"xlsx-001-g1-x"}',
       selected_character_ids: '["peter"]',
+      subtitle_template_id: "signal-yellow",
+      subtitle_position: "bottom",
     });
     assert.equal(mapped?.scriptJson?.variantId, "xlsx-001-g1-x");
     assert.deepEqual(mapped?.selectedCharacterIds, ["peter"]);
+    assert.equal(mapped?.subtitleTemplateId, "signal-yellow");
+    assert.equal(mapped?.subtitlePosition, "bottom");
   });
 });
 

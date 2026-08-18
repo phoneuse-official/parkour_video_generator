@@ -211,6 +211,7 @@ def variant_visual_profile_for_row(job_id: str, row: Any | None) -> dict[str, An
         subtitle_template_id=_row_str(row, "subtitle_template_id", "signal-yellow") if row is not None else "signal-yellow",
         subtitle_position=_row_str(row, "subtitle_position", "bottom") if row is not None else "bottom",
         subtitle_variant_already_selected=variant_index > 0,
+        company_id=_row_str(row, "company_id") if row is not None else "",
     )
     try:
         raw_character_ids = json.loads(_row_str(row, "selected_character_ids", "[]"))

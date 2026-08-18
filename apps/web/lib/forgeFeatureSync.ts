@@ -50,6 +50,8 @@ export type ForgeJobSourceRow = {
   scriptJson: Record<string, unknown> | null;
   contractJson: Record<string, unknown> | null;
   selectedCharacterIds: string[] | null;
+  subtitleTemplateId?: string | null;
+  subtitlePosition?: string | null;
   remixSourceKey: string | null;
   batchDayKey: string | null;
 };
@@ -322,6 +324,17 @@ export function buildFeatureRow(
     artifact.metadata?.topic_score;
   if (typeof topicScore === "number" && Number.isFinite(topicScore)) {
     features.topic_score = topicScore;
+  }
+  if (pipeline === "remix" && job?.subtitleTemplateId) {
+    features.subtitle_template = job.subtitleTemplateId;
+  }
+  if (pipeline === "remix" && job?.subtitlePosition) {
+    features.subtitle_position = job.subtitlePosition;
+  }
+  const remixRecipe = parseJsonRecord(job?.contractJson?.remixRecipe);
+  const weightsVersion = stringOrNull(remixRecipe?.weightsVersion);
+  if (pipeline === "remix" && weightsVersion) {
+    features.generation_recipe_version = weightsVersion;
   }
 
   return {
@@ -821,6 +834,8 @@ export function mapJobRow(row: Record<string, unknown>): ForgeJobSourceRow | nul
     scriptJson: parseJsonRecord(row.script_json),
     contractJson: parseJsonRecord(row.contract_json),
     selectedCharacterIds: parseCharacterIds(row.selected_character_ids),
+    subtitleTemplateId: stringOrNull(row.subtitle_template_id),
+    subtitlePosition: stringOrNull(row.subtitle_position),
     remixSourceKey: stringOrNull(row.remix_source_key),
     batchDayKey: stringOrNull(row.batch_day_key),
   };
