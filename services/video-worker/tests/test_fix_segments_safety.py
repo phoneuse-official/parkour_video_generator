@@ -59,10 +59,12 @@ class FixSegmentsSafetyTests(unittest.TestCase):
             case_plan.write_text(json.dumps({"segments": []}), encoding="utf-8")
             row = self._row(work_dir, original)
             updates: list[dict[str, object]] = []
+            commands: list[list[str]] = []
             ad_output = work_dir / "job_fix_with_hard_ad.mp4"
 
             def fake_process(command, **_kwargs):
                 values = [str(value) for value in command]
+                commands.append(values)
                 if str(pipeline.RUN_FULL_VIDEO_TARGETED_AUDIT) in values:
                     audit_dir = Path(values[values.index("--work-dir") + 1])
                     audit_dir.mkdir(parents=True, exist_ok=True)
@@ -80,6 +82,14 @@ class FixSegmentsSafetyTests(unittest.TestCase):
             def fake_append(*_args, **_kwargs) -> Path:
                 ad_output.write_bytes(b"fixed-plus-ad")
                 return ad_output
+
+            def fake_build_ledger(*, work_dir: Path, **_kwargs):
+                ledger = work_dir / pipeline.BROLL_ASSET_LEDGER_NAME
+                ledger.write_text(
+                    json.dumps({"items": [{"assetPath": "asset.mp4"}]}),
+                    encoding="utf-8",
+                )
+                return {"ledgerPath": str(ledger)}
 
             with (
                 mock.patch.object(pipeline, "get_job_row", return_value=row),
@@ -102,6 +112,14 @@ class FixSegmentsSafetyTests(unittest.TestCase):
                 mock.patch.object(pipeline, "_ensure_background_video", return_value=background),
                 mock.patch.object(pipeline, "_safe_video_duration", return_value=5.0),
                 mock.patch.object(
+                    pipeline, "build_broll_asset_ledger", side_effect=fake_build_ledger
+                ) as build_ledger,
+                mock.patch.object(
+                    pipeline,
+                    "validate_standalone_broll_compose_debug",
+                    return_value={"ok": True},
+                ) as validate_ledger_compose,
+                mock.patch.object(
                     pipeline, "apply_voice_variation_for_profile", side_effect=lambda path, *_a, **_k: path
                 ),
                 mock.patch.object(pipeline, "transcode_for_web", side_effect=fake_transcode),
@@ -122,6 +140,22 @@ class FixSegmentsSafetyTests(unittest.TestCase):
                 )
 
             append.assert_called_once()
+            build_ledger.assert_called_once_with(
+                source=original,
+                plan_path=case_plan,
+                work_dir=work_dir,
+                protected_start_sec=None,
+            )
+            validate_ledger_compose.assert_called_once()
+            compose_command = next(
+                command
+                for command in commands
+                if str(pipeline.COMPOSE_WITH_MINECRAFT) in command
+            )
+            self.assertEqual(
+                compose_command[compose_command.index("--broll-ledger") + 1],
+                str(work_dir / pipeline.BROLL_ASSET_LEDGER_NAME),
+            )
             self.assertTrue(any(patch.get("final_path") == str(ad_output) for patch in updates))
             completion_patch = next(
                 patch for patch in updates if patch.get("final_path") == str(ad_output)

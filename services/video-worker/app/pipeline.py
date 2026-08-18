@@ -9620,6 +9620,39 @@ def run_fix_segments_job(
             return
 
     # Step 4: Re-compose with same Minecraft background (same seed → same clip)
+    # Manual Add Missing B-roll repairs must publish the same durable,
+    # standalone asset package as the ordinary master path.  Variants never
+    # chroma-key the already-composed parent video; they rebuild from this
+    # ledger so each visual profile can move the gameplay/characters without
+    # moving source B-roll.  Omitting the ledger here made a repaired master
+    # look complete while every subsequently fanned variant failed at 1%.
+    try:
+        build_broll_asset_ledger(
+            source=original_path,
+            plan_path=repaired_plan_path,
+            work_dir=work_dir,
+            protected_start_sec=fix_hard_ad_start_sec,
+        )
+    except Exception as exc:
+        _update_fix_state(
+            job_id,
+            {
+                "status": "failed",
+                "error": f"Standalone B-roll package build failed: {str(exc)[:300]}",
+            },
+        )
+        return
+    broll_asset_ledger = work_dir / BROLL_ASSET_LEDGER_NAME
+    if not broll_asset_ledger.is_file():
+        _update_fix_state(
+            job_id,
+            {
+                "status": "failed",
+                "error": "Standalone B-roll package was not published for variant fan-out.",
+            },
+        )
+        return
+
     variant_profile = variant_visual_profile_for_row(job_id, row)
     write_variant_visual_profile(fix_dir, job_id, variant_profile)
     stewie_asset, peter_asset = choose_character_assets(json.loads(row["selected_character_ids"]))
@@ -9664,6 +9697,7 @@ def run_fix_segments_job(
         "--original", str(original_path),
         "--case-only", str(fixed_case_video),
         "--plan", str(repaired_plan_path),
+        "--broll-ledger", str(broll_asset_ledger),
         "--minecraft", str(background_video),
         "--output", str(compose_output),
         "--background-output", str(background_output),
@@ -9685,6 +9719,14 @@ def run_fix_segments_job(
 
     try:
         run_process(compose_args)
+        compose_proof = validate_standalone_broll_compose_debug(debug_json)
+        if not compose_proof.get("ok"):
+            raise RuntimeError(
+                str(
+                    compose_proof.get("reason")
+                    or "Standalone B-roll compose proof failed."
+                )
+            )
         if _subtitle_track_has_segments(subtitle_track):
             speaker_proof = validate_authoritative_speaker_compose_debug(
                 debug_json,
