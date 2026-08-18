@@ -5012,12 +5012,10 @@ def fix_segments(job_id: str, request: FixSegmentsRequest) -> dict[str, Any]:
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     has_manual_regions = any(segment.get("regions_norm") for segment in segments)
-    if repair_mode == "coverage" and (
-        not has_manual_regions or any(not segment.get("regions_norm") for segment in segments)
-    ):
+    if repair_mode == "coverage" and not has_manual_regions:
         raise HTTPException(
             status_code=400,
-            detail="Clean-coverage repair requires an exact B-roll rectangle for every marked interval.",
+            detail="Clean-coverage repair requires at least one exact B-roll rectangle.",
         )
     if has_manual_regions and request.artifact_binding != artifact_binding(original_path, case_plan):
         raise HTTPException(

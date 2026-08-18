@@ -198,6 +198,56 @@ class FixEditorManualRegionApiTests(unittest.TestCase):
         self.assertTrue(payload["ok"])
         self.assertEqual(thread.call_args.kwargs["args"][-2:], ("coverage", 5.0))
 
+    def test_clean_coverage_submit_allows_audited_removal_alongside_rectangle(self) -> None:
+        error = (
+            "Source suitability preflight could not be realized by the extraction plan: "
+            "only 4.000s of admitted B-roll remains; 5.000s is required."
+        )
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir)
+            source = root / "source.mp4"
+            case = root / "case.mp4"
+            plan = root / "case.plan.json"
+            source.write_bytes(b"source")
+            case.write_bytes(b"case")
+            plan.write_text('{"frames":[]}', encoding="utf-8")
+            request = FixSegmentsRequest(
+                segments=[
+                    {
+                        "start": 1.0,
+                        "end": 2.5,
+                        "issue_type": "missing_material",
+                        "regions_norm": [{"x": 0.2, "y": 0.1, "w": 0.5, "h": 0.4}],
+                    },
+                    {
+                        "start": 3.0,
+                        "end": 3.5,
+                        "issue_type": "background_leak",
+                    },
+                ],
+                artifact_binding=artifact_binding(source, plan),
+            )
+            with (
+                mock.patch.object(worker_main, "get_job_row", return_value=self._row(error=error)),
+                mock.patch.object(
+                    worker_main,
+                    "_resolve_job_artifacts",
+                    return_value=(source, case, plan, None, root),
+                ),
+                mock.patch.object(worker_main, "ffprobe_duration", return_value=10.0),
+                mock.patch.object(worker_main, "_hard_ad_start_for_visual_qa", return_value=8.0),
+                mock.patch.object(worker_main, "update_job"),
+                mock.patch.object(worker_main.threading, "Thread") as thread,
+            ):
+                payload = worker_main.fix_segments("job-failed", request)
+
+        self.assertTrue(payload["ok"])
+        self.assertEqual(payload["segmentCount"], 2)
+        submitted_segments = thread.call_args.kwargs["args"][1]
+        self.assertTrue(submitted_segments[0]["regions_norm"])
+        self.assertEqual(submitted_segments[1]["regions_norm"], [])
+        self.assertEqual(thread.call_args.kwargs["args"][-2:], ("coverage", 5.0))
+
     def test_manual_submit_rejects_stale_binding_and_starts_only_when_current(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             root = Path(tmp_dir)
