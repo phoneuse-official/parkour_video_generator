@@ -14,6 +14,7 @@ from app.broll_manual_annotations import (  # noqa: E402
     artifact_binding,
     binding_matches,
     extend_source_admissibility_with_manual_regions,
+    manual_exclusion_issue,
     manual_issue,
     normalize_segments,
     write_evidence,
@@ -53,6 +54,17 @@ class ManualBrollAnnotationTests(unittest.TestCase):
                     [{"start": 1.0, "end": 2.0, "regions_norm": [region]}],
                     duration_sec=3.0,
                 )
+
+    def test_operator_no_region_annotation_forces_full_green(self) -> None:
+        issue = manual_exclusion_issue(
+            {"start": 78.1, "end": 78.5, "issue_type": "background_leak"}
+        )
+
+        self.assertEqual(issue["suggested_action"], "full_green")
+        self.assertEqual(issue["suggested_regions_keyframes"], [])
+        self.assertFalse(issue["material_present"])
+        self.assertTrue(issue["background_present"])
+        self.assertTrue(issue["manual_no_region_annotation"])
 
     def test_binding_and_evidence_are_hash_bound(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:

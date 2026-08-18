@@ -135,7 +135,7 @@ class FixSegmentsSafetyTests(unittest.TestCase):
             ):
                 pipeline.run_fix_segments_job(
                     "job_fix",
-                    [{"start": 0.0, "end": 1.0, "issue_type": "background_leak"}],
+                    [{"start": 0.0, "end": 1.0, "issue_type": "wrong_region"}],
                     force_recompose=True,
                 )
 
@@ -307,7 +307,15 @@ class FixSegmentsSafetyTests(unittest.TestCase):
             ):
                 pipeline.run_fix_segments_job(
                     "job_fix",
-                    [segment],
+                    [
+                        segment,
+                        {
+                            "start": 2.0,
+                            "end": 2.5,
+                            "issue_type": "background_leak",
+                            "regions_norm": [],
+                        },
+                    ],
                     artifact_binding=artifact_binding(original, case_plan),
                 )
 
@@ -323,6 +331,17 @@ class FixSegmentsSafetyTests(unittest.TestCase):
                 ],
             )
             self.assertTrue(any(state.get("status") == "failed" for state in fix_states))
+            combined = json.loads(
+                (work_dir / "fix_segments" / "combined_audit.json").read_text(
+                    encoding="utf-8"
+                )
+            )
+            exclusion = next(
+                issue
+                for issue in combined["issues"]
+                if issue.get("manual_no_region_annotation")
+            )
+            self.assertEqual(exclusion["suggested_action"], "full_green")
             completed.assert_not_called()
 
 

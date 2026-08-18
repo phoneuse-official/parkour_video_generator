@@ -150,6 +150,37 @@ def manual_issue(segment: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def manual_exclusion_issue(segment: dict[str, Any]) -> dict[str, Any]:
+    """Build the fail-closed plan repair for an operator-confirmed empty window.
+
+    A no-region decision means the source window has no rectangularly separable
+    B-roll.  Re-asking the visual model to choose a region can contradict that
+    operator decision and reintroduce gameplay pixels.  The complete repaired
+    video is still audited afterwards, so an incorrect exclusion loses material
+    and is blocked before publication.
+    """
+
+    start = float(segment["start"])
+    end = float(segment["end"])
+    return {
+        "start": start,
+        "end": end,
+        "severity": "high",
+        "type": str(segment.get("issue_type") or "background_leak"),
+        "description": "Operator confirmed that no clean rectangular B-roll exists in this interval.",
+        "material_present": False,
+        "background_present": True,
+        "material_integrity_score": 100,
+        "background_leak_score": 100,
+        "safe_to_apply": True,
+        "suggested_action": "full_green",
+        "suggested_regions_keyframes": [],
+        "manual_operator_annotation": True,
+        "manual_no_region_annotation": True,
+        "manual_annotation_version": MANUAL_BROLL_ANNOTATION_VERSION,
+    }
+
+
 def write_evidence(
     path: Path,
     *,
@@ -326,6 +357,7 @@ __all__ = [
     "binding_matches",
     "extend_source_admissibility_with_manual_regions",
     "manual_issue",
+    "manual_exclusion_issue",
     "normalize_segments",
     "write_evidence",
 ]

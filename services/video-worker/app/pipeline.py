@@ -128,6 +128,7 @@ from .broll_manual_annotations import (
     artifact_binding as manual_artifact_binding,
     binding_matches as manual_binding_matches,
     extend_source_admissibility_with_manual_regions,
+    manual_exclusion_issue,
     manual_issue,
     write_evidence as write_manual_broll_evidence,
 )
@@ -9398,6 +9399,16 @@ def run_fix_segments_job(
             seg_states[i]["status"] = "applying_annotation"
             seg_states[i]["issues_found"] = 1
             all_audit_issues.append(manual_issue(seg))
+            _update_fix_state(
+                job_id,
+                {"segments": seg_states, "progress": 5 + int((i + 1) / len(segments) * 40)},
+            )
+            seg_states[i]["status"] = "done"
+            continue
+        if seg in excluded_segments:
+            seg_states[i]["status"] = "applying_annotation"
+            seg_states[i]["issues_found"] = 1
+            all_audit_issues.append(manual_exclusion_issue(seg))
             _update_fix_state(
                 job_id,
                 {"segments": seg_states, "progress": 5 + int((i + 1) / len(segments) * 40)},
