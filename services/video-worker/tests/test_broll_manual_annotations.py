@@ -118,6 +118,7 @@ class ManualBrollAnnotationTests(unittest.TestCase):
 
             self.assertEqual(admission["cleanSegments"], [{"start": 0.0, "end": 5.5}])
             self.assertEqual(admission["manualCleanSegments"], [{"start": 3.0, "end": 5.5}])
+            self.assertEqual(admission["manualExcludedSegments"], [])
             self.assertEqual(admission["manualAnnotationSha256"], "evidence-sha")
             self.assertEqual(admission["manualCoverageTargetSec"], 5.0)
 
@@ -134,6 +135,55 @@ class ManualBrollAnnotationTests(unittest.TestCase):
                     evidence={"annotationSha256": "second-sha"},
                     hard_ad_start_sec=8.0,
                 )
+
+    def test_operator_exclusions_correct_false_positive_clean_intervals(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            plan = Path(tmp_dir) / "plan.json"
+            plan.write_text(
+                json.dumps(
+                    {
+                        "source_admissibility": {
+                            "contentEndSec": 10.0,
+                            "requiredCleanBrollSec": 2.0,
+                            "cleanSegments": [{"start": 0.0, "end": 8.0}],
+                        },
+                        "frames": [],
+                    }
+                ),
+                encoding="utf-8",
+            )
+
+            admission = extend_source_admissibility_with_manual_regions(
+                plan,
+                segments=[
+                    {
+                        "start": 8.0,
+                        "end": 9.0,
+                        "regions_norm": [
+                            {"shape": "rect", "x": 0.1, "y": 0.1, "w": 0.5, "h": 0.4}
+                        ],
+                    }
+                ],
+                excluded_segments=[
+                    {"start": 2.0, "end": 3.0, "issue_type": "background_leak"},
+                    {"start": 5.0, "end": 6.5, "issue_type": "background_leak"},
+                ],
+                evidence={"annotationSha256": "corrected-evidence-sha"},
+                hard_ad_start_sec=None,
+            )
+
+            self.assertEqual(
+                admission["cleanSegments"],
+                [
+                    {"start": 0.0, "end": 2.0},
+                    {"start": 3.0, "end": 5.0},
+                    {"start": 6.5, "end": 9.0},
+                ],
+            )
+            self.assertEqual(
+                admission["manualExcludedSegments"],
+                [{"start": 2.0, "end": 3.0}, {"start": 5.0, "end": 6.5}],
+            )
 
 
 if __name__ == "__main__":

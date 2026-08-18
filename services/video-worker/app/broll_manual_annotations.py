@@ -156,12 +156,22 @@ def write_evidence(
     job_id: str,
     binding: dict[str, Any],
     segments: list[dict[str, Any]],
+    excluded_segments: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     payload = {
         "version": MANUAL_BROLL_ANNOTATION_VERSION,
         "jobId": job_id,
         "artifactBinding": binding,
         "segments": [segment for segment in segments if segment.get("regions_norm")],
+        "excludedSegments": [
+            {
+                "start": round(float(segment["start"]), 3),
+                "end": round(float(segment["end"]), 3),
+                "issue_type": str(segment.get("issue_type") or "background_leak"),
+            }
+            for segment in list(excluded_segments or [])
+            if not segment.get("regions_norm")
+        ],
     }
     canonical = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
     payload["annotationSha256"] = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
@@ -184,10 +194,33 @@ def _merge_intervals(intervals: list[tuple[float, float]]) -> list[tuple[float, 
     return merged
 
 
+def _subtract_intervals(
+    intervals: list[tuple[float, float]],
+    exclusions: list[tuple[float, float]],
+) -> list[tuple[float, float]]:
+    remaining: list[tuple[float, float]] = []
+    for start, end in _merge_intervals(intervals):
+        parts = [(start, end)]
+        for excluded_start, excluded_end in _merge_intervals(exclusions):
+            updated: list[tuple[float, float]] = []
+            for part_start, part_end in parts:
+                if excluded_end <= part_start or excluded_start >= part_end:
+                    updated.append((part_start, part_end))
+                    continue
+                if excluded_start > part_start:
+                    updated.append((part_start, min(part_end, excluded_start)))
+                if excluded_end < part_end:
+                    updated.append((max(part_start, excluded_end), part_end))
+            parts = updated
+        remaining.extend(parts)
+    return _merge_intervals(remaining)
+
+
 def extend_source_admissibility_with_manual_regions(
     plan_path: Path,
     *,
     segments: list[dict[str, Any]],
+    excluded_segments: list[dict[str, Any]] | None = None,
     evidence: dict[str, Any],
     hard_ad_start_sec: float | None,
     coverage_required_sec: float | None = None,
@@ -240,7 +273,23 @@ def extend_source_admissibility_with_manual_regions(
     if not manual:
         raise ValueError("Coverage repair requires at least one exact B-roll rectangle")
 
-    merged = _merge_intervals(existing + manual)
+    excluded: list[tuple[float, float]] = []
+    for segment in list(excluded_segments or []):
+        if list(segment.get("regions_norm") or []):
+            continue
+        start = max(0.0, float(segment["start"]))
+        end = min(body_end, float(segment["end"]))
+        if end > start:
+            excluded.append((start, end))
+
+    # Source admission is a geometric contract, not just a semantic one.  An
+    # operator may prove that an interval contains only template gameplay (or
+    # a transparent icon that cannot be rectangle-extracted without leaking
+    # gameplay).  Remove those hash-bound false positives before adding exact
+    # positive rectangles back.  Positive rectangles intentionally win when
+    # the two decisions touch the same boundary.
+    corrected_existing = _subtract_intervals(existing, excluded)
+    merged = _merge_intervals(corrected_existing + manual)
     annotation_sha = str(evidence.get("annotationSha256") or "").strip()
     if not annotation_sha:
         raise ValueError("Manual B-roll evidence is missing its annotation hash")
@@ -251,6 +300,10 @@ def extend_source_admissibility_with_manual_regions(
     admission["manualCleanSegments"] = [
         {"start": round(start, 3), "end": round(end, 3)}
         for start, end in _merge_intervals(manual)
+    ]
+    admission["manualExcludedSegments"] = [
+        {"start": round(start, 3), "end": round(end, 3)}
+        for start, end in _merge_intervals(excluded)
     ]
     admission["manualAnnotationSha256"] = annotation_sha
     admission["manualAnnotationVersion"] = MANUAL_BROLL_ANNOTATION_VERSION

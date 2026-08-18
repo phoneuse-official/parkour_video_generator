@@ -9355,6 +9355,13 @@ def run_fix_segments_job(
         return
 
     manual_segments = [segment for segment in segments if segment.get("regions_norm")]
+    excluded_segments = [
+        segment
+        for segment in segments
+        if not segment.get("regions_norm")
+        and str(segment.get("issue_type") or "")
+        in {"background_leak", "character_leak", "subtitle_leak"}
+    ]
     if manual_segments and not manual_binding_matches(artifact_binding, original_path, case_plan):
         _update_fix_state(
             job_id,
@@ -9377,6 +9384,7 @@ def run_fix_segments_job(
             job_id=job_id,
             binding=manual_artifact_binding(original_path, case_plan),
             segments=segments,
+            excluded_segments=excluded_segments,
         )
 
     seg_states = [{"start": s["start"], "end": s["end"], "issue_type": s.get("issue_type", ""), "region_count": len(s.get("regions_norm") or []), "status": "pending", "issues_found": 0} for s in segments]
@@ -9514,6 +9522,7 @@ def run_fix_segments_job(
                 extend_source_admissibility_with_manual_regions(
                     repaired_plan_path,
                     segments=manual_segments,
+                    excluded_segments=excluded_segments,
                     evidence=manual_evidence_payload,
                     hard_ad_start_sec=fix_hard_ad_start_sec,
                     coverage_required_sec=coverage_required_sec,
@@ -9521,7 +9530,7 @@ def run_fix_segments_job(
                 validate_case_plan_realizes_admitted_source_duration(
                     repaired_plan_path,
                     hard_ad_start_sec=fix_hard_ad_start_sec,
-                    minimum_required_sec=coverage_required_sec,
+                    enforce_release_target=True,
                 )
             except (OSError, RuntimeError, ValueError) as exc:
                 _update_fix_state(
