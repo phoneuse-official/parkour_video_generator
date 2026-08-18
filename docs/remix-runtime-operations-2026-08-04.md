@@ -1422,3 +1422,8 @@
 
 - Third-round full-video verification accepted all card geometry and the padlock interval, leaving only three background-leaking transition windows: `64.199–64.599`, `97.300–97.999` and `99.400–99.949s`. Each verifier action is unambiguously `full_green`; no stable panel finding remains.
 - A fresh normalized-plan binding was obtained and a three-window fourth repair was accepted through the official API. No previously passing interval was touched. The original variant wave was `75 COMPLETED / 1 PROCESSING / 249 PAUSED / 0 FAILED`; services were active and free disk was about `11.4 GiB`.
+
+## 2026-08-18 09:54–09:55 UTC — fourth Cluely repair still verifying; 9.05 GB pressure cleanup
+
+- `job_308afc37` remained in active repair at 78% with no terminal verification result yet. The original variant wave advanced to `78 COMPLETED / 1 PROCESSING / 246 PAUSED / 0 FAILED` while free disk fell to about `9.9 GiB`.
+- The official storage cleanup was dry-run first and identified exactly `9,048,495,695` bytes, entirely completed-job cache; orphan and snapshot sections were both zero. The identical production request reclaimed those bytes. Final artifacts, live repair/master work and protected snapshots remained intact; free disk returned to about `19 GiB`, and all four worker/monitor/dispatcher services remained active.
