@@ -6,6 +6,7 @@ except ImportError:  # Windows workers do not have fcntl.
     fcntl = None
 import hashlib
 import json
+import math
 import os
 import re
 import shutil
@@ -84,6 +85,7 @@ from .db import (
     connect,
     fail_stale_exclusive_jobs,
     get_job_row,
+    job_has_children,
     max_resume_attempts,
     now_iso,
     refund_failed_job_credits,
@@ -110,7 +112,11 @@ from .green_screen_qa import (
     rect_removals as green_rect_removals,
     repair_spans as green_repair_spans,
 )
-from .negative_profile import clamp_case_plan_with_negative_profile, load_negative_profile, row_bbox
+from .negative_profile import (
+    clamp_case_plan_with_negative_profile,
+    require_negative_profile,
+    row_bbox,
+)
 from .soft_ad_bridge import build_reference_soft_ad_editor_state, render_soft_ad_editor_state
 from .script_variants import rewrite_subtitle_track_for_variant
 from .batch_master_snapshot import (
@@ -120,6 +126,7 @@ from .batch_master_snapshot import (
 from .broll_asset_ledger import (
     BROLL_ASSET_LEDGER_NAME,
     build_broll_asset_ledger,
+    stable_broll_source_identity,
     validate_authoritative_speaker_compose_debug,
     validate_standalone_broll_compose_debug,
 )
@@ -130,9 +137,18 @@ from .broll_manual_annotations import (
     extend_source_admissibility_with_manual_regions,
     manual_exclusion_issue,
     manual_issue,
+    validate_manual_admission_extension,
     write_evidence as write_manual_broll_evidence,
 )
-from .job_completion import handle_job_completed
+from .broll_geometry_memory import (
+    load_verified_broll_geometry_memory,
+    write_verified_broll_geometry_memory,
+)
+from .quality_loop import (
+    targeted_audit_artifact_binding,
+    targeted_audit_payload_is_reusable,
+)
+from .job_completion import handle_job_completed, reconcile_declared_fanout
 from .remix_master_quality import (
     interviewcoder_master_quality_verdict,
     read_interviewcoder_master_quality_proof,
@@ -141,7 +157,9 @@ from .remix_master_quality import (
 from .remix_source_admissibility import (
     REMIX_ADMITTED_REGION_INSET_RATIO,
     REMIX_SOURCE_ADMISSIBILITY_CONTRACT_VERSION,
+    REMIX_SOURCE_GEOMETRY_MIN_CONFIDENCE,
     REMIX_SOURCE_RELEASE_COVERAGE_RATIO,
+    normalize_source_geometry_region,
     source_admissibility_block_reason,
     source_admissibility_report_is_valid,
 )
@@ -202,6 +220,26 @@ def _row_str(row: Any, key: str, default: str = "") -> str:
     return default
 
 
+def _persisted_generation_recipe_for_row(row: Any | None) -> dict[str, Any] | None:
+    if row is None:
+        return None
+    raw = _row_str(row, "contract_json")
+    if not raw:
+        return None
+    try:
+        contract = json.loads(raw)
+    except (TypeError, ValueError):
+        return None
+    recipe = contract.get("remixRecipe") if isinstance(contract, dict) else None
+    if not isinstance(recipe, dict) or recipe.get("enabled") is not True:
+        return None
+    if not str(recipe.get("weightsVersion") or "").strip():
+        return None
+    if not list(recipe.get("dimensions") or []):
+        return None
+    return json.loads(json.dumps(recipe))
+
+
 def variant_visual_profile_for_row(job_id: str, row: Any | None) -> dict[str, Any]:
     variant_index = _row_int(row, "variant_index") if row is not None else 0
     profile = build_variant_visual_profile(
@@ -212,6 +250,7 @@ def variant_visual_profile_for_row(job_id: str, row: Any | None) -> dict[str, An
         subtitle_position=_row_str(row, "subtitle_position", "bottom") if row is not None else "bottom",
         subtitle_variant_already_selected=variant_index > 0,
         company_id=_row_str(row, "company_id") if row is not None else "",
+        generation_recipe=_persisted_generation_recipe_for_row(row),
     )
     try:
         raw_character_ids = json.loads(_row_str(row, "selected_character_ids", "[]"))
@@ -1860,6 +1899,13 @@ def _compose_region_diff(case_region, composed_region) -> float:
     return float(diff.mean())
 
 
+def _block_source_geometry_reseed(row: dict[str, Any], reason: str) -> None:
+    """Make a subtractive QA decision durable across later admission passes."""
+
+    row["source_admissibility_seed_blocked"] = True
+    row["source_admissibility_seed_block_reason"] = str(reason).strip()[:240]
+
+
 def validate_case_only_not_empty(case_plan: Path, case_video: Path) -> tuple[bool, str]:
     try:
         plan_payload = json.loads(case_plan.read_text(encoding="utf-8"))
@@ -1973,6 +2019,7 @@ def validate_case_only_not_empty(case_plan: Path, case_video: Path) -> tuple[boo
             row["action"] = "full_green"
             row["regions_norm"] = []
             row["bbox_norm"] = None
+            _block_source_geometry_reseed(row, "empty keep pixel validation")
             note = str(row.get("notes") or "").strip()
             row["notes"] = (note + " empty-keep-downgrade").strip()
         backup = case_plan.with_suffix(".pre_empty_keep_downgrade.json")
@@ -2854,6 +2901,27 @@ def ensure_remix_source_admissible(
         except (OSError, TypeError, ValueError):
             payload = None
     if payload is None:
+        remembered = load_verified_broll_geometry_memory(
+            source=source,
+            content_end_sec=content_end,
+        )
+        if remembered is not None:
+            review_dir.mkdir(parents=True, exist_ok=True)
+            staged = report_path.with_name(f".{report_path.name}.{uuid.uuid4().hex}.memory.tmp")
+            staged.write_text(
+                json.dumps(remembered, ensure_ascii=False, indent=2),
+                encoding="utf-8",
+            )
+            staged.replace(report_path)
+            payload = remembered
+            update_job(
+                job_id,
+                {
+                    "phase": "Source suitability · verified geometry memory",
+                    "progress": 10,
+                },
+            )
+    if payload is None:
         update_job(job_id, {"phase": "Source suitability preflight", "progress": 9})
         stdout = run_process(
             [
@@ -2877,9 +2945,48 @@ def ensure_remix_source_admissible(
         payload = result.get("decision") if isinstance(result.get("decision"), dict) else None
         if payload is None and report_path.is_file():
             payload = json.loads(report_path.read_text(encoding="utf-8"))
+    try:
+        before = source.stat()
+        current_source_sha = _sha256_file(source)
+        current_source_duration = _safe_video_duration(source)
+        current_hard_ad_start = _hard_ad_start_for_visual_qa(
+            job_id,
+            row,
+            source,
+            work_dir,
+        )
+        current_content_end = min(
+            current_source_duration,
+            current_hard_ad_start
+            if current_hard_ad_start is not None
+            else current_source_duration,
+        )
+        after = source.stat()
+        stable_source = (
+            before.st_size == after.st_size
+            and before.st_mtime_ns == after.st_mtime_ns
+        )
+        payload_binding_matches = bool(
+            isinstance(payload, dict)
+            and stable_source
+            and str(payload.get("sourceSha256") or "") == current_source_sha
+            and int(payload.get("sourceBytes") or -1) == after.st_size
+            and abs(
+                float(payload.get("contentEndSec") or -1.0)
+                - round(current_content_end, 3)
+            )
+            <= 1e-6
+        )
+    except (OSError, TypeError, ValueError):
+        payload_binding_matches = False
+    if not payload_binding_matches:
+        raise RuntimeError(
+            "Remix source suitability decision is not bound to the exact "
+            "current source/content interval; refusing a stale preflight result."
+        )
     if not source_admissibility_report_is_valid(
         payload,
-        content_duration_sec=content_end,
+        content_duration_sec=current_content_end,
     ):
         raise RuntimeError(source_admissibility_block_reason(payload))
     return source
@@ -3361,6 +3468,7 @@ def apply_final_background_residue_repairs_to_plan(
             if not regions:
                 frame["action"] = "full_green"
                 frame["bbox_norm"] = None
+                _block_source_geometry_reseed(frame, "background residue QA")
             repaired_rows.add(row_index)
             repaired_regions += 1
             removed_this_track += 1
@@ -3451,6 +3559,8 @@ def apply_green_qa_rect_removals_to_plan(case_plan: Path, removals: list[dict[st
             row["regions_norm"] = surviving
             if not surviving:
                 row["action"] = "full_green"
+                row["bbox_norm"] = None
+                _block_source_geometry_reseed(row, "green contamination QA")
     if changed:
         case_plan.write_text(json.dumps(plan, ensure_ascii=False), encoding="utf-8")
     return changed
@@ -3623,6 +3733,7 @@ def apply_dense_audit_repairs_to_plan(
         cleaned = {k: v for k, v in frame.items() if k not in ("regions_keyframes", "regions_norm", "bbox_norm")}
         cleaned["time_sec"] = round(t, 4)
         cleaned["action"] = "full_green"
+        _block_source_geometry_reseed(cleaned, "dense background-leak QA")
         note_key = "notes" if "notes" in frame else "reason"
         cleaned[note_key] = f"dense audit background_leak repair (was: {str(frame.get(note_key) or '')[:120]})"
         return cleaned
@@ -3696,6 +3807,7 @@ def apply_dense_audit_repairs_to_plan(
                 ref.pop("regions_keyframes", None)
                 ref.pop("regions_norm", None)
                 ref.pop("bbox_norm", None)
+                _block_source_geometry_reseed(ref, "dense background-leak QA")
                 note_key = "notes" if "notes" in ref else "reason"
                 ref[note_key] = f"dense audit background_leak repair (was: {str(ref.get(note_key) or '')[:120]})"
                 changed += 1
@@ -3754,7 +3866,12 @@ def _rect_iou(a: tuple[float, float, float, float], b: tuple[float, float, float
     return inter / union if union > 0 else 0.0
 
 
-def _stabilize_plan_regions(case_plan: Path, negative_profile_path: Path | None) -> dict[str, int]:
+def _stabilize_plan_regions(
+    case_plan: Path,
+    negative_profile_path: Path | None,
+    *,
+    source_path: Path | None = None,
+) -> dict[str, int]:
     """Plan post-pass killing region-level flicker on multi-piece panels.
 
     1. Vertical merge: keep rects that are x-aligned and vertically bracket a
@@ -3766,6 +3883,15 @@ def _stabilize_plan_regions(case_plan: Path, negative_profile_path: Path | None)
        in either neighbor blinks ON — drop it.
     """
     stats = {"merged": 0, "filled": 0, "dropped": 0}
+    profile = (
+        require_negative_profile(
+            negative_profile_path,
+            source_path=source_path,
+            purpose="plan-region stabilization",
+        )
+        if negative_profile_path is not None
+        else None
+    )
     try:
         plan = json.loads(case_plan.read_text(encoding="utf-8"))
     except Exception:
@@ -3774,8 +3900,7 @@ def _stabilize_plan_regions(case_plan: Path, negative_profile_path: Path | None)
     if not frames:
         return stats
     bands: list[tuple[float, float, tuple[float, float, float, float]]] = []
-    if negative_profile_path is not None and negative_profile_path.exists():
-        profile = load_negative_profile(negative_profile_path)
+    if profile is not None:
         for track in profile.get("subtitle_tracks") or []:
             if not isinstance(track, dict) or float(track.get("confidence") or 0.0) < 50:
                 continue
@@ -3891,6 +4016,7 @@ def _stabilize_plan_regions(case_plan: Path, negative_profile_path: Path | None)
             cur_f["action"] = "full_green"
             cur_f["regions_norm"] = []
             cur_f["bbox_norm"] = None
+            _block_source_geometry_reseed(cur_f, "temporal geometry stabilization")
 
     if any(stats.values()):
         backup = case_plan.with_suffix(".pre_stabilize.json")
@@ -3903,15 +4029,21 @@ def _stabilize_plan_regions(case_plan: Path, negative_profile_path: Path | None)
 def _geometric_suppression_spans(
     plan: dict[str, Any],
     negative_profile_path: Path | None,
+    *,
+    source_path: Path | None = None,
 ) -> list[dict[str, float]]:
     """Rows where a kept region intersects the source caption band.
 
     The source caption rides INSIDE kept panels far more often than the
     clamp's residual rows alone — our karaoke must stay silent for every
     such moment or the two caption layers double up."""
-    if negative_profile_path is None or not negative_profile_path.exists():
+    if negative_profile_path is None:
         return []
-    profile = load_negative_profile(negative_profile_path)
+    profile = require_negative_profile(
+        negative_profile_path,
+        source_path=source_path,
+        purpose="geometric suppression planning",
+    )
     bands: list[tuple[float, float, tuple[float, float, float, float]]] = []
     for track in profile.get("subtitle_tracks") or []:
         if not isinstance(track, dict) or float(track.get("confidence") or 0.0) < 50:
@@ -4012,15 +4144,20 @@ def apply_final_negative_profile_clamp_to_plan(
     case_plan: Path,
     negative_profile: Path | None,
     *,
+    source_path: Path | None = None,
     min_residuals_to_fail: int = 2,
 ) -> tuple[int, str, dict[str, Any]]:
-    if negative_profile is None or not negative_profile.exists():
+    if negative_profile is None:
         return 0, "negative-profile final clamp skipped: no profile", {}
+    profile = require_negative_profile(
+        negative_profile,
+        source_path=source_path,
+        purpose="final negative-profile clamp",
+    )
     try:
         plan = json.loads(case_plan.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as exc:
         return 0, f"negative-profile final clamp skipped: unreadable plan ({exc})", {}
-    profile = load_negative_profile(negative_profile)
     frame_width, frame_height = _plan_frame_size(plan)
     updated, events, residuals, warnings = clamp_case_plan_with_negative_profile(
         plan,
@@ -4070,6 +4207,10 @@ def apply_final_negative_profile_clamp_to_plan(
                             frame["action"] = "full_green"
                             frame["regions_norm"] = []
                             frame["bbox_norm"] = None
+                            _block_source_geometry_reseed(
+                                frame,
+                                "negative-profile character QA",
+                            )
         seen_spans: set[tuple[float, float]] = set()
         subtitle_issues: list[dict[str, Any]] = []
         for item in sub_residuals:
@@ -4301,13 +4442,14 @@ def _reset_case_plan_from_selected_full_plan(
         regions_value: object,
         notes: str,
         safe_fallback: str,
+        source_metadata: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         regions = (
             normalize_regions(regions_value, 720, 1280)
             if action != "full_green"
             else []
         )
-        return {
+        normalized = {
             "time_sec": round(float(timestamp), 3),
             "action": "keep_regions" if regions else "full_green",
             "confidence": float(confidence),
@@ -4316,6 +4458,19 @@ def _reset_case_plan_from_selected_full_plan(
             "notes": str(notes or ""),
             "safe_fallback": str(safe_fallback or ""),
         }
+        # Dense/final QA removals are authoritative negative evidence. The
+        # selected full plan is used to rebuild the lightweight compositor
+        # sidecar, so dropping these fields here would silently revive a crop
+        # that QA already removed when source-admission geometry is replayed.
+        if isinstance(source_metadata, dict):
+            if source_metadata.get("source_admissibility_seed_blocked") is True:
+                normalized["source_admissibility_seed_blocked"] = True
+                reason = str(
+                    source_metadata.get("source_admissibility_seed_block_reason")
+                    or "qa_removed"
+                ).strip()
+                normalized["source_admissibility_seed_block_reason"] = reason
+        return normalized
 
     frame_rows = [row for row in list(payload.get("frames") or []) if isinstance(row, dict)]
     if frame_rows:
@@ -4332,6 +4487,7 @@ def _reset_case_plan_from_selected_full_plan(
                 regions_value=regions_value,
                 notes=str(row.get("notes") or row.get("reason") or ""),
                 safe_fallback=str(row.get("safe_fallback") or ""),
+                source_metadata=row,
             )
     else:
         segments = sorted(
@@ -4355,6 +4511,7 @@ def _reset_case_plan_from_selected_full_plan(
                     regions_value=[],
                     notes=reason,
                     safe_fallback=safe_fallback,
+                    source_metadata=segment,
                 )
                 rows_by_time[end] = normalized_row(
                     timestamp=end,
@@ -4363,6 +4520,7 @@ def _reset_case_plan_from_selected_full_plan(
                     regions_value=[],
                     notes=reason,
                     safe_fallback=safe_fallback,
+                    source_metadata=segment,
                 )
                 continue
 
@@ -4385,6 +4543,7 @@ def _reset_case_plan_from_selected_full_plan(
                     regions_value=keyframe.get("regions_norm") or [],
                     notes=reason,
                     safe_fallback=safe_fallback,
+                    source_metadata=segment,
                 )
             rows_by_time.setdefault(
                 end,
@@ -4395,6 +4554,7 @@ def _reset_case_plan_from_selected_full_plan(
                     regions_value=[],
                     notes=f"segment boundary after {reason}",
                     safe_fallback="",
+                    source_metadata=segment,
                 ),
             )
 
@@ -4409,6 +4569,109 @@ def _reset_case_plan_from_selected_full_plan(
     staged = case_plan.with_name(f".{case_plan.name}.{uuid.uuid4().hex}.selected.tmp")
     staged.write_text(json.dumps(reset_payload, ensure_ascii=False, indent=2), encoding="utf-8")
     staged.replace(case_plan)
+
+
+def _source_admissibility_preflight_enabled() -> bool:
+    value = str(os.getenv("REMIX_SOURCE_ADMISSIBILITY_PREFLIGHT", "1")).strip().casefold()
+    return value not in {"0", "false", "no", "off"}
+
+
+def _require_current_source_admissibility_report(
+    *,
+    work_dir: Path,
+    source_path: Path,
+    hard_ad_start_sec: float | None,
+) -> tuple[Path, dict[str, Any]]:
+    report_path = work_dir / "source_admissibility" / "source_admissibility.json"
+    if not source_path.is_file():
+        raise RuntimeError("Source-admission validation cannot find the current source.")
+    if not report_path.is_file():
+        raise RuntimeError(
+            "Source-admission preflight is enabled but its report is missing."
+        )
+    try:
+        before = source_path.stat()
+        source_sha = _sha256_file(source_path)
+        after = source_path.stat()
+        payload = json.loads(report_path.read_text(encoding="utf-8") or "{}")
+        final = source_path.stat()
+    except (OSError, TypeError, ValueError, json.JSONDecodeError) as exc:
+        raise RuntimeError(
+            "Source-admission report or current source is unreadable."
+        ) from exc
+    if (
+        before.st_size != after.st_size
+        or before.st_mtime_ns != after.st_mtime_ns
+        or after.st_size != final.st_size
+        or after.st_mtime_ns != final.st_mtime_ns
+    ):
+        raise RuntimeError("Current source changed during source-admission validation.")
+    try:
+        content_end = float(payload.get("contentEndSec") or 0.0)
+        required_clean_sec = float(payload.get("requiredCleanBrollSec") or 0.0)
+        binding_matches = bool(
+            isinstance(payload, dict)
+            and int(payload.get("contractVersion") or 0)
+            == REMIX_SOURCE_ADMISSIBILITY_CONTRACT_VERSION
+            and payload.get("admissible") is True
+            and str(payload.get("sourceSha256") or "") == source_sha
+            and int(payload.get("sourceBytes") or -1) == final.st_size
+            and math.isfinite(content_end)
+            and content_end > 0.5
+            and math.isfinite(required_clean_sec)
+            and required_clean_sec > 0.0
+            and (
+                hard_ad_start_sec is None
+                or content_end <= float(hard_ad_start_sec) + 0.05
+            )
+        )
+    except (TypeError, ValueError):
+        binding_matches = False
+    if not binding_matches:
+        raise RuntimeError(
+            "Source-admission report is stale or not bound to the exact current source."
+        )
+    raw_segments = payload.get("cleanSegments")
+    valid_segments: list[tuple[float, float]] = []
+    if isinstance(raw_segments, list):
+        for item in raw_segments:
+            if not isinstance(item, dict):
+                continue
+            try:
+                start = float(item.get("start"))
+                end = float(item.get("end"))
+            except (TypeError, ValueError):
+                continue
+            if (
+                math.isfinite(start)
+                and math.isfinite(end)
+                and 0.0 <= start < end <= content_end + 0.001
+            ):
+                valid_segments.append((start, min(end, content_end)))
+    valid_segments.sort()
+    merged_segments: list[tuple[float, float]] = []
+    for start, end in valid_segments:
+        if merged_segments and start <= merged_segments[-1][1] + 1e-6:
+            merged_segments[-1] = (
+                merged_segments[-1][0],
+                max(merged_segments[-1][1], end),
+            )
+        else:
+            merged_segments.append((start, end))
+    clean_duration = sum(end - start for start, end in merged_segments)
+    if (
+        not isinstance(raw_segments, list)
+        or len(valid_segments) != len(raw_segments)
+        or clean_duration + 1e-6 < required_clean_sec
+        or not source_admissibility_report_is_valid(
+            payload,
+            content_duration_sec=content_end,
+        )
+    ):
+        raise RuntimeError(
+            "Source-admission report is malformed, incomplete, or not admissible."
+        )
+    return report_path, payload
 
 
 def constrain_case_plan_to_admitted_source_segments(
@@ -4429,27 +4692,19 @@ def constrain_case_plan_to_admitted_source_segments(
     untouched for the hash-bound hard-ad restoration that follows.
     """
 
-    enabled = str(os.getenv("REMIX_SOURCE_ADMISSIBILITY_PREFLIGHT", "1")).strip().casefold()
-    if enabled in {"0", "false", "no", "off"}:
+    if not _source_admissibility_preflight_enabled():
         return 0
-    report_path = work_dir / "source_admissibility" / "source_admissibility.json"
-    if not report_path.is_file() or not case_plan.is_file():
-        return 0
+    if not case_plan.is_file():
+        raise RuntimeError("Extraction plan is missing for source-admission constraint.")
+    report_path, admission = _require_current_source_admissibility_report(
+        work_dir=work_dir,
+        source_path=source_path,
+        hard_ad_start_sec=hard_ad_start_sec,
+    )
     try:
-        admission = json.loads(report_path.read_text(encoding="utf-8"))
         payload = json.loads(case_plan.read_text(encoding="utf-8"))
     except (OSError, TypeError, ValueError):
-        return 0
-    if (
-        not isinstance(admission, dict)
-        or admission.get("admissible") is not True
-        or int(admission.get("contractVersion") or 0)
-        != REMIX_SOURCE_ADMISSIBILITY_CONTRACT_VERSION
-        or not source_path.is_file()
-        or str(admission.get("sourceSha256") or "") != _sha256_file(source_path)
-        or int(admission.get("sourceBytes") or -1) != source_path.stat().st_size
-    ):
-        return 0
+        raise RuntimeError("Extraction plan is unreadable for source-admission constraint.") from None
     segments: list[tuple[float, float]] = []
     for item in list(admission.get("cleanSegments") or []):
         if not isinstance(item, dict):
@@ -4461,6 +4716,85 @@ def constrain_case_plan_to_admitted_source_segments(
             continue
         if end - start >= 0.25:
             segments.append((start, end))
+    admission_geometry: list[dict[str, Any]] = []
+    exact_verified_memory = (
+        str(admission.get("learningMode") or "") == "exact_source_verified"
+    )
+    for item in list(admission.get("segmentEvidence") or []):
+        if not isinstance(item, dict):
+            continue
+        try:
+            start = max(0.0, float(item.get("start") or 0.0))
+            end = max(start, float(item.get("end") or start))
+            confidence = int(item.get("geometryConfidence") or 0)
+        except (TypeError, ValueError):
+            continue
+        if (
+            confidence < REMIX_SOURCE_GEOMETRY_MIN_CONFIDENCE
+            or item.get("autoGeometryReady") is not True
+        ):
+            continue
+        if not any(
+            clean_start - 1e-6 <= start
+            and end <= clean_end + 1e-6
+            and end - start >= 0.25
+            for clean_start, clean_end in segments
+        ):
+            continue
+        geometry_source = (
+            "operator_verified"
+            if exact_verified_memory
+            and str(item.get("geometrySource") or "") == "operator_verified"
+            else "provider"
+        )
+        keyframes: list[dict[str, Any]] = []
+        for keyframe in list(item.get("regionsKeyframes") or []):
+            if not isinstance(keyframe, dict):
+                continue
+            try:
+                timestamp = max(
+                    start,
+                    min(end - 0.001, float(keyframe.get("t", start))),
+                )
+            except (TypeError, ValueError):
+                continue
+            regions = [
+                normalized
+                for region in list(keyframe.get("regionsNorm") or [])
+                if (normalized := normalize_source_geometry_region(region)) is not None
+            ]
+            if not regions:
+                continue
+            keyframes.append(
+                {
+                    "time_sec": round(timestamp, 3),
+                    "action": "keep_regions",
+                    "confidence": confidence,
+                    "regions_norm": regions,
+                    "bbox_norm": None,
+                    "notes": (
+                        "source suitability preflight: auto-seeded clean B-roll geometry; "
+                        + str(keyframe.get("contentBoundaryEvidence") or "").strip()
+                    ).rstrip("; "),
+                    "safe_fallback": "source_admissibility_geometry_seed",
+                    "source_admissibility_geometry_source": geometry_source,
+                }
+            )
+        if keyframes:
+            keyframes.sort(key=lambda row: float(row["time_sec"]))
+            admission_geometry.append(
+                {
+                    "start": start,
+                    "end": end,
+                    "source": geometry_source,
+                    "keyframes": keyframes,
+                }
+            )
+    # Geometry seeds are a one-time recovery for planner omissions. Later
+    # subtractive QA/repair passes deliberately call with insetting disabled;
+    # never resurrect a crop that one of those passes removed.
+    if not inset_admitted_regions:
+        admission_geometry = []
     rows = [row for row in list(payload.get("frames") or []) if isinstance(row, dict)]
     if not segments or not rows:
         return 0
@@ -4482,14 +4816,46 @@ def constrain_case_plan_to_admitted_source_segments(
         return copied
 
     backfilled_starts = 0
+    seeded_geometry_rows = 0
+
+    def geometry_for_segment(start: float, end: float) -> list[dict[str, Any]]:
+        """Return every evidence island contained by a normalized clean span.
+
+        Normalization intentionally merges adjacent clean intervals for the
+        duration contract, while retaining each interval's independent crop
+        evidence. Requiring an exact start/end match here used to discard all
+        geometry for e.g. 0-4 + 4-8 after it became one 0-8 clean span.
+        """
+
+        return [
+            json.loads(json.dumps(item))
+            for item in admission_geometry
+            if start - 1e-6 <= float(item["start"])
+            and float(item["end"]) <= end + 1e-6
+        ]
 
     def admitted_start_row(start: float, end: float) -> dict[str, Any]:
-        nonlocal backfilled_starts
+        nonlocal backfilled_starts, seeded_geometry_rows
         current = active_row(start)
+        if current.get("source_admissibility_seed_blocked") is True:
+            return current
         if "keep" in str(current.get("action") or "") and list(
             current.get("regions_norm") or []
         ):
             return current
+        geometry = [
+            item
+            for item in geometry_for_segment(start, end)
+            if abs(float(item["start"]) - start) <= 0.051
+        ]
+        if geometry:
+            # Prefer the independently reviewed, boundary-anchored geometry.
+            # Pulling a later planner crop backwards manufactures pixels that
+            # were never verified for the clean-segment start.
+            copied = json.loads(json.dumps(geometry[0]["keyframes"][0]))
+            copied["time_sec"] = round(start, 3)
+            seeded_geometry_rows += 1
+            return copied
         for candidate in rows:
             timestamp = float(candidate.get("time_sec") or 0.0)
             if timestamp < start - 1e-6:
@@ -4519,7 +4885,54 @@ def constrain_case_plan_to_admitted_source_segments(
         for row in rows
     }
     for start, end in segments:
-        rows_by_time.setdefault(round(start, 3), admitted_start_row(start, end))
+        start_key = round(start, 3)
+        start_row = rows_by_time.get(start_key)
+        if not (
+            isinstance(start_row, dict)
+            and "keep" in str(start_row.get("action") or "")
+            and list(start_row.get("regions_norm") or [])
+        ):
+            rows_by_time[start_key] = admitted_start_row(start, end)
+        for geometry in geometry_for_segment(start, end):
+            authoritative = geometry.get("source") == "operator_verified"
+            for seeded in list(geometry.get("keyframes") or []):
+                seed_key = round(float(seeded.get("time_sec") or start), 3)
+                current = rows_by_time.get(seed_key)
+                inherited = current if isinstance(current, dict) else active_row(seed_key)
+                if not authoritative and isinstance(current, dict):
+                    # A full_green row removed by a semantic/dense QA is a
+                    # durable tombstone. Ordinary provider geometry can fill a
+                    # planner omission, but can never revive that rejected crop.
+                    if current.get("source_admissibility_seed_blocked") is True:
+                        continue
+                if (
+                    not authoritative
+                    and isinstance(inherited, dict)
+                    and inherited.get("source_admissibility_seed_blocked") is True
+                ):
+                    continue
+                # Ordinary provider geometry is only a recovery seed for a
+                # planner omission. It must not replace an existing non-empty
+                # planner crop, including one inherited from an earlier row.
+                # Exact operator-verified memory remains authoritative and is
+                # intentionally allowed to correct that crop.
+                if (
+                    not authoritative
+                    and isinstance(inherited, dict)
+                    and "keep" in str(inherited.get("action") or "")
+                    and list(inherited.get("regions_norm") or [])
+                ):
+                    continue
+                if current == seeded:
+                    continue
+                rows_by_time[seed_key] = json.loads(json.dumps(seeded))
+                seeded_geometry_rows += 1
+            # Stop the evidence island at its exact boundary even when the
+            # duration contract merged it with an adjacent clean interval.
+            rows_by_time.setdefault(
+                round(float(geometry["end"]), 3),
+                active_row(float(geometry["end"])),
+            )
         rows_by_time.setdefault(round(end, 3), active_row(end))
     if hard_ad_start_sec is not None:
         rows_by_time.setdefault(
@@ -4535,6 +4948,11 @@ def constrain_case_plan_to_admitted_source_segments(
             if hard_ad_start_sec is not None and timestamp >= hard_ad_start_sec - 1e-6:
                 continue
             if not inset_admitted_regions:
+                continue
+            if row.get("source_admissibility_geometry_source") == "operator_verified":
+                # The stored rectangle is the exact pixel geometry that the
+                # operator saw and the fresh QA approved. Applying another 1%
+                # inset would execute different pixels than the proof.
                 continue
             regions = row.get("regions_norm")
             if not isinstance(regions, list):
@@ -4640,6 +5058,11 @@ def constrain_case_plan_to_admitted_source_segments(
             if inset_admitted_regions
             else int(prior_evidence.get("backfilledCleanSegmentStarts") or 0)
         ),
+        "autoSeededGeometryRows": (
+            seeded_geometry_rows
+            if inset_admitted_regions
+            else int(prior_evidence.get("autoSeededGeometryRows") or 0)
+        ),
         "regionInsetRatio": (
             REMIX_ADMITTED_REGION_INSET_RATIO
             if inset_admitted_regions
@@ -4670,6 +5093,10 @@ def validate_case_plan_realizes_admitted_source_duration(
     hard_ad_start_sec: float | None,
     enforce_release_target: bool = False,
     minimum_required_sec: float | None = None,
+    require_source_admission: bool | None = None,
+    source_path: Path | None = None,
+    source_admission_work_dir: Path | None = None,
+    validate_retained_duration: bool = True,
 ) -> float:
     """Fail closed when the final rendered plan undershoots source admission.
 
@@ -4687,9 +5114,27 @@ def validate_case_plan_realizes_admitted_source_duration(
         payload = json.loads(case_plan.read_text(encoding="utf-8"))
     except (OSError, TypeError, ValueError) as exc:
         raise RuntimeError("Final extraction plan is unreadable for source-admission validation.") from exc
+    strict = (
+        _source_admissibility_preflight_enabled()
+        and require_source_admission is not False
+    )
     evidence = payload.get("source_admissibility") if isinstance(payload, dict) else None
     if not isinstance(evidence, dict):
+        if strict:
+            raise RuntimeError(
+                "Final extraction plan is missing required source-admission evidence."
+            )
         return 0.0
+    try:
+        evidence_contract = int(evidence.get("contractVersion") or 0)
+    except (TypeError, ValueError):
+        evidence_contract = 0
+    if (
+        strict and evidence_contract != REMIX_SOURCE_ADMISSIBILITY_CONTRACT_VERSION
+    ):
+        raise RuntimeError(
+            "Final extraction plan has invalid source-admission evidence."
+        )
     try:
         required_clean_sec = float(evidence.get("requiredCleanBrollSec") or 0.0)
         content_end = float(evidence.get("contentEndSec") or 0.0)
@@ -4697,6 +5142,83 @@ def validate_case_plan_realizes_admitted_source_duration(
         required_clean_sec = 0.0
         content_end = 0.0
     if required_clean_sec <= 0.0:
+        if strict:
+            raise RuntimeError(
+                "Final extraction plan has no valid source-admission duration target."
+            )
+        return 0.0
+    if strict:
+        if source_path is None or source_admission_work_dir is None:
+            raise RuntimeError(
+                "Strict source-admission validation requires the current source and job root."
+            )
+        _report_path, current_report = _require_current_source_admissibility_report(
+            work_dir=source_admission_work_dir,
+            source_path=source_path,
+            hard_ad_start_sec=hard_ad_start_sec,
+        )
+        try:
+            identity_matches = bool(
+                str(evidence.get("sourceSha256") or "")
+                == str(current_report.get("sourceSha256") or "")
+                and int(evidence.get("sourceBytes") or -1)
+                == int(current_report.get("sourceBytes") or -2)
+                and abs(
+                    float(evidence.get("contentEndSec") or -1.0)
+                    - float(current_report.get("contentEndSec") or -2.0)
+                )
+                <= 1e-6
+                and abs(
+                    required_clean_sec
+                    - float(current_report.get("requiredCleanBrollSec") or -1.0)
+                )
+                <= 1e-6
+            )
+        except (TypeError, ValueError):
+            identity_matches = False
+        report_segments = current_report.get("cleanSegments")
+        plan_segments = evidence.get("cleanSegments")
+        manual_marker_present = bool(
+            str(evidence.get("manualAnnotationSha256") or "").strip()
+            or evidence.get("manualAnnotationVersion") is not None
+        )
+        manual_extension_valid = False
+        if manual_marker_present:
+            manual_root = source_admission_work_dir.resolve()
+            manual_evidence_path = manual_root / "fix_segments" / "manual_broll_evidence.json"
+            manual_bound_plan_path = (
+                manual_root / "fix_segments" / "manual_annotation_input.plan.json"
+            )
+            try:
+                for manual_path in (manual_evidence_path, manual_bound_plan_path):
+                    manual_path.resolve().relative_to(manual_root)
+                validate_manual_admission_extension(
+                    evidence,
+                    report_segments=report_segments,
+                    evidence_path=manual_evidence_path,
+                    bound_plan_path=manual_bound_plan_path,
+                    source_path=source_path,
+                    hard_ad_start_sec=hard_ad_start_sec,
+                )
+            except (OSError, RuntimeError, TypeError, ValueError) as exc:
+                raise RuntimeError(
+                    "Final extraction plan manual source-admission evidence is "
+                    "missing, stale, or does not match the bound annotation."
+                ) from exc
+            manual_extension_valid = True
+        if (
+            not identity_matches
+            or not isinstance(plan_segments, list)
+            or (
+                not manual_extension_valid
+                and plan_segments != report_segments
+            )
+        ):
+            raise RuntimeError(
+                "Final extraction plan source-admission evidence does not match "
+                "the current hash-bound report."
+            )
+    if not validate_retained_duration:
         return 0.0
     body_end = content_end
     if hard_ad_start_sec is not None:
@@ -4857,6 +5379,9 @@ def _restore_release_coverage_checkpoint_if_regressed(
     checkpoint_plan: Path,
     *,
     hard_ad_start_sec: float | None,
+    require_source_admission: bool = True,
+    source_path: Path | None = None,
+    source_admission_work_dir: Path | None = None,
 ) -> dict[str, Any]:
     """Roll back a heuristic wrapper edit that crosses the release floor.
 
@@ -4879,6 +5404,9 @@ def _restore_release_coverage_checkpoint_if_regressed(
             checkpoint_plan,
             hard_ad_start_sec=hard_ad_start_sec,
             enforce_release_target=True,
+            require_source_admission=require_source_admission,
+            source_path=source_path,
+            source_admission_work_dir=source_admission_work_dir,
         )
         before_ok = True
     except RuntimeError as exc:
@@ -4888,6 +5416,9 @@ def _restore_release_coverage_checkpoint_if_regressed(
             case_plan,
             hard_ad_start_sec=hard_ad_start_sec,
             enforce_release_target=True,
+            require_source_admission=require_source_admission,
+            source_path=source_path,
+            source_admission_work_dir=source_admission_work_dir,
         )
         after_ok = True
     except RuntimeError as exc:
@@ -4993,6 +5524,7 @@ def adjudicate_source_admissibility_qa(
             retained_clean_sec = validate_case_plan_realizes_admitted_source_duration(
                 plan_path,
                 hard_ad_start_sec=hard_ad_start_sec,
+                require_source_admission=False,
             )
         except RuntimeError:
             pass
@@ -5204,7 +5736,12 @@ def adjudicate_source_admissibility_qa(
         "waivedMissingMaterial": waived,
     }
     result["meta"] = meta
-    if not bool(result.get("fallback")) and not blocking_broll_issues({"issues": kept}):
+    # This adjudicator is authorized to waive only the exact missing-material
+    # spans recorded above.  It must never promote the report to pass while an
+    # unknown or informationally-classified issue remains: the global B-roll
+    # release policy intentionally ignores some style-only types, and treating
+    # that as proof of visual safety would let a novel critical finding escape.
+    if not bool(result.get("fallback")) and not kept:
         result["pass"] = True
         result["summary"] = (
             "Source-admission-constrained extraction passed after meeting its clean-material "
@@ -5686,10 +6223,21 @@ def _preserve_post_selection_hard_ad_tail(
 def _append_source_admissibility_report_arg(
     command: list[str],
     work_dir: Path,
+    *,
+    source_path: Path | None = None,
+    hard_ad_start_sec: float | None = None,
 ) -> Path | None:
-    report = work_dir / "source_admissibility" / "source_admissibility.json"
-    if not report.is_file():
+    if not _source_admissibility_preflight_enabled():
         return None
+    if source_path is None:
+        raise RuntimeError(
+            "Source-admission preflight is enabled but no current source was supplied."
+        )
+    report, _payload = _require_current_source_admissibility_report(
+        work_dir=work_dir,
+        source_path=source_path,
+        hard_ad_start_sec=hard_ad_start_sec,
+    )
     command.extend(["--source-admissibility-report", str(report)])
     return report
 
@@ -5716,6 +6264,8 @@ def _apply_post_selection_repair(
     command = [
         sys.executable,
         str(RUN_APPLY_FULL_VIDEO_QA_REPAIRS),
+        "--original",
+        str(original_path),
         "--full-plan",
         str(source_plan),
         "--qa",
@@ -5801,7 +6351,12 @@ def _run_post_selection_final_qa(
     ]
     if hard_ad_start_sec is not None:
         command.extend(["--hard-ad-start-sec", f"{hard_ad_start_sec:.3f}"])
-    _append_source_admissibility_report_arg(command, original_path.parent)
+    _append_source_admissibility_report_arg(
+        command,
+        original_path.parent,
+        source_path=original_path,
+        hard_ad_start_sec=hard_ad_start_sec,
+    )
     if coarse_qa_path is not None:
         command.extend(["--coarse-qa", str(coarse_qa_path)])
     stdout = run_process(
@@ -5837,6 +6392,14 @@ def _run_post_selection_final_qa(
             ],
         }
     if mode == "final-qa":
+        validate_case_plan_realizes_admitted_source_duration(
+            plan_path,
+            hard_ad_start_sec=hard_ad_start_sec,
+            require_source_admission=True,
+            source_path=original_path,
+            source_admission_work_dir=original_path.parent,
+            validate_retained_duration=False,
+        )
         payload = adjudicate_source_admissibility_qa(
             payload,
             plan_path=plan_path,
@@ -5866,6 +6429,7 @@ def _post_selection_repair_and_reqa(
     hard_ad_start_sec: float | None,
     prior_qa_payload: dict[str, Any],
     force_rerender: bool,
+    require_source_admission: bool = True,
 ) -> tuple[Path, Path, Path, dict[str, Any]] | None:
     """Bind the final mutable sidecar to a fresh render and fresh QA.
 
@@ -5896,14 +6460,15 @@ def _post_selection_repair_and_reqa(
         # retained-duration evidence stale before this first fresh render.
         # Refresh it without applying the final duration gate: the bounded QA
         # ladder still needs a chance to restore admitted clean material.
-        constrain_case_plan_to_admitted_source_segments(
-            case_plan,
-            work_dir=original_path.parent,
-            source_path=original_path,
-            hard_ad_start_sec=hard_ad_start_sec,
-            inset_admitted_regions=False,
-            enforce_required_duration=False,
-        )
+        if require_source_admission:
+            constrain_case_plan_to_admitted_source_segments(
+                case_plan,
+                work_dir=original_path.parent,
+                source_path=original_path,
+                hard_ad_start_sec=hard_ad_start_sec,
+                inset_admitted_regions=False,
+                enforce_required_duration=False,
+            )
         plan_path, video_path = _render_post_selection_case(
             original_path=original_path,
             source_plan=case_plan,
@@ -5939,6 +6504,11 @@ def _post_selection_repair_and_reqa(
                 plan_path,
                 hard_ad_start_sec=hard_ad_start_sec,
                 enforce_release_target=True,
+                require_source_admission=require_source_admission,
+                source_path=original_path if require_source_admission else None,
+                source_admission_work_dir=(
+                    original_path.parent if require_source_admission else None
+                ),
             )
             return plan_path, video_path, qa_path, qa_payload
         repair_prompt_path, repair_prompt = _run_post_selection_final_qa(
@@ -5972,6 +6542,11 @@ def _post_selection_repair_and_reqa(
             plan_path,
             hard_ad_start_sec=hard_ad_start_sec,
             enforce_release_target=True,
+            require_source_admission=require_source_admission,
+            source_path=original_path if require_source_admission else None,
+            source_admission_work_dir=(
+                original_path.parent if require_source_admission else None
+            ),
         )
         return plan_path, video_path, qa_path, qa_payload
     plan_path, video_path = repaired_second
@@ -6190,6 +6765,11 @@ def _post_selection_repair_and_reqa(
         plan_path,
         hard_ad_start_sec=hard_ad_start_sec,
         enforce_release_target=True,
+        require_source_admission=require_source_admission,
+        source_path=original_path if require_source_admission else None,
+        source_admission_work_dir=(
+            original_path.parent if require_source_admission else None
+        ),
     )
     return plan_path, video_path, qa_path, qa_payload
 
@@ -6238,7 +6818,12 @@ def run_proven_extract(
     )
     if hard_ad_start_sec is not None:
         command.extend(["--hard-ad-start-sec", f"{hard_ad_start_sec:.3f}"])
-    _append_source_admissibility_report_arg(command, work_dir)
+    _append_source_admissibility_report_arg(
+        command,
+        work_dir,
+        source_path=original_path,
+        hard_ad_start_sec=hard_ad_start_sec,
+    )
     # Do not pass subtitle exception windows. The precise orchestrator keeps
     # the legacy flag parseable but normalizes it away under zero-tolerance
     # extraction policy.
@@ -6276,6 +6861,20 @@ def run_proven_extract(
             "[proven-extract] source suitability preflight omitted "
             f"{admission_omitted} non-admitted keep row(s)",
             flush=True,
+        )
+    if _sha256_file(case_plan) != wrapper_plan_sha_before:
+        # The admission contract may have supplied high-confidence geometry
+        # to an all-green planner result. Every pixel diagnostic below must
+        # inspect a render of that *new* executable plan; checking the stale
+        # selected video made valid recovery look like a zero-second extract
+        # and failed before the bounded fresh-QA ladder could run.
+        case_plan, case_video = _render_post_selection_case(
+            original_path=original_path,
+            source_plan=case_plan,
+            output_video=case_video.with_name(
+                f"{case_video.stem}_source_admission_seeded.mp4"
+            ),
+            job_id=job_id,
         )
     extract_ok, extract_note = validate_case_only_not_empty(case_plan, case_video)
     if not extract_ok:
@@ -6359,6 +6958,8 @@ def run_proven_extract(
             case_plan,
             audit_checkpoint,
             hard_ad_start_sec=hard_ad_start_sec,
+            source_path=original_path,
+            source_admission_work_dir=work_dir,
         )
         guard["stage"] = "audit_residue_green_spans"
         guard["attemptedChanges"] = audit_repaired
@@ -6376,13 +6977,19 @@ def run_proven_extract(
         print(f"[proven-extract] {residue_note}", flush=True)
     stabilize_checkpoint = case_plan.with_suffix(".pre_release_guard_stabilize.json")
     stabilize_checkpoint.write_bytes(case_plan.read_bytes())
-    stabilize_stats = _stabilize_plan_regions(case_plan, negative_profile if negative_profile.exists() else None)
+    stabilize_stats = _stabilize_plan_regions(
+        case_plan,
+        negative_profile if negative_profile.exists() else None,
+        source_path=original_path,
+    )
     stabilize_guard_restored = False
     if any(stabilize_stats.values()):
         guard = _restore_release_coverage_checkpoint_if_regressed(
             case_plan,
             stabilize_checkpoint,
             hard_ad_start_sec=hard_ad_start_sec,
+            source_path=original_path,
+            source_admission_work_dir=work_dir,
         )
         guard["stage"] = "stabilize_regions"
         guard["attemptedChanges"] = dict(stabilize_stats)
@@ -6406,12 +7013,15 @@ def run_proven_extract(
     final_clamp_count, final_clamp_note, final_clamp_payload = apply_final_negative_profile_clamp_to_plan(
         case_plan,
         negative_profile if negative_profile.exists() else None,
+        source_path=original_path,
     )
     if final_clamp_count:
         guard = _restore_release_coverage_checkpoint_if_regressed(
             case_plan,
             clamp_checkpoint,
             hard_ad_start_sec=hard_ad_start_sec,
+            source_path=original_path,
+            source_admission_work_dir=work_dir,
         )
         guard["stage"] = "negative_profile_clamp"
         guard["attemptedChanges"] = final_clamp_count
@@ -6965,6 +7575,7 @@ def process_queued_job(job_id: str) -> None:
             original_path,
             work_dir,
         )
+        admitted_source_identity = stable_broll_source_identity(original_path)
         extract_summary = run_proven_extract(
             job_id,
             original_path,
@@ -7020,6 +7631,7 @@ def process_queued_job(job_id: str) -> None:
             plan_path=case_plan,
             work_dir=work_dir,
             protected_start_sec=hard_ad_start_for_ledger,
+            expected_source_identity=admitted_source_identity,
         )
         broll_asset_ledger = work_dir / BROLL_ASSET_LEDGER_NAME
         precompose_quality = interviewcoder_master_quality_verdict(get_job_row(job_id) or row)
@@ -7190,6 +7802,9 @@ def process_queued_job(job_id: str) -> None:
                     case_plan,
                     hard_ad_start_sec=hard_ad_start_for_ledger,
                     enforce_release_target=True,
+                    require_source_admission=True,
+                    source_path=Path(str(summary["original"])),
+                    source_admission_work_dir=work_dir,
                 )
                 # The compositor consumes the standalone asset package, not
                 # the plan rectangles directly. Rebuild it after plan repair;
@@ -7200,6 +7815,7 @@ def process_queued_job(job_id: str) -> None:
                     plan_path=case_plan,
                     work_dir=work_dir,
                     protected_start_sec=hard_ad_start_for_ledger,
+                    expected_source_identity=admitted_source_identity,
                 )
                 print(
                     "[composite] removed "
@@ -8688,6 +9304,38 @@ def _remix_preappended_hard_ad_for_variant(
     return output_path
 
 
+def _mark_batch_variant_failed(
+    variant_job_id: str,
+    *,
+    parent_job_id: object | None,
+    error: object,
+) -> None:
+    """Record a local terminal failure and immediately reconcile its lineage."""
+
+    message = str(error or "Variant render failed").strip() or "Variant render failed"
+    update_job(
+        variant_job_id,
+        {
+            "status": "FAILED",
+            "phase": "Failed",
+            "error_message": message,
+        },
+    )
+    clean_parent_id = str(parent_job_id or "").strip()
+    if not clean_parent_id:
+        return
+    try:
+        reconcile_declared_fanout(clean_parent_id)
+    except Exception as exc:
+        # The FAILED row is authoritative. A scheduler/API reconciliation is an
+        # idempotent backstop if this best-effort wake-up cannot run here.
+        print(
+            f"[batch-variant] could not reconcile {clean_parent_id} after "
+            f"{variant_job_id} failed: {exc}",
+            flush=True,
+        )
+
+
 def render_batch_variant_job(variant_job_id: str) -> None:
     """Render a single background-swap variant of a completed growth job.
 
@@ -8707,12 +9355,20 @@ def render_batch_variant_job(variant_job_id: str) -> None:
     variant_index = int(row["variant_index"] if "variant_index" in row.keys() and row["variant_index"] is not None else 0)
 
     if not parent_job_id:
-        update_job(variant_job_id, {"status": "FAILED", "phase": "Failed", "error_message": "Missing parent_job_id"})
+        _mark_batch_variant_failed(
+            variant_job_id,
+            parent_job_id=None,
+            error="Missing parent_job_id",
+        )
         return
 
     parent_row = get_job_row(parent_job_id)
     if parent_row is None:
-        update_job(variant_job_id, {"status": "FAILED", "phase": "Failed", "error_message": "Parent job not found"})
+        _mark_batch_variant_failed(
+            variant_job_id,
+            parent_job_id=parent_job_id,
+            error="Parent job not found",
+        )
         return
 
     live_parent_work_dir = Path(str(parent_row["work_dir"] or ""))
@@ -8738,16 +9394,13 @@ def render_batch_variant_job(variant_job_id: str) -> None:
             live_parent_work_dir = restored
         parent_quality = interviewcoder_master_quality_verdict(parent_row)
     if not parent_quality.get("ok"):
-        update_job(
+        _mark_batch_variant_failed(
             variant_job_id,
-            {
-                "status": "FAILED",
-                "phase": "Failed",
-                "error_message": str(
-                    parent_quality.get("reason")
-                    or "Parent master failed the InterviewCoder publish contract."
-                ),
-            },
+            parent_job_id=parent_job_id,
+            error=str(
+                parent_quality.get("reason")
+                or "Parent master failed the InterviewCoder publish contract."
+            ),
         )
         return
 
@@ -8756,16 +9409,13 @@ def render_batch_variant_job(variant_job_id: str) -> None:
         # rows were created. Rebuild it from the snapshot before giving up.
         restored = restore_batch_master_work_dir(parent_row)
         if restored is None:
-            update_job(
+            _mark_batch_variant_failed(
                 variant_job_id,
-                {
-                    "status": "FAILED",
-                    "phase": "Failed",
-                    "error_message": (
-                        "Parent work dir missing and no master snapshot survives; "
-                        "re-render the master to fan it."
-                    ),
-                },
+                parent_job_id=parent_job_id,
+                error=(
+                    "Parent work dir missing and no master snapshot survives; "
+                    "re-render the master to fan it."
+                ),
             )
             return
         live_parent_work_dir = restored
@@ -8790,17 +9440,18 @@ def render_batch_variant_job(variant_job_id: str) -> None:
         )
 
     if case_video is None:
-        update_job(variant_job_id, {"status": "FAILED", "phase": "Failed", "error_message": "Could not find case video in parent job"})
+        _mark_batch_variant_failed(
+            variant_job_id,
+            parent_job_id=parent_job_id,
+            error="Could not find case video in parent job",
+        )
         return
     broll_asset_ledger = parent_work_dir / BROLL_ASSET_LEDGER_NAME
     if not broll_asset_ledger.is_file():
-        update_job(
+        _mark_batch_variant_failed(
             variant_job_id,
-            {
-                "status": "FAILED",
-                "phase": "Failed",
-                "error_message": "Parent standalone B-roll asset package is missing.",
-            },
+            parent_job_id=parent_job_id,
+            error="Parent standalone B-roll asset package is missing.",
         )
         return
 
@@ -8816,14 +9467,10 @@ def render_batch_variant_job(variant_job_id: str) -> None:
                 output_path=work_dir / "broll_asset_ledger.snapshot.json",
             )
         except Exception as exc:
-            update_job(
+            _mark_batch_variant_failed(
                 variant_job_id,
-                {
-                    "status": "FAILED",
-                    "phase": "Failed",
-                    "error_message": str(exc).strip()
-                    or "Master snapshot B-roll package is unusable.",
-                },
+                parent_job_id=parent_job_id,
+                error=str(exc).strip() or "Master snapshot B-roll package is unusable.",
             )
             return
 
@@ -8835,13 +9482,10 @@ def render_batch_variant_job(variant_job_id: str) -> None:
             stable_work_dir=stable_parent_work_dir,
         )
         if stable_original is None or not stable_original.is_file():
-            update_job(
+            _mark_batch_variant_failed(
                 variant_job_id,
-                {
-                    "status": "FAILED",
-                    "phase": "Failed",
-                    "error_message": "Master snapshot is missing the original audio timeline.",
-                },
+                parent_job_id=parent_job_id,
+                error="Master snapshot is missing the original audio timeline.",
             )
             return
         parent_original_path = stable_original
@@ -8919,13 +9563,10 @@ def render_batch_variant_job(variant_job_id: str) -> None:
                 hard_ad_start_sec=hard_ad_start_sec,
             )
     except Exception as exc:
-        update_job(
+        _mark_batch_variant_failed(
             variant_job_id,
-            {
-                "status": "FAILED",
-                "phase": "Failed",
-                "error_message": str(exc).strip() or "Variant hard-ad overlay boundary failed",
-            },
+            parent_job_id=parent_job_id,
+            error=str(exc).strip() or "Variant hard-ad overlay boundary failed",
         )
         return
 
@@ -9151,13 +9792,10 @@ def render_batch_variant_job(variant_job_id: str) -> None:
         if job_was_paused(variant_job_id, exc):
             mark_job_paused(variant_job_id)
         else:
-            update_job(
+            _mark_batch_variant_failed(
                 variant_job_id,
-                {
-                    "status": "FAILED",
-                    "phase": "Failed",
-                    "error_message": message,
-                },
+                parent_job_id=parent_job_id,
+                error=message,
             )
 
 
@@ -9236,6 +9874,61 @@ def _update_fix_state(job_id: str, patch: dict) -> None:
             pass
     current.update(patch)
     update_job(job_id, {"fix_state_json": json.dumps(current, ensure_ascii=False)})
+
+
+def _fix_audit_binding(
+    *,
+    original: Path,
+    plan: Path,
+    processed: Path,
+    negative_profile: Path | None = None,
+    manual_evidence: Path | None = None,
+) -> dict[str, object]:
+    """Build the same media-aware binding emitted by targeted-audit.
+
+    Keep this compatibility wrapper for callers/tests that still use the Fix
+    helper name, but do not maintain a second artifact contract here.  The
+    shared producer/consumer binding includes decoded media durations in
+    addition to hashes and byte sizes.
+    """
+
+    return targeted_audit_artifact_binding(
+        original=original,
+        plan=plan,
+        processed=processed,
+        negative_profile=negative_profile,
+        manual_region_evidence=manual_evidence,
+    )
+
+
+def _validated_fix_audit_issues(
+    payload: object,
+    *,
+    original: Path,
+    plan: Path,
+    processed: Path,
+    focus_start: float,
+    focus_end: float,
+    negative_profile: Path | None = None,
+    manual_evidence: Path | None = None,
+) -> list[dict[str, Any]]:
+    """Validate one real, immutable provider verdict before acting on it."""
+
+    if not targeted_audit_payload_is_reusable(
+        payload,
+        original=original,
+        plan=plan,
+        processed=processed,
+        negative_profile=negative_profile,
+        manual_region_evidence=manual_evidence,
+        focus_start=focus_start,
+        focus_end=focus_end,
+    ):
+        raise RuntimeError(
+            "B-roll verification is missing, stale, unbound, incomplete, or not "
+            "a real provider verdict for the requested media window."
+        )
+    return list(payload.get("issues") or [])
 
 
 def _resolve_job_artifacts(job_id: str):
@@ -9332,6 +10025,18 @@ def run_fix_segments_job(
     row = get_job_row(job_id)
     if row is None:
         return
+    if job_has_children(job_id):
+        _update_fix_state(
+            job_id,
+            {
+                "status": "failed",
+                "error": (
+                    "This master already has Variant children; repair requires "
+                    "a new master lineage."
+                ),
+            },
+        )
+        return
 
     original_path, case_video, case_plan, negative_profile, work_dir = _resolve_job_artifacts(job_id)
 
@@ -9364,7 +10069,12 @@ def run_fix_segments_job(
         and str(segment.get("issue_type") or "")
         in {"background_leak", "character_leak", "subtitle_leak"}
     ]
-    if manual_segments and not manual_binding_matches(artifact_binding, original_path, case_plan):
+    has_operator_annotation = bool(manual_segments or excluded_segments)
+    if has_operator_annotation and not manual_binding_matches(
+        artifact_binding,
+        original_path,
+        case_plan,
+    ):
         _update_fix_state(
             job_id,
             {
@@ -9379,12 +10089,19 @@ def run_fix_segments_job(
 
     manual_evidence_path: Path | None = None
     manual_evidence_payload: dict[str, Any] | None = None
-    if manual_segments:
+    manual_bound_plan_path: Path | None = None
+    if has_operator_annotation:
+        # Preserve the exact plan bytes the UI annotation was bound to. The
+        # repaired plan necessarily changes afterwards; learning must prove
+        # both the operator's original view and the final reviewed execution,
+        # rather than accepting a plan hash that happens to be current later.
+        manual_bound_plan_path = fix_dir / "manual_annotation_input.plan.json"
+        shutil.copy2(case_plan, manual_bound_plan_path)
         manual_evidence_path = fix_dir / "manual_broll_evidence.json"
         manual_evidence_payload = write_manual_broll_evidence(
             manual_evidence_path,
             job_id=job_id,
-            binding=manual_artifact_binding(original_path, case_plan),
+            binding=manual_artifact_binding(original_path, manual_bound_plan_path),
             segments=segments,
             excluded_segments=excluded_segments,
         )
@@ -9435,15 +10152,37 @@ def run_fix_segments_job(
         if negative_profile and negative_profile.exists():
             audit_args.extend(["--negative-profile", str(negative_profile)])
 
+        audit_start = round(max(0.0, float(seg["start"])), 3)
+        audit_end = round(
+            min(
+                _safe_video_duration(original_path),
+                max(audit_start + 0.2, float(seg["end"])),
+            ),
+            3,
+        )
         try:
             audit_stdout = run_process(audit_args)
             audit_payload = json.loads(audit_stdout or "{}")
             audit_path = audit_payload.get("audit") or str(window_dir / "targeted_audit.json")
-            if Path(audit_path).exists():
-                audit_data = json.loads(Path(audit_path).read_text(encoding="utf-8"))
-                issues = audit_data.get("issues") or []
-                all_audit_issues.extend(issues)
-                seg_states[i]["issues_found"] = len(issues)
+            audit_report_path = Path(str(audit_path))
+            if not audit_report_path.is_file():
+                raise RuntimeError("Targeted B-roll audit report was not produced.")
+            audit_data = json.loads(audit_report_path.read_text(encoding="utf-8") or "{}")
+            issues = _validated_fix_audit_issues(
+                audit_data,
+                original=original_path,
+                plan=case_plan,
+                processed=case_video,
+                focus_start=audit_start,
+                focus_end=audit_end,
+                negative_profile=(
+                    negative_profile
+                    if negative_profile is not None and negative_profile.exists()
+                    else None
+                ),
+            )
+            all_audit_issues.extend(issues)
+            seg_states[i]["issues_found"] = len(issues)
         except Exception as exc:
             seg_states[i]["error"] = str(exc)[:200]
             audit_errors.append(str(exc)[:400])
@@ -9452,12 +10191,15 @@ def run_fix_segments_job(
     _update_fix_state(job_id, {"segments": seg_states, "progress": 50})
 
     protected_handles = source_identity_handles(row)
-    if protected_handles and audit_errors:
+    if audit_errors:
         _update_fix_state(
             job_id,
             {
                 "status": "failed",
-                "error": "Creator-safety audit failed; fixed output was not released.",
+                "error": (
+                    "B-roll audit failed closed; no repaired output was released. "
+                    + "; ".join(audit_errors)[:300]
+                ),
             },
         )
         return
@@ -9479,6 +10221,7 @@ def run_fix_segments_job(
         repair_args = [
             sys.executable,
             str(RUN_APPLY_FULL_VIDEO_QA_REPAIRS),
+            "--original", str(original_path),
             "--full-plan", str(case_plan),
             "--qa", str(combined_audit_path),
             "--output", str(repaired_plan_path),
@@ -9543,6 +10286,9 @@ def run_fix_segments_job(
                     repaired_plan_path,
                     hard_ad_start_sec=fix_hard_ad_start_sec,
                     enforce_release_target=True,
+                    require_source_admission=True,
+                    source_path=original_path,
+                    source_admission_work_dir=work_dir,
                 )
             except (OSError, RuntimeError, ValueError) as exc:
                 _update_fix_state(
@@ -9609,13 +10355,16 @@ def run_fix_segments_job(
         repaired_plan_path = case_plan
         _update_fix_state(job_id, {"progress": 75})
 
-    # A manual rectangle is operator authority over *what belongs inside the
-    # B-roll*, not permission to publish a dirty edge. Re-audit the complete
-    # repaired extraction with the exact hash-bound evidence attached. Creator
-    # cleanup repairs retain this same full-video fail-closed verification.
-    if protected_handles or manual_evidence_path is not None:
+    # Any changed extraction is untrusted until fresh pixels from the exact
+    # applied plan pass a full, hash-bound provider audit. Manual rectangles are
+    # authority over what belongs inside B-roll, not permission to skip QA.
+    # Creator-protected jobs retain this full audit even for force-recompose.
+    verification_path: Path | None = None
+    verification_qa: dict[str, Any] | None = None
+    if all_audit_issues or protected_handles or manual_evidence_path is not None:
         verification_dir = fix_dir / "creator_verification"
         verification_dir.mkdir(parents=True, exist_ok=True)
+        verification_end = round(_safe_video_duration(original_path), 3)
         verification_args = [
             sys.executable,
             str(RUN_FULL_VIDEO_TARGETED_AUDIT),
@@ -9624,7 +10373,7 @@ def run_fix_segments_job(
             "--processed", str(fixed_case_video),
             "--work-dir", str(verification_dir),
             "--start", "0.000",
-            "--end", f"{_safe_video_duration(fixed_case_video):.3f}",
+            "--end", f"{verification_end:.3f}",
         ]
         if negative_profile and negative_profile.exists():
             verification_args.extend(["--negative-profile", str(negative_profile)])
@@ -9635,14 +10384,28 @@ def run_fix_segments_job(
             verification_payload = json.loads(verification_stdout or "{}")
             verification_path = Path(str(verification_payload.get("audit") or ""))
             if not verification_path.exists():
-                raise RuntimeError("creator verification report was not produced")
+                raise RuntimeError("full B-roll verification report was not produced")
             verification_qa = json.loads(verification_path.read_text(encoding="utf-8") or "{}")
+            verification_issues = _validated_fix_audit_issues(
+                verification_qa,
+                original=original_path,
+                plan=repaired_plan_path,
+                processed=fixed_case_video,
+                focus_start=0.0,
+                focus_end=verification_end,
+                negative_profile=(
+                    negative_profile
+                    if negative_profile is not None and negative_profile.exists()
+                    else None
+                ),
+                manual_evidence=manual_evidence_path,
+            )
         except Exception as exc:
             _update_fix_state(
                 job_id,
                 {
                     "status": "failed",
-                    "error": f"Creator-safety verification failed: {str(exc)[:300]}",
+                    "error": f"B-roll verification failed: {str(exc)[:300]}",
                 },
             )
             return
@@ -9655,16 +10418,39 @@ def run_fix_segments_job(
                 },
             )
             return
-        if manual_evidence_path is not None and list(verification_qa.get("issues") or []):
+        if verification_issues:
             _update_fix_state(
                 job_id,
                 {
                     "status": "failed",
-                    "error": "Fresh QA still found leakage or lost material outside the operator-marked B-roll rectangles.",
-                    "verification_issues": list(verification_qa.get("issues") or [])[:20],
+                    "error": "Fresh QA still found B-roll leakage, loss, or a wrong crop after repair.",
+                    "verification_issues": verification_issues[:20],
                 },
             )
             return
+
+    # Every changed Fix plan must still realize the current hash-bound source
+    # admission contract.  The full-video pixel audit above proves geometry;
+    # this independent gate proves that the report was not deleted, replaced,
+    # or detached from the source while the repair was running.
+    try:
+        validate_case_plan_realizes_admitted_source_duration(
+            repaired_plan_path,
+            hard_ad_start_sec=fix_hard_ad_start_sec,
+            enforce_release_target=True,
+            require_source_admission=True,
+            source_path=original_path,
+            source_admission_work_dir=work_dir,
+        )
+    except (OSError, RuntimeError, ValueError) as exc:
+        _update_fix_state(
+            job_id,
+            {
+                "status": "failed",
+                "error": f"Source-admission release gate failed: {str(exc)[:300]}",
+            },
+        )
+        return
 
     # Step 4: Re-compose with same Minecraft background (same seed → same clip)
     # Manual Add Missing B-roll repairs must publish the same durable,
@@ -9867,7 +10653,60 @@ def run_fix_segments_job(
         _update_fix_state(job_id, {"status": "failed", "error": f"Hard Ad append failed: {exc}"})
         return
 
-    # Step 7: Save annotation for future learning
+    # The formal API reservation keeps the parent PROCESSING throughout the
+    # repair, which blocks the transactional fan-out allocator. Re-check here
+    # as an independent last line of defense against direct/external inserts
+    # before publishing a new snapshot and completion event.
+    if job_has_children(job_id):
+        _update_fix_state(
+            job_id,
+            {
+                "status": "failed",
+                "error": (
+                    "Variant children appeared during B-roll repair; the new "
+                    "master snapshot was not published."
+                ),
+            },
+        )
+        return
+
+    # Step 7: Save annotation for future learning. General learning remains a
+    # shadow dataset; only an exact source-byte match can be reused
+    # automatically, and only after the fresh verification above passed.
+    geometry_memory_path: Path | None = None
+    geometry_memory_error: str | None = None
+    if (
+        manual_evidence_path is not None
+        and manual_bound_plan_path is not None
+        and verification_path is not None
+        and verification_qa is not None
+    ):
+        try:
+            content_end_sec = min(
+                _safe_video_duration(original_path),
+                fix_hard_ad_start_sec
+                if fix_hard_ad_start_sec is not None
+                else _safe_video_duration(original_path),
+            )
+            geometry_memory_path = write_verified_broll_geometry_memory(
+                source=original_path,
+                content_end_sec=content_end_sec,
+                source_report_path=(
+                    work_dir
+                    / "source_admissibility"
+                    / "source_admissibility.json"
+                ),
+                manual_evidence_path=manual_evidence_path,
+                manual_bound_plan_path=manual_bound_plan_path,
+                verification_report_path=verification_path,
+                verified_plan_path=repaired_plan_path,
+                verified_processed_path=fixed_case_video,
+                final_video=final_output,
+            )
+        except Exception as exc:
+            # A learning-cache failure must not invalidate a fully verified
+            # deliverable. Keep it visible in the durable shadow log instead.
+            geometry_memory_error = str(exc)[:500]
     try:
         annotation = {
             "job_id": job_id,
@@ -9875,11 +10714,30 @@ def run_fix_segments_job(
             "segments": segments,
             "issues_found": len(all_audit_issues),
             "timestamp": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
+            "learning_mode": "exact_source_verified" if geometry_memory_path else "shadow_only",
+            "geometry_memory": str(geometry_memory_path or ""),
+            "geometry_memory_error": geometry_memory_error,
         }
         with open(FIX_ANNOTATIONS_FILE, "a", encoding="utf-8") as f:
             f.write(json.dumps(annotation, ensure_ascii=False) + "\n")
     except Exception:
         pass
+
+    # Re-check immediately before the terminal write as well. The earlier
+    # guard prevents publishing/learning after ordinary races; this one keeps
+    # the completion event and final-path update adjacent to the invariant.
+    if job_has_children(job_id):
+        _update_fix_state(
+            job_id,
+            {
+                "status": "failed",
+                "error": (
+                    "Variant children appeared during B-roll repair; the new "
+                    "master snapshot was not published."
+                ),
+            },
+        )
+        return
 
     # Step 8: Update job with fixed video
     update_job(job_id, {

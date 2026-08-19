@@ -68,7 +68,9 @@ from .remix_master_quality import (
     read_interviewcoder_master_quality_proof,
 )
 from .db import (
+    begin_childless_job_repair,
     begin_remix_source_refresh_attempt,
+    begin_remote_remix_finalization,
     FANOUT_STATE_BLOCKED,
     update_job_fanout,
     DirectUploadQuotaError,
@@ -80,12 +82,14 @@ from .db import (
     claim_direct_upload_ticket,
     claim_next_queued_job,
     complete_exclusive_job,
+    complete_remote_remix_finalization,
     create_exclusive_jobs,
     create_jobs_with_debits,
     delete_job,
     estimate_credits_for_video,
     exclusive_worker_count,
     fail_exclusive_job,
+    fail_remote_remix_if_processing,
     finish_remix_source_refresh_attempt,
     get_exclusive_goal_summary,
     get_job_row,
@@ -96,6 +100,7 @@ from .db import (
     insert_batch_variant_replacement_jobs,
     insert_job,
     insert_transaction,
+    job_has_children,
     list_job_rows,
     list_daily_remix_job_rows,
     list_daily_remix_pack_manifests,
@@ -121,6 +126,7 @@ from .db import (
     upsert_remix_source_catalog,
     used_remix_source_keys,
 )
+from .remix_lineage_contract import row_is_daily_remix_namespace_owned
 from .direct_upload import (
     DirectUploadTicketError,
     HARD_AD_DIRECT_UPLOAD_PATH,
@@ -216,7 +222,7 @@ from .storage_cleanup import (
 from .url_safety import PublicUrlError, validate_public_http_url
 from .variant_visual_profile import (
     build_variant_visual_profile,
-    generation_recipe_snapshot,
+    generation_recipe_context,
     select_variant_character_ids,
     select_variant_subtitle_position,
     select_variant_subtitle_template,
@@ -242,6 +248,8 @@ SCRIPT_INPUT_OPTIONS = [
 ]
 EDITOR_SYNC_LOCK = threading.Lock()
 EDITOR_SYNC_IN_FLIGHT: set[str] = set()
+FIX_SEGMENTS_LOCK = threading.Lock()
+FIX_SEGMENTS_IN_FLIGHT: set[str] = set()
 REMIX_SOURCE_REFRESH_STATE_LOCK = threading.Lock()
 REMIX_SOURCE_REFRESH_STATE: dict[str, Any] = {
     "refreshing": False,
@@ -1299,16 +1307,34 @@ def daily_remix_packs(startDay: str = Query(..., pattern=r"^\d{4}-\d{2}-\d{2}$")
         min(int(pack["target"]), int(pack["completed"]))
         for pack in packs
     )
+    terminal_completed_videos = sum(
+        min(int(pack["target"]), int(pack["terminalCompleted"]))
+        for pack in packs
+    )
     return {
-        "contractVersion": 1,
+        "contractVersion": 2,
         "dailyTargetPacks": 8,
         "dailyTargetVideos": 520,
         "packs": packs,
         "summary": {
             "trackedPacks": len(packs),
             "readyPacks": ready,
+            "terminalCompletedVideos": terminal_completed_videos,
+            "deliverableCompletedVideos": completed_videos,
             "completedVideos": completed_videos,
-            "blockedPacks": sum(pack["status"] == "blocked" for pack in packs),
+            "deliveryPendingVideos": sum(
+                int(pack["deliveryPending"]) for pack in packs
+            ),
+            "deliveryRejectedVideos": sum(
+                int(pack["deliveryRejected"]) for pack in packs
+            ),
+            "deliveryPendingPacks": sum(
+                pack["status"] == "delivery_pending" for pack in packs
+            ),
+            "blockedPacks": sum(
+                pack["status"] in {"blocked", "delivery_blocked"}
+                for pack in packs
+            ),
             "successDeficit": sum(int(pack["successDeficit"]) for pack in packs),
         },
     }
@@ -1614,6 +1640,7 @@ def worker_job_progress(
         ),
         generate_post_intent=bool(request.generatePostIntent),
         batch_day_key=batch_day_key,
+        preserve_remote_finalization=True,
     )
     if not applied:
         raise HTTPException(status_code=409, detail="Job is no longer processing; progress update rejected.")
@@ -1771,20 +1798,26 @@ def worker_job_complete(
             raise HTTPException(status_code=404, detail="Job not found.")
         if str(_worker_row_value(row, "status", "")) == "COMPLETED":
             return {"ok": True, "idempotent": True, "job": row_to_job(row)}
+        if str(_worker_row_value(row, "status", "")) != "PROCESSING":
+            raise HTTPException(
+                status_code=409,
+                detail=(
+                    f"Job is {_worker_row_value(row, 'status', 'not processing')}; "
+                    "late completion rejected."
+                ),
+            )
         if _remote_finalize_is_recent(row):
             raise HTTPException(status_code=409, detail="Remote job finalization is already in progress.")
 
-        update_job(
+        claimed = begin_remote_remix_finalization(
             job_id,
-            {
-                "status": "PROCESSING",
-                "phase": REMOTE_FINALIZE_PHASE,
-                "progress": 99,
-                "error_message": None,
-                "final_path": None,
-                "preview_url": None,
-            },
+            phase=REMOTE_FINALIZE_PHASE,
         )
+        if not claimed:
+            latest = get_job_row(job_id)
+            if latest is not None and str(_worker_row_value(latest, "status", "")) == "COMPLETED":
+                return {"ok": True, "idempotent": True, "job": row_to_job(latest)}
+            raise HTTPException(status_code=409, detail="Job state changed; late completion rejected.")
         staging_dir: Path | None = None
         failure_phase = "Remote finalize validation failed"
         try:
@@ -1881,7 +1914,12 @@ def worker_job_complete(
             if contamination_manifest_for_job is not None:
                 manifest_relative = contamination_manifest_for_job.relative_to(staging_dir)
 
-            update_job(job_id, {"phase": f"{REMOTE_FINALIZE_PHASE} promotion", "progress": 99})
+            if not update_job_progress_if_processing(
+                job_id,
+                phase=f"{REMOTE_FINALIZE_PHASE} promotion",
+                progress=99,
+            ):
+                raise HTTPException(status_code=409, detail="Job state changed during remote finalization.")
             canonical_work_dir = _promote_worker_bundle(job_id, staging_dir)
             staging_dir = None
             if original_relative is not None:
@@ -1889,20 +1927,21 @@ def worker_job_complete(
             if manifest_relative is not None:
                 contamination_manifest_for_job = canonical_work_dir / manifest_relative
 
-            completion_patch: dict[str, Any] = {
-                "status": "COMPLETED",
-                "phase": request.phase or "Ready to review",
-                "progress": 100,
-                "final_path": str(final_for_job),
-                "work_dir": str(canonical_work_dir),
-                "preview_url": f"/api/jobs/{job_id}/download",
-                "error_message": None,
-            }
-            if original_for_job is not None:
-                completion_patch["original_path"] = str(original_for_job)
-            if contamination_manifest_for_job is not None:
-                completion_patch["contamination_manifest_path"] = str(contamination_manifest_for_job)
-            update_job(job_id, completion_patch)
+            completed = complete_remote_remix_finalization(
+                job_id,
+                phase=request.phase or "Ready to review",
+                final_path=str(final_for_job),
+                work_dir=str(canonical_work_dir),
+                preview_url=f"/api/jobs/{job_id}/download",
+                original_path=str(original_for_job) if original_for_job is not None else None,
+                contamination_manifest_path=(
+                    str(contamination_manifest_for_job)
+                    if contamination_manifest_for_job is not None
+                    else None
+                ),
+            )
+            if not completed:
+                raise HTTPException(status_code=409, detail="Job state changed; remote completion rejected.")
             handle_job_completed(job_id)
             return {"ok": True, "idempotent": False, "job": row_to_job(get_job_row(job_id))}
         except HTTPException as exc:
@@ -1934,9 +1973,9 @@ def worker_job_fail(
     row = get_job_row(job_id)
     if row is None:
         raise HTTPException(status_code=404, detail="Job not found.")
-    status = str(_worker_row_value(row, "status", ""))
-    phase = str(_worker_row_value(row, "phase", ""))
     if str(_worker_row_value(row, "pipeline", "") or "") == "exclusive":
+        status = str(_worker_row_value(row, "status", ""))
+        phase = str(_worker_row_value(row, "phase", ""))
         # Terminal-state guards (A4): COMPLETED/FAILED stay as-is, and an
         # operator PAUSE outranks a straggler worker failure post. The guarded
         # UPDATE only moves PROCESSING → FAILED.
@@ -1946,21 +1985,32 @@ def worker_job_fail(
             error=request.error[:4000],
         )
         return {"ok": True, "ignored": not applied, "status": status, "phase": phase}
-    if status in {"COMPLETED", "FAILED"} or _remote_finalize_phase_is_protected(phase):
-        return {"ok": True, "ignored": True, "status": status, "phase": phase}
-    update_job(
-        job_id,
-        {
-            "status": "FAILED",
-            "phase": request.phase or "Worker failed",
-            "error_message": request.error[:4000],
-        },
-    )
-    refund_failed_job_credits(job_id, "Refunded failed remote Remix job")
-    parent_job_id = str(_worker_row_value(row, "parent_job_id", "") or "").strip()
-    if parent_job_id:
-        reconcile_declared_fanout(parent_job_id)
-    return {"ok": True, "ignored": False}
+    with _remote_finalize_guard(job_id):
+        row = get_job_row(job_id)
+        if row is None:
+            raise HTTPException(status_code=404, detail="Job not found.")
+        status = str(_worker_row_value(row, "status", ""))
+        phase = str(_worker_row_value(row, "phase", ""))
+        if status != "PROCESSING" or _remote_finalize_phase_is_protected(phase):
+            return {"ok": True, "ignored": True, "status": status, "phase": phase}
+        applied = fail_remote_remix_if_processing(
+            job_id,
+            phase=request.phase or "Worker failed",
+            error=request.error[:4000],
+        )
+        if not applied:
+            latest = get_job_row(job_id)
+            return {
+                "ok": True,
+                "ignored": True,
+                "status": str(_worker_row_value(latest, "status", "")) if latest else "",
+                "phase": str(_worker_row_value(latest, "phase", "")) if latest else "",
+            }
+        refund_failed_job_credits(job_id, "Refunded failed remote Remix job")
+        parent_job_id = str(_worker_row_value(row, "parent_job_id", "") or "").strip()
+        if parent_job_id:
+            reconcile_declared_fanout(parent_job_id)
+        return {"ok": True, "ignored": False}
 
 
 @app.get("/api/bootstrap")
@@ -3087,16 +3137,23 @@ def _mark_remote_finalize_failed(
     phase: str,
     error: str,
 ) -> None:
-    current = get_job_row(job_id)
-    if current is None or str(_worker_row_value(current, "status", "")) == "COMPLETED":
+    applied = fail_remote_remix_if_processing(
+        job_id,
+        phase=phase,
+        error=str(error or "Remote finalize failed")[:4000],
+        finalizing_only=True,
+    )
+    if not applied:
         return
-    patch: dict[str, Any] = {
-        "status": "FAILED",
-        "phase": phase,
-        "progress": min(99, max(0, int(_worker_row_value(current, "progress", 0) or 0))),
-        "error_message": str(error or "Remote finalize failed")[:4000],
-    }
-    update_job(job_id, patch)
+    refund_failed_job_credits(job_id, "Refunded failed remote Remix finalization")
+    current = get_job_row(job_id)
+    parent_job_id = (
+        str(_worker_row_value(current, "parent_job_id", "") or "").strip()
+        if current is not None
+        else ""
+    )
+    if parent_job_id:
+        reconcile_declared_fanout(parent_job_id)
 
 
 def _append_hard_ad_for_job(job_id: str, row, final_path: Path) -> Path:
@@ -4206,8 +4263,30 @@ def _is_managed_exclusive_goal_row(row: Any) -> bool:
     )
 
 
+def _daily_managed_remix_owner_row(row: Any) -> Any | None:
+    """Resolve automation ownership through the master, failing closed by namespace."""
+
+    if row_is_daily_remix_namespace_owned(row):
+        return row
+    parent_job_id = str(_worker_row_value(row, "parent_job_id", "") or "").strip()
+    if not parent_job_id:
+        return None
+    parent = get_job_row(parent_job_id)
+    if parent is not None and row_is_daily_remix_namespace_owned(parent):
+        return parent
+    return None
+
+
 def _retry_job_from_row(row, *, trigger: bool = True) -> dict[str, Any]:
     job_id = str(row["id"])
+    if _daily_managed_remix_owner_row(row) is not None:
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                "Daily Remix attempts cannot be replayed in place. "
+                "The managed lineage must preserve its Canary and attempt-budget audit."
+            ),
+        )
     if (
         _is_managed_exclusive_goal_row(row)
         and str(_worker_row_value(row, "status", "")) in {"FAILED", "COMPLETED"}
@@ -4374,6 +4453,20 @@ def batch_job_action(request: JobBatchActionRequest) -> dict[str, Any]:
         status = str(row["status"] or "")
 
         try:
+            if (
+                action in {"start", "retry"}
+                and _daily_managed_remix_owner_row(row) is not None
+            ):
+                skipped.append(
+                    {
+                        "id": job_id,
+                        "reason": (
+                            "daily Remix attempts are automation-managed; "
+                            "use lineage reconciliation"
+                        ),
+                    }
+                )
+                continue
             if action in {"pause", "stop"}:
                 if status not in {"QUEUED", "PROCESSING"}:
                     skipped.append({"id": job_id, "reason": "job is not active"})
@@ -4494,6 +4587,19 @@ def remove_job(job_id: str) -> dict[str, Any]:
         raise HTTPException(status_code=404, detail="Job not found.")
     if row["status"] == "PROCESSING":
         raise HTTPException(status_code=400, detail="Stop the job before removing it.")
+    if _daily_managed_remix_owner_row(row) is not None:
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                "Daily Remix masters and variants cannot be removed because their rows "
+                "are part of Canary, success, and attempt-budget accounting."
+            ),
+        )
+    if job_has_children(job_id):
+        raise HTTPException(
+            status_code=409,
+            detail="A batch master with child variants cannot be removed.",
+        )
     if _is_managed_exclusive_goal_row(row):
         raise HTTPException(
             status_code=409,
@@ -4679,6 +4785,30 @@ def _mark_fanout(job_id: str, *, state: str, blocked_reason: str = "") -> None:
         print(f"[batch-variants] could not record fan-out state for {job_id}: {exc}", flush=True)
 
 
+def _contract_json_with_remix_recipe(
+    raw_contract: Any,
+    recipe_snapshot: dict[str, Any],
+) -> Any:
+    """Deep-preserve the parent contract while stamping a valid recipe."""
+
+    if recipe_snapshot.get("enabled") is not True:
+        return raw_contract
+    if isinstance(raw_contract, dict):
+        contract = json.loads(json.dumps(raw_contract))
+    elif raw_contract is None or not str(raw_contract).strip():
+        contract = {}
+    else:
+        try:
+            parsed = json.loads(str(raw_contract))
+        except (TypeError, ValueError) as exc:
+            raise ValueError("Parent contract_json is malformed; refusing to overwrite it") from exc
+        if not isinstance(parsed, dict):
+            raise ValueError("Parent contract_json is not an object; refusing to overwrite it")
+        contract = parsed
+    contract["remixRecipe"] = json.loads(json.dumps(recipe_snapshot))
+    return json.dumps(contract, ensure_ascii=False, sort_keys=True)
+
+
 def _create_batch_variants(
     job_id: str,
     request: BatchVariantsRequest,
@@ -4794,7 +4924,16 @@ def _create_batch_variants(
         available_characters,
     )
     company_id = str(row["company_id"] or "").strip().casefold() if "company_id" in row.keys() else ""
-    recipe_snapshot = generation_recipe_snapshot(company_id)
+    recipe_snapshot, generation_weights = generation_recipe_context(company_id)
+    try:
+        variant_contract_json = _contract_json_with_remix_recipe(
+            row["contract_json"] if "contract_json" in row.keys() else None,
+            recipe_snapshot,
+        )
+    except ValueError as exc:
+        _mark_fanout(job_id, state=FANOUT_STATE_BLOCKED, blocked_reason=str(exc))
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
     def build_variant_payload(variant_index: int) -> dict[str, Any]:
         variant_id = f"{job_id}_v{variant_index}_{uuid.uuid4().hex[:6]}"
         variant_character_ids = _variant_selected_character_ids(
@@ -4808,12 +4947,14 @@ def _create_batch_variants(
             variant_index,
             recipe_seed,
             company_id,
+            generation_weights,
         )
         subtitle_position = select_variant_subtitle_position(
             base_subtitle_position,
             variant_index,
             recipe_seed,
             company_id,
+            generation_weights,
         )
         now = now_iso()
         return {
@@ -4868,15 +5009,7 @@ def _create_batch_variants(
                 ) or f"remix:{job_id}",
                 "company_id": company_id or None,
                 "batch_day_key": row["batch_day_key"] if "batch_day_key" in row.keys() else None,
-                "contract_json": (
-                    json.dumps(
-                        {"remixRecipe": recipe_snapshot},
-                        ensure_ascii=False,
-                        sort_keys=True,
-                    )
-                    if recipe_snapshot.get("enabled")
-                    else row["contract_json"] if "contract_json" in row.keys() else None
-                ),
+                "contract_json": variant_contract_json,
             }
 
     try:
@@ -4926,6 +5059,17 @@ def _create_batch_variants(
 
 @app.post("/api/jobs/{job_id}/batch-variants")
 def create_batch_variants(job_id: str, request: BatchVariantsRequest) -> dict[str, Any]:
+    row = get_job_row(job_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail="Job not found.")
+    if _daily_managed_remix_owner_row(row) is not None:
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                "Daily Remix fan-out is automation-managed. "
+                "Use the reconcile endpoint; manual waves cannot bypass Canary gating."
+            ),
+        )
     return _create_batch_variants(job_id, request)
 
 
@@ -5135,6 +5279,14 @@ def fix_source(job_id: str) -> FileResponse:
 @app.post("/api/jobs/{job_id}/fix-segments")
 def fix_segments(job_id: str, request: FixSegmentsRequest) -> dict[str, Any]:
     row = _fix_editor_row(job_id)
+    if job_has_children(job_id):
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                "This master already has Variant children; repair requires a new "
+                "master lineage."
+            ),
+        )
     repair_mode = _fix_editor_mode(row) or "qa"
     coverage_context = _coverage_failure_context(row)
     original_path, _case_video, case_plan, _negative_profile, _work_dir = _resolve_job_artifacts(job_id)
@@ -5169,25 +5321,133 @@ def fix_segments(job_id: str, request: FixSegmentsRequest) -> dict[str, Any]:
                 status_code=400,
                 detail="Manual B-roll regions must stay before the remixed hard-ad window.",
             )
+    # The repair pipeline writes fixed-path evidence and QA artifacts. Two
+    # submissions for one job would otherwise race and could bind audit A to
+    # annotation B. Keep the entire repair single-flight per job.
+    with FIX_SEGMENTS_LOCK:
+        if job_id in FIX_SEGMENTS_IN_FLIGHT:
+            raise HTTPException(
+                status_code=409,
+                detail="A B-roll repair for this job is already running.",
+            )
+        FIX_SEGMENTS_IN_FLIGHT.add(job_id)
+
     # Persist initial fix state
     fix_state = {"status": "processing", "progress": 0, "segments": [
         {"start": s["start"], "end": s["end"], "issue_type": s.get("issue_type", ""), "region_count": len(s.get("regions_norm") or []), "status": "pending", "issues_found": 0}
         for s in segments
     ]}
-    update_job(job_id, {"fix_state_json": json.dumps(fix_state, ensure_ascii=False)})
-    threading.Thread(
-        target=run_fix_segments_job,
-        args=(
+    previous_status = str(row["status"] or "FAILED")
+    previous_phase = str(row["phase"] or "") if "phase" in row.keys() else ""
+    try:
+        # Reserve the parent under BEGIN IMMEDIATE. The same transaction checks
+        # that no child exists and moves the parent out of COMPLETED, so the
+        # formal fan-out allocator cannot race an in-place repair.
+        previous_status = begin_childless_job_repair(
+            job_id,
+            fix_state_json=json.dumps(fix_state, ensure_ascii=False),
+        )
+        threading.Thread(
+            target=_run_fix_segments_singleflight,
+            args=(
+                job_id,
+                segments,
+                request.force_recompose,
+                request.artifact_binding,
+                previous_status,
+                previous_phase,
+                repair_mode,
+                coverage_context["requiredSec"] if coverage_context else None,
+            ),
+            daemon=True,
+        ).start()
+    except ValueError as exc:
+        with FIX_SEGMENTS_LOCK:
+            FIX_SEGMENTS_IN_FLIGHT.discard(job_id)
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except Exception:
+        # Thread startup failed after the DB reservation. Restore the prior
+        # terminal state; no repair code has run and no artifacts changed.
+        update_job(
+            job_id,
+            {
+                "status": previous_status,
+                "phase": previous_phase,
+                "fix_state_json": json.dumps(
+                    {
+                        **fix_state,
+                        "status": "failed",
+                        "error": "B-roll repair worker could not start.",
+                    },
+                    ensure_ascii=False,
+                ),
+            },
+        )
+        with FIX_SEGMENTS_LOCK:
+            FIX_SEGMENTS_IN_FLIGHT.discard(job_id)
+        raise
+    return {"ok": True, "jobId": job_id, "segmentCount": len(segments)}
+
+
+def _run_fix_segments_singleflight(
+    job_id: str,
+    segments: list[dict[str, Any]],
+    force_recompose: bool,
+    request_binding: dict[str, Any] | None,
+    previous_status: str,
+    previous_phase: str,
+    repair_mode: str,
+    required_clean_broll_sec: float | None,
+) -> None:
+    unexpected_error: str | None = None
+    try:
+        run_fix_segments_job(
             job_id,
             segments,
-            request.force_recompose,
-            request.artifact_binding,
+            force_recompose,
+            request_binding,
             repair_mode,
-            coverage_context["requiredSec"] if coverage_context else None,
-        ),
-        daemon=True,
-    ).start()
-    return {"ok": True, "jobId": job_id, "segmentCount": len(segments)}
+            required_clean_broll_sec,
+        )
+    except Exception as exc:  # pragma: no cover - defensive thread boundary
+        unexpected_error = str(exc).strip() or exc.__class__.__name__
+    finally:
+        row = get_job_row(job_id)
+        if (
+            row is not None
+            and str(row["status"] or "") == "PROCESSING"
+            and str(row["phase"] or "") == "B-roll repair"
+        ):
+            fix_state: dict[str, Any] = {}
+            try:
+                fix_state = json.loads(str(row["fix_state_json"] or "{}"))
+            except (TypeError, ValueError, json.JSONDecodeError):
+                fix_state = {}
+            if unexpected_error is None and fix_state.get("status") == "completed":
+                # A clean audit with no requested change leaves the original
+                # terminal asset untouched; restore exactly that state.
+                update_job(
+                    job_id,
+                    {"status": previous_status, "phase": previous_phase},
+                )
+            else:
+                error = (
+                    unexpected_error
+                    or str(fix_state.get("error") or "").strip()
+                    or "B-roll repair stopped before publishing a verified result."
+                )
+                fix_state.update({"status": "failed", "error": error[:500]})
+                update_job(
+                    job_id,
+                    {
+                        "status": "FAILED",
+                        "phase": "B-roll repair failed",
+                        "error_message": error[:500],
+                        "fix_state_json": json.dumps(fix_state, ensure_ascii=False),
+                    },
+                )
+        with FIX_SEGMENTS_LOCK:
+            FIX_SEGMENTS_IN_FLIGHT.discard(job_id)
 
 
 @app.get("/api/jobs/{job_id}/fix-status")

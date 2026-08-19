@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
+import math
 import os
 from pathlib import Path
 
@@ -15,6 +17,10 @@ from app.extraction_policy import must_cut_policy_block
 from app.hard_ad_qa_scope import (
     hard_ad_creator_exception_block,
     scope_creator_identity_payload,
+)
+from app.remix_source_admissibility import (
+    REMIX_SOURCE_ADMISSIBILITY_CONTRACT_VERSION,
+    source_admissibility_report_is_valid,
 )
 from app.subtitle_passthrough_scope import (
     load_subtitle_passthrough_windows,
@@ -225,9 +231,9 @@ def build_full_video_qa_prompt(
     subtitle_scope = subtitle_passthrough_exception_block(subtitle_passthrough_windows or [])
     subtitle_scope_part = f"{subtitle_scope} " if subtitle_scope else ""
     subtitle_zero_tolerance = (
-        "Zero-tolerance rule: outside the declared subtitle passthrough windows, if any subtitle text or subtitle animation remains visible in the processed output, the result must FAIL. "
+        "Zero-tolerance rule: outside the declared subtitle passthrough windows, if any recurring original-template subtitle text or subtitle animation remains visible in the processed output, the result must FAIL. "
         if subtitle_passthrough_windows
-        else "Zero-tolerance rule: if any subtitle text or subtitle animation remains visible anywhere in the processed output, the result must FAIL. "
+        else "Zero-tolerance rule: if any recurring original-template subtitle text or subtitle animation remains visible anywhere in the processed output, the result must FAIL. "
     )
     creator_zero_tolerance = (
         f"Zero-tolerance rule before {hard_ad_start_sec:.3f}s: if a source-creator profile card, profile B-roll, avatar/handle plus Follow button, follow/subscribe badge, social-handle watermark, link-in-bio prompt, or creator end card remains in the processed output, the result must FAIL. The configured first-party hard ad at and after that boundary is allowed. "
@@ -265,18 +271,18 @@ def build_full_video_qa_prompt(
         f"{must_cut_policy} "
         f"{hard_ad_scope} "
         f"{subtitle_scope_part}"
-        "Non-material content includes Minecraft/gameplay background, any subtitle text or subtitle animation, cartoon characters, floating heads, reaction bubbles, facecam circles, and template decorations. "
+        "Non-material content includes original-template Minecraft/gameplay background, original-template subtitle text or animation, original-template cartoon characters, floating heads, reaction bubbles, facecam circles, and template decorations. Object category alone is never proof of template membership. "
         "A circle region is valid ONLY when the source material itself is truly circularly masked. "
         f"{subtitle_zero_tolerance}"
-        "Zero-tolerance rule: if any cartoon/character cutout remains visible anywhere in the processed output, the result must FAIL. "
-        "Zero-tolerance rule: if any Minecraft/gameplay scenery remains anywhere inside the kept region, even as a thin strip or corner patch, the result must FAIL. "
+        "Zero-tolerance rule: if any recurring original-template cartoon/character cutout remains visible anywhere in the processed output, the result must FAIL. A person, cartoon, Pokemon, avatar, or game character naturally depicted inside the source footage is material and must not be reported as a character leak. "
+        "Zero-tolerance rule: if any original-template Minecraft/gameplay scenery remains anywhere inside the kept region, even as a thin strip or corner patch, the result must FAIL. Gameplay or a HUD that is itself the depicted subject is source material. "
         f"{creator_zero_tolerance}"
         f"{prior_source_evidence}"
         "Hard-negative examples of gameplay leakage include stone strips, dirt or grass blocks, leaves, ice walls, end-stone caves, sky, floating islands, cliffs, rails, lava, or any template background texture above, below, or beside a white/black/source panel. "
         "Do NOT treat these textures as a global blacklist; if they are genuinely inside the real source material window, they are allowed. Fail only when they clearly belong to the template gameplay/background layer. "
         "Do NOT assume a white or black box is automatically valid source material if surrounding gameplay scenery is still visible. "
         "Use the zoomed lower-band review to inspect subtitle leakage and character leakage carefully. "
-        "Do not flag internal UI/text that belongs inside the real source material. "
+        "Do not flag internal UI/text that belongs inside the real source material. A word naming the depicted subject, including changing Pokemon names such as Pikachu or Caterpie, is intrinsic content rather than a watermark or subtitle leak. Require temporal/spatial evidence that an alleged subtitle, character, or game layer recurs independently of the depicted content before failing it. "
         "Return strict JSON only with this schema: "
         '{"overall_score":100,"pass":true,"summary":"short","issues":[{"start":0.0,"end":0.0,"severity":"high|medium|low","type":"missing_material|background_leak|subtitle_leak|character_leak|creator_identity_leak|wrong_region|overtrimmed|undertrimmed","description":"short","suggested_action":"keep_regions|full_green|adjust_regions","suggested_regions_keyframes":[{"t":0.0,"regions_norm":[{"shape":"rect","x":0.0,"y":0.0,"w":0.0,"h":0.0},{"shape":"circle","cx":0.0,"cy":0.0,"r":0.0}]}]}]}. '
         "If the video is acceptable, set pass=true and issues to an empty array. "
@@ -314,20 +320,107 @@ def build_full_video_qa_prompt(
     return content
 
 
+def _sha256_file(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
 def load_source_admissibility_evidence(
     report_path: str | None = None,
+    *,
+    original_path: str | Path | None = None,
+    content_end_sec: float | None = None,
 ) -> dict[str, object]:
+    """Load optional evidence, but fail closed once a report is selected.
+
+    No CLI argument and no legacy environment path remains the intentional
+    preflight-off/non-Remix mode.  A selected path, however, is a release
+    contract: missing, malformed, inadmissible, or stale evidence must never be
+    downgraded to an empty prompt attachment.
+    """
+
     path_value = str(report_path or "").strip()
     if not path_value:
         path_value = os.getenv("PROVEN_SOURCE_ADMISSIBILITY_REPORT", "").strip()
     if not path_value:
         return {}
-    path = Path(path_value)
+    path = Path(path_value).resolve()
+    if original_path is None:
+        raise RuntimeError(
+            "Source-admissibility validation requires the current original."
+        )
+    original = Path(original_path).resolve()
+    if not path.is_file():
+        raise RuntimeError(f"Source-admissibility report not found: {path}")
+    if not original.is_file():
+        raise RuntimeError(f"Source-admissibility original not found: {original}")
     try:
+        source_before = original.stat()
+        source_sha256 = _sha256_file(original)
+        source_after_hash = original.stat()
+        report_before = path.stat()
         payload = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, TypeError, ValueError):
-        return {}
-    return payload if isinstance(payload, dict) else {}
+        report_after = path.stat()
+        source_after_report = original.stat()
+    except (OSError, TypeError, ValueError, json.JSONDecodeError) as exc:
+        raise RuntimeError(
+            "Source-admissibility report or current original is unreadable."
+        ) from exc
+    if not isinstance(payload, dict):
+        raise RuntimeError("Source-admissibility report must contain a JSON object.")
+    if (
+        source_before.st_size != source_after_hash.st_size
+        or source_before.st_mtime_ns != source_after_hash.st_mtime_ns
+        or source_after_hash.st_size != source_after_report.st_size
+        or source_after_hash.st_mtime_ns != source_after_report.st_mtime_ns
+    ):
+        raise RuntimeError(
+            "Current original changed during source-admissibility validation."
+        )
+    if (
+        report_before.st_size != report_after.st_size
+        or report_before.st_mtime_ns != report_after.st_mtime_ns
+    ):
+        raise RuntimeError(
+            "Source-admissibility report changed while it was being validated."
+        )
+    try:
+        report_content_end = float(payload.get("contentEndSec"))
+        expected_content_end = (
+            float(content_end_sec) if content_end_sec is not None else None
+        )
+        binding_matches = bool(
+            math.isfinite(report_content_end)
+            and report_content_end > 0.5
+            and (
+                expected_content_end is None
+                or (
+                    math.isfinite(expected_content_end)
+                    and expected_content_end > 0.5
+                    and abs(report_content_end - expected_content_end) <= 0.05
+                )
+            )
+            and int(payload.get("contractVersion") or 0)
+            == REMIX_SOURCE_ADMISSIBILITY_CONTRACT_VERSION
+            and payload.get("admissible") is True
+            and str(payload.get("sourceSha256") or "") == source_sha256
+            and int(payload.get("sourceBytes") or -1) == source_after_report.st_size
+            and source_admissibility_report_is_valid(
+                payload,
+                content_duration_sec=report_content_end,
+            )
+        )
+    except (TypeError, ValueError):
+        binding_matches = False
+    if not binding_matches:
+        raise RuntimeError(
+            "Source-admissibility report is malformed, inadmissible, or not "
+            "bound to the exact current original/content interval."
+        )
+    return payload
 
 
 def build_terminal_no_broll_qa_prompt(
@@ -484,8 +577,16 @@ def main() -> int:
 
     plan_payload = json.loads(plan_path.read_text(encoding="utf-8"))
     plan_summary = summarize_plan(plan_payload)
+    content_end_sec = min(
+        duration,
+        args.hard_ad_start_sec
+        if args.hard_ad_start_sec is not None
+        else duration,
+    )
     source_admissibility = load_source_admissibility_evidence(
-        args.source_admissibility_report
+        args.source_admissibility_report,
+        original_path=original,
+        content_end_sec=content_end_sec,
     )
     subtitle_passthrough_windows = load_subtitle_passthrough_windows(args.subtitle_passthrough_windows)
     coarse_issues: list[dict[str, object]] = []

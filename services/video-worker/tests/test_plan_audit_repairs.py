@@ -85,17 +85,31 @@ class PlanAuditRepairTests(unittest.TestCase):
 
             self.assertEqual(result, (rendered_plan, rendered_video))
             self.assertEqual(len(commands), 1)
+            self.assertEqual(
+                commands[0][commands[0].index("--original") + 1],
+                str(original),
+            )
             self.assertNotIn("--source-admissibility-report", commands[0])
 
     def test_source_admissibility_report_argument_uses_job_root(self):
         with tempfile.TemporaryDirectory() as td:
             work_dir = Path(td)
+            source = work_dir / "source.mp4"
+            source.write_bytes(b"source")
             report = work_dir / "source_admissibility" / "source_admissibility.json"
             report.parent.mkdir()
             report.write_text('{"watermarkCheck":"none visible"}', encoding="utf-8")
             command = ["python", "review.py"]
 
-            selected = _append_source_admissibility_report_arg(command, work_dir)
+            with patch(
+                "app.pipeline._require_current_source_admissibility_report",
+                return_value=(report, {}),
+            ):
+                selected = _append_source_admissibility_report_arg(
+                    command,
+                    work_dir,
+                    source_path=source,
+                )
 
             self.assertEqual(selected, report)
             self.assertEqual(
@@ -107,7 +121,11 @@ class PlanAuditRepairTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             command = ["python", "review.py"]
 
-            selected = _append_source_admissibility_report_arg(command, Path(td))
+            with patch(
+                "app.pipeline._source_admissibility_preflight_enabled",
+                return_value=False,
+            ):
+                selected = _append_source_admissibility_report_arg(command, Path(td))
 
             self.assertIsNone(selected)
             self.assertEqual(command, ["python", "review.py"])
@@ -232,6 +250,7 @@ class PlanAuditRepairTests(unittest.TestCase):
                 plan_path,
                 checkpoint,
                 hard_ad_start_sec=None,
+                require_source_admission=False,
             )
 
             self.assertTrue(result["restored"])
@@ -983,6 +1002,7 @@ class PlanAuditRepairTests(unittest.TestCase):
                     hard_ad_start_sec=None,
                     prior_qa_payload=qa_rows[0],
                     force_rerender=True,
+                    require_source_admission=False,
                 )
 
             self.assertIsNotNone(result)
@@ -1083,6 +1103,7 @@ class PlanAuditRepairTests(unittest.TestCase):
                     hard_ad_start_sec=None,
                     prior_qa_payload=qa_rows[0],
                     force_rerender=True,
+                    require_source_admission=False,
                 )
 
             self.assertIsNotNone(result)
@@ -1186,6 +1207,7 @@ class PlanAuditRepairTests(unittest.TestCase):
                     hard_ad_start_sec=None,
                     prior_qa_payload={"pass": False, "issues": [exact_issue]},
                     force_rerender=True,
+                    require_source_admission=False,
                 )
 
             self.assertIsNotNone(result)
@@ -1300,6 +1322,7 @@ class PlanAuditRepairTests(unittest.TestCase):
                     hard_ad_start_sec=None,
                     prior_qa_payload={"pass": False, "issues": [exact_leak]},
                     force_rerender=True,
+                    require_source_admission=False,
                 )
 
             self.assertIsNotNone(result)

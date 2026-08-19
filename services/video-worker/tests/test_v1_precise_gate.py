@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import sys
@@ -11,9 +12,54 @@ from unittest import mock
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 VENDOR_ROOT = REPO_ROOT / "vendor" / "proven-video"
+WORKER_ROOT = REPO_ROOT / "services" / "video-worker"
+sys.path.insert(0, str(WORKER_ROOT))
 sys.path.insert(0, str(VENDOR_ROOT))
 
 import run_v1_precise_pipeline as precise_v1  # noqa: E402
+from app.remix_source_admissibility import normalize_source_admissibility  # noqa: E402
+
+
+def write_source_admissibility(
+    report: Path,
+    original: Path,
+    *,
+    summary: str,
+) -> None:
+    payload = normalize_source_admissibility(
+        {
+            "admissible": True,
+            "confidence": 100,
+            "cleanExtractableBrollSecEstimate": 10.0,
+            "cleanSegments": [
+                {
+                    "start": 0.0,
+                    "end": 10.0,
+                    "content": "Reviewed source B-roll content.",
+                    "intrinsicContent": "All depicted pixels belong to the source.",
+                    "excludedTemplateLayers": [],
+                    "watermarkCheck": "No recurring watermark is visible.",
+                    "geometryConfidence": 0,
+                    "geometrySource": "provider",
+                    "regionsKeyframes": [],
+                }
+            ],
+            "blockingReasons": [],
+            "summary": summary,
+        },
+        content_duration_sec=10.0,
+    )
+    payload.update(
+        {
+            "sourceSha256": hashlib.sha256(original.read_bytes()).hexdigest(),
+            "sourceBytes": original.stat().st_size,
+            "contentEndSec": 10.0,
+        }
+    )
+    report.write_text(
+        json.dumps(payload),
+        encoding="utf-8",
+    )
 
 
 class V1PreciseGateTests(unittest.TestCase):
@@ -96,7 +142,11 @@ class V1PreciseGateTests(unittest.TestCase):
             original.write_bytes(b"original")
             plan.write_text('{"frames":[]}', encoding="utf-8")
             processed.write_bytes(b"processed")
-            admission.write_text('{"watermarkCheck":"none visible"}', encoding="utf-8")
+            write_source_admissibility(
+                admission,
+                original,
+                summary="none visible",
+            )
             qa_dir.mkdir()
             calls: list[str] = []
             cmd = [
@@ -125,6 +175,8 @@ class V1PreciseGateTests(unittest.TestCase):
                 clear=False,
             ), mock.patch.object(
                 precise_v1, "run_step_with_timeout", side_effect=run_fresh
+            ), mock.patch.object(
+                precise_v1, "ffprobe_duration", return_value=10.0
             ):
                 precise_v1.run_step_cached_with_timeout(
                     "qa", cmd, [qa_path], timeout_sec=30
@@ -135,14 +187,32 @@ class V1PreciseGateTests(unittest.TestCase):
                 self.assertTrue(reused["reused"])
                 self.assertEqual(calls, ["qa"])
 
-                admission.write_text(
-                    '{"watermarkCheck":"creator handle visible"}',
-                    encoding="utf-8",
+                write_source_admissibility(
+                    admission,
+                    original,
+                    summary="creator handle visible",
                 )
                 precise_v1.run_step_cached_with_timeout(
                     "qa", cmd, [qa_path], timeout_sec=30
                 )
                 self.assertEqual(calls, ["qa", "qa"])
+
+                admission.write_text("not-json", encoding="utf-8")
+                with self.assertRaisesRegex(RuntimeError, "unreadable"):
+                    precise_v1.run_step_cached_with_timeout(
+                        "qa", cmd, [qa_path], timeout_sec=30
+                    )
+
+                missing = root / "missing-source-admissibility.json"
+                with mock.patch.dict(
+                    os.environ,
+                    {"PROVEN_SOURCE_ADMISSIBILITY_REPORT": str(missing)},
+                    clear=False,
+                ):
+                    with self.assertRaisesRegex(RuntimeError, "report not found"):
+                        precise_v1.run_step_cached_with_timeout(
+                            "qa", cmd, [qa_path], timeout_sec=30
+                        )
 
     def test_broad_rect_repair_remains_as_baseline_between_dense_samples(self) -> None:
         final_issue = {

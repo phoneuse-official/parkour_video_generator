@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import sys
 import tempfile
@@ -21,6 +22,7 @@ from app.broll_asset_ledger import (  # noqa: E402
     validate_broll_asset_ledger,
     validate_standalone_broll_compose_debug,
 )
+import app.broll_asset_ledger as broll_asset_ledger_module  # noqa: E402
 from app.remix_master_quality import (  # noqa: E402
     REMIX_MASTER_QUALITY_VERSION,
     interviewcoder_master_quality_verdict,
@@ -56,6 +58,32 @@ def _write_circle_source(path: Path, duration_sec: float = 2.0, fps: int = 10) -
         writer.write(frame)
     writer.release()
     return path
+
+
+def _write_solid_source(
+    path: Path,
+    *,
+    color: tuple[int, int, int],
+    duration_sec: float = 2.0,
+    fps: int = 10,
+) -> Path:
+    writer = cv2.VideoWriter(str(path), cv2.VideoWriter_fourcc(*"mp4v"), fps, (320, 240))
+    if not writer.isOpened():
+        raise RuntimeError("test video writer did not open")
+    frame = np.full((240, 320, 3), color, dtype=np.uint8)
+    for _index in range(int(duration_sec * fps)):
+        writer.write(frame)
+    writer.release()
+    return path
+
+
+def _bind_plan_to_source(plan_path: Path, source: Path) -> None:
+    payload = json.loads(plan_path.read_text(encoding="utf-8"))
+    payload["source_admissibility"] = {
+        "sourceSha256": hashlib.sha256(source.read_bytes()).hexdigest(),
+        "sourceBytes": source.stat().st_size,
+    }
+    plan_path.write_text(json.dumps(payload), encoding="utf-8")
 
 
 class BrollAssetLedgerTests(unittest.TestCase):
@@ -173,6 +201,7 @@ class BrollAssetLedgerTests(unittest.TestCase):
                 ),
                 encoding="utf-8",
             )
+            _bind_plan_to_source(plan, source)
 
             ledger = build_broll_asset_ledger(
                 source=source,
@@ -233,6 +262,7 @@ class BrollAssetLedgerTests(unittest.TestCase):
                 ),
                 encoding="utf-8",
             )
+            _bind_plan_to_source(plan, source)
 
             ledger = build_broll_asset_ledger(
                 source=source,
@@ -273,6 +303,7 @@ class BrollAssetLedgerTests(unittest.TestCase):
                 ),
                 encoding="utf-8",
             )
+            _bind_plan_to_source(plan, source)
 
             ledger = build_broll_asset_ledger(
                 source=source,
@@ -318,6 +349,7 @@ class BrollAssetLedgerTests(unittest.TestCase):
                 ),
                 encoding="utf-8",
             )
+            _bind_plan_to_source(plan, source)
 
             ledger = build_broll_asset_ledger(
                 source=source,
@@ -364,6 +396,7 @@ class BrollAssetLedgerTests(unittest.TestCase):
                 ),
                 encoding="utf-8",
             )
+            _bind_plan_to_source(plan, source)
             ledger = build_broll_asset_ledger(
                 source=source,
                 plan_path=plan,
@@ -402,6 +435,7 @@ class BrollAssetLedgerTests(unittest.TestCase):
                 ),
                 encoding="utf-8",
             )
+            _bind_plan_to_source(plan, source)
             build_broll_asset_ledger(source=source, plan_path=plan, work_dir=work, protected_start_sec=7.0)
             plan.write_text('{"segments":[]}', encoding="utf-8")
 
@@ -414,6 +448,159 @@ class BrollAssetLedgerTests(unittest.TestCase):
 
             self.assertFalse(verdict["ok"])
             self.assertIn("hash", verdict["reason"])
+
+    def test_same_path_source_replacement_invalidates_ledger_and_admitted_snapshot(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            work = Path(tmp_dir)
+            source = _write_solid_source(work / "source.mp4", color=(10, 10, 230))
+            admitted_identity = {
+                "sourceSha256": hashlib.sha256(source.read_bytes()).hexdigest(),
+                "sourceBytes": source.stat().st_size,
+            }
+            plan = work / "plan.json"
+            plan.write_text(
+                json.dumps(
+                    {
+                        "segments": [
+                            {
+                                "start": 0.0,
+                                "end": 2.0,
+                                "action": "keep_regions",
+                                "regions_norm": [
+                                    {"x": 0.1, "y": 0.1, "w": 0.8, "h": 0.8}
+                                ],
+                            }
+                        ]
+                    }
+                ),
+                encoding="utf-8",
+            )
+            _bind_plan_to_source(plan, source)
+            ledger = build_broll_asset_ledger(
+                source=source,
+                plan_path=plan,
+                work_dir=work,
+                protected_start_sec=2.0,
+                expected_source_identity=admitted_identity,
+            )
+            self.assertEqual(ledger["sourceSha256"], admitted_identity["sourceSha256"])
+            self.assertEqual(ledger["sourceBytes"], admitted_identity["sourceBytes"])
+
+            _write_solid_source(source, color=(230, 10, 10))
+            verdict = validate_broll_asset_ledger(
+                ledger_path=work / BROLL_ASSET_LEDGER_NAME,
+                source=source,
+                plan_path=plan,
+                protected_start_sec=2.0,
+            )
+            self.assertFalse(verdict["ok"])
+            self.assertIn("source hash", verdict["reason"])
+            with self.assertRaisesRegex(RuntimeError, "admitted before extraction"):
+                build_broll_asset_ledger(
+                    source=source,
+                    plan_path=plan,
+                    work_dir=work,
+                    protected_start_sec=2.0,
+                    expected_source_identity=admitted_identity,
+                )
+            with self.assertRaisesRegex(RuntimeError, "extraction plan's source-admission"):
+                build_broll_asset_ledger(
+                    source=source,
+                    plan_path=plan,
+                    work_dir=work,
+                    protected_start_sec=2.0,
+                )
+
+    def test_validator_rejects_plan_admission_drift_even_with_rebound_plan_hash(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            work = Path(tmp_dir)
+            source = _write_solid_source(work / "source.mp4", color=(10, 10, 230))
+            plan = work / "plan.json"
+            plan.write_text(
+                json.dumps(
+                    {
+                        "segments": [
+                            {
+                                "start": 0.0,
+                                "end": 2.0,
+                                "action": "keep_regions",
+                                "regions_norm": [
+                                    {"x": 0.1, "y": 0.1, "w": 0.8, "h": 0.8}
+                                ],
+                            }
+                        ]
+                    }
+                ),
+                encoding="utf-8",
+            )
+            _bind_plan_to_source(plan, source)
+            build_broll_asset_ledger(
+                source=source,
+                plan_path=plan,
+                work_dir=work,
+                protected_start_sec=2.0,
+            )
+
+            changed_plan = json.loads(plan.read_text(encoding="utf-8"))
+            changed_plan["source_admissibility"]["sourceSha256"] = "0" * 64
+            plan.write_text(json.dumps(changed_plan), encoding="utf-8")
+            ledger_path = work / BROLL_ASSET_LEDGER_NAME
+            ledger = json.loads(ledger_path.read_text(encoding="utf-8"))
+            ledger["planSha256"] = hashlib.sha256(plan.read_bytes()).hexdigest()
+            ledger_path.write_text(json.dumps(ledger), encoding="utf-8")
+
+            verdict = validate_broll_asset_ledger(
+                ledger_path=ledger_path,
+                source=source,
+                plan_path=plan,
+                protected_start_sec=2.0,
+            )
+            self.assertFalse(verdict["ok"])
+            self.assertIn("source-admission", verdict["reason"])
+
+    def test_source_replacement_during_materialization_never_publishes_ledger(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            work = Path(tmp_dir)
+            source = _write_solid_source(work / "source.mp4", color=(10, 10, 230))
+            plan = work / "plan.json"
+            plan.write_text(
+                json.dumps(
+                    {
+                        "segments": [
+                            {
+                                "start": 0.0,
+                                "end": 2.0,
+                                "action": "keep_regions",
+                                "regions_norm": [
+                                    {"x": 0.1, "y": 0.1, "w": 0.8, "h": 0.8}
+                                ],
+                            }
+                        ]
+                    }
+                ),
+                encoding="utf-8",
+            )
+            _bind_plan_to_source(plan, source)
+            original_materialize = broll_asset_ledger_module._classify_and_materialize
+
+            def replace_after_materialize(*args, **kwargs):
+                original_materialize(*args, **kwargs)
+                _write_solid_source(source, color=(230, 10, 10))
+
+            with mock.patch.object(
+                broll_asset_ledger_module,
+                "_classify_and_materialize",
+                side_effect=replace_after_materialize,
+            ):
+                with self.assertRaisesRegex(RuntimeError, "changed while standalone assets"):
+                    build_broll_asset_ledger(
+                        source=source,
+                        plan_path=plan,
+                        work_dir=work,
+                        protected_start_sec=2.0,
+                    )
+
+            self.assertFalse((work / BROLL_ASSET_LEDGER_NAME).is_file())
 
 
 class InterviewCoderMasterQualityTests(unittest.TestCase):

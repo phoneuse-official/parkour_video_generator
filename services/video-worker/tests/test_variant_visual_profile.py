@@ -22,6 +22,7 @@ from app.variant_visual_profile import (  # noqa: E402
     SOURCE_TRANSFORM_CYCLE,
     STEWIE_SCALE_CYCLE,
     build_variant_visual_profile,
+    generation_recipe_context,
     generation_recipe_snapshot,
     profile_compose_args,
     profile_hard_ad_mode,
@@ -132,6 +133,100 @@ class VariantVisualProfileTests(unittest.TestCase):
             _expected_cycle_index("job:7", "subtitle_template", len(expected_choices))
         ]
         self.assertEqual(actual, expected)
+
+    def test_enabled_flag_without_valid_company_weights_does_not_stamp_recipe(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            missing = Path(tmp_dir) / "missing.json"
+            with mock.patch.dict(
+                os.environ,
+                {
+                    "PARKOURFORGE_USE_FORGE_WEIGHTS": "1",
+                    "FORGE_WEIGHTS_CACHE_PATH": str(missing),
+                },
+                clear=False,
+            ):
+                _reset_generation_weights_cache_for_tests()
+                snapshot = generation_recipe_snapshot("cluely")
+
+        self.assertFalse(snapshot["enabled"])
+        self.assertIsNone(snapshot["weightsVersion"])
+        self.assertEqual(snapshot["dimensions"], [])
+
+    def test_creation_context_freezes_weights_across_cache_rotation(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            cache = Path(tmp_dir) / "generation-weights.json"
+            cache.write_text(
+                json.dumps(
+                    {
+                        "cluely": {
+                            "subtitle_template": {
+                                "signal-yellow": 2.0,
+                                "studio-white": 0.5,
+                            }
+                        }
+                    }
+                ),
+                encoding="utf-8",
+            )
+            with mock.patch.dict(
+                os.environ,
+                {
+                    "PARKOURFORGE_USE_FORGE_WEIGHTS": "1",
+                    "FORGE_WEIGHTS_CACHE_PATH": str(cache),
+                },
+                clear=False,
+            ):
+                _reset_generation_weights_cache_for_tests()
+                first_snapshot, first_payload = generation_recipe_context("cluely")
+                first_picks = [
+                    select_variant_subtitle_template(
+                        "signal-yellow",
+                        index,
+                        f"job:{index}",
+                        "cluely",
+                        generation_weights=first_payload,
+                    )
+                    for index in range(1, 101)
+                ]
+                cache.write_text(
+                    json.dumps(
+                        {
+                            "cluely": {
+                                "subtitle_template": {
+                                    "signal-yellow": 0.5,
+                                    "studio-white": 2.0,
+                                }
+                            }
+                        }
+                    ),
+                    encoding="utf-8",
+                )
+                _reset_generation_weights_cache_for_tests()
+                second_snapshot, second_payload = generation_recipe_context("cluely")
+                frozen_picks = [
+                    select_variant_subtitle_template(
+                        "signal-yellow",
+                        index,
+                        f"job:{index}",
+                        "cluely",
+                        generation_weights=first_payload,
+                    )
+                    for index in range(1, 101)
+                ]
+                second_picks = [
+                    select_variant_subtitle_template(
+                        "signal-yellow",
+                        index,
+                        f"job:{index}",
+                        "cluely",
+                        generation_weights=second_payload,
+                    )
+                    for index in range(1, 101)
+                ]
+
+        self.assertEqual(frozen_picks, first_picks)
+        self.assertNotEqual(second_picks, first_picks)
+        self.assertNotEqual(first_snapshot["weightsVersion"], second_snapshot["weightsVersion"])
 
     def test_first_variants_rotate_visual_dimensions(self) -> None:
         profiles = [

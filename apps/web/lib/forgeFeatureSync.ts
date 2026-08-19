@@ -775,7 +775,15 @@ export async function refreshGenerationWeightsCache(
   }
 }
 
-export type ForgeSyncState = { version: 1; lastUpdatedAt: string | null };
+export const FORGE_FEATURE_SCHEMA_VERSION = 2;
+
+export type ForgeSyncState = {
+  // Keep envelope v1 for rollback compatibility; older releases ignore the
+  // additive featureSchemaVersion field.
+  version: 1;
+  lastUpdatedAt: string | null;
+  featureSchemaVersion: number;
+};
 
 export async function readForgeSyncState(statePath: string): Promise<ForgeSyncState> {
   try {
@@ -787,12 +795,15 @@ export async function readForgeSyncState(statePath: string): Promise<ForgeSyncSt
         return {
           version: 1,
           lastUpdatedAt: typeof record.lastUpdatedAt === "string" ? record.lastUpdatedAt : null,
+          featureSchemaVersion: Number.isSafeInteger(record.featureSchemaVersion)
+            ? Number(record.featureSchemaVersion)
+            : 0,
         };
       }
     }
   } catch {
   }
-  return { version: 1, lastUpdatedAt: null };
+  return { version: 1, lastUpdatedAt: null, featureSchemaVersion: 0 };
 }
 
 export async function writeForgeSyncState(statePath: string, state: ForgeSyncState): Promise<void> {

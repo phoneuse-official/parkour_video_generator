@@ -1,10 +1,14 @@
 import assert from "node:assert/strict";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
 import { describe, it } from "node:test";
 
 import {
   FORGE_MERGE_RPC,
   FORGE_RPC_NOT_INSTALLED_WARNING,
   FORGE_UPSERT_RPC,
+  FORGE_FEATURE_SCHEMA_VERSION,
   artifactFilename,
   buildFeatureRow,
   buildJobIndex,
@@ -20,6 +24,7 @@ import {
   parseCharacterIds,
   parseExclusiveScriptAngle,
   probeForgeRpc,
+  readForgeSyncState,
   resolveSupabaseTarget,
   shouldAdvanceSyncCursor,
   upsertFeatureRows,
@@ -27,6 +32,26 @@ import {
   type ForgeFeatureRow,
   type ForgeJobSourceRow,
 } from "../lib/forgeFeatureSync";
+
+describe("forge sync state schema migration", () => {
+  it("keeps the rollback-readable v1 envelope and requests one backfill for legacy state", async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), "forge-state-"));
+    const statePath = path.join(root, "state.json");
+    try {
+      await writeFile(
+        statePath,
+        JSON.stringify({ version: 1, lastUpdatedAt: "2026-08-01T00:00:00Z" }),
+      );
+      const state = await readForgeSyncState(statePath);
+      assert.equal(state.version, 1);
+      assert.equal(state.lastUpdatedAt, "2026-08-01T00:00:00Z");
+      assert.equal(state.featureSchemaVersion, 0);
+      assert.ok(FORGE_FEATURE_SCHEMA_VERSION > state.featureSchemaVersion);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+});
 
 function exclusiveArtifact(overrides: Partial<ForgeArtifactSourceRow> = {}): ForgeArtifactSourceRow {
   return {

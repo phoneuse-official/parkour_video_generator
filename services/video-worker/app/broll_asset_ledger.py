@@ -2,13 +2,14 @@
 
 The first implementation called this file an asset ledger but only wrote
 preview PNGs; the final compositor still sampled rectangles from the source
-video on every frame.  That produced the same visual language as the old
+video on every frame. That produced the same visual language as the old
 green-screen pipeline: fragments of the source appeared to float over the
 Minecraft plate.  Version 2 creates real, hashed media assets and a bound
 timeline manifest.  The compositor consumes those files directly and never
 needs a green/keyed intermediate for the authored B-roll body. Version 4
 materializes disconnected source regions as independent timeline assets so
-their empty bounding-box gap can never become a large neutral card.
+their empty bounding-box gap can never become a large neutral card. Version 5
+binds the package to the source bytes admitted by the extraction plan.
 """
 
 from __future__ import annotations
@@ -23,7 +24,7 @@ import cv2
 import numpy as np
 
 
-BROLL_ASSET_LEDGER_VERSION = 4
+BROLL_ASSET_LEDGER_VERSION = 5
 BROLL_ASSET_LEDGER_NAME = "broll_asset_ledger.json"
 NEUTRAL_CARD_BGR = (20, 24, 31)
 
@@ -42,6 +43,85 @@ def _sha256(path: Path) -> str:
         for chunk in iter(lambda: handle.read(1024 * 1024), b""):
             digest.update(chunk)
     return digest.hexdigest()
+
+
+def _stable_file_identity(path: Path, *, label: str) -> dict[str, Any]:
+    """Hash one immutable view of a file or fail closed on concurrent writes.
+
+    A path comparison is not a media binding: the file at that path can be
+    replaced after source admission or while the standalone assets are being
+    materialized. Stat both sides of the streaming hash and include inode and
+    change time so an atomic same-path replacement is detected even when byte
+    length and mtime happen to match.
+    """
+
+    try:
+        before = path.stat()
+        digest = _sha256(path)
+        after = path.stat()
+    except OSError as exc:
+        raise RuntimeError(f"{label} is missing or unreadable: {path}") from exc
+    before_identity = (
+        before.st_dev,
+        before.st_ino,
+        before.st_size,
+        before.st_mtime_ns,
+        before.st_ctime_ns,
+    )
+    after_identity = (
+        after.st_dev,
+        after.st_ino,
+        after.st_size,
+        after.st_mtime_ns,
+        after.st_ctime_ns,
+    )
+    if before_identity != after_identity or after.st_size <= 0:
+        raise RuntimeError(f"{label} changed while its content identity was being read.")
+    return {
+        "sha256": digest,
+        "bytes": int(after.st_size),
+        "stat": after_identity,
+    }
+
+
+def stable_broll_source_identity(source: Path) -> dict[str, Any]:
+    """Return the exact source identity used by admission and ledger build."""
+
+    identity = _stable_file_identity(source, label="B-roll source")
+    return {
+        "sourceSha256": identity["sha256"],
+        "sourceBytes": identity["bytes"],
+    }
+
+
+def _plan_source_identity(plan: dict[str, Any]) -> dict[str, Any]:
+    evidence = plan.get("source_admissibility") if isinstance(plan, dict) else None
+    if not isinstance(evidence, dict):
+        raise RuntimeError("B-roll plan is missing source-admission identity evidence.")
+    source_sha = str(evidence.get("sourceSha256") or "").strip().lower()
+    try:
+        source_bytes = int(evidence.get("sourceBytes") or -1)
+    except (TypeError, ValueError) as exc:
+        raise RuntimeError("B-roll plan has malformed source-admission identity evidence.") from exc
+    if (
+        len(source_sha) != 64
+        or any(character not in "0123456789abcdef" for character in source_sha)
+        or source_bytes <= 0
+    ):
+        raise RuntimeError("B-roll plan has malformed source-admission identity evidence.")
+    return {"sourceSha256": source_sha, "sourceBytes": source_bytes}
+
+
+def _same_source_identity(left: dict[str, Any], right: dict[str, Any]) -> bool:
+    try:
+        return bool(
+            str(left.get("sourceSha256") or "").strip().lower()
+            == str(right.get("sourceSha256") or "").strip().lower()
+            and int(left.get("sourceBytes") or -1)
+            == int(right.get("sourceBytes") or -2)
+        )
+    except (TypeError, ValueError):
+        return False
 
 
 def _keeps(row: dict[str, Any]) -> bool:
@@ -432,10 +512,29 @@ def build_broll_asset_ledger(
     plan_path: Path,
     work_dir: Path,
     protected_start_sec: float | None,
+    expected_source_identity: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    plan = json.loads(plan_path.read_text(encoding="utf-8"))
+    source_before = stable_broll_source_identity(source)
+    if expected_source_identity is not None and not _same_source_identity(
+        source_before,
+        expected_source_identity,
+    ):
+        raise RuntimeError(
+            "B-roll source no longer matches the source admitted before extraction."
+        )
+    try:
+        plan_bytes = plan_path.read_bytes()
+        plan = json.loads(plan_bytes)
+    except (OSError, TypeError, ValueError) as exc:
+        raise RuntimeError("B-roll plan is missing or unreadable.") from exc
     if not isinstance(plan, dict):
         raise RuntimeError("B-roll plan is malformed.")
+    plan_source = _plan_source_identity(plan)
+    if not _same_source_identity(source_before, plan_source):
+        raise RuntimeError(
+            "B-roll source does not match the extraction plan's source-admission identity."
+        )
+    plan_sha256 = hashlib.sha256(plan_bytes).hexdigest()
     cap = cv2.VideoCapture(str(source))
     if not cap.isOpened():
         raise RuntimeError(f"Could not open B-roll source: {source}")
@@ -446,6 +545,15 @@ def build_broll_asset_ledger(
         cap.release()
     items = _group_items(_timeline_units(plan, protected_start_sec, frame_width, frame_height))
     _classify_and_materialize(source, items, work_dir / "broll_assets")
+    source_after = stable_broll_source_identity(source)
+    if not _same_source_identity(source_before, source_after):
+        raise RuntimeError("B-roll source changed while standalone assets were materialized.")
+    try:
+        current_plan_bytes = plan_path.read_bytes()
+    except OSError as exc:
+        raise RuntimeError("B-roll plan disappeared while standalone assets were materialized.") from exc
+    if hashlib.sha256(current_plan_bytes).hexdigest() != plan_sha256:
+        raise RuntimeError("B-roll plan changed while standalone assets were materialized.")
     public_items: list[dict[str, Any]] = []
     for item in items:
         public_items.append(
@@ -477,8 +585,10 @@ def build_broll_asset_ledger(
     payload = {
         "version": BROLL_ASSET_LEDGER_VERSION,
         "sourcePath": str(source.resolve()),
+        "sourceSha256": source_before["sourceSha256"],
+        "sourceBytes": source_before["sourceBytes"],
         "planPath": str(plan_path.resolve()),
-        "planSha256": _sha256(plan_path),
+        "planSha256": plan_sha256,
         "protectedHardAdStartSec": (
             round(float(protected_start_sec), 3) if protected_start_sec is not None else None
         ),
@@ -491,8 +601,16 @@ def build_broll_asset_ledger(
     }
     output = work_dir / BROLL_ASSET_LEDGER_NAME
     staged = output.with_suffix(".tmp")
-    staged.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
-    staged.replace(output)
+    try:
+        staged.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+        source_at_publish = stable_broll_source_identity(source)
+        if not _same_source_identity(source_before, source_at_publish):
+            raise RuntimeError("B-roll source changed before the asset ledger was published.")
+        if hashlib.sha256(plan_path.read_bytes()).hexdigest() != plan_sha256:
+            raise RuntimeError("B-roll plan changed before the asset ledger was published.")
+        staged.replace(output)
+    finally:
+        staged.unlink(missing_ok=True)
     return payload
 
 
@@ -518,9 +636,26 @@ def validate_broll_asset_ledger(
             return {"ok": False, "reason": "B-roll asset ledger targets another source."}
         if Path(str(payload.get("planPath") or "")).resolve() != plan_path.resolve():
             return {"ok": False, "reason": "B-roll asset ledger targets another plan."}
-        if str(payload.get("planSha256") or "") != _sha256(plan_path):
+        source_identity = stable_broll_source_identity(source)
+        ledger_source_identity = {
+            "sourceSha256": payload.get("sourceSha256"),
+            "sourceBytes": payload.get("sourceBytes"),
+        }
+        if not _same_source_identity(ledger_source_identity, source_identity):
+            return {"ok": False, "reason": "B-roll asset ledger source hash is stale."}
+        plan_bytes = plan_path.read_bytes()
+        if str(payload.get("planSha256") or "") != hashlib.sha256(plan_bytes).hexdigest():
             return {"ok": False, "reason": "B-roll asset ledger plan hash is stale."}
-    except OSError:
+        plan = json.loads(plan_bytes)
+        if not isinstance(plan, dict) or not _same_source_identity(
+            _plan_source_identity(plan),
+            source_identity,
+        ):
+            return {
+                "ok": False,
+                "reason": "B-roll asset ledger source-admission binding is stale.",
+            }
+    except (OSError, RuntimeError, TypeError, ValueError):
         return {"ok": False, "reason": "B-roll asset ledger binding is invalid."}
     if abs(_finite(payload.get("protectedHardAdStartSec"), -1.0) - protected_start_sec) > 0.05:
         return {"ok": False, "reason": "B-roll asset ledger hard-ad boundary is stale."}
@@ -660,6 +795,7 @@ def validate_authoritative_speaker_compose_debug(
 __all__ = [
     "BROLL_ASSET_LEDGER_NAME",
     "build_broll_asset_ledger",
+    "stable_broll_source_identity",
     "validate_authoritative_speaker_compose_debug",
     "validate_broll_asset_ledger",
     "validate_standalone_broll_compose_debug",

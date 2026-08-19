@@ -8,7 +8,7 @@ import json
 import math
 from pathlib import Path
 
-from app.negative_profile import load_negative_profile
+from app.negative_profile import load_negative_profile, require_negative_profile
 from app.hard_ad_qa_scope import is_creator_identity_issue, scope_creator_identity_payload
 from app.subtitle_passthrough_scope import load_subtitle_passthrough_windows, scope_subtitle_payload
 
@@ -18,6 +18,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--full-plan", required=True)
     parser.add_argument("--qa", required=True)
     parser.add_argument("--output", required=True)
+    parser.add_argument("--original")
     parser.add_argument("--negative-profile")
     parser.add_argument("--hard-ad-start-sec", type=float)
     parser.add_argument("--subtitle-passthrough-windows")
@@ -212,6 +213,11 @@ def clone_segment(
     action_now = str(cloned.get("action") or "full_green")
     if action_now == "full_green":
         cloned["regions_keyframes"] = []
+        if action == "full_green" and "qa repair" in reason_suffix.casefold():
+            cloned["source_admissibility_seed_blocked"] = True
+            cloned["source_admissibility_seed_block_reason"] = (
+                "subtractive full-video QA repair"
+            )
     else:
         if keyframes is not None:
             cloned["regions_keyframes"] = keyframes
@@ -365,6 +371,10 @@ def repaired_frame_row(
         repaired["action"] = "full_green"
         repaired["regions_norm"] = []
         repaired["bbox_norm"] = None
+        repaired["source_admissibility_seed_blocked"] = True
+        repaired["source_admissibility_seed_block_reason"] = (
+            "subtractive full-video QA repair"
+        )
     elif action in {"adjust_regions", "keep_regions"}:
         regions = suggested_regions_at(issue, target_time)
         if not regions:
@@ -428,6 +438,7 @@ def main() -> int:
     qa_path = Path(args.qa)
     output_path = Path(args.output)
     negative_profile_path = Path(args.negative_profile) if args.negative_profile else None
+    original_path = Path(args.original) if getattr(args, "original", None) else None
 
     full_plan = json.loads(full_plan_path.read_text(encoding="utf-8"))
     qa_payload = scope_creator_identity_payload(
@@ -451,7 +462,19 @@ def main() -> int:
             float(issue.get("start", 0.0)),
         ),
     )
-    negative_profile = load_negative_profile(negative_profile_path)
+    if negative_profile_path is not None:
+        if original_path is None:
+            raise RuntimeError(
+                "--original is required when --negative-profile is supplied; "
+                "refusing an unbound destructive profile repair."
+            )
+        negative_profile = require_negative_profile(
+            negative_profile_path,
+            source_path=original_path,
+            purpose="full-video QA repair",
+        )
+    else:
+        negative_profile = load_negative_profile(None)
     subtitle_tracks = list(negative_profile.get("subtitle_tracks") or [])
     character_tracks = list(negative_profile.get("character_tracks") or [])
     frame_rows = [row for row in list(full_plan.get("frames") or []) if isinstance(row, dict)]
@@ -660,6 +683,10 @@ def main() -> int:
             target["action"] = suggested_action
         if target["action"] == "full_green":
             target["regions_keyframes"] = []
+            target["source_admissibility_seed_blocked"] = True
+            target["source_admissibility_seed_block_reason"] = (
+                "subtractive full-video QA repair"
+            )
         elif suggested_keyframes:
             target["regions_keyframes"] = suggested_keyframes
         target["reason"] = f"{target.get('reason', '')} | qa repair: {issue.get('description', '')}".strip(" |")

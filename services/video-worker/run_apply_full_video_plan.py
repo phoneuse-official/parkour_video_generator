@@ -56,6 +56,12 @@ def main() -> int:
                 "bbox_norm": bbox_from_regions(regions),
                 "notes": str(row.get("notes") or row.get("reason") or ""),
                 "safe_fallback": str(row.get("safe_fallback") or ""),
+                "source_admissibility_seed_blocked": (
+                    row.get("source_admissibility_seed_blocked") is True
+                ),
+                "source_admissibility_seed_block_reason": str(
+                    row.get("source_admissibility_seed_block_reason") or ""
+                ),
             }
     else:
         for segment in segments:
@@ -73,6 +79,12 @@ def main() -> int:
                     "bbox_norm": None,
                     "notes": reason,
                     "safe_fallback": str(segment.get("safe_fallback") or ""),
+                    "source_admissibility_seed_blocked": (
+                        segment.get("source_admissibility_seed_blocked") is True
+                    ),
+                    "source_admissibility_seed_block_reason": str(
+                        segment.get("source_admissibility_seed_block_reason") or ""
+                    ),
                 }
                 rows_by_time[end] = {
                     "time_sec": end,
@@ -82,6 +94,12 @@ def main() -> int:
                     "bbox_norm": None,
                     "notes": reason,
                     "safe_fallback": str(segment.get("safe_fallback") or ""),
+                    "source_admissibility_seed_blocked": (
+                        segment.get("source_admissibility_seed_blocked") is True
+                    ),
+                    "source_admissibility_seed_block_reason": str(
+                        segment.get("source_admissibility_seed_block_reason") or ""
+                    ),
                 }
                 continue
 
@@ -98,6 +116,12 @@ def main() -> int:
                     "bbox_norm": bbox,
                     "notes": reason,
                     "safe_fallback": str(segment.get("safe_fallback") or ""),
+                    "source_admissibility_seed_blocked": (
+                        segment.get("source_admissibility_seed_blocked") is True
+                    ),
+                    "source_admissibility_seed_block_reason": str(
+                        segment.get("source_admissibility_seed_block_reason") or ""
+                    ),
                 }
             rows_by_time.setdefault(
                 end,

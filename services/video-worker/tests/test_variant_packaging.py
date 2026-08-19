@@ -68,6 +68,36 @@ class VariantCharacterMirrorTests(unittest.TestCase):
                     str(source),
                 )
 
+    def test_render_profile_replays_persisted_generation_recipe(self) -> None:
+        recipe = {
+            "enabled": True,
+            "weightsVersion": "frozen-version",
+            "companyId": "cluely",
+            "dimensions": ["subtitle_template", "subtitle_position"],
+        }
+        row = {
+            "parent_job_id": "job_parent",
+            "variant_index": 4,
+            "selected_character_ids": json.dumps(["stewie_clean", "peter_cluely"]),
+            "subtitle_template_id": "studio-white",
+            "subtitle_position": "safe",
+            "company_id": "cluely",
+            "contract_json": json.dumps({"remixRecipe": recipe}),
+        }
+
+        with mock.patch(
+            "app.variant_visual_profile.generation_recipe_snapshot",
+            return_value={
+                "enabled": True,
+                "weightsVersion": "new-live-version",
+                "companyId": "cluely",
+                "dimensions": ["subtitle_template"],
+            },
+        ):
+            profile = pipeline.variant_visual_profile_for_row("job_variant", row)
+
+        self.assertEqual(profile["generation_recipe"], recipe)
+
     def test_branded_peter_stays_left_and_unmirrored_for_every_variant_seed(self) -> None:
         for parent_job_id, peter_id in (
             ("job_9ffe1e01", "peter_interviewcoder"),

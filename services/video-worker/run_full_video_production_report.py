@@ -159,6 +159,8 @@ def main() -> int:
             [
                 PYTHON,
                 script("run_apply_full_video_qa_repairs.py"),
+                "--original",
+                str(original),
                 "--full-plan",
                 str(plan_v1_path),
                 "--qa",

@@ -11,6 +11,18 @@ WORKER_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(WORKER_ROOT))
 
 from app import db
+from app.remix_delivery_evidence import RemixDeliveryVerdict
+
+
+def _deliver_all(_master, children):
+    return {
+        str(child["id"]): RemixDeliveryVerdict(
+            state="deliverable",
+            reason="authoritative_artifact_ready",
+            artifact_id=f"remix-version:{'a' * 64}",
+        )
+        for child in children
+    }
 
 
 class RemixProductionContractAcceptanceTests(unittest.TestCase):
@@ -37,7 +49,11 @@ class RemixProductionContractAcceptanceTests(unittest.TestCase):
             "source_label": "@source",
             "poster_seed": job_id,
             "credits_cost": 0,
-            "selected_character_ids": "[]",
+            "selected_character_ids": (
+                '["stewie_clean", "peter_cluely"]'
+                if company_id == "cluely"
+                else '["stewie_clean", "peter_interviewcoder"]'
+            ),
             "subtitle_template_id": "signal-yellow",
             "subtitle_position": "safe",
             "resolution": "1080x1920",
@@ -46,12 +62,18 @@ class RemixProductionContractAcceptanceTests(unittest.TestCase):
             "pipeline": "remix",
             "company_id": company_id,
             "batch_day_key": day,
+            "delivery_root_id": f"daily-remix:{day}:{company_id}",
         }
 
     def test_eight_staged_packs_converge_to_520_successes_after_failure(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             database = Path(tmp_dir) / "remix-contract.sqlite"
-            with mock.patch.object(db, "DB_PATH", database):
+            with (
+                mock.patch.object(db, "DB_PATH", database),
+                mock.patch.object(
+                    db, "remix_delivery_verdicts", side_effect=_deliver_all
+                ),
+            ):
                 db.init_db()
                 started = time.perf_counter()
                 for pack_index in range(1, 9):

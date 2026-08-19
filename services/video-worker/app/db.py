@@ -13,6 +13,14 @@ from typing import Any, Callable
 
 from .config import CREDIT_PACKS, DB_PATH, DEFAULT_USER, RUNTIME_DIR
 from .remix_failure import remix_failure_record
+from .remix_lineage_contract import (
+    DailyRemixContractError,
+    daily_remix_child_contract_mismatch,
+    daily_remix_master_contract,
+    parse_daily_remix_request_key,
+    row_is_daily_remix_namespace_owned,
+)
+from .remix_delivery_evidence import remix_delivery_verdicts
 
 
 DB_LOCK = threading.RLock()
@@ -991,6 +999,15 @@ def get_job_row(job_id: str) -> sqlite3.Row | None:
         return conn.execute("SELECT * FROM jobs WHERE id = ?", (job_id,)).fetchone()
 
 
+def job_has_children(job_id: str) -> bool:
+    with connect() as conn:
+        row = conn.execute(
+            "SELECT 1 FROM jobs WHERE parent_job_id = ? LIMIT 1",
+            (str(job_id),),
+        ).fetchone()
+    return row is not None
+
+
 def get_remix_job_row_by_request_key(request_key: str) -> sqlite3.Row | None:
     clean_key = str(request_key or "").strip()
     if not clean_key:
@@ -1045,7 +1062,10 @@ def list_batch_variant_status_rows(
     with connect() as conn:
         return conn.execute(
             f"""
-            SELECT id, status, phase, error_message, variant_index, updated_at
+            SELECT id, status, phase, error_message, variant_index, updated_at,
+                   parent_job_id, pipeline, project_mode, company_id,
+                   batch_day_key, selected_character_ids, hard_ad_id,
+                   delivery_root_id
             FROM jobs
             WHERE parent_job_id = ?
               AND variant_index IS NOT NULL
@@ -1057,18 +1077,71 @@ def list_batch_variant_status_rows(
 
 
 def list_daily_remix_pack_manifests(start_day: str) -> list[dict[str, Any]]:
-    """Project daily master lineages into delivery-oriented pack manifests."""
+    """Project daily master lineages into delivery-oriented pack manifests.
+
+    A terminal Worker row is not itself a delivered success. ``completed`` and
+    ``ready`` are backed by a real immutable MP4, its ``remix:<jobId>`` alias,
+    authoritative artifact QA, and the persisted Peter/hard-ad contract.
+    ``terminalCompleted`` remains visible so artifact-sync/QA convergence can
+    be distinguished from render failures without creating paid replacements.
+    """
 
     attempts: list[dict[str, Any]] = []
     for master in list_daily_remix_job_rows(start_day):
         master_id = str(master["id"])
         children = list_batch_variant_status_rows(master_id)
+        contract_mismatches: list[dict[str, str]] = []
+        try:
+            daily_remix_master_contract(master)
+        except DailyRemixContractError as exc:
+            contract_mismatches.append({"jobId": master_id, "reason": str(exc)})
+        contract_mismatches.extend([
+            {
+                "jobId": str(child["id"]),
+                "reason": mismatch,
+            }
+            for child in children
+            if (mismatch := daily_remix_child_contract_mismatch(master, child)) is not None
+        ])
+        invalid_ids = {str(item["jobId"]) for item in contract_mismatches}
+        valid_children = [child for child in children if str(child["id"]) not in invalid_ids]
         counts = {
             status: sum(_status == status for _status in [
-                str(row["status"] or "").upper() for row in children
+                str(row["status"] or "").upper() for row in valid_children
             ])
             for status in ("COMPLETED", "QUEUED", "PROCESSING", "PAUSED", "FAILED", "CANCELLED")
         }
+        terminal_completed_children = [
+            child
+            for child in valid_children
+            if str(child["status"] or "").upper() == "COMPLETED"
+        ]
+        delivery_verdicts = remix_delivery_verdicts(
+            master, terminal_completed_children
+        )
+        deliverable_completed = sum(
+            verdict.deliverable for verdict in delivery_verdicts.values()
+        )
+        delivery_pending = sum(
+            verdict.state == "pending" for verdict in delivery_verdicts.values()
+        )
+        delivery_rejected = sum(
+            verdict.state == "rejected" for verdict in delivery_verdicts.values()
+        )
+        delivery_evidence = [
+            {
+                "jobId": job_id,
+                "state": verdict.state,
+                "reason": verdict.reason,
+                **(
+                    {"artifactId": verdict.artifact_id}
+                    if verdict.artifact_id
+                    else {}
+                ),
+            }
+            for job_id, verdict in sorted(delivery_verdicts.items())
+            if not verdict.deliverable
+        ]
         master_status = str(master["status"] or "").upper()
         failure_fingerprints: dict[str, int] = {}
         for child in children:
@@ -1094,10 +1167,18 @@ def list_daily_remix_pack_manifests(start_day: str) -> list[dict[str, Any]]:
         fanout_state = str(master["fanout_state"] or "")
         if master_status != "COMPLETED":
             status = f"master_{master_status.casefold()}"
-        elif fanout_state == FANOUT_STATE_BLOCKED:
+        elif fanout_state == FANOUT_STATE_BLOCKED or contract_mismatches:
+            status = FANOUT_STATE_BLOCKED
+        elif target > 0 and deliverable_completed >= target:
+            status = FANOUT_STATE_READY
+        elif delivery_rejected:
+            # A proven artifact/identity contradiction is actionable delivery
+            # failure even while other variants are still rendering. This is
+            # telemetry-only: replacement allocation continues to use Worker
+            # terminal outcomes, so no paid render is authorized here.
             status = FANOUT_STATE_BLOCKED
         elif target > 0 and counts["COMPLETED"] >= target:
-            status = FANOUT_STATE_READY
+            status = "delivery_pending"
         elif canary > 0 and len(children) <= canary:
             status = FANOUT_STATE_CANARY
         elif children:
@@ -1105,12 +1186,18 @@ def list_daily_remix_pack_manifests(start_day: str) -> list[dict[str, Any]]:
         else:
             status = "awaiting_fanout"
         request_key = str(master["request_key"] or "")
-        replacement_match = re.search(r":replacement:(\d+)$", request_key)
-        attempt = int(replacement_match.group(1)) if replacement_match else 0
-        obligation_key = re.sub(r":replacement:\d+$", "", request_key)
+        identity = parse_daily_remix_request_key(request_key)
+        attempt = identity.attempt if identity is not None else 0
+        obligation_key = identity.obligation_key if identity is not None else request_key
+        blocked_reason = str(master["fanout_blocked_reason"] or "").strip()
+        if status == FANOUT_STATE_BLOCKED and not blocked_reason:
+            if contract_mismatches:
+                blocked_reason = "lineage_contract_mismatch"
+            elif delivery_rejected:
+                blocked_reason = "delivery_evidence_rejected"
         attempts.append(
             {
-                "manifestVersion": 1,
+                "manifestVersion": 2,
                 "packId": f"remix:{master_id}",
                 "masterId": master_id,
                 "day": str(master["batch_day_key"] or ""),
@@ -1122,16 +1209,33 @@ def list_daily_remix_pack_manifests(start_day: str) -> list[dict[str, Any]]:
                 "canaryTarget": canary,
                 "status": status,
                 "fanoutState": fanout_state or None,
-                "blockedReason": str(master["fanout_blocked_reason"] or "") or None,
+                "blockedReason": blocked_reason or None,
+                "contractMismatches": contract_mismatches,
                 "failureFingerprints": failure_fingerprints,
                 "attempts": len(children),
-                "completed": counts["COMPLETED"],
+                # ``completed`` is intentionally the compatibility name for
+                # *deliverable* success. Callers that need render-terminal
+                # progress use the explicit terminalCompleted projection.
+                "completed": deliverable_completed,
+                "terminalCompleted": counts["COMPLETED"],
+                "deliverableCompleted": deliverable_completed,
+                "deliveryPending": delivery_pending,
+                "deliveryRejected": delivery_rejected,
+                "deliveryEvidence": delivery_evidence,
                 "queued": counts["QUEUED"],
                 "processing": counts["PROCESSING"],
                 "paused": counts["PAUSED"],
                 "failed": counts["FAILED"],
                 "cancelled": counts["CANCELLED"],
-                "successDeficit": max(0, target - counts["COMPLETED"]),
+                "renderSuccessDeficit": max(0, target - counts["COMPLETED"]),
+                # Paid replacement allocation is driven only by terminal job
+                # outcomes. Registry sync/QA lag is delivery debt, never a
+                # signal to regenerate already-rendered bytes.
+                "replacementSuccessDeficit": max(
+                    0, target - counts["COMPLETED"]
+                ),
+                "deliverySuccessDeficit": max(0, target - deliverable_completed),
+                "successDeficit": max(0, target - deliverable_completed),
                 "attemptBudgetRemaining": max(0, target * 2 - len(children)) if target else 0,
                 "ready": status == FANOUT_STATE_READY,
             }
@@ -1217,6 +1321,73 @@ def insert_job(payload: dict[str, Any]) -> None:
         conn.execute(JOB_INSERT_SQL, _job_insert_params(payload))
 
 
+def begin_childless_job_repair(
+    job_id: str,
+    *,
+    fix_state_json: str,
+) -> str:
+    """Atomically reserve a master for repair before any child can fan out."""
+
+    with connect() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        row = conn.execute("SELECT * FROM jobs WHERE id = ?", (job_id,)).fetchone()
+        if row is None:
+            raise ValueError("Job not found.")
+        status = str(row["status"] or "")
+        if status not in {"COMPLETED", "FAILED"}:
+            raise ValueError("Only completed or failed jobs can enter B-roll repair.")
+        child_count = int(
+            conn.execute(
+                "SELECT COUNT(*) FROM jobs WHERE parent_job_id = ?",
+                (job_id,),
+            ).fetchone()[0]
+        )
+        if child_count:
+            raise ValueError(
+                "This master already has Variant children; repair requires a new master lineage."
+            )
+        conn.execute(
+            """
+            UPDATE jobs
+            SET status = 'PROCESSING', phase = 'B-roll repair',
+                fix_state_json = ?, error_message = NULL, updated_at = ?
+            WHERE id = ?
+            """,
+            (fix_state_json, now_iso(), job_id),
+        )
+        return status
+
+
+def _daily_lineage_contract_error(parent: Any, children: list[Any]) -> str | None:
+    if not row_is_daily_remix_namespace_owned(parent):
+        return None
+    try:
+        daily_remix_master_contract(parent)
+    except DailyRemixContractError as exc:
+        return f"lineage_contract_mismatch:{parent['id']}:{exc}"
+    for child in children:
+        mismatch = daily_remix_child_contract_mismatch(parent, child)
+        if mismatch is not None:
+            return f"lineage_contract_mismatch:{child['id']}:{mismatch}"
+    return None
+
+
+def _block_variant_lineage_in_conn(
+    conn: sqlite3.Connection,
+    *,
+    parent_job_id: str,
+    reason: str,
+) -> None:
+    conn.execute(
+        """
+        UPDATE jobs
+        SET fanout_state = ?, fanout_blocked_reason = ?, updated_at = ?
+        WHERE id = ?
+        """,
+        (FANOUT_STATE_BLOCKED, str(reason), now_iso(), parent_job_id),
+    )
+
+
 def insert_batch_variant_jobs(
     parent_job_id: str,
     count: int,
@@ -1246,7 +1417,7 @@ def insert_batch_variant_jobs(
     with connect() as conn:
         conn.execute("BEGIN IMMEDIATE")
         parent = conn.execute(
-            "SELECT status FROM jobs WHERE id = ?",
+            "SELECT * FROM jobs WHERE id = ?",
             (parent_job_id,),
         ).fetchone()
         if parent is None:
@@ -1256,7 +1427,7 @@ def insert_batch_variant_jobs(
 
         existing_rows = conn.execute(
             """
-            SELECT variant_index
+            SELECT *
             FROM jobs
             WHERE parent_job_id = ?
             ORDER BY variant_index
@@ -1274,6 +1445,23 @@ def insert_batch_variant_jobs(
             if desired_total is not None
             else requested
         )
+        contract_error = _daily_lineage_contract_error(parent, list(existing_rows))
+        if contract_error is not None:
+            _block_variant_lineage_in_conn(
+                conn,
+                parent_job_id=parent_job_id,
+                reason=contract_error,
+            )
+            return {
+                "created": [],
+                "count": 0,
+                "existingCount": existing_count,
+                "totalCount": existing_count,
+                "targetTotal": desired_total,
+                "targetSatisfied": False,
+                "fanoutState": FANOUT_STATE_BLOCKED,
+                "blockedReason": contract_error,
+            }
         start_index = (max(existing_indexes) if existing_indexes else 0) + 1
         created: list[dict[str, Any]] = []
         for offset in range(create_count):
@@ -1281,8 +1469,27 @@ def insert_batch_variant_jobs(
             payload = payload_factory(variant_index)
             payload["parent_job_id"] = parent_job_id
             payload["variant_index"] = variant_index
-            conn.execute(JOB_INSERT_SQL, _job_insert_params(payload))
             created.append(payload)
+
+        generated_contract_error = _daily_lineage_contract_error(parent, created)
+        if generated_contract_error is not None:
+            _block_variant_lineage_in_conn(
+                conn,
+                parent_job_id=parent_job_id,
+                reason=generated_contract_error,
+            )
+            return {
+                "created": [],
+                "count": 0,
+                "existingCount": existing_count,
+                "totalCount": existing_count,
+                "targetTotal": desired_total,
+                "targetSatisfied": False,
+                "fanoutState": FANOUT_STATE_BLOCKED,
+                "blockedReason": generated_contract_error,
+            }
+        for payload in created:
+            conn.execute(JOB_INSERT_SQL, _job_insert_params(payload))
 
         total_after = existing_count + len(created)
         target_satisfied = desired_total is not None and total_after >= desired_total
@@ -1302,6 +1509,8 @@ def insert_batch_variant_jobs(
             "totalCount": total_after,
             "targetTotal": desired_total,
             "targetSatisfied": target_satisfied,
+            "fanoutState": str(completed_fanout_state) if created or target_satisfied else None,
+            "blockedReason": None,
         }
 
 
@@ -1326,7 +1535,7 @@ def insert_batch_variant_replacement_jobs(
     with connect() as conn:
         conn.execute("BEGIN IMMEDIATE")
         parent = conn.execute(
-            "SELECT status FROM jobs WHERE id = ?",
+            "SELECT * FROM jobs WHERE id = ?",
             (parent_job_id,),
         ).fetchone()
         if parent is None:
@@ -1335,13 +1544,46 @@ def insert_batch_variant_replacement_jobs(
             raise ValueError("Only completed jobs can be batch-varied.")
         rows = conn.execute(
             """
-            SELECT status, variant_index
+            SELECT *
             FROM jobs
             WHERE parent_job_id = ?
             ORDER BY variant_index ASC
             """,
             (parent_job_id,),
         ).fetchall()
+        contract_error = _daily_lineage_contract_error(parent, list(rows))
+        if contract_error is not None:
+            valid_rows = [
+                row
+                for row in rows
+                if daily_remix_child_contract_mismatch(parent, row) is None
+            ]
+            valid_completed = sum(
+                str(row["status"] or "").upper() == "COMPLETED"
+                for row in valid_rows
+            )
+            valid_viable = sum(
+                str(row["status"] or "").upper() in viable_statuses
+                for row in valid_rows
+            )
+            _block_variant_lineage_in_conn(
+                conn,
+                parent_job_id=parent_job_id,
+                reason=contract_error,
+            )
+            return {
+                "created": [],
+                "count": 0,
+                "existingCount": len(rows),
+                "totalCount": len(rows),
+                "targetTotal": target,
+                "targetSatisfied": False,
+                "completedCount": valid_completed,
+                "viableCount": valid_viable,
+                "budgetExhausted": False,
+                "fanoutState": FANOUT_STATE_BLOCKED,
+                "blockedReason": contract_error,
+            }
         completed = sum(str(row["status"] or "").upper() == "COMPLETED" for row in rows)
         viable = sum(str(row["status"] or "").upper() in viable_statuses for row in rows)
         deficit = max(0, target - viable)
@@ -1359,8 +1601,30 @@ def insert_batch_variant_replacement_jobs(
             payload = payload_factory(variant_index)
             payload["parent_job_id"] = parent_job_id
             payload["variant_index"] = variant_index
-            conn.execute(JOB_INSERT_SQL, _job_insert_params(payload))
             created.append(payload)
+
+        generated_contract_error = _daily_lineage_contract_error(parent, created)
+        if generated_contract_error is not None:
+            _block_variant_lineage_in_conn(
+                conn,
+                parent_job_id=parent_job_id,
+                reason=generated_contract_error,
+            )
+            return {
+                "created": [],
+                "count": 0,
+                "existingCount": len(rows),
+                "totalCount": len(rows),
+                "targetTotal": target,
+                "targetSatisfied": False,
+                "completedCount": completed,
+                "viableCount": viable,
+                "budgetExhausted": False,
+                "fanoutState": FANOUT_STATE_BLOCKED,
+                "blockedReason": generated_contract_error,
+            }
+        for payload in created:
+            conn.execute(JOB_INSERT_SQL, _job_insert_params(payload))
 
         viable_after = viable + len(created)
         ready = completed >= target
@@ -1745,6 +2009,7 @@ def update_job_progress_if_processing(
     provenance_json: str | None = None,
     generate_post_intent: bool | None = None,
     batch_day_key: str | None = None,
+    preserve_remote_finalization: bool = False,
 ) -> bool:
     """Single-statement progress write guarded on status = PROCESSING (A4).
 
@@ -1780,10 +2045,119 @@ def update_job_progress_if_processing(
     if batch_day_key:
         sets.append("batch_day_key = ?")
         params.append(str(batch_day_key))
+    finalize_predicate = (
+        " AND NOT (COALESCE(pipeline, 'remix') = 'remix' "
+        "AND (phase = 'Appending Hard Ad' OR phase LIKE 'Remote finalize%'))"
+        if preserve_remote_finalization
+        else ""
+    )
     with connect() as conn:
         result = conn.execute(
-            f"UPDATE jobs SET {', '.join(sets)} WHERE id = ? AND status = 'PROCESSING'",
+            f"UPDATE jobs SET {', '.join(sets)} "
+            f"WHERE id = ? AND status = 'PROCESSING'{finalize_predicate}",
             (*params, job_id),
+        )
+        return int(result.rowcount or 0) == 1
+
+
+def begin_remote_remix_finalization(job_id: str, *, phase: str) -> bool:
+    """Claim finalization without reviving a terminal or paused Remix job."""
+
+    with connect() as conn:
+        result = conn.execute(
+            """
+            UPDATE jobs
+            SET phase = ?, progress = 99, error_message = NULL,
+                final_path = NULL, preview_url = NULL, updated_at = ?
+            WHERE id = ?
+              AND status = 'PROCESSING'
+              AND COALESCE(pipeline, 'remix') = 'remix'
+            """,
+            (str(phase), now_iso(), job_id),
+        )
+        return int(result.rowcount or 0) == 1
+
+
+def complete_remote_remix_finalization(
+    job_id: str,
+    *,
+    phase: str,
+    final_path: str,
+    work_dir: str,
+    preview_url: str,
+    original_path: str | None = None,
+    contamination_manifest_path: str | None = None,
+) -> bool:
+    """Publish a remote Remix result only while its finalize lease is live."""
+
+    sets = [
+        "status = 'COMPLETED'",
+        "phase = ?",
+        "progress = 100",
+        "final_path = ?",
+        "work_dir = ?",
+        "preview_url = ?",
+        "error_message = NULL",
+        "updated_at = ?",
+    ]
+    params: list[Any] = [
+        str(phase),
+        str(final_path),
+        str(work_dir),
+        str(preview_url),
+        now_iso(),
+    ]
+    if original_path is not None:
+        sets.append("original_path = ?")
+        params.append(str(original_path))
+    if contamination_manifest_path is not None:
+        sets.append("contamination_manifest_path = ?")
+        params.append(str(contamination_manifest_path))
+    with connect() as conn:
+        result = conn.execute(
+            f"""
+            UPDATE jobs
+            SET {', '.join(sets)}
+            WHERE id = ?
+              AND status = 'PROCESSING'
+              AND COALESCE(pipeline, 'remix') = 'remix'
+              AND (phase = 'Appending Hard Ad' OR phase LIKE 'Remote finalize%')
+            """,
+            (*params, job_id),
+        )
+        return int(result.rowcount or 0) == 1
+
+
+def fail_remote_remix_if_processing(
+    job_id: str,
+    *,
+    phase: str,
+    error: str,
+    finalizing_only: bool = False,
+) -> bool:
+    """Terminal CAS for remote Remix failure reports.
+
+    Normal worker failures cannot interrupt a finalizer that already owns the
+    job. Finalizer validation failures use ``finalizing_only`` so they cannot
+    overwrite a concurrent operator pause.
+    """
+
+    phase_predicate = (
+        "AND (phase = 'Appending Hard Ad' OR phase LIKE 'Remote finalize%')"
+        if finalizing_only
+        else "AND phase != 'Appending Hard Ad' AND phase NOT LIKE 'Remote finalize%'"
+    )
+    with connect() as conn:
+        result = conn.execute(
+            f"""
+            UPDATE jobs
+            SET status = 'FAILED', phase = ?, error_message = ?, updated_at = ?
+            WHERE id = ?
+              AND status = 'PROCESSING'
+              AND COALESCE(pipeline, 'remix') = 'remix'
+              {phase_predicate}
+            """,
+            (str(phase), str(error)[:4000], now_iso(), job_id),
         )
         return int(result.rowcount or 0) == 1
 

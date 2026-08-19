@@ -18,6 +18,12 @@ from pathlib import Path
 import cv2
 import numpy as np
 
+WORKER_ROOT = Path(__file__).resolve().parents[2] / "services" / "video-worker"
+if str(WORKER_ROOT) not in sys.path:
+    sys.path.insert(0, str(WORKER_ROOT))
+
+from app.negative_profile import require_negative_profile
+
 from material_window_refiner import bbox_to_pixels, is_false_positive_window, resolve_material_window
 from plan_action_utils import action_uses_refiner, bbox_for_action, is_keep_action, merged_keep_action
 from source_mask_provider import RequiredSourceMaskMissing, SourceMaskProvider
@@ -3571,6 +3577,13 @@ def composite_from_plan(
 
 def main() -> int:
     args = parse_args()
+    negative_profile: dict[str, object] | None = None
+    if args.negative_profile:
+        negative_profile = require_negative_profile(
+            Path(args.negative_profile),
+            source_path=Path(args.original),
+            purpose="Minecraft compositor",
+        )
     original_meta = ffprobe_json(args.original)
     case_meta = ffprobe_json(args.case_only)
     bg_meta = ffprobe_json(args.minecraft)
@@ -3622,10 +3635,6 @@ def main() -> int:
     mask_provider: SourceMaskProvider | None = None
     if args.mask_manifest:
         mask_provider = SourceMaskProvider(args.mask_manifest)
-    negative_profile: dict[str, object] | None = None
-    if args.negative_profile:
-        negative_profile = json.loads(Path(args.negative_profile).read_text(encoding="utf-8"))
-
     character_layout = str(args.character_layout or "normal")
     character_scale = max(0.2, float(args.character_scale or 1.0))
     stewie_scale = max(0.2, float(args.stewie_scale or 1.0))

@@ -418,6 +418,71 @@ class RemoteWorkerCompletionApiTests(unittest.TestCase):
             row.update(patch)
             row["updated_at"] = pipeline.now_iso()
 
+        def begin_finalization(_job_id: str, *, phase: str) -> bool:
+            if row.get("status") != "PROCESSING":
+                return False
+            update_job(
+                _job_id,
+                {
+                    "phase": phase,
+                    "progress": 99,
+                    "error_message": None,
+                    "final_path": None,
+                    "preview_url": None,
+                },
+            )
+            return True
+
+        def update_progress(_job_id: str, *, phase: str, progress: int) -> bool:
+            if row.get("status") != "PROCESSING":
+                return False
+            update_job(_job_id, {"phase": phase, "progress": progress})
+            return True
+
+        def complete_finalization(
+            _job_id: str,
+            *,
+            phase: str,
+            final_path: str,
+            work_dir: str,
+            preview_url: str,
+            original_path: str | None = None,
+            contamination_manifest_path: str | None = None,
+        ) -> bool:
+            if row.get("status") != "PROCESSING":
+                return False
+            patch: dict[str, object] = {
+                "status": "COMPLETED",
+                "phase": phase,
+                "progress": 100,
+                "final_path": final_path,
+                "work_dir": work_dir,
+                "preview_url": preview_url,
+                "error_message": None,
+            }
+            if original_path is not None:
+                patch["original_path"] = original_path
+            if contamination_manifest_path is not None:
+                patch["contamination_manifest_path"] = contamination_manifest_path
+            update_job(_job_id, patch)
+            return True
+
+        def fail_finalization(
+            _job_id: str,
+            *,
+            phase: str,
+            error: str,
+            finalizing_only: bool = False,
+        ) -> bool:
+            del finalizing_only
+            if row.get("status") != "PROCESSING":
+                return False
+            update_job(
+                _job_id,
+                {"status": "FAILED", "phase": phase, "error_message": error},
+            )
+            return True
+
         with mock.patch.dict(
             os.environ,
             {
@@ -430,6 +495,24 @@ class RemoteWorkerCompletionApiTests(unittest.TestCase):
             worker_main, "_worker_uploaded_path", side_effect=uploaded_path
         ), mock.patch.object(
             worker_main, "update_job", side_effect=update_job
+        ), mock.patch.object(
+            worker_main,
+            "begin_remote_remix_finalization",
+            side_effect=begin_finalization,
+        ), mock.patch.object(
+            worker_main,
+            "update_job_progress_if_processing",
+            side_effect=update_progress,
+        ), mock.patch.object(
+            worker_main,
+            "complete_remote_remix_finalization",
+            side_effect=complete_finalization,
+        ), mock.patch.object(
+            worker_main,
+            "fail_remote_remix_if_processing",
+            side_effect=fail_finalization,
+        ), mock.patch.object(
+            worker_main, "refund_failed_job_credits"
         ), mock.patch.object(
             worker_main, "JOBS_DIR", jobs_dir
         ), mock.patch.object(

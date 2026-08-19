@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import sys
@@ -16,6 +17,7 @@ WORKER_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(WORKER_ROOT))
 
 import run_full_video_final_qa as final_qa  # noqa: E402
+from app.remix_source_admissibility import normalize_source_admissibility  # noqa: E402
 
 
 def write_solid_video(path: Path, color_bgr: tuple[int, int, int], frames: int = 4) -> None:
@@ -35,20 +37,53 @@ def write_solid_video(path: Path, color_bgr: tuple[int, int, int], frames: int =
         writer.release()
 
 
+def write_source_admissibility(
+    report: Path,
+    original: Path,
+    *,
+    content_end_sec: float = 10.0,
+    summary: str = "admitted",
+) -> dict[str, object]:
+    payload: dict[str, object] = normalize_source_admissibility(
+        {
+            "admissible": True,
+            "confidence": 100,
+            "cleanExtractableBrollSecEstimate": content_end_sec,
+            "cleanSegments": [
+                {
+                    "start": 0.0,
+                    "end": content_end_sec,
+                    "content": "Reviewed source B-roll content.",
+                    "intrinsicContent": "All depicted pixels belong to the source.",
+                    "excludedTemplateLayers": [],
+                    "watermarkCheck": "none visible",
+                    "geometryConfidence": 0,
+                    "geometrySource": "provider",
+                    "regionsKeyframes": [],
+                }
+            ],
+            "blockingReasons": [],
+            "summary": summary,
+        },
+        content_duration_sec=content_end_sec,
+    )
+    payload.update({
+        "sourceSha256": hashlib.sha256(original.read_bytes()).hexdigest(),
+        "sourceBytes": original.stat().st_size,
+        "contentEndSec": content_end_sec,
+        "watermarkCheck": "none visible",
+    })
+    report.write_text(json.dumps(payload), encoding="utf-8")
+    return payload
+
+
 class FullVideoFinalQaTests(unittest.TestCase):
     def test_cli_source_admissibility_report_is_loaded_as_reviewer_evidence(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
+            original = Path(tmp_dir) / "original.mp4"
             report = Path(tmp_dir) / "source-admissibility.json"
-            report.write_text(
-                json.dumps(
-                    {
-                        "contractVersion": 3,
-                        "watermarkCheck": "none visible",
-                        "cleanSegments": [{"start": 0.0, "end": 2.0}],
-                    }
-                ),
-                encoding="utf-8",
-            )
+            original.write_bytes(b"current-original")
+            write_source_admissibility(report, original)
             argv = [
                 "run_full_video_final_qa.py",
                 "--original",
@@ -69,7 +104,9 @@ class FullVideoFinalQaTests(unittest.TestCase):
             self.assertEqual(args.source_admissibility_report, str(report))
             self.assertEqual(
                 final_qa.load_source_admissibility_evidence(
-                    args.source_admissibility_report
+                    args.source_admissibility_report,
+                    original_path=original,
+                    content_end_sec=10.0,
                 )["watermarkCheck"],
                 "none visible",
             )
@@ -77,19 +114,84 @@ class FullVideoFinalQaTests(unittest.TestCase):
     def test_cli_source_admissibility_report_overrides_legacy_environment(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             root = Path(tmp_dir)
+            original = root / "original.mp4"
             explicit = root / "explicit.json"
             legacy = root / "legacy.json"
-            explicit.write_text('{"summary":"explicit"}', encoding="utf-8")
-            legacy.write_text('{"summary":"legacy"}', encoding="utf-8")
+            original.write_bytes(b"current-original")
+            write_source_admissibility(explicit, original, summary="explicit")
+            write_source_admissibility(legacy, original, summary="legacy")
 
             with mock.patch.dict(
                 os.environ,
                 {"PROVEN_SOURCE_ADMISSIBILITY_REPORT": str(legacy)},
                 clear=False,
             ):
-                payload = final_qa.load_source_admissibility_evidence(str(explicit))
+                payload = final_qa.load_source_admissibility_evidence(
+                    str(explicit),
+                    original_path=original,
+                    content_end_sec=10.0,
+                )
 
             self.assertEqual(payload["summary"], "explicit")
+
+    def test_selected_source_admissibility_report_fails_closed(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir)
+            original = root / "original.mp4"
+            report = root / "source-admissibility.json"
+            original.write_bytes(b"current-original")
+
+            with self.assertRaisesRegex(RuntimeError, "report not found"):
+                final_qa.load_source_admissibility_evidence(
+                    str(report),
+                    original_path=original,
+                    content_end_sec=10.0,
+                )
+            with mock.patch.dict(
+                os.environ,
+                {"PROVEN_SOURCE_ADMISSIBILITY_REPORT": str(report)},
+                clear=True,
+            ):
+                with self.assertRaisesRegex(RuntimeError, "report not found"):
+                    final_qa.load_source_admissibility_evidence(
+                        original_path=original,
+                        content_end_sec=10.0,
+                    )
+
+            report.write_text("not-json", encoding="utf-8")
+            with self.assertRaisesRegex(RuntimeError, "unreadable"):
+                final_qa.load_source_admissibility_evidence(
+                    str(report),
+                    original_path=original,
+                    content_end_sec=10.0,
+                )
+
+            payload = write_source_admissibility(report, original)
+            for field, value in (
+                ("contractVersion", 0),
+                ("admissible", False),
+                ("sourceSha256", "0" * 64),
+                ("sourceBytes", original.stat().st_size + 1),
+                ("contentEndSec", 9.0),
+            ):
+                with self.subTest(field=field):
+                    mutated = dict(payload)
+                    mutated[field] = value
+                    report.write_text(json.dumps(mutated), encoding="utf-8")
+                    with self.assertRaisesRegex(RuntimeError, "malformed, inadmissible"):
+                        final_qa.load_source_admissibility_evidence(
+                            str(report),
+                            original_path=original,
+                            content_end_sec=10.0,
+                        )
+
+    def test_absent_report_keeps_explicit_preflight_off_mode(self) -> None:
+        with mock.patch.dict(
+            os.environ,
+            {"REMIX_SOURCE_ADMISSIBILITY_PREFLIGHT": "0"},
+            clear=True,
+        ):
+            self.assertEqual(final_qa.load_source_admissibility_evidence(), {})
 
     def test_final_qa_mode_does_not_require_repair_only_lower_right_review(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:

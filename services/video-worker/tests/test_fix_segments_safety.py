@@ -12,10 +12,118 @@ WORKER_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(WORKER_ROOT))
 
 from app import pipeline  # noqa: E402
+from app import quality_loop  # noqa: E402
 from app.broll_manual_annotations import artifact_binding  # noqa: E402
+import run_full_video_targeted_audit as targeted_audit  # noqa: E402
+
+
+def _write_bound_audit(command: list[str], issues: list[dict[str, object]]) -> Path:
+    def value(flag: str) -> str:
+        return command[command.index(flag) + 1]
+
+    original = Path(value("--original"))
+    plan = Path(value("--plan"))
+    processed = Path(value("--processed"))
+    negative = Path(value("--negative-profile")) if "--negative-profile" in command else None
+    manual = (
+        Path(value("--manual-region-evidence"))
+        if "--manual-region-evidence" in command
+        else None
+    )
+    focus_start = round(float(value("--start")), 3)
+    focus_end = round(float(value("--end")), 3)
+    with mock.patch.object(
+        targeted_audit,
+        "_validated_media_duration",
+        return_value=5.0,
+    ):
+        payload = targeted_audit.finalize_audit_payload(
+            {"issues": issues},
+            mode="targeted-audit",
+            original=original,
+            plan=plan,
+            processed=processed,
+            negative_profile=negative,
+            manual_region_evidence=manual,
+            focus_start=focus_start,
+            focus_end=focus_end,
+        )
+    audit_dir = Path(value("--work-dir"))
+    audit_dir.mkdir(parents=True, exist_ok=True)
+    audit = audit_dir / "audit.json"
+    audit.write_text(json.dumps(payload), encoding="utf-8")
+    return audit
 
 
 class FixSegmentsSafetyTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.children_guard = mock.patch.object(
+            pipeline,
+            "job_has_children",
+            return_value=False,
+        )
+        self.has_children = self.children_guard.start()
+        self.media_duration = mock.patch.object(
+            quality_loop,
+            "_validated_audit_media_duration",
+            return_value=5.0,
+        )
+        self.media_duration.start()
+
+    def tearDown(self) -> None:
+        self.media_duration.stop()
+        self.children_guard.stop()
+
+    def test_targeted_audit_producer_round_trips_through_fix_consumer(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir)
+            original = root / "original.mp4"
+            processed = root / "processed.mp4"
+            plan = root / "plan.json"
+            original.write_bytes(b"original-video")
+            processed.write_bytes(b"processed-video")
+            plan.write_text('{"frames":[]}', encoding="utf-8")
+
+            with mock.patch.object(
+                targeted_audit,
+                "_validated_media_duration",
+                return_value=5.0,
+            ):
+                payload = targeted_audit.finalize_audit_payload(
+                    {"issues": []},
+                    mode="targeted-audit",
+                    original=original,
+                    plan=plan,
+                    processed=processed,
+                    focus_start=0.0,
+                    focus_end=5.0,
+                )
+
+            self.assertEqual(
+                pipeline._validated_fix_audit_issues(
+                    payload,
+                    original=original,
+                    plan=plan,
+                    processed=processed,
+                    focus_start=0.0,
+                    focus_end=5.0,
+                ),
+                [],
+            )
+            self.assertIn("originalDurationSec", payload["artifactBinding"])
+            self.assertIn("processedDurationSec", payload["artifactBinding"])
+
+            payload["artifactBinding"]["processedDurationSec"] = 4.0
+            with self.assertRaisesRegex(RuntimeError, "missing, stale, unbound"):
+                pipeline._validated_fix_audit_issues(
+                    payload,
+                    original=original,
+                    plan=plan,
+                    processed=processed,
+                    focus_start=0.0,
+                    focus_end=5.0,
+                )
+
     @staticmethod
     def _row(work_dir: Path, original: Path, *, protected: bool = False) -> dict[str, object]:
         return {
@@ -66,10 +174,7 @@ class FixSegmentsSafetyTests(unittest.TestCase):
                 values = [str(value) for value in command]
                 commands.append(values)
                 if str(pipeline.RUN_FULL_VIDEO_TARGETED_AUDIT) in values:
-                    audit_dir = Path(values[values.index("--work-dir") + 1])
-                    audit_dir.mkdir(parents=True, exist_ok=True)
-                    audit = audit_dir / "audit.json"
-                    audit.write_text(json.dumps({"issues": []}), encoding="utf-8")
+                    audit = _write_bound_audit(values, [])
                     return json.dumps({"audit": str(audit)})
                 if str(pipeline.COMPOSE_WITH_MINECRAFT) in values:
                     Path(values[values.index("--output") + 1]).write_bytes(b"composite")
@@ -114,6 +219,11 @@ class FixSegmentsSafetyTests(unittest.TestCase):
                 mock.patch.object(
                     pipeline, "build_broll_asset_ledger", side_effect=fake_build_ledger
                 ) as build_ledger,
+                mock.patch.object(
+                    pipeline,
+                    "validate_case_plan_realizes_admitted_source_duration",
+                    return_value=5.0,
+                ),
                 mock.patch.object(
                     pipeline,
                     "validate_standalone_broll_compose_debug",
@@ -186,13 +296,10 @@ class FixSegmentsSafetyTests(unittest.TestCase):
                 if str(pipeline.RUN_FULL_VIDEO_TARGETED_AUDIT) not in values:
                     raise AssertionError(values)
                 audit_calls += 1
-                audit_dir = Path(values[values.index("--work-dir") + 1])
-                audit_dir.mkdir(parents=True, exist_ok=True)
-                audit = audit_dir / f"audit-{audit_calls}.json"
                 issues = [] if audit_calls == 1 else [
                     {"type": "follow_overlay", "description": "Follow icon remains beside @griffins.tech"}
                 ]
-                audit.write_text(json.dumps({"issues": issues}), encoding="utf-8")
+                audit = _write_bound_audit(values, issues)
                 return json.dumps({"audit": str(audit)})
 
             with (
@@ -221,6 +328,75 @@ class FixSegmentsSafetyTests(unittest.TestCase):
             self.assertEqual(audit_calls, 2)
             self.assertTrue(any(state.get("status") == "failed" for state in fix_states))
             append.assert_not_called()
+            completed.assert_not_called()
+
+    def test_automatic_repair_requires_fresh_full_video_verification(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir)
+            work_dir = root / "job_fix"
+            work_dir.mkdir()
+            original = root / "original.mp4"
+            case_video = root / "case.mp4"
+            case_plan = root / "case.plan.json"
+            original.write_bytes(b"original")
+            case_video.write_bytes(b"case")
+            case_plan.write_text(json.dumps({"segments": []}), encoding="utf-8")
+            row = self._row(work_dir, original)
+            audit_calls = 0
+            fix_states: list[dict[str, object]] = []
+
+            def fake_process(command, **_kwargs):
+                nonlocal audit_calls
+                values = [str(value) for value in command]
+                if str(pipeline.RUN_FULL_VIDEO_TARGETED_AUDIT) in values:
+                    audit_calls += 1
+                    issues = [
+                        {
+                            "type": "background_leak" if audit_calls == 1 else "wrong_region",
+                            "start": 0.1,
+                            "end": 0.8,
+                            "description": "remaining bad pixels",
+                        }
+                    ]
+                    return json.dumps({"audit": str(_write_bound_audit(values, issues))})
+                if str(pipeline.RUN_APPLY_FULL_VIDEO_QA_REPAIRS) in values:
+                    output = Path(values[values.index("--output") + 1])
+                    output.write_text(case_plan.read_text(encoding="utf-8"), encoding="utf-8")
+                    return json.dumps({"changed_segments": 1})
+                if str(pipeline.RUN_APPLY_FULL_VIDEO_PLAN) in values:
+                    output = Path(values[values.index("--output") + 1])
+                    output.write_bytes(b"fixed-case")
+                    applied_plan = output.with_suffix(".plan.json")
+                    applied_plan.write_text(case_plan.read_text(encoding="utf-8"), encoding="utf-8")
+                    return json.dumps({"video": str(output), "plan": str(applied_plan)})
+                raise AssertionError(values)
+
+            with (
+                mock.patch.object(pipeline, "get_job_row", return_value=row),
+                mock.patch.object(
+                    pipeline,
+                    "_resolve_job_artifacts",
+                    return_value=(original, case_video, case_plan, None, work_dir),
+                ),
+                mock.patch.object(pipeline, "run_process", side_effect=fake_process),
+                mock.patch.object(pipeline, "_hard_ad_start_for_visual_qa", return_value=None),
+                mock.patch.object(pipeline, "_safe_video_duration", return_value=5.0),
+                mock.patch.object(
+                    pipeline,
+                    "_update_fix_state",
+                    side_effect=lambda _job_id, patch: fix_states.append(dict(patch)),
+                ),
+                mock.patch.object(pipeline, "build_broll_asset_ledger") as build_ledger,
+                mock.patch.object(pipeline, "handle_job_completed") as completed,
+            ):
+                pipeline.run_fix_segments_job(
+                    "job_fix",
+                    [{"start": 0.0, "end": 1.0, "issue_type": "wrong_region"}],
+                )
+
+            self.assertEqual(audit_calls, 2)
+            self.assertTrue(any(state.get("status") == "failed" for state in fix_states))
+            build_ledger.assert_not_called()
             completed.assert_not_called()
 
     def test_manual_regions_skip_guessing_and_fail_closed_on_fresh_qa_issue(self) -> None:
@@ -254,21 +430,14 @@ class FixSegmentsSafetyTests(unittest.TestCase):
                     return json.dumps({"video": str(output), "plan": str(applied_plan)})
                 if str(pipeline.RUN_FULL_VIDEO_TARGETED_AUDIT) in values:
                     self.assertIn("--manual-region-evidence", values)
-                    audit_dir = Path(values[values.index("--work-dir") + 1])
-                    audit_dir.mkdir(parents=True, exist_ok=True)
-                    audit = audit_dir / "audit.json"
-                    audit.write_text(
-                        json.dumps(
+                    audit = _write_bound_audit(
+                        values,
+                        [
                             {
-                                "issues": [
-                                    {
-                                        "type": "background_leak",
-                                        "description": "template pixels remain outside the manual rectangle",
-                                    }
-                                ]
+                                "type": "background_leak",
+                                "description": "template pixels remain outside the manual rectangle",
                             }
-                        ),
-                        encoding="utf-8",
+                        ],
                     )
                     return json.dumps({"audit": str(audit)})
                 raise AssertionError(values)

@@ -31,6 +31,11 @@ from .storage_cleanup import (
     row_is_batch_master_candidate,
 )
 from .remix_master_quality import interviewcoder_master_quality_verdict
+from .remix_failure import remix_failure_record
+from .remix_lineage_contract import (
+    daily_remix_child_contract_mismatch,
+    row_is_daily_remix_namespace_owned,
+)
 
 
 _EXTRACTION_ISSUE_TYPES = frozenset(
@@ -275,12 +280,66 @@ def _variant_status(row: Any) -> str:
     return str(_row_value(row, "status", "") or "").strip().upper()
 
 
-def _canary_gate(job_id: str, canary_target: int) -> dict[str, Any]:
+def _canary_gate(parent: Any, canary_target: int) -> dict[str, Any]:
+    job_id = str(_row_value(parent, "id", "") or "").strip()
     rows = list_batch_variant_status_rows(job_id, through_index=canary_target)
+    if row_is_daily_remix_namespace_owned(parent):
+        contract_mismatches = [
+            (row, mismatch)
+            for row in rows
+            if (mismatch := daily_remix_child_contract_mismatch(parent, row)) is not None
+        ]
+        if contract_mismatches:
+            child, mismatch = contract_mismatches[0]
+            child_id = str(_row_value(child, "id", "") or "unknown")
+            invalid_ids = {
+                str(_row_value(candidate, "id", "") or "unknown")
+                for candidate, _ in contract_mismatches
+            }
+            valid_completed = sum(
+                _variant_status(candidate) == "COMPLETED"
+                for candidate in rows
+                if str(_row_value(candidate, "id", "") or "unknown")
+                not in invalid_ids
+            )
+            reason = f"lineage_contract_mismatch:{child_id}:{mismatch}"
+            update_job_fanout(
+                job_id,
+                state=FANOUT_STATE_BLOCKED,
+                blocked_reason=reason,
+            )
+            return {
+                "state": FANOUT_STATE_BLOCKED,
+                "ready": False,
+                "failedJobIds": [],
+                "contractMismatchJobIds": [
+                    str(_row_value(row, "id", "") or "unknown")
+                    for row, _ in contract_mismatches
+                ],
+                "completed": valid_completed,
+                "observed": len(rows),
+                "target": canary_target,
+                "reason": reason,
+            }
     failures = [row for row in rows if _variant_status(row) in {"FAILED", "CANCELLED"}]
     if failures:
         failed_ids = [str(_row_value(row, "id", "")) for row in failures]
-        fingerprint = "canary_variant_failed:" + ",".join(failed_ids[:3])
+        # A lineage block must describe the failure class, not the ephemeral
+        # child id.  This lets operators group repeated failures across a
+        # replacement attempt without treating every UUID as a new incident.
+        failure_fingerprints = sorted(
+            {
+                str(
+                    remix_failure_record(
+                        _row_value(row, "error_message", ""),
+                        is_variant=True,
+                        phase=_row_value(row, "phase", ""),
+                    )["fingerprint"]
+                )
+                for row in failures
+            }
+        )
+        fingerprint = "canary_variant_failed:" + ",".join(failure_fingerprints[:3])
         update_job_fanout(
             job_id,
             state=FANOUT_STATE_BLOCKED,
@@ -339,7 +398,7 @@ def _fan_out_declared_variants(row: Any) -> dict[str, Any]:
     replacement_reconcile = False
     canary: dict[str, Any] | None = None
     if canary_target > 0:
-        canary = _canary_gate(job_id, canary_target)
+        canary = _canary_gate(row, canary_target)
         if canary["state"] == FANOUT_STATE_BLOCKED:
             return {
                 "ok": False,

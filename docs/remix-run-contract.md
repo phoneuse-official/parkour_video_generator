@@ -30,17 +30,64 @@ downstream variants, meeting the internal 500+ daily production floor):
 
 The first enabled tick establishes the activation UTC day; it does not backfill older days. From `eightPackActivatedDay` onward, each later day adds eight new obligations even if earlier work is still queued or paused, so unfinished work accumulates. `COMPLETED`, `QUEUED`, `PROCESSING`, and `PAUSED` each cover one obligation and cannot produce a duplicate. A failed/cancelled master is not replayed: the reconciler selects a fresh source and creates an auditable `:replacement:N` request key. A unique partial database index makes request-key replays atomic.
 
-The state-v1 to state-v2 migration records a separate `eightPackActivatedDay`.
+The rollback-safe state-v1 envelope records a separate `eightPackActivatedDay`.
 Dates before that day retain their historical 3+3 obligations; the fourth
-InterviewCoder and Cluely slots begin only on the upgrade UTC day. Deploying
-this contract therefore cannot manufacture a retrospective slot-4 backlog.
+InterviewCoder and Cluely slots begin only on the upgrade UTC day. The reader
+also accepts the unshipped v2 envelope and normalizes it back to v1. Deploying
+or rolling back this contract therefore cannot manufacture a retrospective
+slot-4 backlog, while corrupt state fails closed instead of resetting debt.
 
 The scheduler admits at most two new masters per reconciliation. Master and
 Variant capacity are independent: by default no more than two live masters are
-admitted while up to 130 live variants (two 65-video waves) provide bounded
-pipeline overlap. A full Variant backlog applies backpressure to new masters.
+admitted while up to 130 reserved/live variants (two 65-video waves) provide
+bounded pipeline overlap. Each unfinished declared master consumes one full
+65-video reservation even while only its three canaries are live. Fan-out is
+reconciled serially with an authoritative capacity reread after every call. A
+full Variant backlog applies backpressure to new masters.
 Missing source supply or a missing/unhealthy Cluely hard ad holds only the
 affected obligation; it cannot terminate the scheduler tick.
+
+The source catalog GET is cache-only. An empty or stale response causes the
+scheduler to use the formal POST refresh endpoint; the worker's persistent
+cooldown and paid-run budget decide whether work starts. The sole accepted
+automated Cluely hard ad is the exact healthy `ad_cluely_v1` /
+`official-product-broll-v1` record.
+
+Each daily pack reports terminal renders separately from deliverable renders.
+A row counts toward the 520-video target only when its authoritative artifact
+alias resolves to an available, hash-consistent MP4 with passing QA, posting
+readiness, the declared lineage/index, the correct Peter, and the exact hard-ad
+contract. Artifact synchronization lag remains visible as pending delivery and
+does not spend a replacement attempt; contradictory artifact or identity
+evidence blocks the lineage for operator review.
+
+Remote completion and failure use terminal compare-and-swap transitions. Daily
+masters and children cannot be manually retried, deleted, or extended through
+the generic batch endpoints, and a completed master cannot be repaired after
+children exist. The current process-level completion guard assumes all API
+workers share one host and `JOBS_DIR`; horizontal multi-host API workers require
+a database-backed lease before that topology is enabled.
+
+## B-roll autonomy and evidence memory
+
+Source admission first identifies semantically clean intervals and, when the
+provider supplies boundary-anchored geometry, seeds executable crop keyframes
+before QA. Geometry outside the source canvas, missing exact interval anchors,
+stale source bindings, malformed reports, and insufficient retained duration
+all fail closed. A structured negative profile may remove only a proven
+recurring outer template track; object category, screen position, notes, or a
+single frame are never sufficient evidence to cut source content.
+
+When an operator repair survives a fresh, hash-bound full-video audit, the
+runtime may promote the complete executable crop plan into exact-source memory.
+The memory is keyed by source SHA-256 and byte length, retains positive crop
+keyframes and negative `full_green` exclusions, and can override an incorrect
+planner crop only for those identical source bytes. Reuse still passes current
+source admission, dense/final QA, media decode and duration checks. A changed or
+re-encoded source is deliberately treated as unknown rather than inheriting an
+old rectangle. This turns a verified manual correction into a one-time action
+for exact repeats without generalizing one crop to visually similar but
+unverified videos.
 
 ## Controlled performance feedback
 
@@ -50,10 +97,13 @@ When `PARKOURFORGE_USE_FORGE_WEIGHTS=1`, Remix consumes only the approved
 `0.5..2.0`, choices remain deterministic per master/variant, malformed or
 missing caches fall back to the existing cycle, and the selected row plus the
 cache SHA-derived Recipe version are persisted for replay and attribution.
-The scoring SQL keeps every dimension neutral until it has at least three
-posts and at least two distinct values. Promotion remains an explicit env
-rollout; the cache cannot modify source admission, Master QA, identity, hard-ad
-contracts, fan-out counts, or retry budgets.
+The scoring SQL is shadow-only: it uses 60--84 hour outcome snapshots, stable
+80/20 train/holdout cohorts, company/dimension/platform/UTC-week normalization,
+minimum train and holdout sample/week counts, direction agreement and a drift
+guard. It writes bounded proposals only for the two subtitle dimensions and
+never updates production weights directly. Promotion remains a separately
+reviewed rollout; the cache cannot modify source admission, Master QA, identity,
+hard-ad contracts, fan-out counts, or retry budgets.
 
 ## Cluely hard-ad asset
 

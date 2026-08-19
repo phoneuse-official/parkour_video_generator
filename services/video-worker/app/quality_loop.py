@@ -1,12 +1,16 @@
 from __future__ import annotations
 
+import hashlib
 import json
+import math
 import re
 import subprocess
 import sys
 import time
 from pathlib import Path
 from typing import Callable
+
+import cv2
 
 from .config import (
     APPLY_CASE_ONLY,
@@ -21,11 +25,355 @@ from .config import (
     RUN_FULL_VIDEO_TARGETED_AUDIT,
     SCORE_CASE_ONLY,
 )
-from .video_case_loop import clamp_bbox, normalize_regions
+from .negative_profile import load_negative_profile
+from .video_case_loop import clamp_bbox, normalize_regions, video_duration
 
 
 Heartbeat = Callable[[], None] | None
 StageCallback = Callable[[str, int], None] | None
+
+
+TARGETED_AUDIT_CONTRACT_VERSION = 1
+TARGETED_AUDIT_DURATION_TOLERANCE_SEC = 0.15
+TARGETED_AUDIT_TAIL_DECODE_WINDOW_SEC = 1.0
+QUALITY_POSTPROCESS_CACHE_VERSION = 1
+
+
+def _sha256_file(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _file_fingerprint(path: Path) -> dict[str, object]:
+    if not path.is_file() or path.stat().st_size <= 0:
+        raise ValueError(f"Missing or empty cache artifact: {path}")
+    before = path.stat()
+    digest = _sha256_file(path)
+    after = path.stat()
+    if before.st_size != after.st_size or before.st_mtime_ns != after.st_mtime_ns:
+        raise ValueError(f"Cache artifact changed while hashing: {path}")
+    return {"sha256": digest, "bytes": after.st_size}
+
+
+def _decode_audit_media_through(
+    path: Path,
+    *,
+    duration_sec: float,
+    fps: float,
+    required_through_sec: float,
+    label: str,
+) -> None:
+    """Continuously decode the tail, falling back to a full sequential scan."""
+
+    tolerance = max(TARGETED_AUDIT_DURATION_TOLERANCE_SEC, 3.0 / max(fps, 1.0))
+    tail_start = max(
+        0.0,
+        required_through_sec - TARGETED_AUDIT_TAIL_DECODE_WINDOW_SEC,
+    )
+
+    def decode(start_sec: float) -> float:
+        cap = cv2.VideoCapture(str(path))
+        try:
+            if not cap.isOpened():
+                return 0.0
+            if start_sec > 0.0 and not cap.set(cv2.CAP_PROP_POS_MSEC, start_sec * 1000.0):
+                return 0.0
+            decoded_frames = 0
+            decoded_through = 0.0
+            while True:
+                ok, frame = cap.read()
+                if not ok or frame is None or getattr(frame, "size", 0) <= 0:
+                    break
+                decoded_frames += 1
+                by_frame = float(cap.get(cv2.CAP_PROP_POS_FRAMES) or 0.0) / fps
+                by_time = float(cap.get(cv2.CAP_PROP_POS_MSEC) or 0.0) / 1000.0
+                decoded_through = max(decoded_through, by_frame, by_time)
+            return decoded_through if decoded_frames else 0.0
+        finally:
+            cap.release()
+
+    decoded_through = decode(tail_start)
+    if decoded_through + tolerance < required_through_sec and tail_start > 0.0:
+        decoded_through = decode(0.0)
+    if decoded_through + tolerance < required_through_sec:
+        raise ValueError(
+            f"{label} decodes only through {decoded_through:.3f}s, short of required "
+            f"{required_through_sec:.3f}s (metadata {duration_sec:.3f}s)"
+        )
+
+
+def _validated_audit_media_duration(path: Path, *, label: str) -> float:
+    """Resolve duration and prove that the declared media tail decodes."""
+
+    try:
+        duration, width, height, fps = video_duration(path)
+    except Exception as exc:
+        raise ValueError(f"{label} is not a decodable video: {path}") from exc
+    if (
+        not (float(duration) > 0.0)
+        or int(width) <= 0
+        or int(height) <= 0
+        or not (float(fps) > 0.0)
+    ):
+        raise ValueError(f"{label} has invalid video metadata: {path}")
+    duration_sec = round(float(duration), 3)
+    _decode_audit_media_through(
+        path,
+        duration_sec=duration_sec,
+        fps=float(fps),
+        required_through_sec=duration_sec,
+        label=label,
+    )
+    return duration_sec
+
+
+def _audit_media_fingerprint(path: Path, *, label: str) -> dict[str, object]:
+    if not path.is_file() or path.stat().st_size <= 0:
+        raise ValueError(f"Missing or empty {label}: {path}")
+    before = path.stat()
+    duration = _validated_audit_media_duration(path, label=label)
+    digest = _sha256_file(path)
+    after = path.stat()
+    if before.st_size != after.st_size or before.st_mtime_ns != after.st_mtime_ns:
+        raise ValueError(f"{label} changed while validating: {path}")
+    return {"sha256": digest, "bytes": after.st_size, "durationSec": duration}
+
+
+def negative_profile_is_current_for_source(
+    profile_path: Path,
+    original: Path,
+) -> bool:
+    """Accept only a v2 evidence profile bound to the exact current source."""
+    if not profile_path.is_file():
+        return False
+    profile = load_negative_profile(profile_path, source_path=original)
+    return not bool(profile.get("profile_rejected_reason"))
+
+
+def targeted_audit_artifact_binding(
+    *,
+    original: Path,
+    plan: Path,
+    processed: Path,
+    negative_profile: Path | None = None,
+    manual_region_evidence: Path | None = None,
+) -> dict[str, object]:
+    original_fingerprint = _audit_media_fingerprint(
+        original,
+        label="targeted audit original video",
+    )
+    plan_fingerprint = _file_fingerprint(plan)
+    processed_fingerprint = _audit_media_fingerprint(
+        processed,
+        label="targeted audit processed video",
+    )
+    binding: dict[str, object] = {
+        "originalSha256": original_fingerprint["sha256"],
+        "originalBytes": original_fingerprint["bytes"],
+        "originalDurationSec": original_fingerprint["durationSec"],
+        "planSha256": plan_fingerprint["sha256"],
+        "planBytes": plan_fingerprint["bytes"],
+        "processedSha256": processed_fingerprint["sha256"],
+        "processedBytes": processed_fingerprint["bytes"],
+        "processedDurationSec": processed_fingerprint["durationSec"],
+    }
+    if negative_profile is not None:
+        profile_fingerprint = _file_fingerprint(negative_profile)
+        binding.update(
+            {
+                "negativeProfileSha256": profile_fingerprint["sha256"],
+                "negativeProfileBytes": profile_fingerprint["bytes"],
+            }
+        )
+    if manual_region_evidence is not None:
+        manual_fingerprint = _file_fingerprint(manual_region_evidence)
+        binding.update(
+            {
+                "manualEvidenceSha256": manual_fingerprint["sha256"],
+                "manualEvidenceBytes": manual_fingerprint["bytes"],
+            }
+        )
+    return binding
+
+
+def _finite_float(value: object) -> float | None:
+    try:
+        parsed = float(value)
+    except (TypeError, ValueError):
+        return None
+    return parsed if math.isfinite(parsed) else None
+
+
+def _targeted_audit_review_key(
+    binding: dict[str, object],
+    *,
+    focus_start: float,
+    focus_end: float,
+) -> str:
+    payload = {
+        "artifactBinding": binding,
+        "focusStartSec": round(max(0.0, float(focus_start)), 3),
+        "focusEndSec": round(max(0.0, float(focus_end)), 3),
+    }
+    canonical = json.dumps(payload, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
+def targeted_audit_payload_is_reusable(
+    payload: object,
+    *,
+    original: Path,
+    plan: Path,
+    processed: Path,
+    negative_profile: Path | None = None,
+    manual_region_evidence: Path | None = None,
+    focus_start: float,
+    focus_end: float,
+) -> bool:
+    """Accept only a real audit bound to the exact current artifacts/focus."""
+
+    if not isinstance(payload, dict):
+        return False
+    if type(payload.get("auditContractVersion")) is not int or (
+        payload.get("auditContractVersion") != TARGETED_AUDIT_CONTRACT_VERSION
+    ):
+        return False
+    if payload.get("reviewMode") != "targeted-audit":
+        return False
+    if payload.get("providerReview") is not True or payload.get("fallback") is not False:
+        return False
+    if payload.get("timeout_fallback") not in (None, False, "") or bool(
+        payload.get("fallback_reason")
+    ):
+        return False
+    issues = payload.get("issues")
+    if not isinstance(issues, list) or any(not isinstance(item, dict) for item in issues):
+        return False
+    if payload.get("pass") is not (not issues):
+        return False
+    actual_start = _finite_float(payload.get("focusStartSec"))
+    actual_end = _finite_float(payload.get("focusEndSec"))
+    expected_start = round(max(0.0, float(focus_start)), 3)
+    expected_end = round(max(0.0, float(focus_end)), 3)
+    if (
+        actual_start is None
+        or actual_end is None
+        or round(actual_start, 3) != expected_start
+        or round(actual_end, 3) != expected_end
+    ):
+        return False
+    try:
+        expected_binding = targeted_audit_artifact_binding(
+            original=original,
+            plan=plan,
+            processed=processed,
+            negative_profile=negative_profile,
+            manual_region_evidence=manual_region_evidence,
+        )
+    except (OSError, ValueError):
+        return False
+    if payload.get("artifactBinding") != expected_binding:
+        return False
+    original_duration = _finite_float(expected_binding.get("originalDurationSec"))
+    processed_duration = _finite_float(expected_binding.get("processedDurationSec"))
+    if (
+        original_duration is None
+        or processed_duration is None
+        or expected_end <= expected_start
+        or expected_end > original_duration + TARGETED_AUDIT_DURATION_TOLERANCE_SEC
+        or expected_end > processed_duration + TARGETED_AUDIT_DURATION_TOLERANCE_SEC
+    ):
+        return False
+    review_key = payload.get("reviewArtifactKey")
+    return isinstance(review_key, str) and review_key == _targeted_audit_review_key(
+        expected_binding,
+        focus_start=expected_start,
+        focus_end=expected_end,
+    )
+
+
+def load_reusable_targeted_audit(
+    path: Path,
+    *,
+    original: Path,
+    plan: Path,
+    processed: Path,
+    negative_profile: Path | None = None,
+    manual_region_evidence: Path | None = None,
+    focus_start: float,
+    focus_end: float,
+) -> dict[str, object] | None:
+    if not path.is_file():
+        return None
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError, TypeError):
+        return None
+    if not targeted_audit_payload_is_reusable(
+        payload,
+        original=original,
+        plan=plan,
+        processed=processed,
+        negative_profile=negative_profile,
+        manual_region_evidence=manual_region_evidence,
+        focus_start=focus_start,
+        focus_end=focus_end,
+    ):
+        return None
+    return payload
+
+
+def quality_postprocess_cache_is_reusable(
+    cache_path: Path,
+    *,
+    audit_path: Path,
+    outputs: dict[str, Path],
+) -> bool:
+    if not cache_path.is_file():
+        return False
+    try:
+        payload = json.loads(cache_path.read_text(encoding="utf-8"))
+        if not isinstance(payload, dict):
+            return False
+        if payload.get("contractVersion") != QUALITY_POSTPROCESS_CACHE_VERSION:
+            return False
+        if payload.get("audit") != _file_fingerprint(audit_path):
+            return False
+        output_bindings = payload.get("outputs")
+        if not isinstance(output_bindings, dict) or set(output_bindings) != set(outputs):
+            return False
+        return all(
+            output_bindings.get(name) == _file_fingerprint(path)
+            for name, path in outputs.items()
+        )
+    except (OSError, ValueError, TypeError):
+        return False
+
+
+def write_quality_postprocess_cache(
+    cache_path: Path,
+    *,
+    audit_path: Path,
+    outputs: dict[str, Path],
+) -> None:
+    payload = {
+        "contractVersion": QUALITY_POSTPROCESS_CACHE_VERSION,
+        "audit": _file_fingerprint(audit_path),
+        "outputs": {
+            name: _file_fingerprint(path)
+            for name, path in outputs.items()
+        },
+    }
+    cache_path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = cache_path.with_suffix(cache_path.suffix + ".tmp")
+    temporary.write_text(
+        json.dumps(payload, ensure_ascii=False, indent=2),
+        encoding="utf-8",
+    )
+    temporary.replace(cache_path)
 
 
 def read_env_file(path: Path) -> dict[str, str]:
@@ -77,25 +425,12 @@ def run_process(
 
 
 def probe_duration(path: Path) -> float:
-    result = subprocess.run(
-        [
-            "ffprobe",
-            "-v",
-            "error",
-            "-show_entries",
-            "format=duration",
-            "-of",
-            "default=noprint_wrappers=1:nokey=1",
-            str(path),
-        ],
-        capture_output=True,
-        text=True,
-        check=True,
-    )
-    try:
-        return float(result.stdout.strip())
-    except ValueError:
-        return 0.0
+    # Use the same stream-first duration resolver as the targeted-audit
+    # process. Container and video-stream durations can differ by a frame;
+    # mixing the two would reject a freshly generated full-window audit as a
+    # focus mismatch forever.
+    duration, _width, _height, _fps = video_duration(path)
+    return duration
 
 
 def parse_score_payload(score_path: Path) -> tuple[float, list[dict[str, object]], list[dict[str, object]]]:
@@ -179,22 +514,36 @@ def build_issue_windows(
     *,
     duration_sec: float,
     padding_sec: float = 0.35,
-    max_windows: int = 3,
 ) -> list[tuple[float, float]]:
+    valid: list[tuple[dict[str, object], float, float]] = []
+    for issue in issues:
+        if not isinstance(issue, dict):
+            continue
+        start = _finite_float(issue.get("start"))
+        end = _finite_float(issue.get("end", issue.get("start")))
+        if start is None or end is None:
+            continue
+        if end < start:
+            start, end = end, start
+        if end < 0.0 or start > duration_sec:
+            continue
+        valid.append((issue, start, end))
     ranked = sorted(
-        [issue for issue in issues if isinstance(issue, dict)],
-        key=lambda issue: (
-            -severity_rank(issue.get("severity")),
-            -(float(issue.get("end", issue.get("start", 0.0))) - float(issue.get("start", 0.0))),
-            float(issue.get("start", 0.0)),
+        valid,
+        key=lambda item: (
+            -severity_rank(item[0].get("severity")),
+            -(item[2] - item[1]),
+            item[1],
         ),
     )
     windows: list[tuple[float, float]] = []
-    for issue in ranked[: max_windows]:
-        start = max(0.0, float(issue.get("start", 0.0)) - padding_sec)
-        end = min(duration_sec, float(issue.get("end", start)) + padding_sec)
+    for _issue, issue_start, issue_end in ranked:
+        start = max(0.0, issue_start - padding_sec)
+        end = min(duration_sec, issue_end + padding_sec)
         if end - start < 0.2:
             end = min(duration_sec, start + 0.2)
+        if end - start <= 1e-6:
+            continue
         windows.append((round(start, 3), round(end, 3)))
     if not windows:
         return []
@@ -357,9 +706,14 @@ def ensure_segment_plan(plan_path: Path, work_dir: Path, duration_sec: float) ->
     if isinstance(payload.get("segments"), list):
         return plan_path
     segment_plan_path = work_dir / f"{plan_path.stem}_segments.json"
-    if not segment_plan_path.exists():
-        converted = frames_to_segments_payload(payload, duration_sec)
-        segment_plan_path.write_text(json.dumps(converted, ensure_ascii=False, indent=2), encoding="utf-8")
+    # Conversion is cheap, while reusing a same-name conversion after the
+    # frame plan changed would make the downstream audit appear current even
+    # though it never saw the new plan. Always regenerate deterministically.
+    converted = frames_to_segments_payload(payload, duration_sec)
+    segment_plan_path.write_text(
+        json.dumps(converted, ensure_ascii=False, indent=2),
+        encoding="utf-8",
+    )
     return segment_plan_path
 
 
@@ -430,14 +784,92 @@ def verify_repaired_windows(
         if audit_path is None:
             audit_path = latest_matching_file(window_dir, "_targeted_audit.json")
         if audit_path is None or not audit_path.exists():
-            continue
+            raise RuntimeError(
+                f"Targeted repair verification {index}/{len(windows)} produced no audit."
+            )
+        verify_payload = load_reusable_targeted_audit(
+            audit_path,
+            original=original,
+            plan=plan_path,
+            processed=processed,
+            negative_profile=negative_profile_path,
+            focus_start=start,
+            focus_end=end,
+        )
+        if verify_payload is None:
+            raise RuntimeError(
+                f"Targeted repair verification {index}/{len(windows)} is stale or unbound."
+            )
         audit_paths.append(str(audit_path))
-        verify_payload = json.loads(audit_path.read_text(encoding="utf-8"))
         issue_count_after += len(verify_payload.get("issues") or [])
+
+    if windows and len(audit_paths) != len(windows):
+        raise RuntimeError("Targeted repair verification did not audit every repair window.")
+
+    # Transition calibration is deliberately global: it can move any
+    # keep/full-green boundary, including boundaries far from the issue that
+    # triggered repair. Window-only verification therefore cannot prove the
+    # rerender safe. Require one additional full-video provider verdict bound
+    # to the exact calibrated plan and rendered pixels.
+    report_stage(on_stage, "Full Repaired Video Verify", 62)
+    full_verify_dir = verify_dir / "full_video"
+    full_verify_dir.mkdir(parents=True, exist_ok=True)
+    full_audit_path = full_verify_dir / f"{processed.stem}_targeted_audit.json"
+    full_payload = load_reusable_targeted_audit(
+        full_audit_path,
+        original=original,
+        plan=plan_path,
+        processed=processed,
+        negative_profile=negative_profile_path,
+        focus_start=0.0,
+        focus_end=duration_sec,
+    )
+    if full_payload is None:
+        full_args = [
+            sys.executable,
+            str(RUN_FULL_VIDEO_TARGETED_AUDIT),
+            "--original",
+            str(original),
+            "--plan",
+            str(plan_path),
+            "--processed",
+            str(processed),
+            "--work-dir",
+            str(full_verify_dir),
+            "--start",
+            "0.000",
+            "--end",
+            f"{duration_sec:.3f}",
+        ]
+        if negative_profile_path and negative_profile_path.exists():
+            full_args.extend(["--negative-profile", str(negative_profile_path)])
+        full_stdout = run_process(full_args)
+        produced_full_audit = json_output_path(full_stdout, "audit")
+        if produced_full_audit is not None:
+            full_audit_path = produced_full_audit
+        full_payload = load_reusable_targeted_audit(
+            full_audit_path,
+            original=original,
+            plan=plan_path,
+            processed=processed,
+            negative_profile=negative_profile_path,
+            focus_start=0.0,
+            focus_end=duration_sec,
+        )
+    if full_payload is None:
+        raise RuntimeError(
+            "Full repaired-video verification is missing, stale, or unbound."
+        )
+    full_issue_count = len(full_payload.get("issues") or [])
+    issue_count_after += full_issue_count
 
     summary = {
         "windows": windows,
         "audit_paths": audit_paths,
+        "audited_count": len(audit_paths),
+        "full_video_audit": str(full_audit_path),
+        "full_video_audited": True,
+        "full_video_issue_count": full_issue_count,
         "issue_count_after": issue_count_after,
     }
     summary_path = verify_dir / f"{processed.stem}_targeted_verify_summary.json"
@@ -462,7 +894,7 @@ def run_case_plan_postprocess(
     negative_profile_path = work_dir / f"{original.stem}_negative_profile.json"
 
     report_stage(on_stage, "Negative Profile", 46)
-    if not negative_profile_path.exists():
+    if not negative_profile_is_current_for_source(negative_profile_path, original):
         profile_stdout = run_process(
             [
                 sys.executable,
@@ -476,11 +908,27 @@ def run_case_plan_postprocess(
         maybe_profile = json_output_path(profile_stdout, "profile")
         if maybe_profile is not None:
             negative_profile_path = maybe_profile
+    if not negative_profile_is_current_for_source(negative_profile_path, original):
+        raise RuntimeError(
+            "Negative-profile producer did not create a current v2 profile "
+            "bound to the exact original; refusing stale cutting evidence."
+        )
 
     audit_dir = work_dir / f"{current_video.stem}_targeted_audit_v1"
     audit_path = audit_dir / f"{current_video.stem}_targeted_audit.json"
     report_stage(on_stage, "Targeted Audit", 52)
-    if not audit_path.exists():
+    audit_payload = load_reusable_targeted_audit(
+        audit_path,
+        original=original,
+        plan=segment_plan_path,
+        processed=current_video,
+        negative_profile=(
+            negative_profile_path if negative_profile_path.exists() else None
+        ),
+        focus_start=0.0,
+        focus_end=duration_sec,
+    )
+    if audit_payload is None:
         audit_args = [
             sys.executable,
             str(RUN_FULL_VIDEO_TARGETED_AUDIT),
@@ -499,16 +947,74 @@ def run_case_plan_postprocess(
         maybe_audit = json_output_path(audit_stdout, "audit")
         if maybe_audit is not None:
             audit_path = maybe_audit
-
-    audit_payload = json.loads(audit_path.read_text(encoding="utf-8"))
+        audit_payload = load_reusable_targeted_audit(
+            audit_path,
+            original=original,
+            plan=segment_plan_path,
+            processed=current_video,
+            negative_profile=(
+                negative_profile_path if negative_profile_path.exists() else None
+            ),
+            focus_start=0.0,
+            focus_end=duration_sec,
+        )
+    if audit_payload is None:
+        raise RuntimeError(
+            "Targeted audit did not produce a current hash-bound provider report."
+        )
     issue_count = len(audit_payload.get("issues") or [])
+    if issue_count == 0:
+        current_score_tuple = score_tuple_for_path(current_score_path)
+        return {
+            "accepted": False,
+            "no_repair_needed": True,
+            "verified_clean_audit": True,
+            "issue_count": 0,
+            "issue_count_after": 0,
+            "changed_segments": 0,
+            "negative_profile": (
+                str(negative_profile_path) if negative_profile_path.exists() else None
+            ),
+            "segment_plan": str(segment_plan_path),
+            "audit": str(audit_path),
+            "verification": str(audit_path),
+            "video": str(current_video),
+            "plan": str(plan_path),
+            "score": None,
+            "score_before": (
+                None if current_score_tuple is None else round(current_score_tuple[0], 1)
+            ),
+            "score_after": None,
+            "low_frames_before": (
+                None if current_score_tuple is None else len(current_score_tuple[2])
+            ),
+            "low_frames_after": None,
+        }
 
     repaired_segment_plan = work_dir / f"{current_video.stem}_targeted_repair_v2.json"
+    calibrated_segment_plan = work_dir / f"{current_video.stem}_boundary_v3.json"
+    rerendered_video = work_dir / f"{current_video.stem}_quality_v3.mp4"
+    rerendered_plan = rerendered_video.with_suffix(".plan.json")
+    cache_path = work_dir / f"{current_video.stem}_quality_v3.cache.json"
+    postprocess_outputs = {
+        "repairedSegmentPlan": repaired_segment_plan,
+        "calibratedSegmentPlan": calibrated_segment_plan,
+        "rerenderedVideo": rerendered_video,
+        "rerenderedPlan": rerendered_plan,
+    }
+    postprocess_cache_valid = quality_postprocess_cache_is_reusable(
+        cache_path,
+        audit_path=audit_path,
+        outputs=postprocess_outputs,
+    )
+
     report_stage(on_stage, "Plan Repairs", 56)
-    if not repaired_segment_plan.exists():
+    if not postprocess_cache_valid:
         repair_args = [
             sys.executable,
             str(RUN_APPLY_FULL_VIDEO_QA_REPAIRS),
+            "--original",
+            str(original),
             "--full-plan",
             str(segment_plan_path),
             "--qa",
@@ -523,9 +1029,8 @@ def run_case_plan_postprocess(
     repaired_payload = json.loads(repaired_segment_plan.read_text(encoding="utf-8"))
     changed_segments = int(repaired_payload.get("repair_changed_segments", 0))
 
-    calibrated_segment_plan = work_dir / f"{current_video.stem}_boundary_v3.json"
     report_stage(on_stage, "Transition Calibration", 58)
-    if not calibrated_segment_plan.exists():
+    if not postprocess_cache_valid:
         run_process(
             [
                 sys.executable,
@@ -537,10 +1042,8 @@ def run_case_plan_postprocess(
             ]
         )
 
-    rerendered_video = work_dir / f"{current_video.stem}_quality_v3.mp4"
-    rerendered_plan = rerendered_video.with_suffix(".plan.json")
     report_stage(on_stage, "Case Re-Render", 60)
-    if not rerendered_video.exists() or not rerendered_plan.exists():
+    if not postprocess_cache_valid:
         run_process(
             [
                 sys.executable,
@@ -552,6 +1055,11 @@ def run_case_plan_postprocess(
                 "--output",
                 str(rerendered_video),
             ]
+        )
+        write_quality_postprocess_cache(
+            cache_path,
+            audit_path=audit_path,
+            outputs=postprocess_outputs,
         )
 
     verify_summary = verify_repaired_windows(
@@ -565,7 +1073,16 @@ def run_case_plan_postprocess(
     )
     current_score_tuple = score_tuple_for_path(current_score_path)
     candidate_score_tuple = None
-    accepted = issue_count > 0 and changed_segments > 0 and int(verify_summary.get("issue_count_after", 0)) == 0
+    verified_windows = list(verify_summary.get("windows") or [])
+    verification_complete = bool(verified_windows) and int(
+        verify_summary.get("audited_count", 0)
+    ) == len(verified_windows) and verify_summary.get("full_video_audited") is True
+    accepted = (
+        issue_count > 0
+        and changed_segments > 0
+        and verification_complete
+        and int(verify_summary.get("issue_count_after", 0)) == 0
+    )
 
     return {
         "accepted": accepted,
@@ -696,7 +1213,9 @@ def run_case_quality_loop(
             on_stage=on_stage,
         )
     except Exception as exc:
-        postprocess_summary = {"accepted": False, "error": str(exc)}
+        raise RuntimeError(
+            "Targeted audit/postprocess verification failed; refusing the base video."
+        ) from exc
 
     if postprocess_summary and postprocess_summary.get("accepted"):
         postprocess_score_tuple = None
@@ -726,6 +1245,19 @@ def run_case_quality_loop(
                 "score": None if current_score_path is None else str(current_score_path),
                 "verification": postprocess_summary.get("verification"),
             }
+        )
+    elif not (
+        postprocess_summary
+        and postprocess_summary.get("no_repair_needed") is True
+        and postprocess_summary.get("verified_clean_audit") is True
+        and int(postprocess_summary.get("issue_count", -1)) == 0
+    ):
+        issue_count = (
+            postprocess_summary.get("issue_count") if postprocess_summary else "unknown"
+        )
+        raise RuntimeError(
+            "Targeted postprocess did not converge after reporting repairable issues "
+            f"(issue_count={issue_count}); refusing the base video."
         )
 
     if allow_iterative_repairs:

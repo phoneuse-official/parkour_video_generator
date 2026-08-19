@@ -75,15 +75,32 @@ def _generation_weights() -> tuple[dict[str, Any], str | None]:
         return {}, None
 
 
-def generation_recipe_snapshot(company_id: str) -> dict[str, Any]:
+def generation_recipe_context(
+    company_id: str,
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Read one immutable Forge payload for an entire creation transaction."""
+
     payload, version = _generation_weights()
-    company = payload.get(str(company_id or "").strip().casefold())
-    return {
-        "enabled": bool(forge_weights_enabled()),
+    normalized_company = str(company_id or "").strip().casefold()
+    company = payload.get(normalized_company)
+    dimensions = sorted(
+        key
+        for key, value in (company.items() if isinstance(company, dict) else [])
+        if isinstance(value, dict) and value
+    )
+    valid = bool(version and dimensions)
+    snapshot = {
+        "enabled": valid,
         "weightsVersion": version,
-        "companyId": str(company_id or "").strip().casefold() or None,
-        "dimensions": sorted(company.keys()) if isinstance(company, dict) else [],
+        "companyId": normalized_company or None,
+        "dimensions": dimensions,
     }
+    return snapshot, dict(payload) if valid else {}
+
+
+def generation_recipe_snapshot(company_id: str) -> dict[str, Any]:
+    snapshot, _payload = generation_recipe_context(company_id)
+    return snapshot
 
 
 def _weighted_cycle_choice(
@@ -92,10 +109,14 @@ def _weighted_cycle_choice(
     seed: str,
     dimension: str,
     company_id: str,
+    generation_weights: dict[str, Any] | None = None,
 ) -> str | None:
     if not choices or not company_id:
         return None
-    payload, _ = _generation_weights()
+    if generation_weights is None:
+        payload, _ = _generation_weights()
+    else:
+        payload = generation_weights
     company = payload.get(str(company_id).strip().casefold())
     dimension_weights = company.get(dimension) if isinstance(company, dict) else None
     if not isinstance(dimension_weights, dict):
@@ -242,6 +263,7 @@ def select_variant_subtitle_template(
     variant_index: int | None,
     seed: str = "",
     company_id: str = "",
+    generation_weights: dict[str, Any] | None = None,
 ) -> str:
     base = str(base_template_id or "signal-yellow").strip() or "signal-yellow"
     index = _variant_index(variant_index)
@@ -258,6 +280,7 @@ def select_variant_subtitle_template(
         seed=stable_seed,
         dimension="subtitle_template",
         company_id=company_id,
+        generation_weights=generation_weights,
     )
     return weighted or choices[_seed_cycle_index(stable_seed, "subtitle_template", len(choices))]
 
@@ -267,6 +290,7 @@ def select_variant_subtitle_position(
     variant_index: int | None,
     seed: str = "",
     company_id: str = "",
+    generation_weights: dict[str, Any] | None = None,
 ) -> str:
     base = str(base_position or "bottom").strip().lower() or "bottom"
     if base == "none":
@@ -284,6 +308,7 @@ def select_variant_subtitle_position(
         seed=stable_seed,
         dimension="subtitle_position",
         company_id=company_id,
+        generation_weights=generation_weights,
     )
     return weighted or choices[_seed_cycle_index(stable_seed, "subtitle_position", len(choices))]
 
@@ -298,6 +323,7 @@ def build_variant_visual_profile(
     subtitle_variant_already_selected: bool = False,
     diversify_opening: bool | None = None,
     company_id: str = "",
+    generation_recipe: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     index = _variant_index(variant_index)
     seed = f"{parent_job_id or job_id}:{index}"
@@ -362,8 +388,18 @@ def build_variant_visual_profile(
         "character_motion": CHARACTER_MOTION_CYCLE[_seed_cycle_index(seed, "character_motion", len(CHARACTER_MOTION_CYCLE))] if is_variant else CHARACTER_MOTION_DEFAULT,
         **({"diversify_opening": True} if diversify else {}),
         **(
-            {"generation_recipe": generation_recipe_snapshot(company_id)}
-            if company_id and forge_weights_enabled()
+            {"generation_recipe": json.loads(json.dumps(recipe))}
+            if (
+                isinstance(
+                    recipe := (
+                        generation_recipe
+                        if generation_recipe is not None
+                        else generation_recipe_snapshot(company_id)
+                    ),
+                    dict,
+                )
+                and recipe.get("enabled") is True
+            )
             else {}
         ),
     }
