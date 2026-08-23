@@ -28,6 +28,12 @@ The first enabled tick establishes the activation UTC day; it does not backfill 
 
 The scheduler admits at most two new masters per reconciliation and observes a 12-live-job bound. Missing source supply or a missing/unhealthy Cluely hard ad holds only the affected obligation; it cannot terminate the scheduler tick.
 
+## Viral source reuse
+
+Automatic discovery always presents every eligible never-used Reel before any repeat. When fresh supply is exhausted, the globally strongest six catalog Reels may return after seven full days from their latest claim. Reclaiming one of those Reels atomically updates its latest claim time, so it immediately leaves the available pool for another seven-day cooldown; all other previously used Reels remain blocked.
+
+The defaults are configurable with `REMIX_SOURCE_REUSE_AFTER_DAYS=7` and `REMIX_SOURCE_REUSE_TOP_N=6`. Setting the top-N value to `0` disables reuse without deleting the claim ledger or changing historical jobs. The existing duration ceiling and source-author safety rules still apply to resurfaced Reels.
+
 ## Cluely hard-ad asset
 
 `ad_cluely_v1` is a hash-bound, bundled 9.37-second asset. Its speech is fixed to the reviewed Peter/Stewie exchange and its final card deterministically renders `CLUELYPETER20` and `20% OFF`. It uses official Cluely meeting/product visuals plus the exact coupon card; source URLs and hashes live in the bundled manifest.
