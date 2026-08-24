@@ -136,6 +136,10 @@ def normalize_audit_payload(payload: dict[str, object], path: Path, width: int, 
             "safe_to_apply": bool(repair.get("safe_to_apply", False if action == "keep_regions" else True)),
             "material_integrity_score": float(repair.get("material_integrity_score", payload.get("score", 100.0)) or 0.0),
             "background_leak_score": float(repair.get("background_leak_score", payload.get("score", 100.0)) or 0.0),
+            "leak_area_ratio": float(repair.get("leak_area_ratio") if repair.get("leak_area_ratio") is not None else 1.0),
+            "template_character_present": repair.get("template_character_present"),
+            "template_subtitle_present": repair.get("template_subtitle_present"),
+            "creator_identity_present": repair.get("creator_identity_present"),
         },
         "raw_path": str(path),
     }
@@ -233,6 +237,10 @@ def build_issue_from_audit(
         "safe_to_apply": bool(repair.get("safe_to_apply", False)),
         "material_integrity_score": float(repair.get("material_integrity_score", 100.0)),
         "background_leak_score": float(repair.get("background_leak_score", 100.0)),
+        "leak_area_ratio": float(repair.get("leak_area_ratio") if repair.get("leak_area_ratio") is not None else 1.0),
+        "template_character_present": repair.get("template_character_present"),
+        "template_subtitle_present": repair.get("template_subtitle_present"),
+        "creator_identity_present": repair.get("creator_identity_present"),
         "suggested_action": suggested_action,
         "suggested_regions_keyframes": keyframes,
     }
@@ -274,6 +282,9 @@ def merge_issues(issues: list[dict[str, object]]) -> list[dict[str, object]]:
             prev.get("material_present") == issue.get("material_present")
             and prev.get("background_present") == issue.get("background_present")
             and prev.get("safe_to_apply") == issue.get("safe_to_apply")
+            and prev.get("template_character_present") == issue.get("template_character_present")
+            and prev.get("template_subtitle_present") == issue.get("template_subtitle_present")
+            and prev.get("creator_identity_present") == issue.get("creator_identity_present")
         )
         gap = float(issue["start"]) - float(prev["end"])
         mergeable = same_action and same_type and same_flags and gap <= 0.12
@@ -293,6 +304,10 @@ def merge_issues(issues: list[dict[str, object]]) -> list[dict[str, object]]:
         prev["background_leak_score"] = min(
             float(prev.get("background_leak_score", 100.0)),
             float(issue.get("background_leak_score", 100.0)),
+        )
+        prev["leak_area_ratio"] = max(
+            float(prev.get("leak_area_ratio") if prev.get("leak_area_ratio") is not None else 1.0),
+            float(issue.get("leak_area_ratio") if issue.get("leak_area_ratio") is not None else 1.0),
         )
         descriptions = [str(prev.get("description") or "").strip(), str(issue.get("description") or "").strip()]
         prev["description"] = " | ".join(dict.fromkeys(part for part in descriptions if part))

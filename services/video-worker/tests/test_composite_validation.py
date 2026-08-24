@@ -61,11 +61,23 @@ class CompositeValidationTests(unittest.TestCase):
             True,
             "material preserved",
             "residue warning: 1/4 flagged",
-            {"repair_grade": 1},
+            {"repair_grade": 1, "sampled": 4},
         )
 
         self.assertFalse(ok)
         self.assertIn("final composite gate", note)
+        self.assertIn("residue warning", note)
+
+    def test_final_residue_gate_warns_for_sparse_background_only_samples(self) -> None:
+        ok, note = apply_final_composite_residue_gate(
+            True,
+            "material preserved",
+            "residue warning: 4/55 flagged",
+            {"repair_grade": 4, "sampled": 55},
+        )
+
+        self.assertTrue(ok)
+        self.assertIn("minor background-only residue accepted", note)
         self.assertIn("residue warning", note)
 
     def test_final_residue_gate_keeps_clean_composite_result(self) -> None:

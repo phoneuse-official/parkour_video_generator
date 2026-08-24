@@ -790,6 +790,27 @@ class PlanAuditRepairTests(unittest.TestCase):
             self.assertFalse(region["temporal_refine"])
             self.assertAlmostEqual(region["y"] * 2.0 + region["h"], 1.0, places=5)
 
+    def test_hash_bound_hard_ad_windows_probe_asset_dimensions_without_crop(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            asset = Path(temporary) / "card.png"
+            asset.write_bytes(b"image-placeholder")
+            manifest = {
+                "brollAssets": [
+                    {"id": "card", "mediaType": "image", "path": str(asset)},
+                ],
+                "productVisualWindows": [
+                    {"startSec": 1.0, "endSec": 3.0, "brollId": "card", "renderWidth": 1006},
+                ],
+            }
+            image = type("Image", (), {"shape": (575, 864, 3)})()
+            with patch("app.pipeline.cv2.imread", return_value=image):
+                rows = _hard_ad_manifest_region_rows(manifest, 40.0)
+
+        self.assertEqual([row["time_sec"] for row in rows], [41.0, 42.999])
+        region = rows[0]["regions_norm"][0]
+        self.assertAlmostEqual(region["w"], 1006 / 1080, places=6)
+        self.assertAlmostEqual(region["y"] * 2.0 + region["h"], 1.0, places=5)
+
     def test_hash_bound_hard_ad_rows_replace_only_the_authored_tail(self):
         manifest = {
             "brollAssets": [

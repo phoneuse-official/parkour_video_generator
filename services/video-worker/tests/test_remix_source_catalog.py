@@ -163,7 +163,7 @@ class RemixSourceCatalogTests(unittest.TestCase):
         self.assertEqual(claim["root_job_id"], "job_viral_second")
         self.assertNotEqual(claim["claimed_at"], "2020-01-01T00:00:00Z")
 
-    def test_week_old_nonviral_source_stays_hidden(self) -> None:
+    def test_week_old_source_is_ranked_after_cooldown_filter(self) -> None:
         db.upsert_remix_source_catalog(
             [
                 self._source("TOP1", "griffins.tech", 2_000_000, comments=1_000),
@@ -182,12 +182,11 @@ class RemixSourceCatalogTests(unittest.TestCase):
             {"REMIX_SOURCE_REUSE_AFTER_DAYS": "7", "REMIX_SOURCE_REUSE_TOP_N": "1"},
         ):
             keys = {source["sourceKey"] for source in db.list_available_remix_sources()}
-            self.assertEqual(keys, {"instagram:TOP1"})
-            self.assertIsNone(db.remix_source_catalog_entry_for_key("instagram:LOW1"))
-            with self.assertRaises(db.RemixSourceAlreadyClaimedError):
-                db.create_jobs_with_debits(
-                    [self._job("job_low_second", "instagram:LOW1")]
-                )
+            self.assertEqual(keys, {"instagram:TOP1", "instagram:LOW1"})
+            self.assertIsNotNone(db.remix_source_catalog_entry_for_key("instagram:LOW1"))
+            db.create_jobs_with_debits(
+                [self._job("job_low_second", "instagram:LOW1")]
+            )
 
     def test_fresh_source_precedes_cooled_down_viral_repeat(self) -> None:
         db.upsert_remix_source_catalog(

@@ -558,19 +558,27 @@ def _reusable_remix_source_keys(
     top_n = remix_source_reuse_top_n()
     if top_n <= 0:
         return set()
-    strongest = [
+    cooled = [
         row
         for row in catalog_rows
         if remix_source_duration_tier(row["duration_sec"]) is not None
-    ][:top_n]
+    ]
     cutoff = (now or datetime.now(timezone.utc)) - timedelta(
         days=remix_source_reuse_after_days()
     )
-    return {
-        str(row["source_key"] or "").strip()
-        for row in strongest
+    cooled = [
+        row
+        for row in cooled
         if (used_at := last_used_at.get(str(row["source_key"] or "").strip())) is not None
         and used_at <= cutoff
+    ]
+    # ``catalog_rows`` is already ranked by plays/views. Select the strongest
+    # sources *after* applying the cooldown; taking the global top N first can
+    # leave the UI empty whenever those few Reels were used recently, even
+    # though many other high-play Reels have been cooling for weeks.
+    return {
+        str(row["source_key"] or "").strip()
+        for row in cooled[:top_n]
     }
 
 

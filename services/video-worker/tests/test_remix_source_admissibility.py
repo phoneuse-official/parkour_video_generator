@@ -573,8 +573,8 @@ class RemixSourceAdmissibilityPipelineTests(unittest.TestCase):
             adjudication = result["meta"]["source_admissibility_adjudication"]
             self.assertTrue(adjudication["minimumCleanDurationRealized"])
             self.assertEqual(adjudication["retainedCleanBrollSec"], 8.0)
-            self.assertEqual(adjudication["releaseCleanTargetSec"], 8.0)
-            self.assertEqual(REMIX_SOURCE_RELEASE_COVERAGE_RATIO, 0.80)
+            self.assertEqual(adjudication["releaseCleanTargetSec"], 7.0)
+            self.assertEqual(REMIX_SOURCE_RELEASE_COVERAGE_RATIO, 0.70)
             self.assertEqual(
                 adjudication["waivedMissingMaterial"][0]["adjudication"],
                 "high_coverage_admitted_source_realized",
@@ -599,7 +599,7 @@ class RemixSourceAdmissibilityPipelineTests(unittest.TestCase):
                                     {"shape": "rect", "x": 0.1, "y": 0.1, "w": 0.8, "h": 0.3}
                                 ],
                             },
-                            {"time_sec": 7.9, "action": "full_green", "regions_norm": []},
+                            {"time_sec": 6.9, "action": "full_green", "regions_norm": []},
                             {"time_sec": 10.0, "action": "full_green", "regions_norm": []},
                         ],
                     }
@@ -611,7 +611,7 @@ class RemixSourceAdmissibilityPipelineTests(unittest.TestCase):
                 {
                     "pass": False,
                     "issues": [
-                        {"start": 7.9, "end": 9.0, "type": "missing_material", "severity": "high"}
+                        {"start": 6.9, "end": 9.0, "type": "missing_material", "severity": "high"}
                     ],
                 },
                 plan_path=plan,
@@ -620,7 +620,7 @@ class RemixSourceAdmissibilityPipelineTests(unittest.TestCase):
 
             self.assertFalse(result["pass"])
             self.assertEqual(len(result["issues"]), 1)
-            with self.assertRaisesRegex(RuntimeError, "8.000s is required"):
+            with self.assertRaisesRegex(RuntimeError, "7.000s is required"):
                 pipeline.validate_case_plan_realizes_admitted_source_duration(
                     plan,
                     hard_ad_start_sec=10.0,

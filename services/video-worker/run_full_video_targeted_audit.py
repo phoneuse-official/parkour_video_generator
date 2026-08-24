@@ -146,10 +146,11 @@ def build_targeted_audit_prompt(duration: float, plan_payload: dict[str, object]
         "(B) whether real source material is still present and must be preserved. "
         "Set material_present=true whenever any meaningful source material remains visible in that interval, even if the region needs shrinking. "
         "Set safe_to_apply=false if your own suggested repair would likely overcrop the source material. "
+        "For every background_leak, estimate leak_area_ratio as the fraction of the kept crop occupied by template background and explicitly state whether a template character, template subtitle, or creator identity is visible in that kept crop. "
         "Only use suggested_action=full_green when there is truly no real material in that interval. "
         "Prefer concrete repair suggestions over commentary. "
         "Return strict JSON only with this schema: "
-        '{"issues":[{"start":0.0,"end":0.0,"severity":"high|medium|low","type":"background_leak|subtitle_leak|character_leak|creator_identity_leak|overtrimmed","description":"short","material_present":true,"background_present":true,"material_integrity_score":100,"background_leak_score":100,"safe_to_apply":true,"suggested_action":"adjust_regions|full_green","suggested_regions_keyframes":[{"t":0.0,"regions_norm":[{"shape":"rect","x":0.0,"y":0.0,"w":0.0,"h":0.0},{"shape":"circle","cx":0.0,"cy":0.0,"r":0.0}]}]}]}. '
+        '{"issues":[{"start":0.0,"end":0.0,"severity":"high|medium|low","type":"background_leak|subtitle_leak|character_leak|creator_identity_leak|overtrimmed","description":"short","material_present":true,"background_present":true,"leak_area_ratio":0.05,"template_character_present":false,"template_subtitle_present":false,"creator_identity_present":false,"material_integrity_score":100,"background_leak_score":100,"safe_to_apply":true,"suggested_action":"adjust_regions|full_green","suggested_regions_keyframes":[{"t":0.0,"regions_norm":[{"shape":"rect","x":0.0,"y":0.0,"w":0.0,"h":0.0},{"shape":"circle","cx":0.0,"cy":0.0,"r":0.0}]}]}]}. '
         "If no such problems exist, return issues as an empty array."
     )
     if learning_notes:
@@ -196,8 +197,9 @@ def build_repair_plan_prompt(
         "Prefer adjust_regions over full_green whenever any real source material remains visible. "
         "Use full_green only when there is truly no meaningful source material anywhere in this focused interval. "
         "Set safe_to_apply=false if your proposed fix would likely overcrop the material. "
+        "For background_leak repairs, return leak_area_ratio and explicit booleans for template_character_present, template_subtitle_present, and creator_identity_present. "
         "Return strict JSON only with this schema: "
-        '{"issues":[{"start":0.0,"end":0.0,"severity":"high|medium|low","type":"background_leak|subtitle_leak|character_leak|creator_identity_leak|wrong_region|overtrimmed|undertrimmed","description":"short","material_present":true,"background_present":true,"material_integrity_score":100,"background_leak_score":100,"safe_to_apply":true,"suggested_action":"adjust_regions|full_green","suggested_regions_keyframes":[{"t":0.0,"regions_norm":[{"shape":"rect","x":0.0,"y":0.0,"w":0.0,"h":0.0},{"shape":"circle","cx":0.0,"cy":0.0,"r":0.0}]}]}]}. '
+        '{"issues":[{"start":0.0,"end":0.0,"severity":"high|medium|low","type":"background_leak|subtitle_leak|character_leak|creator_identity_leak|wrong_region|overtrimmed|undertrimmed","description":"short","material_present":true,"background_present":true,"leak_area_ratio":0.05,"template_character_present":false,"template_subtitle_present":false,"creator_identity_present":false,"material_integrity_score":100,"background_leak_score":100,"safe_to_apply":true,"suggested_action":"adjust_regions|full_green","suggested_regions_keyframes":[{"t":0.0,"regions_norm":[{"shape":"rect","x":0.0,"y":0.0,"w":0.0,"h":0.0},{"shape":"circle","cx":0.0,"cy":0.0,"r":0.0}]}]}]}. '
         "Only include repairs that are truly needed inside this focused interval."
     )
     content = [
