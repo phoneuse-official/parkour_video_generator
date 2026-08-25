@@ -549,6 +549,53 @@ class InterviewCoderMasterQualityTests(unittest.TestCase):
 
             self.assertTrue(verdict["ok"], verdict)
 
+    def test_publish_contract_allows_intro_before_first_hard_ad_product_window(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            row, ledger, manifest = self._fixture(Path(tmp_dir))
+            row["selected_character_ids"] = json.dumps(["stewie_clean", "peter_cluely"])
+            plan_path = Path(row["work_dir"]) / "selected.json"
+            plan_path.write_text(
+                json.dumps(
+                    {
+                        "frames": [
+                            {
+                                "time_sec": 0.0,
+                                "action": "keep_regions",
+                                "regions_norm": [{"x": 0.1, "y": 0.1, "w": 0.8, "h": 0.8}],
+                            },
+                            {"time_sec": 10.0, "action": "full_green", "regions_norm": []},
+                            {"time_sec": 12.463, "action": "keep_regions", "regions_norm": [{"x": 0.04, "y": 0.32, "w": 0.92, "h": 0.36}]},
+                            {"time_sec": 18.766, "action": "keep_regions", "regions_norm": [{"x": 0.04, "y": 0.19, "w": 0.92, "h": 0.62}]},
+                            {"time_sec": 21.167, "action": "keep_regions", "regions_norm": [{"x": 0.04, "y": 0.19, "w": 0.92, "h": 0.62}]},
+                        ]
+                    }
+                ),
+                encoding="utf-8",
+            )
+            manifest.update(
+                {
+                    "hardAdStartSec": 10.0,
+                    "durationSec": 11.167,
+                    "visualStrategy": "curated_cluely_broll_timeline_recomposition_v5",
+                    "productVisualWindows": [
+                        {"startSec": 2.463, "endSec": 8.766},
+                        {"startSec": 8.766, "endSec": 11.167},
+                    ],
+                }
+            )
+            with (
+                mock.patch("app.remix_master_quality.get_hard_ad", return_value={"id": "ad_1", "brand": "Cluely"}),
+                mock.patch("app.remix_master_quality.is_interviewcoder_hard_ad", return_value=False),
+                mock.patch("app.remix_master_quality.is_cluely_hard_ad", return_value=True),
+                mock.patch("app.remix_master_quality.validate_interviewcoder_hard_ad_remix_manifest", return_value={"ok": True, "manifest": manifest}),
+                mock.patch("app.remix_master_quality.validate_broll_asset_ledger", return_value={"ok": True, "ledger": ledger}),
+                mock.patch("app.remix_master_quality.probe_video", return_value={"durationSec": 21.167}),
+            ):
+                verdict = interviewcoder_master_quality_verdict(row)
+
+            self.assertTrue(verdict["ok"], verdict)
+            self.assertEqual(verdict["hardAdProductVisualStartSec"], 12.463)
+
     def test_terminal_no_broll_artifact_cannot_publish(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             row, _ledger, manifest = self._fixture(Path(tmp_dir), terminal=True)
