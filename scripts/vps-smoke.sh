@@ -553,9 +553,15 @@ check_pool "$(env_val SPEED_MEME_SELECTED_DIR)" "speed-meme pool" 5
 for d in "$(env_val DAPITAL_RENDER_DIR)" "$(env_val CLUELY_RENDER_DIR)"; do
   [ -d "$d" ] && [ -w "$d" ] && ok "render dir writable: $d" || bad "render dir not writable: $d"
 done
-[ "$(readlink -f "$GEN_DIR/backgrounds" 2>/dev/null)" = "/data/parkourforge/assets/backgrounds" ] \
-  && ok "background pool is external to release trees" \
-  || bad "background pool still depends on a release tree"
+background_pool_real=$(readlink -f "$GEN_DIR/backgrounds" 2>/dev/null || true)
+case "$background_pool_real" in
+  /data/parkourforge/assets/backgrounds|/mnt/HC_Volume_106427494/parkourforge-migrated/assets-backgrounds)
+    ok "background pool is external to release trees"
+    ;;
+  *)
+    bad "background pool still depends on a release tree"
+    ;;
+esac
 [ "$(readlink -f "$ROOT/apps/web/.local" 2>/dev/null)" = "/opt/parkourforge-runtime/web-local" ] \
   && ok "web runtime state externalized" || bad "web runtime state is not externalized"
 [ -f /opt/parkourforge-runtime/web-local/.migration-complete ] \
