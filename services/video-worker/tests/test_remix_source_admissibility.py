@@ -500,7 +500,9 @@ class RemixSourceAdmissibilityPipelineTests(unittest.TestCase):
                 }
             )
             with (
-                mock.patch.object(pipeline, "_safe_video_duration", return_value=20.0),
+                mock.patch.object(
+                    pipeline, "_source_admission_video_duration", return_value=20.0
+                ),
                 mock.patch.object(pipeline, "_hard_ad_start_for_visual_qa", return_value=None),
                 mock.patch.object(
                     pipeline,
@@ -1901,7 +1903,9 @@ class RemixSourceAdmissibilityPipelineTests(unittest.TestCase):
             )
             with (
                 mock.patch.object(pipeline, "RUN_REMIX_SOURCE_ADMISSIBILITY", Path(__file__)),
-                mock.patch.object(pipeline, "_safe_video_duration", return_value=30.0),
+                mock.patch.object(
+                    pipeline, "_source_admission_video_duration", return_value=30.0
+                ),
                 mock.patch.object(pipeline, "_hard_ad_start_for_visual_qa", return_value=20.0),
                 mock.patch.object(pipeline, "run_process") as run_process,
             ):
@@ -1910,6 +1914,47 @@ class RemixSourceAdmissibilityPipelineTests(unittest.TestCase):
                 )
             self.assertEqual(selected, source)
             run_process.assert_not_called()
+
+    def test_admission_uses_runner_stream_duration_not_container_tail(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir)
+            source = root / "source.mp4"
+            source.write_bytes(b"exact-source-bytes")
+            decision = complete_admission_report({
+                "contractVersion": REMIX_SOURCE_ADMISSIBILITY_CONTRACT_VERSION,
+                "admissible": True,
+                "confidence": 95,
+                "requiredCleanBrollSec": 4.0,
+                "cleanExtractableBrollSecEstimate": 4.0,
+                "cleanSegments": [{"start": 1.0, "end": 5.0}],
+                "sourceSha256": pipeline._sha256_file(source),
+                "sourceBytes": source.stat().st_size,
+                "contentEndSec": 20.0,
+            })
+
+            with (
+                mock.patch.object(pipeline, "RUN_REMIX_SOURCE_ADMISSIBILITY", Path(__file__)),
+                mock.patch.object(
+                    pipeline,
+                    "_source_admission_video_duration",
+                    side_effect=[20.0, 20.0],
+                ),
+                mock.patch.object(pipeline, "_safe_video_duration", return_value=20.171),
+                mock.patch.object(pipeline, "_hard_ad_start_for_visual_qa", return_value=None),
+                mock.patch.object(pipeline, "update_job"),
+                mock.patch.object(
+                    pipeline,
+                    "run_process",
+                    return_value=json.dumps({"decision": decision}),
+                ) as run_process,
+            ):
+                selected = pipeline.ensure_remix_source_admissible(
+                    "job_stream_duration", {}, source, root
+                )
+
+            self.assertEqual(selected, source)
+            command = run_process.call_args.args[0]
+            self.assertEqual(command[command.index("--content-end-sec") + 1], "20.000")
 
     def test_rejected_source_stops_before_precise_extraction(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
@@ -1940,7 +1985,9 @@ class RemixSourceAdmissibilityPipelineTests(unittest.TestCase):
             )
             with (
                 mock.patch.object(pipeline, "RUN_REMIX_SOURCE_ADMISSIBILITY", Path(__file__)),
-                mock.patch.object(pipeline, "_safe_video_duration", return_value=30.0),
+                mock.patch.object(
+                    pipeline, "_source_admission_video_duration", return_value=30.0
+                ),
                 mock.patch.object(pipeline, "_hard_ad_start_for_visual_qa", return_value=None),
                 mock.patch.object(pipeline, "update_job"),
                 mock.patch.object(
@@ -1982,7 +2029,9 @@ class RemixSourceAdmissibilityPipelineTests(unittest.TestCase):
 
             with (
                 mock.patch.object(pipeline, "RUN_REMIX_SOURCE_ADMISSIBILITY", Path(__file__)),
-                mock.patch.object(pipeline, "_safe_video_duration", return_value=30.0),
+                mock.patch.object(
+                    pipeline, "_source_admission_video_duration", return_value=30.0
+                ),
                 mock.patch.object(pipeline, "_hard_ad_start_for_visual_qa", return_value=None),
                 mock.patch.object(pipeline, "update_job"),
                 mock.patch.object(

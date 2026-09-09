@@ -1017,6 +1017,18 @@ def _safe_video_duration(path: Path | str) -> float:
         return 0.0
 
 
+def _source_admission_video_duration(path: Path | str) -> float:
+    """Use the exact stream-first duration resolver used by the admission runner."""
+
+    try:
+        from .video_case_loop import video_duration
+
+        duration, _width, _height, _fps = video_duration(Path(str(path)))
+        return max(0.0, float(duration))
+    except Exception:
+        return 0.0
+
+
 def _opencv_readable_video_duration(path: Path | str) -> float:
     cap = cv2.VideoCapture(str(path))
     try:
@@ -2868,7 +2880,7 @@ def ensure_remix_source_admissible(
         raise RuntimeError(
             f"Remix source suitability preflight is missing: {RUN_REMIX_SOURCE_ADMISSIBILITY}"
         )
-    source_duration = _safe_video_duration(source)
+    source_duration = _source_admission_video_duration(source)
     hard_ad_start = _hard_ad_start_for_visual_qa(job_id, row, source, work_dir)
     content_end = min(
         source_duration,
@@ -2948,7 +2960,7 @@ def ensure_remix_source_admissible(
     try:
         before = source.stat()
         current_source_sha = _sha256_file(source)
-        current_source_duration = _safe_video_duration(source)
+        current_source_duration = _source_admission_video_duration(source)
         current_hard_ad_start = _hard_ad_start_for_visual_qa(
             job_id,
             row,
