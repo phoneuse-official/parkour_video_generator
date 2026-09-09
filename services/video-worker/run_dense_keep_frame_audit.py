@@ -117,10 +117,11 @@ def build_dense_keep_audit_prompt(
         "If any non-source subtitle or character is still visible inside the kept region, you must mark repair.needed=true. "
         "Do NOT mark subtitle or character overlap as acceptable just because the crop is close to the source boundary. "
         "Prefer the smallest conservative trim that removes the leak. "
+        "For background leakage, estimate leak_area_ratio as the fraction of the kept crop occupied by template background and return explicit booleans for template_character_present, template_subtitle_present, and creator_identity_present. "
         "If every plausible trim still risks cutting real material, return that conservative trim anyway and set safe_to_apply=false rather than silently accepting the leak. "
         "A circle region is allowed only when the real source material itself is circularly masked. "
         "Return strict JSON only with this schema: "
-        '{"time_sec":0.0,"score":100,"pass":true,"issues":["short"],"repair":{"needed":false,"issue_type":"background_leak|subtitle_leak|character_leak|creator_identity_leak|overtrimmed|none","action":"keep_regions|full_green|none","regions_norm":[{"shape":"rect","x":0.0,"y":0.0,"w":0.0,"h":0.0},{"shape":"circle","cx":0.0,"cy":0.0,"r":0.0}],"reason":"short","material_present":true,"background_present":false,"safe_to_apply":true,"material_integrity_score":100,"background_leak_score":100}}. '
+        '{"time_sec":0.0,"score":100,"pass":true,"issues":["short"],"repair":{"needed":false,"issue_type":"background_leak|subtitle_leak|character_leak|creator_identity_leak|overtrimmed|none","action":"keep_regions|full_green|none","regions_norm":[{"shape":"rect","x":0.0,"y":0.0,"w":0.0,"h":0.0},{"shape":"circle","cx":0.0,"cy":0.0,"r":0.0}],"reason":"short","material_present":true,"background_present":false,"leak_area_ratio":0.05,"template_character_present":false,"template_subtitle_present":false,"creator_identity_present":false,"safe_to_apply":true,"material_integrity_score":100,"background_leak_score":100}}. '
         "If no repair is needed, set action to none and regions_norm to an empty array."
     )
     if learning_notes:
@@ -249,6 +250,10 @@ def request_dense_keep_audit_for_time(
             "safe_to_apply": bool(repair.get("safe_to_apply", False if action == "keep_regions" else True)),
             "material_integrity_score": float(repair.get("material_integrity_score", cached.get("score", 100.0)) or 0.0),
             "background_leak_score": float(repair.get("background_leak_score", cached.get("score", 100.0)) or 0.0),
+            "leak_area_ratio": float(repair.get("leak_area_ratio") if repair.get("leak_area_ratio") is not None else 1.0),
+            "template_character_present": repair.get("template_character_present"),
+            "template_subtitle_present": repair.get("template_subtitle_present"),
+            "creator_identity_present": repair.get("creator_identity_present"),
         },
     }
     return scope_dense_row(
@@ -367,6 +372,10 @@ def build_issue_from_audit(
         "safe_to_apply": bool(repair.get("safe_to_apply", False)),
         "material_integrity_score": float(repair.get("material_integrity_score", 100.0)),
         "background_leak_score": float(repair.get("background_leak_score", 100.0)),
+        "leak_area_ratio": float(repair.get("leak_area_ratio") if repair.get("leak_area_ratio") is not None else 1.0),
+        "template_character_present": repair.get("template_character_present"),
+        "template_subtitle_present": repair.get("template_subtitle_present"),
+        "creator_identity_present": repair.get("creator_identity_present"),
         "suggested_action": suggested_action,
         "suggested_regions_keyframes": keyframes,
     }
@@ -387,6 +396,9 @@ def merge_issues(issues: list[dict[str, object]]) -> list[dict[str, object]]:
             prev.get("material_present") == issue.get("material_present")
             and prev.get("background_present") == issue.get("background_present")
             and prev.get("safe_to_apply") == issue.get("safe_to_apply")
+            and prev.get("template_character_present") == issue.get("template_character_present")
+            and prev.get("template_subtitle_present") == issue.get("template_subtitle_present")
+            and prev.get("creator_identity_present") == issue.get("creator_identity_present")
         )
         gap = float(issue["start"]) - float(prev["end"])
         mergeable = same_action and same_type and same_flags and gap <= 0.12
@@ -406,6 +418,10 @@ def merge_issues(issues: list[dict[str, object]]) -> list[dict[str, object]]:
         prev["background_leak_score"] = min(
             float(prev.get("background_leak_score", 100.0)),
             float(issue.get("background_leak_score", 100.0)),
+        )
+        prev["leak_area_ratio"] = max(
+            float(prev.get("leak_area_ratio") if prev.get("leak_area_ratio") is not None else 1.0),
+            float(issue.get("leak_area_ratio") if issue.get("leak_area_ratio") is not None else 1.0),
         )
         descriptions = [str(prev.get("description") or "").strip(), str(issue.get("description") or "").strip()]
         prev["description"] = " | ".join(dict.fromkeys(part for part in descriptions if part))

@@ -275,7 +275,9 @@ def build_full_video_qa_prompt(
         "A circle region is valid ONLY when the source material itself is truly circularly masked. "
         f"{subtitle_zero_tolerance}"
         "Zero-tolerance rule: if any recurring original-template cartoon/character cutout remains visible anywhere in the processed output, the result must FAIL. A person, cartoon, Pokemon, avatar, or game character naturally depicted inside the source footage is material and must not be reported as a character leak. "
-        "Zero-tolerance rule: if any original-template Minecraft/gameplay scenery remains anywhere inside the kept region, even as a thin strip or corner patch, the result must FAIL. Gameplay or a HUD that is itself the depicted subject is source material. "
+        "Background-only tolerance: a small edge strip or corner patch of original-template gameplay may PASS only when it occupies at most 10% of the kept crop and no template character, template subtitle, or creator identity is present. Gameplay or a HUD that is itself the depicted subject is source material. "
+        "Estimate that fraction as leak_area_ratio from 0.0 to 1.0. Larger leaks, a crop that is mostly background, delayed/wrong regions, or any interval with no real material still FAIL. "
+        "For every background_leak issue, explicitly return material_present, leak_area_ratio, template_character_present, template_subtitle_present, and creator_identity_present. "
         f"{creator_zero_tolerance}"
         f"{prior_source_evidence}"
         "Hard-negative examples of gameplay leakage include stone strips, dirt or grass blocks, leaves, ice walls, end-stone caves, sky, floating islands, cliffs, rails, lava, or any template background texture above, below, or beside a white/black/source panel. "
@@ -284,7 +286,7 @@ def build_full_video_qa_prompt(
         "Use the zoomed lower-band review to inspect subtitle leakage and character leakage carefully. "
         "Do not flag internal UI/text that belongs inside the real source material. A word naming the depicted subject, including changing Pokemon names such as Pikachu or Caterpie, is intrinsic content rather than a watermark or subtitle leak. Require temporal/spatial evidence that an alleged subtitle, character, or game layer recurs independently of the depicted content before failing it. "
         "Return strict JSON only with this schema: "
-        '{"overall_score":100,"pass":true,"summary":"short","issues":[{"start":0.0,"end":0.0,"severity":"high|medium|low","type":"missing_material|background_leak|subtitle_leak|character_leak|creator_identity_leak|wrong_region|overtrimmed|undertrimmed","description":"short","suggested_action":"keep_regions|full_green|adjust_regions","suggested_regions_keyframes":[{"t":0.0,"regions_norm":[{"shape":"rect","x":0.0,"y":0.0,"w":0.0,"h":0.0},{"shape":"circle","cx":0.0,"cy":0.0,"r":0.0}]}]}]}. '
+        '{"overall_score":100,"pass":true,"summary":"short","issues":[{"start":0.0,"end":0.0,"severity":"high|medium|low","type":"missing_material|background_leak|subtitle_leak|character_leak|creator_identity_leak|wrong_region|overtrimmed|undertrimmed","description":"short","material_present":true,"leak_area_ratio":0.05,"template_character_present":false,"template_subtitle_present":false,"creator_identity_present":false,"suggested_action":"keep_regions|full_green|adjust_regions","suggested_regions_keyframes":[{"t":0.0,"regions_norm":[{"shape":"rect","x":0.0,"y":0.0,"w":0.0,"h":0.0},{"shape":"circle","cx":0.0,"cy":0.0,"r":0.0}]}]}]}. '
         "If the video is acceptable, set pass=true and issues to an empty array. "
         "Only include suggested_regions_keyframes when a region correction is really needed."
     )
@@ -511,9 +513,10 @@ def build_repair_plan_prompt(
         "Prefer adjust_regions over full_green whenever real material is still present. "
         "Use full_green only when there is truly no meaningful source material in that interval. "
         "For every repair, explicitly judge both background leakage and material preservation. "
+        "For background leakage, estimate leak_area_ratio as the fraction of the kept crop occupied by template background and explicitly state whether a template character, template subtitle, or creator identity is present. "
         "If your own fix would likely overcrop the material, set safe_to_apply=false. "
         "Return strict JSON only with this schema: "
-        '{"issues":[{"start":0.0,"end":0.0,"severity":"high|medium|low","type":"background_leak|subtitle_leak|character_leak|creator_identity_leak|wrong_region|overtrimmed|undertrimmed","description":"short","material_present":true,"background_present":true,"material_integrity_score":100,"background_leak_score":100,"safe_to_apply":true,"suggested_action":"adjust_regions|full_green","suggested_regions_keyframes":[{"t":0.0,"regions_norm":[{"shape":"rect","x":0.0,"y":0.0,"w":0.0,"h":0.0},{"shape":"circle","cx":0.0,"cy":0.0,"r":0.0}]}]}]}. '
+        '{"issues":[{"start":0.0,"end":0.0,"severity":"high|medium|low","type":"background_leak|subtitle_leak|character_leak|creator_identity_leak|wrong_region|overtrimmed|undertrimmed","description":"short","material_present":true,"background_present":true,"leak_area_ratio":0.05,"template_character_present":false,"template_subtitle_present":false,"creator_identity_present":false,"material_integrity_score":100,"background_leak_score":100,"safe_to_apply":true,"suggested_action":"adjust_regions|full_green","suggested_regions_keyframes":[{"t":0.0,"regions_norm":[{"shape":"rect","x":0.0,"y":0.0,"w":0.0,"h":0.0},{"shape":"circle","cx":0.0,"cy":0.0,"r":0.0}]}]}]}. '
         "Only include issues that truly require a repair. "
         "Use 2 to 4 keyframes when the geometry changes within the repair interval. "
         "When the current region is mostly correct but too tall, shrink only the bottom edge in the corrected keyframes instead of inventing a new unrelated box. "

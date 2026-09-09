@@ -3332,12 +3332,21 @@ def apply_final_composite_residue_gate(
     residue_payload: dict[str, object],
 ) -> tuple[bool, str]:
     repair_grade = int(residue_payload.get("repair_grade") or 0)
+    sampled = int(residue_payload.get("sampled") or 0)
+    residue_ratio = repair_grade / sampled if sampled > 0 else 1.0
+    minor_background_only_residue = (
+        0 < repair_grade <= 4 and sampled > 0 and residue_ratio <= 0.08
+    )
     notes = [str(compose_note or "").strip()]
-    if repair_grade > 0:
+    if repair_grade > 0 and not minor_background_only_residue:
         compose_ok = False
         notes.append(
             f"final composite gate: {repair_grade} repair-grade "
             "source-background residue sample(s) remain"
+        )
+    elif minor_background_only_residue:
+        notes.append(
+            f"minor background-only residue accepted: {repair_grade}/{sampled} samples"
         )
     if "warning" in str(residue_note or "").lower():
         notes.append(str(residue_note).strip())
@@ -5785,6 +5794,20 @@ def _hard_ad_manifest_region_rows(
             render_width = float(window.get("renderWidth") or 1080.0)
         except (TypeError, ValueError):
             continue
+        if crop_width <= 0.0 or crop_height <= 0.0:
+            asset_path = Path(str(asset.get("path") or ""))
+            media_type = str(asset.get("mediaType") or "").strip().casefold()
+            if asset_path.is_file() and media_type == "image":
+                image = cv2.imread(str(asset_path))
+                if image is not None:
+                    crop_height, crop_width = image.shape[:2]
+            elif asset_path.is_file():
+                capture = cv2.VideoCapture(str(asset_path))
+                try:
+                    crop_width = float(capture.get(cv2.CAP_PROP_FRAME_WIDTH) or 0.0)
+                    crop_height = float(capture.get(cv2.CAP_PROP_FRAME_HEIGHT) or 0.0)
+                finally:
+                    capture.release()
         if crop_width <= 0.0 or crop_height <= 0.0 or end <= start:
             continue
         render_width = min(1080.0, max(2.0, render_width))

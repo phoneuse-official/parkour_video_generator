@@ -500,7 +500,106 @@ class ExclusiveRequestKeyConflictError(RuntimeError):
 class RemixSourceAlreadyClaimedError(RuntimeError):
     def __init__(self, source_keys: list[str]):
         self.source_keys = source_keys
-        super().__init__("Remix source was already queued or used: " + ", ".join(source_keys))
+        super().__init__(
+            "Remix source was already queued or is still inside its reuse cooldown: "
+            + ", ".join(source_keys)
+        )
+
+
+def remix_source_reuse_after_days() -> int:
+    """Cooldown before a top-performing Reel may return to automatic intake."""
+
+    return _env_int("REMIX_SOURCE_REUSE_AFTER_DAYS", 7, 1, 365)
+
+
+def remix_source_reuse_top_n() -> int:
+    """Number of globally strongest eligible Reels allowed to resurface."""
+
+    return _env_int("REMIX_SOURCE_REUSE_TOP_N", 6, 0, 30)
+
+
+def _parse_utc_datetime(value: object) -> datetime | None:
+    raw = str(value or "").strip()
+    if not raw:
+        return None
+    try:
+        parsed = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    return parsed.astimezone(timezone.utc)
+
+
+def _job_remix_source_key(row: sqlite3.Row) -> str:
+    stored = str(row["remix_source_key"] or "").strip()
+    if stored:
+        return stored
+    match = INSTAGRAM_MEDIA_PATH_RE.search(str(row["source_ref"] or ""))
+    return f"instagram:{match.group(1)}" if match else ""
+
+
+def _remix_source_last_used_at_by_key(conn: sqlite3.Connection) -> dict[str, datetime]:
+    """Return latest source claim, falling back to legacy root-job timestamps."""
+
+    last_used: dict[str, datetime] = {}
+    for row in conn.execute("SELECT source_key, claimed_at FROM remix_source_claims").fetchall():
+        source_key = str(row["source_key"] or "").strip()
+        claimed_at = _parse_utc_datetime(row["claimed_at"])
+        if source_key and claimed_at:
+            last_used[source_key] = claimed_at
+
+    rows = conn.execute(
+        """
+        SELECT remix_source_key, source_ref, created_at
+        FROM jobs
+        WHERE parent_job_id IS NULL
+        """
+    ).fetchall()
+    for row in rows:
+        source_key = _job_remix_source_key(row)
+        created_at = _parse_utc_datetime(row["created_at"])
+        if not source_key or not created_at or source_key in last_used:
+            continue
+        last_used[source_key] = created_at
+    return last_used
+
+
+def _reusable_remix_source_keys(
+    catalog_rows: list[sqlite3.Row],
+    last_used_at: dict[str, datetime],
+    *,
+    now: datetime | None = None,
+) -> set[str]:
+    """Return cooled-down keys among the globally most viral eligible Reels."""
+
+    from .remix_sources import remix_source_duration_tier
+
+    top_n = remix_source_reuse_top_n()
+    if top_n <= 0:
+        return set()
+    cooled = [
+        row
+        for row in catalog_rows
+        if remix_source_duration_tier(row["duration_sec"]) is not None
+    ]
+    cutoff = (now or datetime.now(timezone.utc)) - timedelta(
+        days=remix_source_reuse_after_days()
+    )
+    cooled = [
+        row
+        for row in cooled
+        if (used_at := last_used_at.get(str(row["source_key"] or "").strip())) is not None
+        and used_at <= cutoff
+    ]
+    # ``catalog_rows`` is already ranked by plays/views. Select the strongest
+    # sources *after* applying the cooldown; taking the global top N first can
+    # leave the UI empty whenever those few Reels were used recently, even
+    # though many other high-play Reels have been cooling for weeks.
+    return {
+        str(row["source_key"] or "").strip()
+        for row in cooled[:top_n]
+    }
 
 
 def upsert_remix_source_catalog(items: list[dict[str, Any]]) -> int:
@@ -581,7 +680,6 @@ def list_available_remix_sources(limit: int = 24) -> list[dict[str, Any]]:
     from .remix_sources import remix_source_duration_tier
 
     bounded_limit = min(100, max(1, int(limit)))
-    used_keys = used_remix_source_keys()
     with connect() as conn:
         rows = conn.execute(
             """
@@ -590,36 +688,55 @@ def list_available_remix_sources(limit: int = 24) -> list[dict[str, Any]]:
             ORDER BY MAX(plays, views) DESC, comments DESC, likes DESC, posted_at DESC
             """,
         ).fetchall()
+        last_used_at = _remix_source_last_used_at_by_key(conn)
+    reusable_keys = _reusable_remix_source_keys(rows, last_used_at)
     # Remix cost scales with source length (operator rule 2026-07-27): drop
     # >90s and unknown-length rows outright, and surface <=60s rows ahead of
     # the 60-90s fallback tier. The catalog still stores everything discovery
     # returned, so relaxing the rule later needs no re-scrape.
-    available_rows = [
+    unused_rows = [
         row
         for row in rows
-        if str(row["source_key"] or "") not in used_keys
+        if str(row["source_key"] or "") not in last_used_at
         and remix_source_duration_tier(row["duration_sec"]) is not None
     ]
-    available_rows.sort(key=lambda row: remix_source_duration_tier(row["duration_sec"]) or 0)
+    reusable_rows = [
+        row
+        for row in rows
+        if str(row["source_key"] or "") in reusable_keys
+    ]
+    unused_rows.sort(key=lambda row: remix_source_duration_tier(row["duration_sec"]) or 0)
+    reusable_rows.sort(key=lambda row: remix_source_duration_tier(row["duration_sec"]) or 0)
     # Reserve each available author's strongest Reel before filling the rest
     # by global rank. Otherwise one very large account can occupy all Top 30
     # UI slots and make the configured six-account discovery look incomplete.
-    first_by_author: dict[str, sqlite3.Row] = {}
-    for row in available_rows:
-        author = str(row["author_handle"] or "").strip().lower()
-        if author and author not in first_by_author:
-            first_by_author[author] = row
-    selected_keys = {
-        str(row["source_key"] or "")
-        for row in list(first_by_author.values())[:bounded_limit]
-    }
-    for row in available_rows:
-        if len(selected_keys) >= bounded_limit:
-            break
-        selected_keys.add(str(row["source_key"] or ""))
-    selected_rows = [
-        row for row in available_rows if str(row["source_key"] or "") in selected_keys
-    ]
+    def select_balanced(candidate_rows: list[sqlite3.Row], row_limit: int) -> list[sqlite3.Row]:
+        if row_limit <= 0:
+            return []
+        first_by_author: dict[str, sqlite3.Row] = {}
+        for candidate in candidate_rows:
+            author = str(candidate["author_handle"] or "").strip().lower()
+            if author and author not in first_by_author:
+                first_by_author[author] = candidate
+        selected_keys = {
+            str(candidate["source_key"] or "")
+            for candidate in list(first_by_author.values())[:row_limit]
+        }
+        for candidate in candidate_rows:
+            if len(selected_keys) >= row_limit:
+                break
+            selected_keys.add(str(candidate["source_key"] or ""))
+        return [
+            candidate
+            for candidate in candidate_rows
+            if str(candidate["source_key"] or "") in selected_keys
+        ]
+
+    # Fresh sources always win. Viral repeats fill only the remaining slots.
+    selected_rows = select_balanced(unused_rows, bounded_limit)
+    selected_rows.extend(
+        select_balanced(reusable_rows, bounded_limit - len(selected_rows))
+    )
     sources: list[dict[str, Any]] = []
     for row in selected_rows:
         try:
@@ -653,6 +770,14 @@ def list_available_remix_sources(limit: int = 24) -> list[dict[str, Any]]:
                 "primaryMetric": primary_metric,
                 "autoDiscovered": True,
                 "catalogUpdatedAt": row["updated_at"],
+                "previouslyUsed": str(row["source_key"] or "") in reusable_keys,
+                "lastUsedAt": (
+                    last_used_at[str(row["source_key"] or "")]
+                    .isoformat(timespec="seconds")
+                    .replace("+00:00", "Z")
+                    if str(row["source_key"] or "") in reusable_keys
+                    else None
+                ),
             }
         )
     return sources
@@ -694,27 +819,34 @@ def used_remix_source_keys() -> set[str]:
 
 
 def remix_source_catalog_entry_for_key(source_key: str) -> dict[str, Any] | None:
-    """Return an unused authoritative catalog identity for an automatic source."""
+    """Return an unused or cooled-down viral catalog identity."""
 
     clean_key = str(source_key or "").strip()
     if not clean_key:
         return None
     try:
         with connect() as conn:
-            row = conn.execute(
+            rows = conn.execute(
                 """
-                SELECT source_key, shortcode, author_handle, source_url
+                SELECT *
                 FROM remix_source_catalog
-                WHERE source_key = ?
+                ORDER BY MAX(plays, views) DESC, comments DESC, likes DESC, posted_at DESC
                 """,
-                (clean_key,),
-            ).fetchone()
+            ).fetchall()
+            row = next(
+                (item for item in rows if str(item["source_key"] or "").strip() == clean_key),
+                None,
+            )
+            last_used_at = _remix_source_last_used_at_by_key(conn)
     except sqlite3.OperationalError:
         # A partially initialized process has no authority to vouch for an
         # automatic source. Manual intake will fall back to the safe six-handle
         # cleanup policy, while automatic intake is rejected by its caller.
         return None
-    if row is None or clean_key in used_remix_source_keys():
+    if row is None:
+        return None
+    reusable_keys = _reusable_remix_source_keys(rows, last_used_at)
+    if clean_key in last_used_at and clean_key not in reusable_keys:
         return None
     return {
         "sourceKey": str(row["source_key"] or "").strip(),
@@ -2694,7 +2826,8 @@ def create_jobs_with_debits(payloads: list[dict[str, Any]]) -> int:
     """Atomically claim auto-discovered sources, debit credits, and create jobs.
 
     Multiple variants from one selected source share a single source claim. A
-    later request for that Reel fails before credits are touched.
+    later request fails before credits are touched unless the Reel is both in
+    the configured viral reuse set and beyond its cooldown.
     """
     if not payloads:
         raise ValueError("At least one job payload is required.")
@@ -2714,28 +2847,35 @@ def create_jobs_with_debits(payloads: list[dict[str, Any]]) -> int:
         if user is None or int(user["credits"] or 0) < total_cost:
             raise InsufficientCreditsError("Not enough credits for the selected videos.")
 
-        duplicate_keys: list[str] = []
-        prior_job_keys: set[str] = set()
-        for prior in conn.execute("SELECT remix_source_key, source_ref FROM jobs").fetchall():
-            stored_key = str(prior["remix_source_key"] or "").strip()
-            if stored_key:
-                prior_job_keys.add(stored_key)
-            match = INSTAGRAM_MEDIA_PATH_RE.search(str(prior["source_ref"] or ""))
-            if match:
-                prior_job_keys.add(f"instagram:{match.group(1)}")
-        for source_key, root_job_id in claim_roots.items():
-            if source_key in prior_job_keys:
-                duplicate_keys.append(source_key)
-                continue
-            try:
-                conn.execute(
-                    "INSERT INTO remix_source_claims (source_key, root_job_id, claimed_at) VALUES (?, ?, ?)",
-                    (source_key, root_job_id, now_iso()),
-                )
-            except sqlite3.IntegrityError:
-                duplicate_keys.append(source_key)
+        catalog_rows = conn.execute(
+            """
+            SELECT *
+            FROM remix_source_catalog
+            ORDER BY MAX(plays, views) DESC, comments DESC, likes DESC, posted_at DESC
+            """
+        ).fetchall()
+        last_used_at = _remix_source_last_used_at_by_key(conn)
+        reusable_keys = _reusable_remix_source_keys(catalog_rows, last_used_at)
+        duplicate_keys = [
+            source_key
+            for source_key in claim_roots
+            if source_key in last_used_at and source_key not in reusable_keys
+        ]
         if duplicate_keys:
             raise RemixSourceAlreadyClaimedError(duplicate_keys)
+
+        claimed_at = now_iso()
+        for source_key, root_job_id in claim_roots.items():
+            conn.execute(
+                """
+                INSERT INTO remix_source_claims (source_key, root_job_id, claimed_at)
+                VALUES (?, ?, ?)
+                ON CONFLICT(source_key) DO UPDATE SET
+                  root_job_id = excluded.root_job_id,
+                  claimed_at = excluded.claimed_at
+                """,
+                (source_key, root_job_id, claimed_at),
+            )
 
         next_credits = int(user["credits"]) - total_cost
         conn.execute("UPDATE workspace_user SET credits = ? WHERE id = ?", (next_credits, user["id"]))
