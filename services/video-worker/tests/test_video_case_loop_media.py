@@ -13,6 +13,7 @@ WORKER_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(WORKER_ROOT))
 
 from app import video_case_loop  # noqa: E402
+from app.extraction_policy import preserve_policy_block  # noqa: E402
 
 
 class FakeCapture:
@@ -65,6 +66,22 @@ class VideoCaseLoopMediaTests(unittest.TestCase):
 
         self.assertEqual(action, "full_green")
         self.assertEqual(regions, [])
+
+    def test_noninterpolatable_region_change_waits_for_right_keyframe(self) -> None:
+        left_region = {"shape": "rect", "x": 0.05, "y": 0.1, "w": 0.2, "h": 0.2}
+        right_region = {"shape": "rect", "x": 0.72, "y": 0.65, "w": 0.2, "h": 0.2}
+        rows = [
+            {"time_sec": 0.0, "action": "keep_regions", "regions_norm": [left_region]},
+            {"time_sec": 10.0, "action": "keep_regions", "regions_norm": [right_region]},
+        ]
+
+        action_after_midpoint, regions_after_midpoint = video_case_loop.resolve_action_at(rows, 7.5)
+        action_before_boundary, regions_before_boundary = video_case_loop.resolve_action_at(rows, 9.999)
+        action_at_boundary, regions_at_boundary = video_case_loop.resolve_action_at(rows, 10.0)
+
+        self.assertEqual((action_after_midpoint, regions_after_midpoint), ("keep_regions", [left_region]))
+        self.assertEqual((action_before_boundary, regions_before_boundary), ("keep_regions", [left_region]))
+        self.assertEqual((action_at_boundary, regions_at_boundary), ("keep_regions", [right_region]))
 
     def test_normalize_region_preserves_compositor_metadata(self) -> None:
         normalized = video_case_loop.normalize_region(
@@ -270,12 +287,155 @@ class VideoCaseLoopMediaTests(unittest.TestCase):
 
         self.assertEqual(kept, [])
 
-    def test_non_bottom_center_template_candidate_keeps_existing_prune_behavior(self) -> None:
+    def test_non_bottom_center_candidate_is_preserved_without_layer_proof(self) -> None:
         region = {"shape": "rect", "x": 0.7, "y": 0.55, "w": 0.22, "h": 0.18}
 
         kept = video_case_loop.prune_template_regions([region], target_time=4.0)
 
+        self.assertEqual(kept, [region])
+
+    def test_non_bottom_center_candidate_is_pruned_with_recurring_layer_proof(self) -> None:
+        region = {"shape": "rect", "x": 0.7, "y": 0.55, "w": 0.22, "h": 0.18}
+        character_tracks = [
+            {
+                "start": 3.0,
+                "end": 5.0,
+                "confidence": 100,
+                "regions_norm": [{"shape": "rect", "x": 0.68, "y": 0.53, "w": 0.25, "h": 0.22}],
+            }
+        ]
+
+        kept = video_case_loop.prune_template_regions(
+            [region],
+            target_time=4.0,
+            character_tracks=character_tracks,
+        )
+
         self.assertEqual(kept, [])
+
+    def test_near_fullframe_generic_gameplay_notes_do_not_erase_source(self) -> None:
+        row = {
+            "action": "keep_regions",
+            "regions_norm": [{"shape": "rect", "x": 0.01, "y": 0.02, "w": 0.97, "h": 0.94}],
+            "bbox_norm": {"x": 0.01, "y": 0.02, "w": 0.97, "h": 0.94},
+            "notes": "full frame gameplay background with Pikachu and Caterpie labels",
+        }
+
+        guarded = video_case_loop.apply_near_fullframe_guardrail(row, Path("unused.jpg"))
+
+        self.assertEqual(guarded["action"], "keep_regions")
+        self.assertEqual(guarded["regions_norm"], row["regions_norm"])
+        self.assertIn("near-fullframe-source-candidate-awaiting-qa", guarded["notes"])
+
+    def test_near_fullframe_structured_provenance_still_waits_for_independent_qa(self) -> None:
+        row = {
+            "action": "keep_regions",
+            "regions_norm": [{"shape": "rect", "x": 0.01, "y": 0.02, "w": 0.97, "h": 0.94}],
+            "bbox_norm": {"x": 0.01, "y": 0.02, "w": 0.97, "h": 0.94},
+            "notes": "cross-frame review",
+            "layer_membership": "outer_template",
+            "template_provenance": {
+                "proven": True,
+                "evidence_type": "cross_frame_independent_motion",
+                "evidence": "layer remains fixed while the source panel cuts independently",
+            },
+        }
+
+        guarded = video_case_loop.apply_near_fullframe_guardrail(row, Path("unused.jpg"))
+
+        self.assertEqual(guarded["action"], "keep_regions")
+        self.assertEqual(guarded["regions_norm"], row["regions_norm"])
+        self.assertEqual(guarded["bbox_norm"], row["bbox_norm"])
+        self.assertIn(
+            "near-fullframe-outer-template-candidate-awaiting-qa",
+            guarded["notes"],
+        )
+
+    def test_near_fullframe_rejects_unstructured_or_unknown_provenance(self) -> None:
+        row = {
+            "action": "keep_regions",
+            "regions_norm": [{"shape": "rect", "x": 0.01, "y": 0.02, "w": 0.97, "h": 0.94}],
+            "bbox_norm": {"x": 0.01, "y": 0.02, "w": 0.97, "h": 0.94},
+            "notes": "full frame background",
+            "layer_membership": "outer_template",
+            "template_provenance": {
+                "proven": "true",
+                "evidence_type": "single_frame_category_guess",
+                "evidence": "looks like gameplay",
+            },
+        }
+
+        guarded = video_case_loop.apply_near_fullframe_guardrail(row, Path("unused.jpg"))
+
+        self.assertEqual(guarded["action"], "keep_regions")
+
+    def test_plan_normalization_preserves_auditable_layer_provenance(self) -> None:
+        payload = {
+            "action": "keep_regions",
+            "confidence": 91,
+            "regions_norm": [{"shape": "rect", "x": 0.01, "y": 0.02, "w": 0.97, "h": 0.94}],
+            "layer_membership": "outer-recurring-template",
+            "template_provenance": {
+                "proven": True,
+                "evidence_type": "registered-template-asset",
+                "asset_id": "template/gameplay/v3",
+            },
+            "reason": "registered template match",
+        }
+
+        normalized = video_case_loop.normalize_plan_row(4.0, payload, 720, 1280)
+
+        self.assertEqual(normalized["layer_membership"], "outer_template")
+        self.assertEqual(
+            normalized["template_provenance"],
+            {
+                "proven": True,
+                "evidence_type": "registered_template_asset",
+                "evidence": "template/gameplay/v3",
+            },
+        )
+
+    def test_audit_correction_normalizes_corrected_provenance_fields(self) -> None:
+        payload = {
+            "needs_change": True,
+            "corrected_action": "keep_regions",
+            "corrected_regions_norm": [{"shape": "rect", "x": 0.1, "y": 0.1, "w": 0.8, "h": 0.8}],
+            "corrected_layer_membership": "source_intrinsic",
+            "corrected_template_provenance": {
+                "proven": False,
+                "evidence_type": "none",
+                "evidence": "",
+            },
+            "score": 93,
+            "reason": "Pokemon labels belong to the source footage",
+        }
+
+        normalized = video_case_loop.normalize_plan_row(4.0, payload, 720, 1280)
+
+        self.assertEqual(normalized["layer_membership"], "source_intrinsic")
+        self.assertFalse(normalized["template_provenance"]["proven"])
+
+    def test_preserve_policy_treats_category_as_non_provenance(self) -> None:
+        policy = preserve_policy_block()
+
+        self.assertIn("Appearance is never proof of layer membership", policy)
+        self.assertIn("Pikachu", policy)
+        self.assertIn("Caterpie", policy)
+        self.assertIn("game HUD", policy)
+        self.assertIn("independent temporal or structural evidence", policy)
+        self.assertNotIn("those layers are template layer and must be cut", policy)
+
+    def test_extract_prompts_require_provenance_and_preserve_ambiguity(self) -> None:
+        video_prompt = str(video_case_loop.build_plan_prompt(4.0, 2.0, 6.0)[0]["text"])
+        image_prompt = str(video_case_loop.build_image_only_plan_prompt(4.0, 2.0, 6.0)[0]["text"])
+        audit_prompt = str(video_case_loop.build_audit_prompt(4.0)[0]["text"])
+
+        for prompt in (video_prompt, image_prompt, audit_prompt):
+            self.assertIn("template_provenance", prompt)
+            self.assertIn("outer_template", prompt)
+        self.assertIn("ambiguity alone is never a reason to erase it", video_prompt)
+        self.assertIn("merely ambiguous, preserve it", image_prompt)
+        self.assertNotIn("gameplay/template background layer is NEVER source material", audit_prompt)
 
 
 if __name__ == "__main__":

@@ -169,7 +169,16 @@ async function status(): Promise<void> {
 async function tick(): Promise<void> {
   try {
     const daily = await reconcileDailyRemixAutomation();
-    if (daily.created.length > 0 || daily.hardAdBlocked.length > 0 || daily.sourceBlocked > 0) {
+    if (
+      daily.created.length > 0
+      || daily.hardAdBlocked.length > 0
+      || daily.sourceBlocked > 0
+      || daily.fanoutReconciled.length > 0
+      || daily.fanoutReconcileFailed.length > 0
+      || daily.sourceRefreshStarted === true
+      || Boolean(daily.sourceRefreshError)
+      || Boolean(daily.goalTelemetryError)
+    ) {
       console.log(`daily-remix: ${JSON.stringify(daily)}`);
     }
   } catch (error) {

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import sys
 import tempfile
@@ -17,6 +18,41 @@ import run_apply_full_video_plan as apply_full_plan  # noqa: E402
 
 
 class FullVideoQaRepairTests(unittest.TestCase):
+    def test_subtractive_frame_repair_writes_geometry_reseed_tombstone(self) -> None:
+        frames = [
+            {
+                "time_sec": time_sec,
+                "action": "keep_regions",
+                "regions_norm": [
+                    {"shape": "rect", "x": 0.1, "y": 0.1, "w": 0.8, "h": 0.8}
+                ],
+            }
+            for time_sec in (0.0, 1.0, 2.0)
+        ]
+
+        repaired, changed = repairs.apply_repairs_to_frames(
+            frames,
+            [
+                {
+                    "start": 0.5,
+                    "end": 1.5,
+                    "suggested_action": "full_green",
+                    "description": "proven background leak",
+                }
+            ],
+        )
+
+        self.assertGreater(changed, 0)
+        blocked = [
+            row
+            for row in repaired
+            if 0.5 <= float(row["time_sec"]) < 1.5
+        ]
+        self.assertTrue(blocked)
+        self.assertTrue(
+            all(row.get("source_admissibility_seed_blocked") is True for row in blocked)
+        )
+
     def test_frames_plan_repair_does_not_count_restore_without_an_executable_change(self) -> None:
         frames = [
             {
@@ -104,6 +140,8 @@ class FullVideoQaRepairTests(unittest.TestCase):
             qa_path = root / "qa.json"
             profile_path = root / "negative-profile.json"
             output_path = root / "repaired.json"
+            original_path = root / "original.mp4"
+            original_path.write_bytes(b"current-original-for-negative-profile")
             plan_path.write_text(
                 json.dumps(
                     {
@@ -165,11 +203,36 @@ class FullVideoQaRepairTests(unittest.TestCase):
             profile_path.write_text(
                 json.dumps(
                     {
+                        "contractVersion": "negative-profile.v2",
+                        "evidencePolicyVersion": 2,
+                        "timeUnit": "seconds",
+                        "sourceBinding": {
+                            "sha256": hashlib.sha256(original_path.read_bytes()).hexdigest(),
+                            "bytes": original_path.stat().st_size,
+                            "durationSec": 42.0,
+                        },
                         "subtitle_tracks": [
                             {
                                 "start": 0.0,
                                 "end": 42.0,
+                                "confidence": 100,
                                 "band_norm": {"x": 0.15, "y": 0.42, "w": 0.7, "h": 0.12},
+                                "templateEvidence": {
+                                    "method": "cross_content_temporal",
+                                    "layerMembership": "outer_recurring_template",
+                                    "categoryOnlyBasis": False,
+                                    "sourceIntrinsicRuledOut": True,
+                                    "sourceIntrinsicReason": "same outer caption pixels across changing source panels",
+                                    "independentFromDepictedSourceWindow": True,
+                                    "sameFullFrameGeometry": True,
+                                    "samePixelsAcrossContentFrames": True,
+                                    "independentMotionFromSource": False,
+                                    "observations": [
+                                        {"timeSec": 1.0, "contentSignature": "panel-a", "geometryObserved": True},
+                                        {"timeSec": 12.0, "contentSignature": "panel-b", "geometryObserved": True},
+                                        {"timeSec": 30.0, "contentSignature": "panel-c", "geometryObserved": True},
+                                    ],
+                                },
                             }
                         ],
                         "character_tracks": [],
@@ -181,6 +244,7 @@ class FullVideoQaRepairTests(unittest.TestCase):
                 full_plan=str(plan_path),
                 qa=str(qa_path),
                 output=str(output_path),
+                original=str(original_path),
                 negative_profile=str(profile_path),
                 hard_ad_start_sec=None,
             )
@@ -206,6 +270,8 @@ class FullVideoQaRepairTests(unittest.TestCase):
             qa_path = root / "qa.json"
             profile_path = root / "negative-profile.json"
             output_path = root / "repaired.json"
+            original_path = root / "original.mp4"
+            original_path.write_bytes(b"current-original-for-manual-annotation")
             original = {"shape": "rect", "x": 0.0, "y": 0.0, "w": 0.5, "h": 0.3}
             manual = {
                 "shape": "rect",
@@ -249,12 +315,38 @@ class FullVideoQaRepairTests(unittest.TestCase):
             profile_path.write_text(
                 json.dumps(
                     {
+                        "contractVersion": "negative-profile.v2",
+                        "evidencePolicyVersion": 2,
+                        "timeUnit": "seconds",
+                        "sourceBinding": {
+                            "sha256": hashlib.sha256(original_path.read_bytes()).hexdigest(),
+                            "bytes": original_path.stat().st_size,
+                            "durationSec": 10.0,
+                        },
                         "subtitle_tracks": [],
                         "character_tracks": [
                             {
                                 "start": 0.0,
                                 "end": 10.0,
-                                "bbox_norm": {"x": 0.35, "y": 0.65, "w": 0.62, "h": 0.2},
+                                "regions_norm": [
+                                    {"shape": "rect", "x": 0.35, "y": 0.65, "w": 0.62, "h": 0.2}
+                                ],
+                                "templateEvidence": {
+                                    "method": "cross_content_temporal",
+                                    "layerMembership": "outer_recurring_template",
+                                    "categoryOnlyBasis": False,
+                                    "sourceIntrinsicRuledOut": True,
+                                    "sourceIntrinsicReason": "same outer character pixels across changing panels",
+                                    "independentFromDepictedSourceWindow": True,
+                                    "sameFullFrameGeometry": True,
+                                    "samePixelsAcrossContentFrames": True,
+                                    "independentMotionFromSource": False,
+                                    "observations": [
+                                        {"timeSec": 1.0, "contentSignature": "panel-a", "geometryObserved": True},
+                                        {"timeSec": 5.0, "contentSignature": "panel-b", "geometryObserved": True},
+                                        {"timeSec": 9.0, "contentSignature": "panel-c", "geometryObserved": True},
+                                    ],
+                                },
                             }
                         ],
                     }
@@ -265,6 +357,7 @@ class FullVideoQaRepairTests(unittest.TestCase):
                 full_plan=str(plan_path),
                 qa=str(qa_path),
                 output=str(output_path),
+                original=str(original_path),
                 negative_profile=str(profile_path),
                 hard_ad_start_sec=None,
             )
@@ -275,6 +368,76 @@ class FullVideoQaRepairTests(unittest.TestCase):
             payload = json.loads(output_path.read_text(encoding="utf-8"))
             repaired = next(row for row in payload["frames"] if float(row["time_sec"]) == 2.0)
             self.assertEqual(repaired["regions_norm"], [manual])
+
+    def test_negative_profile_bound_to_other_original_is_rejected(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir)
+            current_original = root / "current.mp4"
+            other_original = root / "other.mp4"
+            current_original.write_bytes(b"current-source")
+            other_original.write_bytes(b"other-source")
+            plan_path = root / "case.plan.json"
+            qa_path = root / "qa.json"
+            profile_path = root / "negative-profile.json"
+            output_path = root / "repaired.json"
+            plan_path.write_text(json.dumps({"frames": []}), encoding="utf-8")
+            qa_path.write_text(json.dumps({"issues": []}), encoding="utf-8")
+            profile_path.write_text(
+                json.dumps(
+                    {
+                        "contractVersion": "negative-profile.v2",
+                        "evidencePolicyVersion": 2,
+                        "timeUnit": "seconds",
+                        "sourceBinding": {
+                            "sha256": hashlib.sha256(other_original.read_bytes()).hexdigest(),
+                            "bytes": other_original.stat().st_size,
+                            "durationSec": 1.0,
+                        },
+                        "subtitle_tracks": [],
+                        "character_tracks": [],
+                    }
+                ),
+                encoding="utf-8",
+            )
+            args = argparse.Namespace(
+                full_plan=str(plan_path),
+                qa=str(qa_path),
+                output=str(output_path),
+                original=str(current_original),
+                negative_profile=str(profile_path),
+                hard_ad_start_sec=None,
+            )
+
+            with mock.patch.object(repairs, "parse_args", return_value=args):
+                with self.assertRaisesRegex(RuntimeError, "source_binding_mismatch"):
+                    repairs.main()
+            self.assertFalse(output_path.exists())
+
+    def test_malformed_explicit_negative_profile_is_rejected(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir)
+            original = root / "original.mp4"
+            plan_path = root / "case.plan.json"
+            qa_path = root / "qa.json"
+            profile_path = root / "negative-profile.json"
+            output_path = root / "repaired.json"
+            original.write_bytes(b"current-source")
+            plan_path.write_text(json.dumps({"frames": []}), encoding="utf-8")
+            qa_path.write_text(json.dumps({"issues": []}), encoding="utf-8")
+            profile_path.write_text("{not-json", encoding="utf-8")
+            args = argparse.Namespace(
+                full_plan=str(plan_path),
+                qa=str(qa_path),
+                output=str(output_path),
+                original=str(original),
+                negative_profile=str(profile_path),
+                hard_ad_start_sec=None,
+            )
+
+            with mock.patch.object(repairs, "parse_args", return_value=args):
+                with self.assertRaisesRegex(RuntimeError, "malformed_negative_profile"):
+                    repairs.main()
+            self.assertFalse(output_path.exists())
 
     def test_frames_creator_repair_does_not_modify_first_party_hard_ad(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
@@ -345,6 +508,8 @@ class FullVideoQaRepairTests(unittest.TestCase):
                                 "action": "full_green",
                                 "regions_norm": [],
                                 "bbox_norm": None,
+                                "source_admissibility_seed_blocked": True,
+                                "source_admissibility_seed_block_reason": "dense QA",
                             },
                         ]
                     }
@@ -365,6 +530,14 @@ class FullVideoQaRepairTests(unittest.TestCase):
             sidecar = json.loads(output_path.with_suffix(".plan.json").read_text(encoding="utf-8"))
             self.assertEqual(sidecar["frames"][0]["action"], "keep_regions")
             self.assertEqual(sidecar["frames"][0]["regions_norm"], regions)
+            self.assertIs(
+                sidecar["frames"][1]["source_admissibility_seed_blocked"],
+                True,
+            )
+            self.assertEqual(
+                sidecar["frames"][1]["source_admissibility_seed_block_reason"],
+                "dense QA",
+            )
             apply_plan.assert_called_once()
 
     def test_apply_full_video_plan_preserves_source_card_metadata(self) -> None:

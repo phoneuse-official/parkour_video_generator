@@ -22,6 +22,7 @@ import { loadEnvFiles } from "@/lib/_node/loadEnv";
 import {
   FORGE_RPC_NOT_INSTALLED_WARNING,
   FORGE_UPSERT_RPC,
+  FORGE_FEATURE_SCHEMA_VERSION,
   buildFeatureRow,
   buildJobIndex,
   dedupeArtifactsByFilename,
@@ -88,11 +89,18 @@ async function main() {
   // The artifacts registry is the authoritative local input: failure to read
   // it is the one condition allowed to exit nonzero (local DB corruption).
   let rawArtifacts: Record<string, unknown>[];
-  const state = backfill ? { version: 1 as const, lastUpdatedAt: null } : await readForgeSyncState(statePath);
+  const state = backfill
+    ? {
+      version: 1 as const,
+      lastUpdatedAt: null,
+      featureSchemaVersion: FORGE_FEATURE_SCHEMA_VERSION,
+    }
+    : await readForgeSyncState(statePath);
+  const schemaBackfill = state.featureSchemaVersion !== FORGE_FEATURE_SCHEMA_VERSION;
   {
     const artifactsDb = openReadOnly(artifactsDbPath);
     try {
-      rawArtifacts = state.lastUpdatedAt
+      rawArtifacts = state.lastUpdatedAt && !schemaBackfill
         // >= not >: rows sharing the cutoff timestamp re-export (idempotent
         // upsert) instead of being skippable forever on a timestamp tie.
         ? artifactsDb
@@ -177,13 +185,17 @@ async function main() {
   // the cursor so the next tick retries, while deterministic per-row
   // 400/409/422 rejections (already retried row-by-row above) must not wedge
   // the cursor forever — those rows are logged and dropped.
-  if (shouldAdvanceSyncCursor(upsert) && exportedArtifacts.length > 0) {
+  if (shouldAdvanceSyncCursor(upsert) && (exportedArtifacts.length > 0 || schemaBackfill)) {
     const lastUpdatedAt = exportedArtifacts.reduce<string | null>(
       (max, artifact) => (artifact.updatedAt && (!max || artifact.updatedAt > max) ? artifact.updatedAt : max),
       state.lastUpdatedAt,
     );
     try {
-      await writeForgeSyncState(statePath, { version: 1, lastUpdatedAt });
+      await writeForgeSyncState(statePath, {
+        version: 1,
+        lastUpdatedAt,
+        featureSchemaVersion: FORGE_FEATURE_SCHEMA_VERSION,
+      });
     } catch (error) {
       // A stale cursor only means re-export next tick; never fail the chain.
       console.warn(`forge-sync: could not persist sync state: ${

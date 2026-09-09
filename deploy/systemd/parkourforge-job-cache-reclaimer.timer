@@ -1,10 +1,9 @@
 [Unit]
-Description=Check ParkourForge job-cache disk pressure every five minutes
+Description=Check ParkourForge job-cache disk pressure every minute
 
 [Timer]
-OnBootSec=5m
-OnUnitActiveSec=5m
-AccuracySec=20s
+OnCalendar=*-*-* *:*:00
+AccuracySec=5s
 Persistent=true
 Unit=parkourforge-job-cache-reclaimer.service
 

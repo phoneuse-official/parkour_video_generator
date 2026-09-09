@@ -5,6 +5,7 @@ from typing import Any
 
 MINOR_EDGE_LEAK_MAX_SEC = 0.3
 MINOR_EDGE_LEAK_TOTAL_MAX_SEC = 1.0
+BACKGROUND_ONLY_LEAK_MAX_AREA_RATIO = 0.10
 _MINOR_EDGE_AGGREGATE_OVERFLOW = "_minor_edge_aggregate_overflow"
 
 
@@ -77,6 +78,39 @@ def issue_is_minor_edge_background_leak(issue: Any) -> bool:
     return 0.0 < duration <= MINOR_EDGE_LEAK_MAX_SEC + 1e-9
 
 
+def issue_is_tolerable_background_only_leak(issue: Any) -> bool:
+    """Allow a small, explicitly measured strip of template background.
+
+    This is deliberately evidence-based rather than inferred from prose. The
+    reviewer must affirm that the retained pixels contain real material and no
+    template character, subtitle, or creator identity. Older QA payloads lack
+    these fields and therefore retain the conservative blocking behavior.
+    """
+
+    if not isinstance(issue, dict):
+        return False
+    if normalize_extraction_issue_type(issue.get("type")) != "background_leak":
+        return False
+    if normalize_extraction_issue_type(issue.get("suggested_action")) != "adjust_regions":
+        return False
+    if issue.get("material_present") is not True:
+        return False
+    if any(
+        issue.get(key) is not False
+        for key in (
+            "template_character_present",
+            "template_subtitle_present",
+            "creator_identity_present",
+        )
+    ):
+        return False
+    try:
+        leak_area_ratio = float(issue.get("leak_area_ratio"))
+    except (TypeError, ValueError):
+        return False
+    return 0.0 < leak_area_ratio <= BACKGROUND_ONLY_LEAK_MAX_AREA_RATIO + 1e-9
+
+
 def _minor_edge_leak_total_sec(issues: list[Any]) -> float:
     """Return union duration for individually waivable edge-leak windows.
 
@@ -120,6 +154,8 @@ def issue_blocks_broll_release(issue: Any) -> bool:
         issue.get(_MINOR_EDGE_AGGREGATE_OVERFLOW)
     ):
         return True
+    if issue_type == "background_leak" and issue_is_tolerable_background_only_leak(issue):
+        return False
     if issue_type == "background_leak" and issue_is_minor_edge_background_leak(issue):
         return False
     if issue_type in FATAL_BROLL_ISSUE_TYPES:
@@ -249,6 +285,7 @@ __all__ = [
     "broll_quality_block_reason",
     "issue_is_fatal_broll_failure",
     "issue_is_minor_edge_background_leak",
+    "issue_is_tolerable_background_only_leak",
     "issue_survives_terminal_no_broll",
     "issue_blocks_broll_release",
     "normalize_extraction_issue_type",

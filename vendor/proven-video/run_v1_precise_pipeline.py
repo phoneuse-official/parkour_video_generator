@@ -60,6 +60,10 @@ from app.subtitle_passthrough_scope import (  # noqa: E402
     load_subtitle_passthrough_windows,
     scope_subtitle_payload,
 )
+from app.remix_source_admissibility import (  # noqa: E402
+    REMIX_SOURCE_ADMISSIBILITY_CONTRACT_VERSION,
+    source_admissibility_report_is_valid,
+)
 from app.terminal_no_broll_qa import (  # noqa: E402
     terminal_no_broll_cache_is_current,
 )
@@ -241,13 +245,32 @@ def _final_qa_input_contract(
             return None
         input_paths[flag.removeprefix("--")] = path
 
-    source_admissibility_value = os.getenv(
-        "PROVEN_SOURCE_ADMISSIBILITY_REPORT", ""
-    ).strip()
+    source_admissibility_value = os.getenv("PROVEN_SOURCE_ADMISSIBILITY_REPORT", "").strip()
     if source_admissibility_value:
-        source_admissibility_path = Path(source_admissibility_value)
-        if source_admissibility_path.is_file():
-            input_paths["source_admissibility"] = source_admissibility_path
+        original_duration = ffprobe_duration(input_paths["original"])
+        try:
+            hard_ad_index = cmd.index("--hard-ad-start-sec")
+        except ValueError:
+            hard_ad_start_sec = None
+        else:
+            try:
+                hard_ad_start_sec = float(cmd[hard_ad_index + 1])
+            except (IndexError, TypeError, ValueError) as exc:
+                raise RuntimeError(
+                    "Final-QA command has a malformed hard-ad boundary."
+                ) from exc
+        content_end_sec = min(
+            original_duration,
+            hard_ad_start_sec
+            if hard_ad_start_sec is not None
+            else original_duration,
+        )
+        source_admissibility_path, _payload = load_validated_source_admissibility(
+            source_admissibility_value,
+            original=input_paths["original"],
+            content_end_sec=content_end_sec,
+        )
+        input_paths["source_admissibility"] = source_admissibility_path
     if FINAL_QA.is_file():
         input_paths["reviewer_code"] = FINAL_QA
 
@@ -322,7 +345,89 @@ def write_json(path: Path, payload: dict[str, object]) -> None:
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
 
 
-def source_admissibility_requires_broll(report_path: str | None) -> bool:
+def load_validated_source_admissibility(
+    report_path: str | Path,
+    *,
+    original: Path,
+    content_end_sec: float,
+) -> tuple[Path, dict[str, object]]:
+    """Load one exact-source admission contract or fail closed.
+
+    The report is an input contract, not optional reviewer context.  Once a
+    caller supplies it, losing or corrupting the file must not silently turn a
+    Remix run into the legacy no-preflight path.
+    """
+
+    path = Path(report_path).resolve()
+    source = Path(original).resolve()
+    if not path.is_file():
+        raise RuntimeError(f"Source-admissibility report not found: {path}")
+    if not source.is_file():
+        raise RuntimeError(f"Source-admissibility original not found: {source}")
+    try:
+        source_before = source.stat()
+        source_sha256 = _sha256_file(source)
+        source_after_hash = source.stat()
+        report_before = path.stat()
+        payload = json.loads(path.read_text(encoding="utf-8"))
+        report_after = path.stat()
+        source_after_report = source.stat()
+    except (OSError, TypeError, ValueError, json.JSONDecodeError) as exc:
+        raise RuntimeError(
+            "Source-admissibility report or current original is unreadable."
+        ) from exc
+    if not isinstance(payload, dict):
+        raise RuntimeError("Source-admissibility report must contain a JSON object.")
+    if (
+        source_before.st_size != source_after_hash.st_size
+        or source_before.st_mtime_ns != source_after_hash.st_mtime_ns
+        or source_after_hash.st_size != source_after_report.st_size
+        or source_after_hash.st_mtime_ns != source_after_report.st_mtime_ns
+    ):
+        raise RuntimeError(
+            "Current original changed during source-admissibility validation."
+        )
+    if (
+        report_before.st_size != report_after.st_size
+        or report_before.st_mtime_ns != report_after.st_mtime_ns
+    ):
+        raise RuntimeError(
+            "Source-admissibility report changed while it was being validated."
+        )
+    try:
+        expected_content_end = float(content_end_sec)
+        report_content_end = float(payload.get("contentEndSec"))
+        binding_matches = bool(
+            math.isfinite(expected_content_end)
+            and expected_content_end > 0.5
+            and math.isfinite(report_content_end)
+            and int(payload.get("contractVersion") or 0)
+            == REMIX_SOURCE_ADMISSIBILITY_CONTRACT_VERSION
+            and payload.get("admissible") is True
+            and str(payload.get("sourceSha256") or "") == source_sha256
+            and int(payload.get("sourceBytes") or -1) == source_after_report.st_size
+            and abs(report_content_end - expected_content_end) <= 0.05
+            and source_admissibility_report_is_valid(
+                payload,
+                content_duration_sec=expected_content_end,
+            )
+        )
+    except (TypeError, ValueError):
+        binding_matches = False
+    if not binding_matches:
+        raise RuntimeError(
+            "Source-admissibility report is malformed, inadmissible, or not "
+            "bound to the exact current original/content interval."
+        )
+    return path, payload
+
+
+def source_admissibility_requires_broll(
+    report_path: str | None,
+    *,
+    original: Path | None = None,
+    content_end_sec: float | None = None,
+) -> bool:
     """Whether this run has a signed production contract for source B-roll.
 
     A no-hard-ad Remix is still a Remix: the source-admission contract requires
@@ -336,16 +441,19 @@ def source_admissibility_requires_broll(report_path: str | None) -> bool:
     value = str(report_path or "").strip()
     if not value:
         return False
-    path = Path(value)
-    if not path.is_file():
-        return False
-    try:
-        payload = read_json(path)
-        required = float(payload.get("requiredCleanBrollSec") or 0.0)
-        clean_segments = list(payload.get("cleanSegments") or [])
-    except (OSError, TypeError, ValueError, json.JSONDecodeError):
-        return False
-    return payload.get("admissible") is True and required > 0.0 and bool(clean_segments)
+    if original is None or content_end_sec is None:
+        raise RuntimeError(
+            "Source-admissibility validation requires the current original and content end."
+        )
+    _path, payload = load_validated_source_admissibility(
+        value,
+        original=original,
+        content_end_sec=content_end_sec,
+    )
+    return bool(
+        float(payload.get("requiredCleanBrollSec") or 0.0) > 0.0
+        and list(payload.get("cleanSegments") or [])
+    )
 
 
 def ensure_hard_ad_scope_cache_version(
@@ -4083,12 +4191,26 @@ def main() -> int:
     if not original.exists():
         raise SystemExit(f"Original video not found: {original}")
     source_admissibility_report = str(args.source_admissibility_report or "").strip()
+    source_content_end_sec: float | None = None
     if source_admissibility_report:
         source_admissibility_path = Path(source_admissibility_report).resolve()
-        if not source_admissibility_path.is_file():
-            raise SystemExit(
-                f"Source-admissibility report not found: {source_admissibility_path}"
+        original_duration = ffprobe_duration(original)
+        source_content_end_sec = min(
+            original_duration,
+            args.hard_ad_start_sec
+            if args.hard_ad_start_sec is not None
+            else original_duration,
+        )
+        try:
+            source_admissibility_path, _source_admissibility = (
+                load_validated_source_admissibility(
+                    source_admissibility_path,
+                    original=original,
+                    content_end_sec=source_content_end_sec,
+                )
             )
+        except RuntimeError as exc:
+            raise SystemExit(str(exc)) from exc
         os.environ["PROVEN_SOURCE_ADMISSIBILITY_REPORT"] = str(
             source_admissibility_path
         )
@@ -4096,7 +4218,11 @@ def main() -> int:
         os.environ.pop("PROVEN_SOURCE_ADMISSIBILITY_REPORT", None)
     production_broll_required = (
         args.hard_ad_start_sec is not None
-        or source_admissibility_requires_broll(source_admissibility_report)
+        or source_admissibility_requires_broll(
+            source_admissibility_report,
+            original=original,
+            content_end_sec=source_content_end_sec,
+        )
     )
 
     tag = args.tag.strip() or original.stem

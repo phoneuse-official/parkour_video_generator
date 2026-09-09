@@ -1,7 +1,10 @@
 from __future__ import annotations
 
 import copy
+import hashlib
 import json
+import math
+import re
 from pathlib import Path
 from typing import Any
 
@@ -9,19 +12,248 @@ from typing import Any
 # overlaps keep the rect whole and become passthrough windows instead.
 SUBTITLE_TRIM_SLIVER_MAX = 0.18
 
+# Profiles written before this contract did not carry any independently
+# auditable proof that a reported subtitle/character was an *outer recurring
+# template layer*.  Treating those category-only guesses as cutting masks is
+# destructive, so consumers deliberately fail closed on the old cache format.
+NEGATIVE_PROFILE_CONTRACT_VERSION = "negative-profile.v2"
+NEGATIVE_PROFILE_EVIDENCE_POLICY_VERSION = 2
+_SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 
-def load_negative_profile(path: Path | None) -> dict[str, Any]:
+
+def file_sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _stat_identity(value: Any) -> tuple[int, int, int, int, int]:
+    """Return the fields that expose same-path replacement or mutation."""
+
+    return (
+        int(value.st_dev),
+        int(value.st_ino),
+        int(value.st_size),
+        int(value.st_mtime_ns),
+        int(value.st_ctime_ns),
+    )
+
+
+def _stable_file_digest(path: Path) -> tuple[str, int]:
+    """Hash one stable path identity or reject a concurrent source swap.
+
+    Size plus digest alone is insufficient when the path is atomically
+    replaced after the initial size check but before the hash result is used.
+    Stat both sides of the streaming hash and bind the result to device,
+    inode, size, modification time, and change time.
+    """
+
+    before = path.stat()
+    digest = file_sha256(path)
+    after = path.stat()
+    if _stat_identity(before) != _stat_identity(after) or after.st_size <= 0:
+        raise RuntimeError("source changed while its content identity was being read")
+    return digest, int(after.st_size)
+
+
+def _finite_float(value: Any) -> float | None:
+    try:
+        parsed = float(value)
+    except (TypeError, ValueError):
+        return None
+    return parsed if math.isfinite(parsed) else None
+
+
+def track_has_structural_template_evidence(track: dict[str, Any]) -> bool:
+    """Return whether a negative-profile track has cutting-grade evidence.
+
+    A visual category, fixed position, brand-looking word, or single frame is
+    never enough.  We accept either a registered multi-frame template match or
+    a temporal review with at least three different-content observations plus
+    same-pixel recurrence or motion independent from the depicted source.
+    """
+    evidence = track.get("templateEvidence")
+    if not isinstance(evidence, dict):
+        return False
+    if evidence.get("layerMembership") != "outer_recurring_template":
+        return False
+    if evidence.get("sourceIntrinsicRuledOut") is not True:
+        return False
+    if evidence.get("independentFromDepictedSourceWindow") is not True:
+        return False
+    if evidence.get("categoryOnlyBasis") is not False:
+        return False
+    if not str(evidence.get("sourceIntrinsicReason") or "").strip():
+        return False
+
+    method = str(evidence.get("method") or "")
+    if method == "registered_template_asset_match":
+        asset_sha = str(evidence.get("registeredAssetSha256") or "").lower()
+        matched = _finite_float(evidence.get("matchedSampleCount"))
+        different_content = _finite_float(evidence.get("differentContentFrameCount"))
+        context_observations = evidence.get("contextObservations")
+        context_signatures = {
+            str(item.get("contentSignature") or "").lower()
+            for item in context_observations or []
+            if isinstance(item, dict) and item.get("characterRegionMasked") is True
+        }
+        return bool(
+            _SHA256_RE.fullmatch(asset_sha)
+            and matched is not None
+            and matched >= 3
+            and different_content is not None
+            and different_content >= 3
+            and isinstance(context_observations, list)
+            and len(context_observations) >= 3
+            and len(context_signatures) >= 3
+            and all(_SHA256_RE.fullmatch(signature) for signature in context_signatures)
+            and evidence.get("samePixelsAcrossContentFrames") is True
+            and evidence.get("sameFullFrameGeometry") is True
+        )
+
+    if method != "cross_content_temporal":
+        return False
+    if evidence.get("sameFullFrameGeometry") is not True:
+        return False
+    if not (
+        evidence.get("samePixelsAcrossContentFrames") is True
+        or evidence.get("independentMotionFromSource") is True
+    ):
+        return False
+
+    observations = evidence.get("observations")
+    if not isinstance(observations, list) or len(observations) < 3:
+        return False
+    times: set[float] = set()
+    content_signatures: set[str] = set()
+    for observation in observations:
+        if not isinstance(observation, dict):
+            return False
+        timestamp = _finite_float(observation.get("timeSec"))
+        signature = str(observation.get("contentSignature") or "").strip()
+        if timestamp is None or timestamp < 0.0 or not signature:
+            return False
+        if observation.get("geometryObserved") is not True:
+            return False
+        times.add(round(timestamp, 3))
+        content_signatures.add(signature.casefold())
+    return len(times) >= 3 and len(content_signatures) >= 3
+
+
+def negative_profile_contract_is_current(payload: dict[str, Any]) -> bool:
+    if payload.get("contractVersion") != NEGATIVE_PROFILE_CONTRACT_VERSION:
+        return False
+    if payload.get("evidencePolicyVersion") != NEGATIVE_PROFILE_EVIDENCE_POLICY_VERSION:
+        return False
+    if payload.get("timeUnit") != "seconds":
+        return False
+    source_binding = payload.get("sourceBinding")
+    if not isinstance(source_binding, dict):
+        return False
+    source_sha = str(source_binding.get("sha256") or "").lower()
+    source_bytes = _finite_float(source_binding.get("bytes"))
+    source_duration = _finite_float(source_binding.get("durationSec"))
+    if not _SHA256_RE.fullmatch(source_sha):
+        return False
+    if source_bytes is None or source_bytes <= 0 or source_duration is None or source_duration <= 0:
+        return False
+    for key in ("subtitle_tracks", "character_tracks"):
+        tracks = payload.get(key)
+        if not isinstance(tracks, list):
+            return False
+        if any(not isinstance(track, dict) or not track_has_structural_template_evidence(track) for track in tracks):
+            return False
+    return True
+
+
+def negative_profile_matches_source(payload: dict[str, Any], source_path: Path) -> bool:
+    """Bind a v2 profile to the exact current original, not merely its name."""
+    if not negative_profile_contract_is_current(payload):
+        return False
+    if not source_path.is_file():
+        return False
+    source_binding = payload["sourceBinding"]
+    try:
+        expected_bytes = int(source_binding["bytes"])
+    except (KeyError, TypeError, ValueError):
+        return False
+    try:
+        current_sha, current_bytes = _stable_file_digest(source_path)
+        return bool(
+            current_bytes == expected_bytes
+            and current_sha == str(source_binding.get("sha256") or "").lower()
+        )
+    except (OSError, RuntimeError):
+        return False
+
+
+def load_negative_profile(path: Path | None, *, source_path: Path | None = None) -> dict[str, Any]:
     if path is None or not path.exists():
         return {"subtitle_tracks": [], "character_tracks": []}
     try:
         payload = json.loads(path.read_text(encoding="utf-8"))
     except Exception:
-        return {"subtitle_tracks": [], "character_tracks": []}
+        return {
+            "subtitle_tracks": [],
+            "character_tracks": [],
+            "profile_rejected_reason": "malformed_negative_profile",
+        }
     if not isinstance(payload, dict):
-        return {"subtitle_tracks": [], "character_tracks": []}
-    payload.setdefault("subtitle_tracks", [])
-    payload.setdefault("character_tracks", [])
+        return {
+            "subtitle_tracks": [],
+            "character_tracks": [],
+            "profile_rejected_reason": "malformed_negative_profile",
+        }
+    if not negative_profile_contract_is_current(payload):
+        return {
+            "subtitle_tracks": [],
+            "character_tracks": [],
+            "profile_rejected_reason": "obsolete_or_unproven_negative_profile_contract",
+        }
+    if source_path is not None and not negative_profile_matches_source(payload, source_path):
+        return {
+            "subtitle_tracks": [],
+            "character_tracks": [],
+            "profile_rejected_reason": "negative_profile_source_binding_mismatch",
+        }
     return payload
+
+
+def require_negative_profile(
+    path: Path,
+    *,
+    source_path: Path | None = None,
+    purpose: str = "negative-profile consumer",
+) -> dict[str, Any]:
+    """Load an explicitly requested profile or fail before destructive use.
+
+    ``load_negative_profile`` intentionally remains a tolerant probe for code
+    that wants to decide whether a profile must be (re)built.  Once a caller
+    explicitly supplies ``--negative-profile``, however, missing, malformed,
+    obsolete, or source-mismatched evidence must never be reinterpreted as a
+    legitimate empty profile.  A proven v2 profile whose two track arrays are
+    genuinely empty is still valid and is returned unchanged.
+    """
+
+    if not path.is_file():
+        reason = "missing_negative_profile"
+    else:
+        # Validate the contract first so a malformed file cannot hide behind a
+        # missing source argument. Then require the exact current source before
+        # the profile becomes cutting-grade evidence.
+        profile = load_negative_profile(path)
+        reason = str(profile.get("profile_rejected_reason") or "").strip()
+        if not reason and source_path is None:
+            reason = "negative_profile_current_source_required"
+        elif not reason and not negative_profile_matches_source(profile, source_path):
+            reason = "negative_profile_source_binding_mismatch"
+        if not reason:
+            return profile
+    raise RuntimeError(
+        f"{purpose} rejected explicit negative profile {path}: {reason}"
+    )
 
 
 def _float(value: Any, default: float = 0.0) -> float:
@@ -491,8 +723,18 @@ def clamp_case_plan_with_negative_profile(
     return updated, events, residuals, warnings
 
 
-def build_negative_profile_prompt_block(path: Path | None) -> str:
-    profile = load_negative_profile(path)
+def build_negative_profile_prompt_block(
+    path: Path | None,
+    *,
+    source_path: Path | None = None,
+) -> str:
+    if path is None:
+        return ""
+    profile = require_negative_profile(
+        path,
+        source_path=source_path,
+        purpose="negative-profile prompt",
+    )
     subtitle_tracks = list(profile.get("subtitle_tracks") or [])
     character_tracks = list(profile.get("character_tracks") or [])
     if not subtitle_tracks and not character_tracks:

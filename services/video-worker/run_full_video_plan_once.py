@@ -23,6 +23,7 @@ from app.negative_profile import (
     build_negative_profile_prompt_block,
     load_negative_profile,
     normalized_negative_profile,
+    require_negative_profile,
 )
 from app.video_case_loop import (
     clamp_bbox,
@@ -95,7 +96,7 @@ def build_full_video_plan_prompt(
         f"{hard_ad_scope} "
         "A circle region is allowed ONLY when the source material itself is truly circularly masked. "
         "Do NOT keep a circle just because it is visually salient. "
-        "Reaction/facecam circles are not source material. "
+        "Recurring template reaction/facecam circles outside the depicted source content are not source material. A person or circular video naturally inside the depicted documentary, interview, news, product-demo, or app/video panel is source material. "
         "Never crop to a subpanel inside the real material window. Keep the whole real material content. "
         "If template background video is visible between panels, split into multiple rect regions so the gaps stay excluded. "
         "Do NOT keep even thin strips or corner patches of template background video around a real source panel. "
@@ -788,7 +789,15 @@ def run_full_video_plan_segmented(
     hard_ad_scope = hard_ad_creator_exception_block(hard_ad_start_sec)
     if hard_ad_scope:
         extra_text_blocks.append(hard_ad_scope)
-    negative_profile = load_negative_profile(negative_profile_path)
+    negative_profile = (
+        require_negative_profile(
+            negative_profile_path,
+            source_path=original,
+            purpose="full-video planner clamp",
+        )
+        if negative_profile_path is not None
+        else load_negative_profile(None)
+    )
     subtitle_tracks = list(negative_profile.get("subtitle_tracks") or [])
     character_tracks = list(negative_profile.get("character_tracks") or [])
     trusted_negative_profile, _negative_profile_warnings = normalized_negative_profile(
@@ -1063,7 +1072,14 @@ def main() -> int:
     duration, width, height, _fps = video_duration(original)
     models = model_sequence(args.model, args.fallback_models)
     learning_notes = build_learning_prompt_block(CASE_LEARNING_MEMORY)
-    negative_profile_notes = build_negative_profile_prompt_block(Path(args.negative_profile)) if args.negative_profile else ""
+    negative_profile_notes = (
+        build_negative_profile_prompt_block(
+            Path(args.negative_profile),
+            source_path=original,
+        )
+        if args.negative_profile
+        else ""
+    )
 
     if args.planning_mode == "full":
         raw_path, plan_path = run_full_video_plan_single_pass(

@@ -339,23 +339,19 @@ def prune_template_regions(
         w = float(region["w"])
         h = float(region["h"])
         x = float(region.get("x") or 0.0)
-        # A bottom-touching source panel is preserved unless the negative
-        # profile proves that an active subtitle/character track overlaps it.
-        # Non-bottom center/right template cleanup retains its existing scope.
-        center_x = x + w / 2.0
-        touches_bottom_band = y + h >= 0.85
+        # Geometry and semantic category are not proof of layer membership.
+        # Prune only when a trusted recurring negative-profile track proves
+        # that the candidate overlaps an active outer template layer.
         candidate = y >= 0.52 and w <= 0.46 and h <= 0.32
         overlap_sources = active_negative_overlap_sources(
             region,
             target_time,
             subtitle_tracks,
             character_tracks,
-        ) if touches_bottom_band else []
-        should_prune = candidate and (
-            bool(overlap_sources) if touches_bottom_band else center_x >= 0.45
         )
+        should_prune = candidate and bool(overlap_sources)
         if should_prune:
-            if events is not None and touches_bottom_band:
+            if events is not None:
                 events.append(
                     {
                         "time_sec": round(float(target_time or 0.0), 3),
@@ -1037,7 +1033,6 @@ def resolve_action_at(rows: list[dict[str, object]], t: float) -> tuple[str, lis
         t1 = float(right["time_sec"])
         if not (t0 <= t <= t1):
             continue
-        mid = (t0 + t1) / 2.0
         left_action = str(left["action"])
         right_action = str(right["action"])
         left_regions = list(left.get("regions_norm") or [])
@@ -1045,7 +1040,15 @@ def resolve_action_at(rows: list[dict[str, object]], t: float) -> tuple[str, lis
 
         if left_action == "keep_regions" and right_action == "keep_regions" and left_regions and right_regions:
             if not should_interpolate_regions(left_regions, right_regions):
-                return ("keep_regions", left_regions) if t <= mid else ("keep_regions", right_regions)
+                # A same-action geometry change is still a keyframe boundary.
+                # If the shapes cannot be safely interpolated, keep the left
+                # geometry for the whole interval and switch only on the right
+                # keyframe (allowing the serialized-frame rounding tolerance).
+                return (
+                    ("keep_regions", left_regions)
+                    if t + FRAME_PLAN_TIME_ROUNDING_EPSILON_SEC < t1
+                    else ("keep_regions", right_regions)
+                )
             ratio = 0.0 if t1 == t0 else (t - t0) / (t1 - t0)
             return "keep_regions", interpolate_regions(left_regions, right_regions, ratio)
 
@@ -1142,6 +1145,64 @@ def render_overlay_clip(
     cap.release()
 
 
+PROVEN_OUTER_TEMPLATE_EVIDENCE_TYPES = frozenset(
+    {
+        "recurring_track",
+        "negative_profile_overlap",
+        "registered_template_asset",
+        "cross_frame_independent_motion",
+    }
+)
+
+
+def normalize_layer_membership(value: object) -> str | None:
+    membership = str(value or "").strip().lower().replace("-", "_")
+    aliases = {
+        "outer_recurring_template": "outer_template",
+        "recurring_template": "outer_template",
+        "template": "outer_template",
+        "source": "source_intrinsic",
+        "intrinsic": "source_intrinsic",
+    }
+    membership = aliases.get(membership, membership)
+    return membership if membership in {"source_intrinsic", "outer_template", "uncertain"} else None
+
+
+def normalize_template_provenance(payload: dict[str, object]) -> tuple[str | None, dict[str, object] | None]:
+    membership = normalize_layer_membership(
+        payload.get("layer_membership") or payload.get("corrected_layer_membership")
+    )
+    raw = payload.get("template_provenance") or payload.get("corrected_template_provenance")
+    if not isinstance(raw, dict):
+        return membership, None
+    evidence_type = str(raw.get("evidence_type") or "").strip().lower().replace("-", "_")
+    evidence = str(
+        raw.get("evidence")
+        or raw.get("detail")
+        or raw.get("track_id")
+        or raw.get("asset_id")
+        or ""
+    ).strip()
+    return membership, {
+        # Deliberately require the JSON boolean true; strings such as "true"
+        # are not sufficient to authorize destructive full-frame removal.
+        "proven": raw.get("proven") is True,
+        "evidence_type": evidence_type,
+        "evidence": evidence,
+    }
+
+
+def has_proven_outer_template_provenance(row: dict[str, object]) -> bool:
+    if normalize_layer_membership(row.get("layer_membership")) != "outer_template":
+        return False
+    provenance = row.get("template_provenance")
+    if not isinstance(provenance, dict) or provenance.get("proven") is not True:
+        return False
+    evidence_type = str(provenance.get("evidence_type") or "").strip().lower().replace("-", "_")
+    evidence = str(provenance.get("evidence") or "").strip()
+    return evidence_type in PROVEN_OUTER_TEMPLATE_EVIDENCE_TYPES and bool(evidence)
+
+
 def normalize_plan_row(
     target_time: float,
     payload: dict[str, object],
@@ -1157,6 +1218,7 @@ def normalize_plan_row(
     if action not in {"keep_regions", "full_green"}:
         action = "full_green"
     reason = str(payload.get("reason") or payload.get("notes") or "")
+    layer_membership, template_provenance = normalize_template_provenance(payload)
     negative_profile_events: list[dict[str, object]] = []
     regions = regions_from_payload(
         payload,
@@ -1237,6 +1299,10 @@ def normalize_plan_row(
     }
     if negative_profile_events:
         normalized["_negative_profile_prune_events"] = negative_profile_events
+    if layer_membership:
+        normalized["layer_membership"] = layer_membership
+    if template_provenance:
+        normalized["template_provenance"] = template_provenance
     return normalized
 
 
@@ -1278,17 +1344,21 @@ def apply_near_fullframe_guardrail(row: dict[str, object], target_frame: Path) -
     region = regions[0]
     width = float(region.get("w", 0.0))
     height = float(region.get("h", 0.0))
-    reason_text = str(normalized.get("notes") or "").lower()
     near_fullframe = width >= 0.9 and height >= 0.82
-    reason_says_template = any(token in reason_text for token in ("minecraft", "gameplay", "background", "entire frame", "full frame"))
     if not near_fullframe:
         return normalized
-    if frame_has_strong_ui_signal(target_frame, region) and not reason_says_template:
-        return normalized
-    normalized["action"] = "full_green"
-    normalized["regions_norm"] = []
-    normalized["bbox_norm"] = None
-    normalized["notes"] = f"{str(normalized.get('notes') or '').strip()} near-fullframe-guardrail-full-green".strip()
+    # A provider's structured provenance is useful audit context, but it is
+    # still self-reported by the same model that proposed the crop. Never let
+    # this geometric heuristic erase an almost-full source frame on its own;
+    # the independent dense/final QA (and source-bound negative profile) owns
+    # the destructive decision.
+    prior = str(normalized.get("notes") or "").strip()
+    marker = (
+        "near-fullframe-outer-template-candidate-awaiting-qa"
+        if has_proven_outer_template_provenance(normalized)
+        else "near-fullframe-source-candidate-awaiting-qa"
+    )
+    normalized["notes"] = f"{prior} {marker}".strip()
     return normalized
 
 
@@ -1345,22 +1415,19 @@ def build_plan_prompt(
         "We only want to preserve the true case-study material content from the template. "
         f"{must_cut_policy} "
         f"{preserve_policy} "
-        "Critical rule: the Minecraft/gameplay/template background layer is NEVER source material in this extraction task, even when it fills most of the frame. "
-        "If you only see gameplay/scenery/template motion plus subtitles/characters and no distinct source panel/card/window/UI/content area, the correct action is full_green. "
-        "In this image-only fallback, never keep the whole frame unless the true source material really fills almost the entire frame. "
+        "First decide layer membership from temporal and structural evidence, not visual category. Gameplay, captions, names, people, and characters may be the source subject. "
+        "Set layer_membership to outer_template only when independent evidence proves a recurring decorative layer outside the source—for example a trusted recurring track, a registered template asset, or motion independent of the source across frames. Record that evidence in template_provenance. "
+        "If membership is uncertain, preserve the candidate, use layer_membership uncertain, and lower confidence so QA can inspect it; ambiguity alone is never a reason to erase it. "
         "If the source panel is a centered square/card/window, return one tight rect around that panel only. "
-        "Do NOT include visible Minecraft/background margins around the panel. "
-        "Do NOT include the bottom-right cartoon character overlay. "
-        "Do NOT include standalone subtitle chips outside the real panel. "
+        "Exclude visible margins, characters, or subtitle chips only when they are independently proven to be an outer template layer. "
         "A region spanning almost the full frame width is usually wrong unless the source panel truly touches both side edges. "
         "The material is often in the upper part, but check the FULL frame including edges and corners; it may change size, may be split-screen, a grid, a multi-panel collage, a phone/app UI, or another source-content panel, and may disappear. "
         "Content panels can be ANY size and appear ANYWHERE in the frame: small logo cards, app icons, brand badges, stickers showing source content, and floating side panels are source material too. "
         "Box EACH separate content panel as its own region; multiple regions per frame are expected. Do not merge separate panels into one box, and do not skip a panel because it is small or peripheral. "
         "The material may contain internal UI, screenshots, cards, and text; keep all of that if it belongs to the material itself. "
-        "However, if the source panel contains a large burned-in subtitle, caption strip, or promo text band near its bottom edge, you may crop that bottom strip away when the main source content remains fully intact above it. "
-        "When such a bottom subtitle band is clearly separate from the main source UI/content, prefer trimming from the subtitle's top edge rather than keeping it. "
+        "A text or caption band inside the depicted source panel is source material by default. Crop it only when temporal/spatial evidence proves it is a recurring template subtitle layer or source-creator promotion outside the depicted content. "
         "A circular region is allowed ONLY when the real source material itself is circularly masked. "
-        "Do NOT count circular reaction windows, facecam bubbles, speaker bubbles, floating talking-head overlays, or human-face overlays as material, even if they appear near the top. "
+        "Do NOT count recurring template reaction windows, facecam bubbles, speaker bubbles, or floating talking-head overlays outside the depicted content as material. A person or face naturally inside a documentary, interview, news, product-demo, or app/video panel is source material. "
         "Never crop to just one subpanel inside the real material window. Keep the whole real material content. "
         "For the exact target time, trust the still image geometry more than neighboring moments in the clip. "
         "If there are separated panels with visible gaps between them, use MULTIPLE rect regions instead of one loose union box. "
@@ -1369,11 +1436,10 @@ def build_plan_prompt(
         "Order regions top-to-bottom, then left-to-right. "
         "Do NOT lazily reuse a default box. The regions must match the exact target frame geometry. "
         "All coordinates must be normalized 0..1 relative to the FULL ORIGINAL frame. Never return pixel coordinates. "
-        "A near-full-frame region is almost always wrong for this task. "
-        "If you are tempted to keep almost the whole frame, first prove that a real source panel truly occupies almost the whole frame; otherwise use full_green. "
-        "If the material window is absent or too ambiguous at the target time, use full_green. "
+        "A near-full-frame source subject is valid and must remain. Convert a near-full-frame candidate to full_green only with explicit proven outer-template provenance; generic words such as gameplay, background, or full frame are not proof. "
+        "If source material is definitely absent, use full_green. If it is merely ambiguous, preserve it with lower confidence for QA. "
         "Return strict JSON only with this schema: "
-        '{"time_sec":0.0,"action":"keep_regions|full_green","confidence":100,"regions_norm":[{"shape":"rect","x":0.0,"y":0.0,"w":0.0,"h":0.0},{"shape":"circle","cx":0.0,"cy":0.0,"r":0.0}],"reason":"short"}. '
+        '{"time_sec":0.0,"action":"keep_regions|full_green","confidence":100,"layer_membership":"source_intrinsic|outer_template|uncertain","template_provenance":{"proven":false,"evidence_type":"none|recurring_track|negative_profile_overlap|registered_template_asset|cross_frame_independent_motion","evidence":"short or empty"},"regions_norm":[{"shape":"rect","x":0.0,"y":0.0,"w":0.0,"h":0.0},{"shape":"circle","cx":0.0,"cy":0.0,"r":0.0}],"reason":"short"}. '
         "When action is full_green, regions_norm must be an empty array."
     )
     return [{"type": "text", "text": prompt}]
@@ -1435,14 +1501,15 @@ def build_image_only_plan_prompt(
         "We only want to preserve the true case-study material content from the template. "
         f"{must_cut_policy} "
         f"{preserve_policy} "
+        "First decide layer membership from the three-frame temporal evidence, not from visual category. Gameplay, captions, names, people, and characters may be source-intrinsic. "
+        "Set layer_membership to outer_template only when independent cross-frame or registered-template evidence proves a recurring decorative layer outside the source, and record that evidence in template_provenance. If uncertain, preserve the candidate with lower confidence for QA. "
         "The material is often in the upper part, but check the FULL frame including edges and corners; it may change size, may be split-screen, a grid, a multi-panel collage, a phone/app UI, or another source-content panel, and may disappear. "
         "Content panels can be ANY size and appear ANYWHERE in the frame: small logo cards, app icons, brand badges, stickers showing source content, and floating side panels are source material too. "
         "Box EACH separate content panel as its own region; multiple regions per frame are expected. Do not merge separate panels into one box, and do not skip a panel because it is small or peripheral. "
         "The material may contain internal UI, screenshots, cards, and text; keep all of that if it belongs to the material itself. "
-        "However, if the source panel contains a large burned-in subtitle, caption strip, or promo text band near its bottom edge, you may crop that bottom strip away when the main source content remains fully intact above it. "
-        "When such a bottom subtitle band is clearly separate from the main source UI/content, prefer trimming from the subtitle's top edge rather than keeping it. "
+        "A text or caption band inside the depicted source panel is source material by default. Crop it only when temporal/spatial evidence proves it is a recurring template subtitle layer or source-creator promotion outside the depicted content. "
         "A circular region is allowed ONLY when the real source material itself is circularly masked. "
-        "Do NOT count circular reaction windows, facecam bubbles, speaker bubbles, floating talking-head overlays, or human-face overlays as material, even if they appear near the top. "
+        "Do NOT count recurring template reaction windows, facecam bubbles, speaker bubbles, or floating talking-head overlays outside the depicted content as material. A person or face naturally inside a documentary, interview, news, product-demo, or app/video panel is source material. "
         "Never crop to just one subpanel inside the real material window. Keep the whole real material content. "
         "Trust the exact target frame geometry more than nearby context frames. "
         "If there are separated panels with visible gaps between them, use MULTIPLE rect regions instead of one loose union box. "
@@ -1451,9 +1518,9 @@ def build_image_only_plan_prompt(
         "Order regions top-to-bottom, then left-to-right. "
         "Do NOT lazily reuse a default box. The regions must match the exact target frame geometry. "
         "All coordinates must be normalized 0..1 relative to the FULL ORIGINAL frame. Never return pixel coordinates. "
-        "If the material window is absent or too ambiguous at the target time, use full_green. "
+        "A near-full-frame source subject is valid. Generic words such as gameplay, background, or full frame are not proof of an outer layer. Use full_green only when source material is definitely absent; if it is merely ambiguous, preserve it with lower confidence for QA. "
         "Return strict JSON only with this schema: "
-        '{"time_sec":0.0,"action":"keep_regions|full_green","confidence":100,"regions_norm":[{"shape":"rect","x":0.0,"y":0.0,"w":0.0,"h":0.0},{"shape":"circle","cx":0.0,"cy":0.0,"r":0.0}],"reason":"short"}. '
+        '{"time_sec":0.0,"action":"keep_regions|full_green","confidence":100,"layer_membership":"source_intrinsic|outer_template|uncertain","template_provenance":{"proven":false,"evidence_type":"none|recurring_track|negative_profile_overlap|registered_template_asset|cross_frame_independent_motion","evidence":"short or empty"},"regions_norm":[{"shape":"rect","x":0.0,"y":0.0,"w":0.0,"h":0.0},{"shape":"circle","cx":0.0,"cy":0.0,"r":0.0}],"reason":"short"}. '
         "When action is full_green, regions_norm must be an empty array."
     )
     return [{"type": "text", "text": prompt}]
@@ -1528,15 +1595,7 @@ def request_plan_for_time_image_fallback(
         subtitle_tracks=subtitle_tracks,
         character_tracks=character_tracks,
     )
-    regions = list(normalized.get("regions_norm") or [])
-    if len(regions) == 1 and regions[0].get("shape") == "rect":
-        region = regions[0]
-        if float(region.get("w", 0.0)) >= 0.9 and float(region.get("h", 0.0)) >= 0.9:
-            if not frame_has_strong_ui_signal(target_frame, region):
-                normalized["action"] = "full_green"
-                normalized["regions_norm"] = []
-                normalized["bbox_norm"] = None
-                normalized["notes"] = f"{normalized.get('notes', '')} image-only-guardrail-full-green".strip()
+    normalized = apply_near_fullframe_guardrail(normalized, target_frame)
     normalized["notes"] = f"{normalized.get('notes', '')} image-only-fallback".strip()
     return normalized
 
@@ -1553,18 +1612,17 @@ def build_audit_prompt(target_time: float) -> list[dict[str, object]]:
         f"{preserve_policy} "
         "Hard rules: prefer preserving the whole real material over a crop that cuts real content; "
         "for the target-time decision, trust the exact still images more than neighboring moments in the clips; "
-        "the Minecraft/gameplay/template background layer is NEVER source material in this extraction task, even when it fills most of the frame; "
-        "if the draft keeps almost the whole frame but there is no distinct source panel/card/window/UI, you must change it to full_green; "
+        "visual category is not layer membership: gameplay, captions, names, people, and characters can be intrinsic source content; "
+        "change a near-full-frame draft to full_green only when explicit temporal or structural evidence proves it is an outer recurring template layer; generic words such as gameplay, background, or full frame are not proof; "
         "if template background video is visible between panels, split the material into multiple rect regions instead of one enclosing rect; "
         "use multiple regions when panels are separated; "
-        "a circle region is valid only when the source material itself is circularly masked; circular reaction windows, facecam bubbles, speaker bubbles, and human-face overlays are NEVER material and must not be kept; "
+        "a circle region is valid only when the source material itself is circularly masked; recurring template reaction windows, facecam bubbles, and speaker bubbles outside the depicted source content must not be kept, while people naturally inside the depicted footage must stay; "
         "never crop to a subpanel; never include surrounding template background video outside the real material window; "
         "do not complain about internal UI/text that belongs inside the real material window. "
-        "A large burned-in subtitle, caption strip, or promo text band near the bottom of the source panel may be trimmed away if the main source content remains intact above it. "
-        "If such a bottom subtitle band is present, prefer correcting the bottom edge to the subtitle's top boundary. "
+        "Text or caption bands inside the depicted source panel must stay unless they are proven recurring template subtitles or source-creator promotion outside the depicted content. "
         "All coordinates must be normalized 0..1 relative to the FULL ORIGINAL frame. Never return pixel coordinates. "
         "Return strict JSON only with this schema: "
-        '{"time_sec":0.0,"needs_change":false,"corrected_action":"keep_regions|full_green","corrected_regions_norm":[{"shape":"rect","x":0.0,"y":0.0,"w":0.0,"h":0.0},{"shape":"circle","cx":0.0,"cy":0.0,"r":0.0}],"score":100,"reason":"short"}. '
+        '{"time_sec":0.0,"needs_change":false,"corrected_action":"keep_regions|full_green","corrected_layer_membership":"source_intrinsic|outer_template|uncertain|null","corrected_template_provenance":{"proven":false,"evidence_type":"none|recurring_track|negative_profile_overlap|registered_template_asset|cross_frame_independent_motion","evidence":"short or empty"},"corrected_regions_norm":[{"shape":"rect","x":0.0,"y":0.0,"w":0.0,"h":0.0},{"shape":"circle","cx":0.0,"cy":0.0,"r":0.0}],"score":100,"reason":"short"}. '
         "When needs_change is false, corrected_action must be null and corrected_regions_norm must be an empty array."
     )
     return [{"type": "text", "text": prompt}]
@@ -1584,12 +1642,11 @@ def build_qa_prompt(target_time: float) -> list[dict[str, object]]:
         "For the target-time decision, trust the exact still images more than neighboring moments in the clips. "
         "If template background video is visible between panels, the repair must split the material into multiple rect regions instead of one enclosing rect. "
         "Use multiple regions when panels are separated. A circle region is valid only when the source material itself is circularly masked. "
-        "Circular reaction windows, facecam bubbles, speaker bubbles, and human-face overlays are NEVER material and must not appear in repair regions. "
-        "High severity if original-template background video leaks into the kept region. "
+        "Recurring template reaction windows, facecam bubbles, and speaker bubbles outside the depicted source content must not appear in repair regions; people naturally inside the depicted footage are source material. "
+        "High severity if an independently proven outer-template background layer leaks into the kept region. Do not call source-intrinsic gameplay, labels, people, or characters a leak based only on category. "
         "High severity if the material window is missing or cropped. "
         "Do not complain about internal UI/text that belongs inside the material window. "
-        "A large burned-in subtitle, caption strip, or promo text band near the bottom of the source panel may be trimmed away if the main source content remains intact above it. "
-        "If such a bottom subtitle band is still visible, prefer a repair that trims the bottom edge to the top of that band. "
+        "Text or caption bands inside the depicted source panel must stay unless they are proven recurring template subtitles or source-creator promotion outside the depicted content. "
         "Return score as an integer from 0 to 100, where 100 is perfect. "
         "All coordinates must be normalized 0..1 relative to the FULL ORIGINAL frame. Never return pixel coordinates. "
         "Return strict JSON only with this schema: "

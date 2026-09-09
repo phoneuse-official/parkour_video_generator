@@ -1,10 +1,14 @@
 import assert from "node:assert/strict";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
 import { describe, it } from "node:test";
 
 import {
   FORGE_MERGE_RPC,
   FORGE_RPC_NOT_INSTALLED_WARNING,
   FORGE_UPSERT_RPC,
+  FORGE_FEATURE_SCHEMA_VERSION,
   artifactFilename,
   buildFeatureRow,
   buildJobIndex,
@@ -20,6 +24,7 @@ import {
   parseCharacterIds,
   parseExclusiveScriptAngle,
   probeForgeRpc,
+  readForgeSyncState,
   resolveSupabaseTarget,
   shouldAdvanceSyncCursor,
   upsertFeatureRows,
@@ -27,6 +32,26 @@ import {
   type ForgeFeatureRow,
   type ForgeJobSourceRow,
 } from "../lib/forgeFeatureSync";
+
+describe("forge sync state schema migration", () => {
+  it("keeps the rollback-readable v1 envelope and requests one backfill for legacy state", async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), "forge-state-"));
+    const statePath = path.join(root, "state.json");
+    try {
+      await writeFile(
+        statePath,
+        JSON.stringify({ version: 1, lastUpdatedAt: "2026-08-01T00:00:00Z" }),
+      );
+      const state = await readForgeSyncState(statePath);
+      assert.equal(state.version, 1);
+      assert.equal(state.lastUpdatedAt, "2026-08-01T00:00:00Z");
+      assert.equal(state.featureSchemaVersion, 0);
+      assert.ok(FORGE_FEATURE_SCHEMA_VERSION > state.featureSchemaVersion);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+});
 
 function exclusiveArtifact(overrides: Partial<ForgeArtifactSourceRow> = {}): ForgeArtifactSourceRow {
   return {
@@ -164,6 +189,11 @@ describe("forge feature row building", () => {
       pipeline: "remix",
       scriptJson: null,
       selectedCharacterIds: ["peter"],
+      subtitleTemplateId: "studio-white",
+      subtitlePosition: "safe",
+      contractJson: {
+        remixRecipe: { weightsVersion: "0123456789abcdef" },
+      },
       remixSourceKey: "ig:reel:abc",
       batchDayKey: "2026-07-27",
     });
@@ -173,6 +203,9 @@ describe("forge feature row building", () => {
     assert.equal(row.remix_source_key, "ig:reel:abc");
     assert.equal(row.batch_day_key, "2026-07-27");
     assert.equal(row.features.worker_job_id, "job-rmx-9");
+    assert.equal(row.features.subtitle_template, "studio-white");
+    assert.equal(row.features.subtitle_position, "safe");
+    assert.equal(row.features.generation_recipe_version, "0123456789abcdef");
   });
 
   it("falls back to the artifact batch_id, normalized to the plain day key", () => {
@@ -366,9 +399,13 @@ describe("forge sqlite row mapping", () => {
       pipeline: "exclusive",
       script_json: '{"variantId":"xlsx-001-g1-x"}',
       selected_character_ids: '["peter"]',
+      subtitle_template_id: "signal-yellow",
+      subtitle_position: "bottom",
     });
     assert.equal(mapped?.scriptJson?.variantId, "xlsx-001-g1-x");
     assert.deepEqual(mapped?.selectedCharacterIds, ["peter"]);
+    assert.equal(mapped?.subtitleTemplateId, "signal-yellow");
+    assert.equal(mapped?.subtitlePosition, "bottom");
   });
 });
 

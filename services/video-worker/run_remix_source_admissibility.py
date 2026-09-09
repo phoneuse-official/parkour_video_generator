@@ -47,6 +47,30 @@ def _sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
+def _source_binding(path: Path) -> dict[str, object]:
+    if not path.is_file() or path.stat().st_size <= 0:
+        raise RuntimeError("Remix source-admission input is missing or empty.")
+    before = path.stat()
+    digest = _sha256(path)
+    after = path.stat()
+    if before.st_size != after.st_size or before.st_mtime_ns != after.st_mtime_ns:
+        raise RuntimeError("Remix source changed while its admission binding was captured.")
+    return {"sourceSha256": digest, "sourceBytes": after.st_size}
+
+
+def _assert_source_unchanged(
+    source: Path,
+    expected: dict[str, object],
+    *,
+    stage: str,
+) -> None:
+    if _source_binding(source) != expected:
+        raise RuntimeError(
+            f"Remix source changed {stage}; refusing to bind an admission verdict "
+            "to pixels the provider did not review."
+        )
+
+
 def build_prompt(content_duration_sec: float) -> list[dict[str, object]]:
     required_sec = required_clean_broll_sec(content_duration_sec)
     must_cut_policy = must_cut_policy_block()
@@ -84,7 +108,19 @@ def build_prompt(content_duration_sec: float) -> list[dict[str, object]]:
         "clean extractable source B-roll is required. Estimate usable duration conservatively. "
         "For every proposed clean segment, explicitly record what the source content is, whether "
         "text/people/game-like imagery is intrinsic to that content, which recurring template layers "
-        "were excluded, and the result of a dedicated creator/editor watermark check. "
+        "were excluded, and the result of a dedicated creator/editor watermark check. Also provide "
+        "the precise usable crop geometry for that segment. regionsKeyframes must contain the "
+        "tight axis-aligned source-content rectangles/circles at the exact segment start, at every "
+        "meaningful geometry change, and again at end-0.001 seconds. Every keyframe must include "
+        "non-empty contentBoundaryEvidence describing the visible boundary used for that crop. "
+        "A stable crop therefore still needs at least two anchored keyframes; a single sample or "
+        "a first sample after the segment start is never auto-applicable. "
+        "Coordinates are normalized 0..1 against the full source frame. A region must include the "
+        "complete depicted source content, including intrinsic UI, labels, people, Pokemon names, "
+        "or game HUD, while excluding only proven recurring template layers. Do not return a crop "
+        "merely around one word, button, face, or subpanel when the full B-roll panel is visible. "
+        "Set geometryConfidence below 80 if the boundary is not stable enough to apply without human "
+        "review, and explain the visible content boundary in contentBoundaryEvidence. "
         "For every blocking reason of type embedded_watermark, embedded_subtitles, "
         "template_character_or_face, template_gameplay, or template_only, include layerEvidence with observedPixels, "
         "screenPosition, temporalBehavior, intrinsicToDepictedSubject (boolean), recurringTemplateLayer "
@@ -99,7 +135,11 @@ def build_prompt(content_duration_sec: float) -> list[dict[str, object]]:
         '"cleanSegments":[{"start":2.0,"end":6.5,"content":"product demo with a person",'
         '"intrinsicContent":"person and UI text belong to the demo",'
         '"excludedTemplateLayers":["subtitle band","gameplay","Peter"],'
-        '"watermarkCheck":"none visible"}],"summary":"short",'
+        '"watermarkCheck":"none visible","geometryConfidence":94,'
+        '"regionsKeyframes":[{"t":2.0,"regionsNorm":[{"shape":"rect","x":0.08,"y":0.06,"w":0.84,"h":0.52}],'
+        '"contentBoundaryEvidence":"complete product-demo window; template begins below it"},'
+        '{"t":6.499,"regionsNorm":[{"shape":"rect","x":0.08,"y":0.06,"w":0.84,"h":0.52}],'
+        '"contentBoundaryEvidence":"same complete window at the final frame"}]}],"summary":"short",'
         '"blockingReasons":[{"type":"embedded_watermark|embedded_subtitles|'
         'perspective_or_animated_panel|template_only|template_gameplay|template_character_or_face|insufficient_clean_broll|other",'
         '"start":0.0,"end":1.0,"description":"short","layerEvidence":{"observedPixels":"exact visible content",'
@@ -116,12 +156,17 @@ def main() -> int:
     source = Path(args.source)
     work_dir = Path(args.work_dir)
     work_dir.mkdir(parents=True, exist_ok=True)
+    source_binding = _source_binding(source)
     duration, _width, _height, _fps = video_duration(source)
+    _assert_source_unchanged(source, source_binding, stage="while duration was probed")
     content_end = min(duration, max(0.0, float(args.content_end_sec or duration)))
     if content_end <= 0.5:
         raise RuntimeError("Source content duration is too short for Remix admission.")
 
-    review = work_dir / "source_admissibility_review.mp4"
+    review = work_dir / (
+        "source_admissibility_review_"
+        f"{str(source_binding['sourceSha256'])[:16]}.mp4"
+    )
     # This script is invoked only when the hash-bound decision cache missed.
     # Always rebuild the review clip as well; reusing a same-path clip after
     # creator sanitization or source replacement would review stale pixels and
@@ -133,6 +178,7 @@ def main() -> int:
         content_end,
         scale_width=SOURCE_ADMISSION_REVIEW_WIDTH,
     )
+    _assert_source_unchanged(source, source_binding, stage="while the review clip was built")
 
     env_values = read_env_file(ENV_FILE)
     api_base = os.getenv("HEYTOKEN_API_BASE") or env_values.get("HEYTOKEN_API_BASE", "")
@@ -159,6 +205,11 @@ def main() -> int:
             {"type": "text", "text": "Reference: complete source-content clip (hard ad excluded)."}
         )
         content.append(video_content(review, api_base=api_base))
+        _assert_source_unchanged(
+            source,
+            source_binding,
+            stage="before the provider admission call",
+        )
         raw = chat_completion(
             content,
             api_base,
@@ -167,6 +218,11 @@ def main() -> int:
             timeout_sec=90,
             max_attempts=3,
             temperature=0.0,
+        )
+        _assert_source_unchanged(
+            source,
+            source_binding,
+            stage="during the provider admission call",
         )
         (work_dir / f"source_admissibility_raw_attempt_{semantic_attempt}.txt").write_text(
             raw,
@@ -181,10 +237,14 @@ def main() -> int:
             break
         evidence_feedback = "; ".join(evidence_errors)[:1600]
     (work_dir / "source_admissibility_raw.txt").write_text(raw, encoding="utf-8")
+    _assert_source_unchanged(
+        source,
+        source_binding,
+        stage="before the admission verdict was persisted",
+    )
     normalized.update(
         {
-            "sourceSha256": _sha256(source),
-            "sourceBytes": source.stat().st_size,
+            **source_binding,
             "contentEndSec": round(content_end, 3),
         }
     )

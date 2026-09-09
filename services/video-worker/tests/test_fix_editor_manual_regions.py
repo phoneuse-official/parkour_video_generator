@@ -20,12 +20,33 @@ from app.schemas import FixSegmentsRequest  # noqa: E402
 
 
 class FixEditorManualRegionApiTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.repair_reservation = mock.patch.object(
+            worker_main,
+            "begin_childless_job_repair",
+            return_value="FAILED",
+        )
+        self.begin_repair = self.repair_reservation.start()
+        self.children_guard = mock.patch.object(
+            worker_main,
+            "job_has_children",
+            return_value=False,
+        )
+        self.has_children = self.children_guard.start()
+
+    def tearDown(self) -> None:
+        self.children_guard.stop()
+        self.repair_reservation.stop()
+        with worker_main.FIX_SEGMENTS_LOCK:
+            worker_main.FIX_SEGMENTS_IN_FLIGHT.clear()
+
     @staticmethod
     def _row(status: str = "FAILED", error: str = "B-roll extraction QA blocked release: background_leak"):
         return {
             "id": "job-failed",
             "title": "Failed B-roll master",
             "status": status,
+            "phase": "B-roll QA failed" if status == "FAILED" else "Ready to review",
             "project_mode": "growth",
             "error_message": error,
         }
@@ -301,6 +322,73 @@ class FixEditorManualRegionApiTests(unittest.TestCase):
         self.assertEqual(payload["segmentCount"], 1)
         thread.assert_called_once()
         thread.return_value.start.assert_called_once()
+
+    def test_second_repair_submission_is_rejected_while_first_is_running(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir)
+            source = root / "source.mp4"
+            case = root / "case.mp4"
+            plan = root / "case.plan.json"
+            source.write_bytes(b"source")
+            case.write_bytes(b"case")
+            plan.write_text('{"frames":[]}', encoding="utf-8")
+            request = FixSegmentsRequest(
+                segments=[{"start": 1.0, "end": 2.0, "issue_type": "background_leak"}],
+                artifact_binding=artifact_binding(source, plan),
+            )
+            with (
+                mock.patch.object(worker_main, "get_job_row", return_value=self._row()),
+                mock.patch.object(
+                    worker_main,
+                    "_resolve_job_artifacts",
+                    return_value=(source, case, plan, None, root),
+                ),
+                mock.patch.object(worker_main, "ffprobe_duration", return_value=10.0),
+                mock.patch.object(worker_main.threading, "Thread") as thread,
+            ):
+                first = worker_main.fix_segments("job-failed", request)
+                with self.assertRaises(HTTPException) as caught:
+                    worker_main.fix_segments("job-failed", request)
+
+        self.assertTrue(first["ok"])
+        self.assertEqual(caught.exception.status_code, 409)
+        self.assertIn("already running", str(caught.exception.detail))
+        self.begin_repair.assert_called_once()
+        thread.assert_called_once()
+
+    def test_repair_reservation_rejects_a_master_that_gained_children(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir)
+            source = root / "source.mp4"
+            case = root / "case.mp4"
+            plan = root / "case.plan.json"
+            source.write_bytes(b"source")
+            case.write_bytes(b"case")
+            plan.write_text('{"frames":[]}', encoding="utf-8")
+            request = FixSegmentsRequest(
+                segments=[{"start": 1.0, "end": 2.0, "issue_type": "background_leak"}],
+                artifact_binding=artifact_binding(source, plan),
+            )
+            self.begin_repair.side_effect = ValueError(
+                "This master already has Variant children; repair requires a new master lineage."
+            )
+            with (
+                mock.patch.object(worker_main, "get_job_row", return_value=self._row()),
+                mock.patch.object(worker_main, "job_has_children", return_value=False),
+                mock.patch.object(
+                    worker_main,
+                    "_resolve_job_artifacts",
+                    return_value=(source, case, plan, None, root),
+                ),
+                mock.patch.object(worker_main, "ffprobe_duration", return_value=10.0),
+                mock.patch.object(worker_main.threading, "Thread") as thread,
+            ):
+                with self.assertRaises(HTTPException) as caught:
+                    worker_main.fix_segments("job-failed", request)
+
+        self.assertEqual(caught.exception.status_code, 409)
+        self.assertIn("Variant children", str(caught.exception.detail))
+        thread.assert_not_called()
 
     def test_artifact_resolution_prefers_the_last_paired_failure_plan(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:

@@ -1,10 +1,13 @@
 from __future__ import annotations
 
 import hashlib
+import json
+import os
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 
 WORKER_ROOT = Path(__file__).resolve().parents[1]
@@ -19,10 +22,14 @@ from app.variant_visual_profile import (  # noqa: E402
     SOURCE_TRANSFORM_CYCLE,
     STEWIE_SCALE_CYCLE,
     build_variant_visual_profile,
+    generation_recipe_context,
+    generation_recipe_snapshot,
     profile_compose_args,
     profile_hard_ad_mode,
     profile_subtitle_template,
     profile_voice_variation,
+    select_variant_subtitle_template,
+    _reset_generation_weights_cache_for_tests,
     write_variant_visual_profile,
 )
 
@@ -32,6 +39,9 @@ def _expected_cycle_index(seed: str, dimension: str, cycle_length: int) -> int:
 
 
 class VariantVisualProfileTests(unittest.TestCase):
+    def tearDown(self) -> None:
+        _reset_generation_weights_cache_for_tests()
+
     def test_profile_is_deterministic_for_same_job_and_variant(self) -> None:
         first = build_variant_visual_profile(
             job_id="job_demo_v2",
@@ -47,6 +57,176 @@ class VariantVisualProfileTests(unittest.TestCase):
         )
 
         self.assertEqual(first, second)
+
+    def test_forge_weights_bias_but_do_not_unbound_subtitle_choices(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            cache = Path(tmp_dir) / "generation-weights.json"
+            cache.write_text(
+                json.dumps(
+                    {
+                        "cluely": {
+                            "subtitle_template": {
+                                "signal-yellow": 0.5,
+                                "studio-white": 2.0,
+                                "arc-blue": 0.5,
+                            }
+                        }
+                    }
+                ),
+                encoding="utf-8",
+            )
+            with mock.patch.dict(
+                os.environ,
+                {
+                    "PARKOURFORGE_USE_FORGE_WEIGHTS": "1",
+                    "FORGE_WEIGHTS_CACHE_PATH": str(cache),
+                },
+                clear=False,
+            ):
+                _reset_generation_weights_cache_for_tests()
+                picks = [
+                    select_variant_subtitle_template(
+                        "signal-yellow", index, f"job:{index}", "cluely"
+                    )
+                    for index in range(1, 401)
+                ]
+                snapshot = generation_recipe_snapshot("cluely")
+
+        self.assertGreater(picks.count("studio-white"), picks.count("signal-yellow"))
+        self.assertTrue(set(picks).issubset(set([
+            "signal-yellow",
+            "studio-white",
+            "arc-blue",
+            "signal-yellow-boxed",
+            "studio-white-boxed",
+            "arc-blue-boxed",
+        ])))
+        self.assertEqual(len(str(snapshot["weightsVersion"])), 16)
+        self.assertIn("subtitle_template", snapshot["dimensions"])
+
+    def test_forge_weights_are_byte_neutral_when_flag_is_off(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            cache = Path(tmp_dir) / "generation-weights.json"
+            cache.write_text(
+                '{"cluely":{"subtitle_template":{"studio-white":2}}}',
+                encoding="utf-8",
+            )
+            with mock.patch.dict(
+                os.environ,
+                {"FORGE_WEIGHTS_CACHE_PATH": str(cache)},
+                clear=False,
+            ):
+                os.environ.pop("PARKOURFORGE_USE_FORGE_WEIGHTS", None)
+                _reset_generation_weights_cache_for_tests()
+                actual = select_variant_subtitle_template(
+                    "signal-yellow", 7, "job:7", "cluely"
+                )
+        expected_choices = [
+            "signal-yellow",
+            "studio-white",
+            "arc-blue",
+            "signal-yellow-boxed",
+            "studio-white-boxed",
+            "arc-blue-boxed",
+        ]
+        expected = expected_choices[
+            _expected_cycle_index("job:7", "subtitle_template", len(expected_choices))
+        ]
+        self.assertEqual(actual, expected)
+
+    def test_enabled_flag_without_valid_company_weights_does_not_stamp_recipe(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            missing = Path(tmp_dir) / "missing.json"
+            with mock.patch.dict(
+                os.environ,
+                {
+                    "PARKOURFORGE_USE_FORGE_WEIGHTS": "1",
+                    "FORGE_WEIGHTS_CACHE_PATH": str(missing),
+                },
+                clear=False,
+            ):
+                _reset_generation_weights_cache_for_tests()
+                snapshot = generation_recipe_snapshot("cluely")
+
+        self.assertFalse(snapshot["enabled"])
+        self.assertIsNone(snapshot["weightsVersion"])
+        self.assertEqual(snapshot["dimensions"], [])
+
+    def test_creation_context_freezes_weights_across_cache_rotation(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            cache = Path(tmp_dir) / "generation-weights.json"
+            cache.write_text(
+                json.dumps(
+                    {
+                        "cluely": {
+                            "subtitle_template": {
+                                "signal-yellow": 2.0,
+                                "studio-white": 0.5,
+                            }
+                        }
+                    }
+                ),
+                encoding="utf-8",
+            )
+            with mock.patch.dict(
+                os.environ,
+                {
+                    "PARKOURFORGE_USE_FORGE_WEIGHTS": "1",
+                    "FORGE_WEIGHTS_CACHE_PATH": str(cache),
+                },
+                clear=False,
+            ):
+                _reset_generation_weights_cache_for_tests()
+                first_snapshot, first_payload = generation_recipe_context("cluely")
+                first_picks = [
+                    select_variant_subtitle_template(
+                        "signal-yellow",
+                        index,
+                        f"job:{index}",
+                        "cluely",
+                        generation_weights=first_payload,
+                    )
+                    for index in range(1, 101)
+                ]
+                cache.write_text(
+                    json.dumps(
+                        {
+                            "cluely": {
+                                "subtitle_template": {
+                                    "signal-yellow": 0.5,
+                                    "studio-white": 2.0,
+                                }
+                            }
+                        }
+                    ),
+                    encoding="utf-8",
+                )
+                _reset_generation_weights_cache_for_tests()
+                second_snapshot, second_payload = generation_recipe_context("cluely")
+                frozen_picks = [
+                    select_variant_subtitle_template(
+                        "signal-yellow",
+                        index,
+                        f"job:{index}",
+                        "cluely",
+                        generation_weights=first_payload,
+                    )
+                    for index in range(1, 101)
+                ]
+                second_picks = [
+                    select_variant_subtitle_template(
+                        "signal-yellow",
+                        index,
+                        f"job:{index}",
+                        "cluely",
+                        generation_weights=second_payload,
+                    )
+                    for index in range(1, 101)
+                ]
+
+        self.assertEqual(frozen_picks, first_picks)
+        self.assertNotEqual(second_picks, first_picks)
+        self.assertNotEqual(first_snapshot["weightsVersion"], second_snapshot["weightsVersion"])
 
     def test_first_variants_rotate_visual_dimensions(self) -> None:
         profiles = [

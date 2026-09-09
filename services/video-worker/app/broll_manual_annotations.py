@@ -213,6 +213,21 @@ def write_evidence(
     return payload
 
 
+def _canonical_annotation_sha256(payload: dict[str, Any]) -> str:
+    unsigned = {
+        key: value
+        for key, value in payload.items()
+        if key != "annotationSha256"
+    }
+    canonical = json.dumps(
+        unsigned,
+        ensure_ascii=False,
+        sort_keys=True,
+        separators=(",", ":"),
+    )
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
 def _merge_intervals(intervals: list[tuple[float, float]]) -> list[tuple[float, float]]:
     merged: list[tuple[float, float]] = []
     for start, end in sorted(intervals):
@@ -245,6 +260,141 @@ def _subtract_intervals(
             parts = updated
         remaining.extend(parts)
     return _merge_intervals(remaining)
+
+
+def _validated_intervals(
+    rows: object,
+    *,
+    body_end: float,
+    require_regions: bool,
+    label: str,
+) -> list[tuple[float, float]]:
+    if not isinstance(rows, list):
+        raise ValueError(f"{label} must be a list")
+    intervals: list[tuple[float, float]] = []
+    for index, row in enumerate(rows):
+        if not isinstance(row, dict):
+            raise ValueError(f"{label} row {index + 1} must be an object")
+        start = _number(row.get("start"), f"{label} start")
+        end = _number(row.get("end"), f"{label} end")
+        if start < 0.0 or end <= start or end > body_end + 1e-6:
+            raise ValueError(f"{label} row {index + 1} is outside the source timeline")
+        if require_regions and not normalize_regions(row.get("regions_norm")):
+            raise ValueError(f"{label} row {index + 1} has no exact B-roll rectangle")
+        intervals.append((round(start, 3), round(end, 3)))
+    return _merge_intervals(intervals)
+
+
+def validate_manual_admission_extension(
+    admission: dict[str, Any],
+    *,
+    report_segments: object,
+    evidence_path: Path,
+    bound_plan_path: Path,
+    source_path: Path,
+    hard_ad_start_sec: float | None,
+) -> list[dict[str, float]]:
+    """Rebuild a manual timeline extension from its independently bound artifact.
+
+    A marker copied into a plan is not authority.  The evidence file must retain
+    its canonical hash, remain bound to the exact source and pre-repair plan the
+    operator saw, and describe the exact positive/negative intervals that turn
+    the cached provider report into the plan's expanded admission timeline.
+    """
+
+    try:
+        marker_version = int(admission.get("manualAnnotationVersion") or 0)
+    except (TypeError, ValueError):
+        marker_version = 0
+    marker_sha = str(admission.get("manualAnnotationSha256") or "").strip().casefold()
+    if marker_version != MANUAL_BROLL_ANNOTATION_VERSION or len(marker_sha) != 64:
+        raise ValueError("Manual B-roll admission marker is malformed")
+    try:
+        evidence = json.loads(evidence_path.read_text(encoding="utf-8"))
+    except (OSError, TypeError, ValueError, json.JSONDecodeError) as exc:
+        raise ValueError("Manual B-roll evidence is missing or unreadable") from exc
+    if not isinstance(evidence, dict):
+        raise ValueError("Manual B-roll evidence must be an object")
+    try:
+        evidence_version = int(evidence.get("version") or 0)
+    except (TypeError, ValueError):
+        evidence_version = 0
+    evidence_sha = str(evidence.get("annotationSha256") or "").strip().casefold()
+    if (
+        evidence_version != MANUAL_BROLL_ANNOTATION_VERSION
+        or len(evidence_sha) != 64
+        or evidence_sha != marker_sha
+        or _canonical_annotation_sha256(evidence) != evidence_sha
+    ):
+        raise ValueError("Manual B-roll evidence hash is malformed or stale")
+    try:
+        bound = binding_matches(
+            evidence.get("artifactBinding"),
+            source_path,
+            bound_plan_path,
+        )
+    except OSError as exc:
+        raise ValueError("Manual B-roll evidence binding is unreadable") from exc
+    if not bound:
+        raise ValueError("Manual B-roll evidence no longer matches its source and bound plan")
+
+    try:
+        content_end = _number(admission.get("contentEndSec"), "content end")
+    except ValueError as exc:
+        raise ValueError("Manual B-roll admission has no valid content boundary") from exc
+    body_end = content_end
+    if hard_ad_start_sec is not None:
+        hard_ad_start = _number(hard_ad_start_sec, "hard-ad boundary")
+        body_end = min(body_end, hard_ad_start)
+    if body_end <= 0.0:
+        raise ValueError("Manual B-roll admission has no editable source timeline")
+
+    baseline = _validated_intervals(
+        report_segments,
+        body_end=body_end,
+        require_regions=False,
+        label="source-admission report segments",
+    )
+    positive = _validated_intervals(
+        evidence.get("segments"),
+        body_end=body_end,
+        require_regions=True,
+        label="manual B-roll segments",
+    )
+    if not positive:
+        raise ValueError("Manual B-roll evidence has no positive rectangle interval")
+    excluded = _validated_intervals(
+        evidence.get("excludedSegments"),
+        body_end=body_end,
+        require_regions=False,
+        label="manual B-roll exclusions",
+    )
+    expected = _merge_intervals(_subtract_intervals(baseline, excluded) + positive)
+
+    plan_positive = _validated_intervals(
+        admission.get("manualCleanSegments"),
+        body_end=body_end,
+        require_regions=False,
+        label="plan manual B-roll segments",
+    )
+    plan_excluded = _validated_intervals(
+        admission.get("manualExcludedSegments"),
+        body_end=body_end,
+        require_regions=False,
+        label="plan manual B-roll exclusions",
+    )
+    plan_segments = _validated_intervals(
+        admission.get("cleanSegments"),
+        body_end=body_end,
+        require_regions=False,
+        label="plan source-admission segments",
+    )
+    if plan_positive != positive or plan_excluded != excluded or plan_segments != expected:
+        raise ValueError("Manual B-roll plan intervals do not match the bound annotation")
+    return [
+        {"start": round(start, 3), "end": round(end, 3)}
+        for start, end in expected
+    ]
 
 
 def extend_source_admissibility_with_manual_regions(
@@ -359,5 +509,6 @@ __all__ = [
     "manual_issue",
     "manual_exclusion_issue",
     "normalize_segments",
+    "validate_manual_admission_extension",
     "write_evidence",
 ]

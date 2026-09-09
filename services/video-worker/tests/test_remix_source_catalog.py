@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 import sys
 import tempfile
 import unittest
@@ -128,6 +129,89 @@ class RemixSourceCatalogTests(unittest.TestCase):
         with self.assertRaises(db.RemixSourceAlreadyClaimedError):
             db.create_jobs_with_debits([duplicate])
         self.assertEqual(int(db.get_user()["credits"]), before)  # type: ignore[index]
+
+    def test_week_old_top_viral_source_resurfaces_and_can_be_reclaimed(self) -> None:
+        db.upsert_remix_source_catalog(
+            [self._source("VIRAL1", "griffins.tech", 2_000_000, comments=1_000)]
+        )
+        db.create_jobs_with_debits([self._job("job_viral_first", "instagram:VIRAL1")])
+        with db.connect() as conn:
+            conn.execute(
+                "UPDATE remix_source_claims SET claimed_at = ? WHERE source_key = ?",
+                ("2020-01-01T00:00:00Z", "instagram:VIRAL1"),
+            )
+
+        with mock.patch.dict(
+            os.environ,
+            {"REMIX_SOURCE_REUSE_AFTER_DAYS": "7", "REMIX_SOURCE_REUSE_TOP_N": "1"},
+        ):
+            sources = db.list_available_remix_sources()
+            self.assertEqual([source["sourceKey"] for source in sources], ["instagram:VIRAL1"])
+            self.assertTrue(sources[0]["previouslyUsed"])
+            self.assertEqual(sources[0]["lastUsedAt"], "2020-01-01T00:00:00Z")
+            self.assertIsNotNone(db.remix_source_catalog_entry_for_key("instagram:VIRAL1"))
+            db.create_jobs_with_debits(
+                [self._job("job_viral_second", "instagram:VIRAL1")]
+            )
+
+        self.assertEqual(db.list_available_remix_sources(), [])
+        with db.connect() as conn:
+            claim = conn.execute(
+                "SELECT root_job_id, claimed_at FROM remix_source_claims WHERE source_key = ?",
+                ("instagram:VIRAL1",),
+            ).fetchone()
+        self.assertEqual(claim["root_job_id"], "job_viral_second")
+        self.assertNotEqual(claim["claimed_at"], "2020-01-01T00:00:00Z")
+
+    def test_week_old_source_is_ranked_after_cooldown_filter(self) -> None:
+        db.upsert_remix_source_catalog(
+            [
+                self._source("TOP1", "griffins.tech", 2_000_000, comments=1_000),
+                self._source("LOW1", "technerdpeter", 100_000, comments=10),
+            ]
+        )
+        db.create_jobs_with_debits([self._job("job_low_first", "instagram:LOW1")])
+        with db.connect() as conn:
+            conn.execute(
+                "UPDATE remix_source_claims SET claimed_at = ? WHERE source_key = ?",
+                ("2020-01-01T00:00:00Z", "instagram:LOW1"),
+            )
+
+        with mock.patch.dict(
+            os.environ,
+            {"REMIX_SOURCE_REUSE_AFTER_DAYS": "7", "REMIX_SOURCE_REUSE_TOP_N": "1"},
+        ):
+            keys = {source["sourceKey"] for source in db.list_available_remix_sources()}
+            self.assertEqual(keys, {"instagram:TOP1", "instagram:LOW1"})
+            self.assertIsNotNone(db.remix_source_catalog_entry_for_key("instagram:LOW1"))
+            db.create_jobs_with_debits(
+                [self._job("job_low_second", "instagram:LOW1")]
+            )
+
+    def test_fresh_source_precedes_cooled_down_viral_repeat(self) -> None:
+        db.upsert_remix_source_catalog(
+            [
+                self._source("OLDVIRAL", "griffins.tech", 2_000_000, comments=1_000),
+                self._source("FRESH", "technerdpeter", 100_000, comments=10),
+            ]
+        )
+        db.create_jobs_with_debits(
+            [self._job("job_old_viral", "instagram:OLDVIRAL")]
+        )
+        with db.connect() as conn:
+            conn.execute(
+                "UPDATE remix_source_claims SET claimed_at = ? WHERE source_key = ?",
+                ("2020-01-01T00:00:00Z", "instagram:OLDVIRAL"),
+            )
+
+        with mock.patch.dict(
+            os.environ,
+            {"REMIX_SOURCE_REUSE_AFTER_DAYS": "7", "REMIX_SOURCE_REUSE_TOP_N": "1"},
+        ):
+            sources = db.list_available_remix_sources(limit=1)
+
+        self.assertEqual([source["sourceKey"] for source in sources], ["instagram:FRESH"])
+        self.assertFalse(sources[0]["previouslyUsed"])
 
     def test_authoritative_catalog_entry_is_available_only_until_the_reel_is_used(self) -> None:
         db.upsert_remix_source_catalog(

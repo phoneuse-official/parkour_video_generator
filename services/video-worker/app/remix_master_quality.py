@@ -109,6 +109,22 @@ def _not_applicable(reason: str) -> dict[str, Any]:
     return {"ok": True, "applicable": False, "reason": reason}
 
 
+def _hard_ad_product_visual_start_sec(
+    manifest: dict[str, Any],
+    *,
+    boundary: float,
+) -> float:
+    starts: list[float] = []
+    for raw_window in list(manifest.get("productVisualWindows") or []):
+        if not isinstance(raw_window, dict):
+            continue
+        start = _finite_float(raw_window.get("startSec"), -1.0)
+        end = _finite_float(raw_window.get("endSec"), -1.0)
+        if start >= 0.0 and end > start:
+            starts.append(start)
+    return boundary + min(starts) if starts else boundary
+
+
 def interviewcoder_master_quality_verdict(row: Any) -> dict[str, Any]:
     """Prove a master has useful main B-roll and a re-authored product ad.
 
@@ -241,15 +257,20 @@ def interviewcoder_master_quality_verdict(row: Any) -> dict[str, Any]:
         "extracted_source_broll_timeline_recomposition_v1",
         CLUELY_HARD_AD_VISUAL_STRATEGY,
     }
+    protected_visual_start = (
+        _hard_ad_product_visual_start_sec(manifest, boundary=boundary)
+        if extracted_broll_only
+        else boundary
+    )
     if not plan_retains_hard_ad(
         authored_plan,
-        protected_start_sec=boundary,
+        protected_start_sec=protected_visual_start,
         extracted_broll_only=extracted_broll_only,
     ):
         return {
             "ok": False,
             "applicable": True,
-            "reason": "Selected plan does not preserve the complete remixed hard-ad window.",
+            "reason": "Selected plan does not preserve the complete remixed hard-ad product window.",
         }
     return {
         "ok": True,
@@ -261,6 +282,7 @@ def interviewcoder_master_quality_verdict(row: Any) -> dict[str, Any]:
         "planPath": str(authored_plan_path),
         "effectivePlanPath": str(effective_plan_path),
         "hardAdStartSec": round(boundary, 3),
+        "hardAdProductVisualStartSec": round(protected_visual_start, 3),
         "hardAdDurationSec": round(ad_duration, 3),
         "retainedBrollSec": retained_sec,
         "requiredBrollSec": required_sec,

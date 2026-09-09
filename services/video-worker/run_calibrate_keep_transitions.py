@@ -49,6 +49,10 @@ def full_green_segment(start: float, end: float, reason: str) -> dict[str, objec
         "confidence": 100,
         "reason": reason,
         "regions_keyframes": [],
+        # This is a deliberate post-QA subtraction, not a planner omission.
+        # Source-admission geometry must never seed the removed pixels back in.
+        "source_admissibility_seed_blocked": True,
+        "source_admissibility_seed_blocked_reason": reason,
     }
 
 

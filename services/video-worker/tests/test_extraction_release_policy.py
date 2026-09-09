@@ -60,6 +60,45 @@ class ExtractionReleasePolicyTests(unittest.TestCase):
                 }
             )
         )
+
+    def test_small_measured_background_only_strip_is_a_warning(self) -> None:
+        issue = {
+            "type": "background_leak",
+            "severity": "medium",
+            "start": 12.75,
+            "end": 21.34,
+            "suggested_action": "adjust_regions",
+            "material_present": True,
+            "leak_area_ratio": 0.06,
+            "template_character_present": False,
+            "template_subtitle_present": False,
+            "creator_identity_present": False,
+        }
+
+        self.assertFalse(issue_blocks_broll_release(issue))
+        self.assertEqual(blocking_broll_issues({"issues": [issue]}), [])
+
+    def test_background_tolerance_never_waives_contamination_or_large_leaks(self) -> None:
+        base = {
+            "type": "background_leak",
+            "severity": "medium",
+            "start": 12.75,
+            "end": 21.34,
+            "suggested_action": "adjust_regions",
+            "material_present": True,
+            "leak_area_ratio": 0.06,
+            "template_character_present": False,
+            "template_subtitle_present": False,
+            "creator_identity_present": False,
+        }
+
+        self.assertTrue(issue_blocks_broll_release({**base, "leak_area_ratio": 0.11}))
+        self.assertTrue(issue_blocks_broll_release({**base, "template_character_present": True}))
+        self.assertTrue(issue_blocks_broll_release({**base, "template_subtitle_present": True}))
+        self.assertTrue(issue_blocks_broll_release({**base, "creator_identity_present": True}))
+        incomplete = dict(base)
+        incomplete.pop("template_subtitle_present")
+        self.assertTrue(issue_blocks_broll_release(incomplete))
         self.assertTrue(
             issue_blocks_broll_release(
                 {

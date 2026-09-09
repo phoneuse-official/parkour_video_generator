@@ -35,13 +35,71 @@ WORKER_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(WORKER_ROOT))
 
 from app import batch_master_snapshot, db, job_completion, pipeline, storage_cleanup  # noqa: E402
-from app.main import BatchVariantsRequest, create_batch_variants  # noqa: E402
+from app.remix_delivery_evidence import RemixDeliveryVerdict  # noqa: E402
+from app.main import (  # noqa: E402
+    BatchVariantsRequest,
+    _contract_json_with_remix_recipe,
+    create_batch_variants,
+)
 
 
 def write_file(path: Path, payload: bytes = b"x") -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_bytes(payload)
     return path
+
+
+def deliver_all(_master, children):
+    return {
+        str(child["id"]): RemixDeliveryVerdict(
+            state="deliverable",
+            reason="authoritative_artifact_ready",
+            artifact_id=f"remix-version:{'a' * 64}",
+        )
+        for child in children
+    }
+
+
+class RemixRecipeContractTests(unittest.TestCase):
+    def test_valid_recipe_deep_preserves_parent_contract(self) -> None:
+        parent = json.dumps(
+            {
+                "identity": {"peter": "peter_cluely"},
+                "hardAdId": None,
+                "arbitraryFutureKey": [1, {"keep": True}],
+            },
+            separators=(",", ":"),
+        )
+        recipe = {
+            "enabled": True,
+            "weightsVersion": "abcdef0123456789",
+            "companyId": "cluely",
+            "dimensions": ["subtitle_position", "subtitle_template"],
+        }
+
+        merged = json.loads(_contract_json_with_remix_recipe(parent, recipe))
+
+        self.assertEqual(merged["identity"], {"peter": "peter_cluely"})
+        self.assertIsNone(merged["hardAdId"])
+        self.assertEqual(merged["arbitraryFutureKey"], [1, {"keep": True}])
+        self.assertEqual(merged["remixRecipe"], recipe)
+
+    def test_disabled_recipe_keeps_parent_bytes_unchanged(self) -> None:
+        parent = '{ "keepWhitespace": true, "remixRecipe": {"old": true} }'
+        self.assertIs(
+            _contract_json_with_remix_recipe(parent, {"enabled": False}),
+            parent,
+        )
+
+    def test_enabled_recipe_refuses_malformed_or_nonobject_parent(self) -> None:
+        recipe = {
+            "enabled": True,
+            "weightsVersion": "abcdef0123456789",
+            "dimensions": ["subtitle_template"],
+        }
+        for raw in ("{broken", "[]", '"scalar"'):
+            with self.subTest(raw=raw), self.assertRaises(ValueError):
+                _contract_json_with_remix_recipe(raw, recipe)
 
 
 def build_master(jobs_dir: Path, job_id: str = "job_master") -> dict[str, object]:
@@ -941,12 +999,16 @@ class AtomicFanOutDatabaseTests(unittest.TestCase):
             "source_label": "@source",
             "poster_seed": job_id,
             "credits_cost": 0,
-            "selected_character_ids": "[]",
+            "selected_character_ids": '["stewie_clean", "peter_interviewcoder"]',
             "subtitle_template_id": "signal-yellow",
             "subtitle_position": "bottom",
             "resolution": "1080x1920",
             "output_label": job_id,
             "project_mode": "growth",
+            "pipeline": "remix",
+            "company_id": "interviewcoder",
+            "batch_day_key": "2026-08-17",
+            "delivery_root_id": "remix:job_master",
             "parent_job_id": parent_job_id,
             "variant_index": variant_index,
         }
@@ -986,6 +1048,62 @@ class AtomicFanOutDatabaseTests(unittest.TestCase):
         self.assertTrue(replay["targetSatisfied"])
         self.assertEqual(manual["count"], 2)
         self.assertEqual(indexes, [1, 2, 3, 4, 5])
+
+    def test_repair_reservation_atomically_blocks_variant_fanout(self) -> None:
+        def exercise():
+            prior = db.begin_childless_job_repair(
+                "job_master",
+                fix_state_json='{"status":"processing"}',
+            )
+            with self.assertRaisesRegex(ValueError, "Only completed jobs"):
+                db.insert_batch_variant_jobs(
+                    "job_master",
+                    3,
+                    lambda index: self._payload(f"job_master_v{index}"),
+                    target_total=3,
+                )
+            with db.connect() as conn:
+                row = conn.execute(
+                    "SELECT status, phase, fix_state_json FROM jobs WHERE id = ?",
+                    ("job_master",),
+                ).fetchone()
+                child_count = int(
+                    conn.execute(
+                        "SELECT COUNT(*) FROM jobs WHERE parent_job_id = ?",
+                        ("job_master",),
+                    ).fetchone()[0]
+                )
+            return prior, dict(row), child_count
+
+        prior, row, child_count = self._with_db(exercise)
+        self.assertEqual(prior, "COMPLETED")
+        self.assertEqual(row["status"], "PROCESSING")
+        self.assertEqual(row["phase"], "B-roll repair")
+        self.assertEqual(json.loads(row["fix_state_json"])["status"], "processing")
+        self.assertEqual(child_count, 0)
+
+    def test_repair_reservation_rejects_a_parent_with_existing_children(self) -> None:
+        def exercise():
+            db.insert_batch_variant_jobs(
+                "job_master",
+                1,
+                lambda index: self._payload(f"job_master_v{index}"),
+                target_total=1,
+            )
+            with self.assertRaisesRegex(ValueError, "already has Variant children"):
+                db.begin_childless_job_repair(
+                    "job_master",
+                    fix_state_json='{"status":"processing"}',
+                )
+            with db.connect() as conn:
+                return str(
+                    conn.execute(
+                        "SELECT status FROM jobs WHERE id = ?",
+                        ("job_master",),
+                    ).fetchone()[0]
+                )
+
+        self.assertEqual(self._with_db(exercise), "COMPLETED")
 
     def test_factory_failure_rolls_back_the_entire_wave(self) -> None:
         def exercise():
@@ -1043,6 +1161,176 @@ class AtomicFanOutDatabaseTests(unittest.TestCase):
         self.assertEqual(failures, [])
         self.assertEqual(sorted(counts), [0, 10])
         self.assertEqual(total, 10)
+
+    def test_replacement_allocator_targets_successes_without_overcreating(self) -> None:
+        def exercise():
+            factory = lambda index: self._payload(f"job_master_v{index}")
+            db.insert_batch_variant_jobs("job_master", 5, factory, target_total=5)
+            with db.connect() as conn:
+                conn.execute(
+                    "UPDATE jobs SET status = 'COMPLETED' WHERE parent_job_id = ? AND variant_index <= 4",
+                    ("job_master",),
+                )
+                conn.execute(
+                    "UPDATE jobs SET status = 'FAILED' WHERE parent_job_id = ? AND variant_index = 5",
+                    ("job_master",),
+                )
+            first = db.insert_batch_variant_replacement_jobs(
+                "job_master", 5, 10, factory
+            )
+            replay = db.insert_batch_variant_replacement_jobs(
+                "job_master", 5, 10, factory
+            )
+            return first, replay
+
+        first, replay = self._with_db(exercise)
+        self.assertEqual(first["count"], 1)
+        self.assertEqual(first["viableCount"], 5)
+        self.assertEqual(first["fanoutState"], "fanout")
+        self.assertEqual(replay["count"], 0)
+        self.assertEqual(replay["viableCount"], 5)
+
+    def test_concurrent_replacement_reconciliation_fills_one_success_deficit(self) -> None:
+        def exercise():
+            factory = lambda index: self._payload(
+                f"job_master_v{index}_{threading.get_ident()}"
+            )
+            db.insert_batch_variant_jobs("job_master", 5, factory, target_total=5)
+            with db.connect() as conn:
+                conn.execute(
+                    "UPDATE jobs SET status = 'COMPLETED' WHERE parent_job_id = ? AND variant_index <= 4",
+                    ("job_master",),
+                )
+                conn.execute(
+                    "UPDATE jobs SET status = 'FAILED' WHERE parent_job_id = ? AND variant_index = 5",
+                    ("job_master",),
+                )
+            counts: list[int] = []
+            failures: list[Exception] = []
+
+            def run() -> None:
+                try:
+                    result = db.insert_batch_variant_replacement_jobs(
+                        "job_master", 5, 10, factory
+                    )
+                    counts.append(int(result["count"]))
+                except Exception as exc:  # pragma: no cover - asserted below
+                    failures.append(exc)
+
+            threads = [threading.Thread(target=run) for _ in range(2)]
+            for thread in threads:
+                thread.start()
+            for thread in threads:
+                thread.join()
+            with db.connect() as conn:
+                total = int(conn.execute(
+                    "SELECT COUNT(*) FROM jobs WHERE parent_job_id = ?",
+                    ("job_master",),
+                ).fetchone()[0])
+            return counts, failures, total
+
+        counts, failures, total = self._with_db(exercise)
+        self.assertEqual(failures, [])
+        self.assertEqual(sorted(counts), [0, 1])
+        self.assertEqual(total, 6)
+
+    def test_replacement_allocator_marks_ready_only_after_success_target(self) -> None:
+        def exercise():
+            factory = lambda index: self._payload(f"job_master_v{index}")
+            db.insert_batch_variant_jobs("job_master", 3, factory, target_total=3)
+            with db.connect() as conn:
+                conn.execute(
+                    "UPDATE jobs SET status = 'COMPLETED' WHERE parent_job_id = ?",
+                    ("job_master",),
+                )
+            return db.insert_batch_variant_replacement_jobs(
+                "job_master", 3, 6, factory
+            )
+
+        result = self._with_db(exercise)
+        self.assertEqual(result["count"], 0)
+        self.assertTrue(result["targetSatisfied"])
+        self.assertEqual(result["fanoutState"], "ready")
+
+    def test_daily_pack_manifest_reports_success_deficit_and_ready_state(self) -> None:
+        def exercise():
+            factory = lambda index: self._payload(f"job_master_v{index}")
+            with db.connect() as conn:
+                conn.execute(
+                    """
+                    UPDATE jobs
+                    SET request_key = 'daily-remix:2026-08-17:interviewcoder:1',
+                        company_id = 'interviewcoder', batch_day_key = '2026-08-17',
+                        batch_variant_target = 3, batch_variant_canary = 1
+                    WHERE id = 'job_master'
+                    """
+                )
+            db.insert_batch_variant_jobs("job_master", 3, factory, target_total=3)
+            with db.connect() as conn:
+                conn.execute(
+                    "UPDATE jobs SET status = 'COMPLETED' WHERE parent_job_id = ? AND variant_index <= 2",
+                    ("job_master",),
+                )
+                conn.execute(
+                    "UPDATE jobs SET status = 'FAILED' WHERE parent_job_id = ? AND variant_index = 3",
+                    ("job_master",),
+                )
+            with mock.patch.object(
+                db, "remix_delivery_verdicts", side_effect=deliver_all
+            ):
+                before = db.list_daily_remix_pack_manifests("2026-08-17")[0]
+            db.insert_batch_variant_replacement_jobs("job_master", 3, 6, factory)
+            with db.connect() as conn:
+                conn.execute(
+                    "UPDATE jobs SET status = 'COMPLETED' WHERE parent_job_id = ? AND variant_index = 4",
+                    ("job_master",),
+                )
+            db.insert_batch_variant_replacement_jobs("job_master", 3, 6, factory)
+            with mock.patch.object(
+                db, "remix_delivery_verdicts", side_effect=deliver_all
+            ):
+                after = db.list_daily_remix_pack_manifests("2026-08-17")[0]
+            return before, after
+
+        before, after = self._with_db(exercise)
+        self.assertEqual(before["status"], "fanout")
+        self.assertEqual(before["successDeficit"], 1)
+        self.assertFalse(before["ready"])
+        self.assertEqual(after["status"], "ready")
+        self.assertEqual(after["completed"], 3)
+        self.assertTrue(after["ready"])
+
+    def test_daily_pack_manifest_counts_replacement_master_as_one_obligation(self) -> None:
+        def exercise():
+            with db.connect() as conn:
+                conn.execute(
+                    """
+                    UPDATE jobs
+                    SET status = 'FAILED',
+                        request_key = 'daily-remix:2026-08-17:cluely:1',
+                        company_id = 'cluely', batch_day_key = '2026-08-17',
+                        selected_character_ids = '["stewie_clean", "peter_cluely"]',
+                        batch_variant_target = 65, batch_variant_canary = 3
+                    WHERE id = 'job_master'
+                    """
+                )
+            replacement = self._payload("job_replacement", status="COMPLETED")
+            replacement.update({
+                "request_key": "daily-remix:2026-08-17:cluely:1:replacement:1",
+                "company_id": "cluely",
+                "batch_day_key": "2026-08-17",
+                "selected_character_ids": '["stewie_clean", "peter_cluely"]',
+                "batch_variant_target": 65,
+                "batch_variant_canary": 3,
+            })
+            db.insert_job(replacement)
+            return db.list_daily_remix_pack_manifests("2026-08-17")
+
+        manifests = self._with_db(exercise)
+        self.assertEqual(len(manifests), 1)
+        self.assertEqual(manifests[0]["masterId"], "job_replacement")
+        self.assertEqual(manifests[0]["attempt"], 1)
+        self.assertEqual(manifests[0]["priorAttemptCount"], 1)
 
 
 class CompletionTriggeredFanOutTests(unittest.TestCase):
@@ -1103,6 +1391,128 @@ class CompletionTriggeredFanOutTests(unittest.TestCase):
         self.assertEqual(request.subtitlePosition, "safe")
         self.assertTrue(result["fanout"]["ok"])
         self.assertEqual(result["fanout"]["count"], 65)
+
+    def test_declared_canary_creates_only_three_variants_first(self) -> None:
+        row = self._master_row()
+        row["batch_variant_canary"] = 3
+        calls: list[tuple[str, object, dict[str, object]]] = []
+
+        def fanner(job_id, request, **kwargs):
+            calls.append((job_id, request, kwargs))
+            return {"count": 3, "totalCount": 3, "targetSatisfied": True}
+
+        with (
+            mock.patch.object(job_completion, "list_batch_variant_status_rows", return_value=[]),
+            mock.patch("app.main.create_declared_batch_variants", side_effect=fanner),
+        ):
+            result = job_completion._fan_out_declared_variants(row)
+
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(calls[0][1].count, 3)
+        self.assertEqual(calls[0][2]["target_total"], 3)
+        self.assertEqual(calls[0][2]["completed_fanout_state"], "canary")
+        self.assertEqual(result["stage"], "canary")
+        self.assertEqual(result["finalTarget"], 65)
+
+    def test_declared_canary_waits_while_any_child_is_nonterminal(self) -> None:
+        row = self._master_row()
+        row["batch_variant_canary"] = 3
+        children = [
+            {"id": "v1", "status": "COMPLETED"},
+            {"id": "v2", "status": "PROCESSING"},
+            {"id": "v3", "status": "QUEUED"},
+        ]
+        with (
+            mock.patch.object(job_completion, "list_batch_variant_status_rows", return_value=children),
+            mock.patch.object(job_completion, "update_job_fanout"),
+            mock.patch("app.main.create_declared_batch_variants") as fanner,
+        ):
+            result = job_completion._fan_out_declared_variants(row)
+
+        fanner.assert_not_called()
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["stage"], "canary_waiting")
+        self.assertEqual(result["canary"]["completed"], 1)
+
+    def test_declared_canary_promotes_remaining_sixty_two_after_three_pass(self) -> None:
+        row = self._master_row()
+        row["batch_variant_canary"] = 3
+        children = [
+            {"id": f"v{index}", "status": "COMPLETED"}
+            for index in range(1, 4)
+        ]
+        calls: list[tuple[object, dict[str, object]]] = []
+
+        def fanner(job_id, request, **kwargs):
+            calls.append((request, kwargs))
+            return {"count": 62, "totalCount": 65, "targetSatisfied": True}
+
+        with (
+            mock.patch.object(job_completion, "list_batch_variant_status_rows", return_value=children),
+            mock.patch("app.main.create_declared_batch_variants", side_effect=fanner),
+        ):
+            result = job_completion._fan_out_declared_variants(row)
+
+        self.assertEqual(calls[0][0].count, 65)
+        self.assertEqual(calls[0][1]["target_total"], 65)
+        self.assertEqual(calls[0][1]["completed_fanout_state"], "fanout")
+        self.assertEqual(result["count"], 62)
+        self.assertEqual(result["stage"], "fanout")
+
+    def test_failed_canary_blocks_lineage_with_stable_fingerprint(self) -> None:
+        row = self._master_row()
+        row["batch_variant_canary"] = 3
+        children = [
+            {"id": "v1", "status": "COMPLETED"},
+            {
+                "id": "v2",
+                "status": "FAILED",
+                "phase": "Rendering variant",
+                "error_message": "ffmpeg encode failed for job_v2",
+            },
+            {"id": "v3", "status": "QUEUED"},
+        ]
+        with (
+            mock.patch.object(job_completion, "list_batch_variant_status_rows", return_value=children),
+            mock.patch.object(job_completion, "update_job_fanout") as update_fanout,
+            mock.patch("app.main.create_declared_batch_variants") as fanner,
+        ):
+            result = job_completion._fan_out_declared_variants(row)
+
+        fanner.assert_not_called()
+        blocked_reason = update_fanout.call_args.kwargs["blocked_reason"]
+        self.assertTrue(blocked_reason.startswith("canary_variant_failed:variant:compose:"))
+        self.assertNotIn("v2", blocked_reason)
+        self.assertFalse(result["ok"])
+        self.assertEqual(result["stage"], "blocked")
+
+        replacement_children = [
+            {"id": "different-success", "status": "COMPLETED"},
+            {
+                "id": "different-failure-id",
+                "status": "FAILED",
+                "phase": "Rendering variant",
+                "error_message": "ffmpeg encode failed for job_different_failure_id",
+            },
+            {"id": "different-queued", "status": "QUEUED"},
+        ]
+        with (
+            mock.patch.object(
+                job_completion,
+                "list_batch_variant_status_rows",
+                return_value=replacement_children,
+            ),
+            mock.patch.object(job_completion, "update_job_fanout") as replacement_update,
+            mock.patch("app.main.create_declared_batch_variants") as replacement_fanner,
+        ):
+            replacement_result = job_completion._fan_out_declared_variants(row)
+
+        replacement_fanner.assert_not_called()
+        self.assertEqual(
+            replacement_update.call_args.kwargs["blocked_reason"],
+            blocked_reason,
+        )
+        self.assertEqual(replacement_result["reason"], blocked_reason)
 
     def test_master_without_a_declared_target_is_left_to_the_poller(self) -> None:
         row = self._master_row()

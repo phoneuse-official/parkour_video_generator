@@ -12,6 +12,15 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Callable
 
 from .config import CREDIT_PACKS, DB_PATH, DEFAULT_USER, RUNTIME_DIR
+from .remix_failure import remix_failure_record
+from .remix_lineage_contract import (
+    DailyRemixContractError,
+    daily_remix_child_contract_mismatch,
+    daily_remix_master_contract,
+    parse_daily_remix_request_key,
+    row_is_daily_remix_namespace_owned,
+)
+from .remix_delivery_evidence import remix_delivery_verdicts
 
 
 DB_LOCK = threading.RLock()
@@ -28,6 +37,12 @@ EXCLUSIVE_WORKER_LOST_ERROR = (
     "Exclusive worker lost contact mid-job. This attempt remains failed. "
     "A managed success goal creates a fresh replacement; legacy jobs require manual retry."
 )
+
+FANOUT_STATE_CANARY = "canary"
+FANOUT_STATE_FANOUT = "fanout"
+FANOUT_STATE_READY = "ready"
+FANOUT_STATE_COMPLETE = "complete"
+FANOUT_STATE_BLOCKED = "blocked"
 
 
 class ExclusiveRetryCooldownError(RuntimeError):
@@ -300,6 +315,11 @@ def init_db() -> None:
             # decision to fan and the decision to reclaim both need a durable
             # mark instead. NULL means "not yet fanned".
             ("batch_variant_target", "INTEGER"),
+            # New automated Remix masters stage a small, immutable canary
+            # wave before the remaining variants are admitted. NULL/0 keeps
+            # historical and interactive jobs on their original immediate
+            # fan-out contract.
+            ("batch_variant_canary", "INTEGER"),
             ("fanout_state", "TEXT"),
             ("fanout_blocked_reason", "TEXT"),
         ]:
@@ -480,7 +500,106 @@ class ExclusiveRequestKeyConflictError(RuntimeError):
 class RemixSourceAlreadyClaimedError(RuntimeError):
     def __init__(self, source_keys: list[str]):
         self.source_keys = source_keys
-        super().__init__("Remix source was already queued or used: " + ", ".join(source_keys))
+        super().__init__(
+            "Remix source was already queued or is still inside its reuse cooldown: "
+            + ", ".join(source_keys)
+        )
+
+
+def remix_source_reuse_after_days() -> int:
+    """Cooldown before a top-performing Reel may return to automatic intake."""
+
+    return _env_int("REMIX_SOURCE_REUSE_AFTER_DAYS", 7, 1, 365)
+
+
+def remix_source_reuse_top_n() -> int:
+    """Number of globally strongest eligible Reels allowed to resurface."""
+
+    return _env_int("REMIX_SOURCE_REUSE_TOP_N", 6, 0, 30)
+
+
+def _parse_utc_datetime(value: object) -> datetime | None:
+    raw = str(value or "").strip()
+    if not raw:
+        return None
+    try:
+        parsed = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    return parsed.astimezone(timezone.utc)
+
+
+def _job_remix_source_key(row: sqlite3.Row) -> str:
+    stored = str(row["remix_source_key"] or "").strip()
+    if stored:
+        return stored
+    match = INSTAGRAM_MEDIA_PATH_RE.search(str(row["source_ref"] or ""))
+    return f"instagram:{match.group(1)}" if match else ""
+
+
+def _remix_source_last_used_at_by_key(conn: sqlite3.Connection) -> dict[str, datetime]:
+    """Return latest source claim, falling back to legacy root-job timestamps."""
+
+    last_used: dict[str, datetime] = {}
+    for row in conn.execute("SELECT source_key, claimed_at FROM remix_source_claims").fetchall():
+        source_key = str(row["source_key"] or "").strip()
+        claimed_at = _parse_utc_datetime(row["claimed_at"])
+        if source_key and claimed_at:
+            last_used[source_key] = claimed_at
+
+    rows = conn.execute(
+        """
+        SELECT remix_source_key, source_ref, created_at
+        FROM jobs
+        WHERE parent_job_id IS NULL
+        """
+    ).fetchall()
+    for row in rows:
+        source_key = _job_remix_source_key(row)
+        created_at = _parse_utc_datetime(row["created_at"])
+        if not source_key or not created_at or source_key in last_used:
+            continue
+        last_used[source_key] = created_at
+    return last_used
+
+
+def _reusable_remix_source_keys(
+    catalog_rows: list[sqlite3.Row],
+    last_used_at: dict[str, datetime],
+    *,
+    now: datetime | None = None,
+) -> set[str]:
+    """Return cooled-down keys among the globally most viral eligible Reels."""
+
+    from .remix_sources import remix_source_duration_tier
+
+    top_n = remix_source_reuse_top_n()
+    if top_n <= 0:
+        return set()
+    cooled = [
+        row
+        for row in catalog_rows
+        if remix_source_duration_tier(row["duration_sec"]) is not None
+    ]
+    cutoff = (now or datetime.now(timezone.utc)) - timedelta(
+        days=remix_source_reuse_after_days()
+    )
+    cooled = [
+        row
+        for row in cooled
+        if (used_at := last_used_at.get(str(row["source_key"] or "").strip())) is not None
+        and used_at <= cutoff
+    ]
+    # ``catalog_rows`` is already ranked by plays/views. Select the strongest
+    # sources *after* applying the cooldown; taking the global top N first can
+    # leave the UI empty whenever those few Reels were used recently, even
+    # though many other high-play Reels have been cooling for weeks.
+    return {
+        str(row["source_key"] or "").strip()
+        for row in cooled[:top_n]
+    }
 
 
 def upsert_remix_source_catalog(items: list[dict[str, Any]]) -> int:
@@ -561,7 +680,6 @@ def list_available_remix_sources(limit: int = 24) -> list[dict[str, Any]]:
     from .remix_sources import remix_source_duration_tier
 
     bounded_limit = min(100, max(1, int(limit)))
-    used_keys = used_remix_source_keys()
     with connect() as conn:
         rows = conn.execute(
             """
@@ -570,36 +688,55 @@ def list_available_remix_sources(limit: int = 24) -> list[dict[str, Any]]:
             ORDER BY MAX(plays, views) DESC, comments DESC, likes DESC, posted_at DESC
             """,
         ).fetchall()
+        last_used_at = _remix_source_last_used_at_by_key(conn)
+    reusable_keys = _reusable_remix_source_keys(rows, last_used_at)
     # Remix cost scales with source length (operator rule 2026-07-27): drop
     # >90s and unknown-length rows outright, and surface <=60s rows ahead of
     # the 60-90s fallback tier. The catalog still stores everything discovery
     # returned, so relaxing the rule later needs no re-scrape.
-    available_rows = [
+    unused_rows = [
         row
         for row in rows
-        if str(row["source_key"] or "") not in used_keys
+        if str(row["source_key"] or "") not in last_used_at
         and remix_source_duration_tier(row["duration_sec"]) is not None
     ]
-    available_rows.sort(key=lambda row: remix_source_duration_tier(row["duration_sec"]) or 0)
+    reusable_rows = [
+        row
+        for row in rows
+        if str(row["source_key"] or "") in reusable_keys
+    ]
+    unused_rows.sort(key=lambda row: remix_source_duration_tier(row["duration_sec"]) or 0)
+    reusable_rows.sort(key=lambda row: remix_source_duration_tier(row["duration_sec"]) or 0)
     # Reserve each available author's strongest Reel before filling the rest
     # by global rank. Otherwise one very large account can occupy all Top 30
     # UI slots and make the configured six-account discovery look incomplete.
-    first_by_author: dict[str, sqlite3.Row] = {}
-    for row in available_rows:
-        author = str(row["author_handle"] or "").strip().lower()
-        if author and author not in first_by_author:
-            first_by_author[author] = row
-    selected_keys = {
-        str(row["source_key"] or "")
-        for row in list(first_by_author.values())[:bounded_limit]
-    }
-    for row in available_rows:
-        if len(selected_keys) >= bounded_limit:
-            break
-        selected_keys.add(str(row["source_key"] or ""))
-    selected_rows = [
-        row for row in available_rows if str(row["source_key"] or "") in selected_keys
-    ]
+    def select_balanced(candidate_rows: list[sqlite3.Row], row_limit: int) -> list[sqlite3.Row]:
+        if row_limit <= 0:
+            return []
+        first_by_author: dict[str, sqlite3.Row] = {}
+        for candidate in candidate_rows:
+            author = str(candidate["author_handle"] or "").strip().lower()
+            if author and author not in first_by_author:
+                first_by_author[author] = candidate
+        selected_keys = {
+            str(candidate["source_key"] or "")
+            for candidate in list(first_by_author.values())[:row_limit]
+        }
+        for candidate in candidate_rows:
+            if len(selected_keys) >= row_limit:
+                break
+            selected_keys.add(str(candidate["source_key"] or ""))
+        return [
+            candidate
+            for candidate in candidate_rows
+            if str(candidate["source_key"] or "") in selected_keys
+        ]
+
+    # Fresh sources always win. Viral repeats fill only the remaining slots.
+    selected_rows = select_balanced(unused_rows, bounded_limit)
+    selected_rows.extend(
+        select_balanced(reusable_rows, bounded_limit - len(selected_rows))
+    )
     sources: list[dict[str, Any]] = []
     for row in selected_rows:
         try:
@@ -633,6 +770,14 @@ def list_available_remix_sources(limit: int = 24) -> list[dict[str, Any]]:
                 "primaryMetric": primary_metric,
                 "autoDiscovered": True,
                 "catalogUpdatedAt": row["updated_at"],
+                "previouslyUsed": str(row["source_key"] or "") in reusable_keys,
+                "lastUsedAt": (
+                    last_used_at[str(row["source_key"] or "")]
+                    .isoformat(timespec="seconds")
+                    .replace("+00:00", "Z")
+                    if str(row["source_key"] or "") in reusable_keys
+                    else None
+                ),
             }
         )
     return sources
@@ -674,27 +819,34 @@ def used_remix_source_keys() -> set[str]:
 
 
 def remix_source_catalog_entry_for_key(source_key: str) -> dict[str, Any] | None:
-    """Return an unused authoritative catalog identity for an automatic source."""
+    """Return an unused or cooled-down viral catalog identity."""
 
     clean_key = str(source_key or "").strip()
     if not clean_key:
         return None
     try:
         with connect() as conn:
-            row = conn.execute(
+            rows = conn.execute(
                 """
-                SELECT source_key, shortcode, author_handle, source_url
+                SELECT *
                 FROM remix_source_catalog
-                WHERE source_key = ?
+                ORDER BY MAX(plays, views) DESC, comments DESC, likes DESC, posted_at DESC
                 """,
-                (clean_key,),
-            ).fetchone()
+            ).fetchall()
+            row = next(
+                (item for item in rows if str(item["source_key"] or "").strip() == clean_key),
+                None,
+            )
+            last_used_at = _remix_source_last_used_at_by_key(conn)
     except sqlite3.OperationalError:
         # A partially initialized process has no authority to vouch for an
         # automatic source. Manual intake will fall back to the safe six-handle
         # cleanup policy, while automatic intake is rejected by its caller.
         return None
-    if row is None or clean_key in used_remix_source_keys():
+    if row is None:
+        return None
+    reusable_keys = _reusable_remix_source_keys(rows, last_used_at)
+    if clean_key in last_used_at and clean_key not in reusable_keys:
         return None
     return {
         "sourceKey": str(row["source_key"] or "").strip(),
@@ -902,6 +1054,9 @@ def row_to_job(row: sqlite3.Row) -> dict[str, Any]:
         "batchVariantTarget": (
             row["batch_variant_target"] if "batch_variant_target" in row.keys() else None
         ),
+        "batchVariantCanary": (
+            row["batch_variant_canary"] if "batch_variant_canary" in row.keys() else None
+        ),
         "fanoutState": row["fanout_state"] if "fanout_state" in row.keys() else None,
         "fanoutBlockedReason": (
             row["fanout_blocked_reason"] if "fanout_blocked_reason" in row.keys() else None
@@ -976,6 +1131,15 @@ def get_job_row(job_id: str) -> sqlite3.Row | None:
         return conn.execute("SELECT * FROM jobs WHERE id = ?", (job_id,)).fetchone()
 
 
+def job_has_children(job_id: str) -> bool:
+    with connect() as conn:
+        row = conn.execute(
+            "SELECT 1 FROM jobs WHERE parent_job_id = ? LIMIT 1",
+            (str(job_id),),
+        ).fetchone()
+    return row is not None
+
+
 def get_remix_job_row_by_request_key(request_key: str) -> sqlite3.Row | None:
     clean_key = str(request_key or "").strip()
     if not clean_key:
@@ -1010,6 +1174,224 @@ def list_daily_remix_job_rows(start_day: str) -> list[sqlite3.Row]:
         ).fetchall()
 
 
+def list_batch_variant_status_rows(
+    parent_job_id: str,
+    *,
+    through_index: int | None = None,
+) -> list[sqlite3.Row]:
+    """Return the small authoritative status projection used by fan-out gates.
+
+    Keeping this query in the database layer avoids loading full job payloads
+    or relying on the capped bootstrap feed. ``through_index`` makes the
+    canary decision independent from any later/manual variants.
+    """
+
+    params: list[Any] = [str(parent_job_id)]
+    index_clause = ""
+    if through_index is not None:
+        index_clause = "AND variant_index <= ?"
+        params.append(max(0, int(through_index)))
+    with connect() as conn:
+        return conn.execute(
+            f"""
+            SELECT id, status, phase, error_message, variant_index, updated_at,
+                   parent_job_id, pipeline, project_mode, company_id,
+                   batch_day_key, selected_character_ids, hard_ad_id,
+                   delivery_root_id
+            FROM jobs
+            WHERE parent_job_id = ?
+              AND variant_index IS NOT NULL
+              {index_clause}
+            ORDER BY variant_index ASC
+            """,
+            tuple(params),
+        ).fetchall()
+
+
+def list_daily_remix_pack_manifests(start_day: str) -> list[dict[str, Any]]:
+    """Project daily master lineages into delivery-oriented pack manifests.
+
+    A terminal Worker row is not itself a delivered success. ``completed`` and
+    ``ready`` are backed by a real immutable MP4, its ``remix:<jobId>`` alias,
+    authoritative artifact QA, and the persisted Peter/hard-ad contract.
+    ``terminalCompleted`` remains visible so artifact-sync/QA convergence can
+    be distinguished from render failures without creating paid replacements.
+    """
+
+    attempts: list[dict[str, Any]] = []
+    for master in list_daily_remix_job_rows(start_day):
+        master_id = str(master["id"])
+        children = list_batch_variant_status_rows(master_id)
+        contract_mismatches: list[dict[str, str]] = []
+        try:
+            daily_remix_master_contract(master)
+        except DailyRemixContractError as exc:
+            contract_mismatches.append({"jobId": master_id, "reason": str(exc)})
+        contract_mismatches.extend([
+            {
+                "jobId": str(child["id"]),
+                "reason": mismatch,
+            }
+            for child in children
+            if (mismatch := daily_remix_child_contract_mismatch(master, child)) is not None
+        ])
+        invalid_ids = {str(item["jobId"]) for item in contract_mismatches}
+        valid_children = [child for child in children if str(child["id"]) not in invalid_ids]
+        counts = {
+            status: sum(_status == status for _status in [
+                str(row["status"] or "").upper() for row in valid_children
+            ])
+            for status in ("COMPLETED", "QUEUED", "PROCESSING", "PAUSED", "FAILED", "CANCELLED")
+        }
+        terminal_completed_children = [
+            child
+            for child in valid_children
+            if str(child["status"] or "").upper() == "COMPLETED"
+        ]
+        delivery_verdicts = remix_delivery_verdicts(
+            master, terminal_completed_children
+        )
+        deliverable_completed = sum(
+            verdict.deliverable for verdict in delivery_verdicts.values()
+        )
+        delivery_pending = sum(
+            verdict.state == "pending" for verdict in delivery_verdicts.values()
+        )
+        delivery_rejected = sum(
+            verdict.state == "rejected" for verdict in delivery_verdicts.values()
+        )
+        delivery_evidence = [
+            {
+                "jobId": job_id,
+                "state": verdict.state,
+                "reason": verdict.reason,
+                **(
+                    {"artifactId": verdict.artifact_id}
+                    if verdict.artifact_id
+                    else {}
+                ),
+            }
+            for job_id, verdict in sorted(delivery_verdicts.items())
+            if not verdict.deliverable
+        ]
+        master_status = str(master["status"] or "").upper()
+        failure_fingerprints: dict[str, int] = {}
+        for child in children:
+            if str(child["status"] or "").upper() not in {"FAILED", "CANCELLED"}:
+                continue
+            failure = remix_failure_record(
+                child["error_message"],
+                is_variant=True,
+                phase=child["phase"],
+            )
+            fingerprint = str(failure["fingerprint"])
+            failure_fingerprints[fingerprint] = failure_fingerprints.get(fingerprint, 0) + 1
+        if master_status in {"FAILED", "CANCELLED"}:
+            failure = remix_failure_record(
+                master["error_message"],
+                is_variant=False,
+                phase=master["phase"],
+            )
+            fingerprint = str(failure["fingerprint"])
+            failure_fingerprints[fingerprint] = failure_fingerprints.get(fingerprint, 0) + 1
+        target = max(0, int(master["batch_variant_target"] or 0))
+        canary = max(0, int(master["batch_variant_canary"] or 0))
+        fanout_state = str(master["fanout_state"] or "")
+        if master_status != "COMPLETED":
+            status = f"master_{master_status.casefold()}"
+        elif fanout_state == FANOUT_STATE_BLOCKED or contract_mismatches:
+            status = FANOUT_STATE_BLOCKED
+        elif target > 0 and deliverable_completed >= target:
+            status = FANOUT_STATE_READY
+        elif delivery_rejected:
+            # A proven artifact/identity contradiction is actionable delivery
+            # failure even while other variants are still rendering. This is
+            # telemetry-only: replacement allocation continues to use Worker
+            # terminal outcomes, so no paid render is authorized here.
+            status = FANOUT_STATE_BLOCKED
+        elif target > 0 and counts["COMPLETED"] >= target:
+            status = "delivery_pending"
+        elif canary > 0 and len(children) <= canary:
+            status = FANOUT_STATE_CANARY
+        elif children:
+            status = FANOUT_STATE_FANOUT
+        else:
+            status = "awaiting_fanout"
+        request_key = str(master["request_key"] or "")
+        identity = parse_daily_remix_request_key(request_key)
+        attempt = identity.attempt if identity is not None else 0
+        obligation_key = identity.obligation_key if identity is not None else request_key
+        blocked_reason = str(master["fanout_blocked_reason"] or "").strip()
+        if status == FANOUT_STATE_BLOCKED and not blocked_reason:
+            if contract_mismatches:
+                blocked_reason = "lineage_contract_mismatch"
+            elif delivery_rejected:
+                blocked_reason = "delivery_evidence_rejected"
+        attempts.append(
+            {
+                "manifestVersion": 2,
+                "packId": f"remix:{master_id}",
+                "masterId": master_id,
+                "day": str(master["batch_day_key"] or ""),
+                "companyId": str(master["company_id"] or ""),
+                "requestKey": request_key,
+                "obligationKey": obligation_key,
+                "attempt": attempt,
+                "target": target,
+                "canaryTarget": canary,
+                "status": status,
+                "fanoutState": fanout_state or None,
+                "blockedReason": blocked_reason or None,
+                "contractMismatches": contract_mismatches,
+                "failureFingerprints": failure_fingerprints,
+                "attempts": len(children),
+                # ``completed`` is intentionally the compatibility name for
+                # *deliverable* success. Callers that need render-terminal
+                # progress use the explicit terminalCompleted projection.
+                "completed": deliverable_completed,
+                "terminalCompleted": counts["COMPLETED"],
+                "deliverableCompleted": deliverable_completed,
+                "deliveryPending": delivery_pending,
+                "deliveryRejected": delivery_rejected,
+                "deliveryEvidence": delivery_evidence,
+                "queued": counts["QUEUED"],
+                "processing": counts["PROCESSING"],
+                "paused": counts["PAUSED"],
+                "failed": counts["FAILED"],
+                "cancelled": counts["CANCELLED"],
+                "renderSuccessDeficit": max(0, target - counts["COMPLETED"]),
+                # Paid replacement allocation is driven only by terminal job
+                # outcomes. Registry sync/QA lag is delivery debt, never a
+                # signal to regenerate already-rendered bytes.
+                "replacementSuccessDeficit": max(
+                    0, target - counts["COMPLETED"]
+                ),
+                "deliverySuccessDeficit": max(0, target - deliverable_completed),
+                "successDeficit": max(0, target - deliverable_completed),
+                "attemptBudgetRemaining": max(0, target * 2 - len(children)) if target else 0,
+                "ready": status == FANOUT_STATE_READY,
+            }
+        )
+    # Failed/cancelled masters are immutable attempts; the daily reconciler
+    # creates a fresh source with :replacement:N. The production goal counts
+    # the obligation once, while the selected manifest keeps how many prior
+    # attempts exist for auditability.
+    current_by_obligation: dict[str, dict[str, Any]] = {}
+    attempt_counts: dict[str, int] = {}
+    for manifest in attempts:
+        key = str(manifest["obligationKey"])
+        attempt_counts[key] = attempt_counts.get(key, 0) + 1
+        current = current_by_obligation.get(key)
+        if current is None or int(manifest["attempt"]) >= int(current["attempt"]):
+            current_by_obligation[key] = manifest
+    manifests = []
+    for key in sorted(current_by_obligation):
+        manifest = dict(current_by_obligation[key])
+        manifest["priorAttemptCount"] = max(0, attempt_counts[key] - 1)
+        manifests.append(manifest)
+    return manifests
+
+
 def list_job_rows() -> list[sqlite3.Row]:
     """Raw job rows, snake_case columns intact.
 
@@ -1031,8 +1413,9 @@ JOB_INSERT_SQL = """
       remix_source_key, source_identity_json, contamination_manifest_path, delivery_root_id,
       pipeline, company_id, script_json, contract_json, provenance_json, batch_day_key,
       request_key, generate_post_intent, goal_target, goal_status, goal_circuit_reason,
-      replacement_for_job_id, batch_variant_target, fanout_state, fanout_blocked_reason
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      replacement_for_job_id, batch_variant_target, batch_variant_canary,
+      fanout_state, fanout_blocked_reason
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 """
 
 
@@ -1059,6 +1442,7 @@ def _job_insert_params(payload: dict[str, Any]) -> tuple[Any, ...]:
         payload.get("goal_circuit_reason"),
         payload.get("replacement_for_job_id"),
         payload.get("batch_variant_target"),
+        payload.get("batch_variant_canary"),
         payload.get("fanout_state"),
         payload.get("fanout_blocked_reason"),
     )
@@ -1069,12 +1453,80 @@ def insert_job(payload: dict[str, Any]) -> None:
         conn.execute(JOB_INSERT_SQL, _job_insert_params(payload))
 
 
+def begin_childless_job_repair(
+    job_id: str,
+    *,
+    fix_state_json: str,
+) -> str:
+    """Atomically reserve a master for repair before any child can fan out."""
+
+    with connect() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        row = conn.execute("SELECT * FROM jobs WHERE id = ?", (job_id,)).fetchone()
+        if row is None:
+            raise ValueError("Job not found.")
+        status = str(row["status"] or "")
+        if status not in {"COMPLETED", "FAILED"}:
+            raise ValueError("Only completed or failed jobs can enter B-roll repair.")
+        child_count = int(
+            conn.execute(
+                "SELECT COUNT(*) FROM jobs WHERE parent_job_id = ?",
+                (job_id,),
+            ).fetchone()[0]
+        )
+        if child_count:
+            raise ValueError(
+                "This master already has Variant children; repair requires a new master lineage."
+            )
+        conn.execute(
+            """
+            UPDATE jobs
+            SET status = 'PROCESSING', phase = 'B-roll repair',
+                fix_state_json = ?, error_message = NULL, updated_at = ?
+            WHERE id = ?
+            """,
+            (fix_state_json, now_iso(), job_id),
+        )
+        return status
+
+
+def _daily_lineage_contract_error(parent: Any, children: list[Any]) -> str | None:
+    if not row_is_daily_remix_namespace_owned(parent):
+        return None
+    try:
+        daily_remix_master_contract(parent)
+    except DailyRemixContractError as exc:
+        return f"lineage_contract_mismatch:{parent['id']}:{exc}"
+    for child in children:
+        mismatch = daily_remix_child_contract_mismatch(parent, child)
+        if mismatch is not None:
+            return f"lineage_contract_mismatch:{child['id']}:{mismatch}"
+    return None
+
+
+def _block_variant_lineage_in_conn(
+    conn: sqlite3.Connection,
+    *,
+    parent_job_id: str,
+    reason: str,
+) -> None:
+    conn.execute(
+        """
+        UPDATE jobs
+        SET fanout_state = ?, fanout_blocked_reason = ?, updated_at = ?
+        WHERE id = ?
+        """,
+        (FANOUT_STATE_BLOCKED, str(reason), now_iso(), parent_job_id),
+    )
+
+
 def insert_batch_variant_jobs(
     parent_job_id: str,
     count: int,
     payload_factory: Callable[[int], dict[str, Any]],
     *,
     target_total: int | None = None,
+    completed_fanout_state: str = FANOUT_STATE_COMPLETE,
 ) -> dict[str, Any]:
     """Allocate variant indexes and insert the whole wave atomically.
 
@@ -1097,7 +1549,7 @@ def insert_batch_variant_jobs(
     with connect() as conn:
         conn.execute("BEGIN IMMEDIATE")
         parent = conn.execute(
-            "SELECT status FROM jobs WHERE id = ?",
+            "SELECT * FROM jobs WHERE id = ?",
             (parent_job_id,),
         ).fetchone()
         if parent is None:
@@ -1107,7 +1559,7 @@ def insert_batch_variant_jobs(
 
         existing_rows = conn.execute(
             """
-            SELECT variant_index
+            SELECT *
             FROM jobs
             WHERE parent_job_id = ?
             ORDER BY variant_index
@@ -1125,6 +1577,23 @@ def insert_batch_variant_jobs(
             if desired_total is not None
             else requested
         )
+        contract_error = _daily_lineage_contract_error(parent, list(existing_rows))
+        if contract_error is not None:
+            _block_variant_lineage_in_conn(
+                conn,
+                parent_job_id=parent_job_id,
+                reason=contract_error,
+            )
+            return {
+                "created": [],
+                "count": 0,
+                "existingCount": existing_count,
+                "totalCount": existing_count,
+                "targetTotal": desired_total,
+                "targetSatisfied": False,
+                "fanoutState": FANOUT_STATE_BLOCKED,
+                "blockedReason": contract_error,
+            }
         start_index = (max(existing_indexes) if existing_indexes else 0) + 1
         created: list[dict[str, Any]] = []
         for offset in range(create_count):
@@ -1132,8 +1601,27 @@ def insert_batch_variant_jobs(
             payload = payload_factory(variant_index)
             payload["parent_job_id"] = parent_job_id
             payload["variant_index"] = variant_index
-            conn.execute(JOB_INSERT_SQL, _job_insert_params(payload))
             created.append(payload)
+
+        generated_contract_error = _daily_lineage_contract_error(parent, created)
+        if generated_contract_error is not None:
+            _block_variant_lineage_in_conn(
+                conn,
+                parent_job_id=parent_job_id,
+                reason=generated_contract_error,
+            )
+            return {
+                "created": [],
+                "count": 0,
+                "existingCount": existing_count,
+                "totalCount": existing_count,
+                "targetTotal": desired_total,
+                "targetSatisfied": False,
+                "fanoutState": FANOUT_STATE_BLOCKED,
+                "blockedReason": generated_contract_error,
+            }
+        for payload in created:
+            conn.execute(JOB_INSERT_SQL, _job_insert_params(payload))
 
         total_after = existing_count + len(created)
         target_satisfied = desired_total is not None and total_after >= desired_total
@@ -1144,7 +1632,7 @@ def insert_batch_variant_jobs(
                 SET fanout_state = ?, fanout_blocked_reason = NULL, updated_at = ?
                 WHERE id = ?
                 """,
-                (FANOUT_STATE_COMPLETE, now_iso(), parent_job_id),
+                (str(completed_fanout_state), now_iso(), parent_job_id),
             )
         return {
             "created": created,
@@ -1153,6 +1641,158 @@ def insert_batch_variant_jobs(
             "totalCount": total_after,
             "targetTotal": desired_total,
             "targetSatisfied": target_satisfied,
+            "fanoutState": str(completed_fanout_state) if created or target_satisfied else None,
+            "blockedReason": None,
+        }
+
+
+def insert_batch_variant_replacement_jobs(
+    parent_job_id: str,
+    success_target: int,
+    max_attempts: int,
+    payload_factory: Callable[[int], dict[str, Any]],
+) -> dict[str, Any]:
+    """Atomically keep enough viable children to reach a success target.
+
+    ``insert_batch_variant_jobs(target_total=...)`` deliberately counts rows;
+    that is correct for the initial deterministic wave. Production delivery,
+    however, needs 65 successful videos. This allocator counts COMPLETED plus
+    still-viable children under one ``BEGIN IMMEDIATE`` and fills only the
+    deficit, so concurrent completion callbacks cannot over-create retries.
+    """
+
+    target = max(1, min(100, int(success_target)))
+    attempt_limit = max(target, min(300, int(max_attempts)))
+    viable_statuses = {"COMPLETED", "QUEUED", "PROCESSING", "PAUSED"}
+    with connect() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        parent = conn.execute(
+            "SELECT * FROM jobs WHERE id = ?",
+            (parent_job_id,),
+        ).fetchone()
+        if parent is None:
+            raise ValueError("Parent job not found.")
+        if str(parent["status"] or "") != "COMPLETED":
+            raise ValueError("Only completed jobs can be batch-varied.")
+        rows = conn.execute(
+            """
+            SELECT *
+            FROM jobs
+            WHERE parent_job_id = ?
+            ORDER BY variant_index ASC
+            """,
+            (parent_job_id,),
+        ).fetchall()
+        contract_error = _daily_lineage_contract_error(parent, list(rows))
+        if contract_error is not None:
+            valid_rows = [
+                row
+                for row in rows
+                if daily_remix_child_contract_mismatch(parent, row) is None
+            ]
+            valid_completed = sum(
+                str(row["status"] or "").upper() == "COMPLETED"
+                for row in valid_rows
+            )
+            valid_viable = sum(
+                str(row["status"] or "").upper() in viable_statuses
+                for row in valid_rows
+            )
+            _block_variant_lineage_in_conn(
+                conn,
+                parent_job_id=parent_job_id,
+                reason=contract_error,
+            )
+            return {
+                "created": [],
+                "count": 0,
+                "existingCount": len(rows),
+                "totalCount": len(rows),
+                "targetTotal": target,
+                "targetSatisfied": False,
+                "completedCount": valid_completed,
+                "viableCount": valid_viable,
+                "budgetExhausted": False,
+                "fanoutState": FANOUT_STATE_BLOCKED,
+                "blockedReason": contract_error,
+            }
+        completed = sum(str(row["status"] or "").upper() == "COMPLETED" for row in rows)
+        viable = sum(str(row["status"] or "").upper() in viable_statuses for row in rows)
+        deficit = max(0, target - viable)
+        remaining_budget = max(0, attempt_limit - len(rows))
+        create_count = min(deficit, remaining_budget)
+        existing_indexes = [
+            int(row["variant_index"])
+            for row in rows
+            if row["variant_index"] is not None
+        ]
+        start_index = (max(existing_indexes) if existing_indexes else 0) + 1
+        created: list[dict[str, Any]] = []
+        for offset in range(create_count):
+            variant_index = start_index + offset
+            payload = payload_factory(variant_index)
+            payload["parent_job_id"] = parent_job_id
+            payload["variant_index"] = variant_index
+            created.append(payload)
+
+        generated_contract_error = _daily_lineage_contract_error(parent, created)
+        if generated_contract_error is not None:
+            _block_variant_lineage_in_conn(
+                conn,
+                parent_job_id=parent_job_id,
+                reason=generated_contract_error,
+            )
+            return {
+                "created": [],
+                "count": 0,
+                "existingCount": len(rows),
+                "totalCount": len(rows),
+                "targetTotal": target,
+                "targetSatisfied": False,
+                "completedCount": completed,
+                "viableCount": viable,
+                "budgetExhausted": False,
+                "fanoutState": FANOUT_STATE_BLOCKED,
+                "blockedReason": generated_contract_error,
+            }
+        for payload in created:
+            conn.execute(JOB_INSERT_SQL, _job_insert_params(payload))
+
+        viable_after = viable + len(created)
+        ready = completed >= target
+        budget_exhausted = viable_after < target and remaining_budget <= create_count
+        state = (
+            FANOUT_STATE_READY
+            if ready
+            else FANOUT_STATE_BLOCKED
+            if budget_exhausted
+            else FANOUT_STATE_FANOUT
+        )
+        reason = (
+            f"variant_replacement_budget_exhausted:{completed}/{target}:attempts={len(rows)}"
+            if budget_exhausted
+            else None
+        )
+        conn.execute(
+            """
+            UPDATE jobs
+            SET fanout_state = ?, fanout_blocked_reason = ?, updated_at = ?
+            WHERE id = ?
+            """,
+            (state, reason, now_iso(), parent_job_id),
+        )
+        return {
+            "created": created,
+            "count": len(created),
+            "existingCount": len(rows),
+            "totalCount": len(rows) + len(created),
+            "targetTotal": target,
+            "targetSatisfied": ready,
+            "completedCount": completed,
+            "viableCount": viable_after,
+            "budgetExhausted": budget_exhausted,
+            "fanoutState": state,
+            "blockedReason": reason,
         }
 
 
@@ -1501,6 +2141,7 @@ def update_job_progress_if_processing(
     provenance_json: str | None = None,
     generate_post_intent: bool | None = None,
     batch_day_key: str | None = None,
+    preserve_remote_finalization: bool = False,
 ) -> bool:
     """Single-statement progress write guarded on status = PROCESSING (A4).
 
@@ -1536,16 +2177,121 @@ def update_job_progress_if_processing(
     if batch_day_key:
         sets.append("batch_day_key = ?")
         params.append(str(batch_day_key))
+    finalize_predicate = (
+        " AND NOT (COALESCE(pipeline, 'remix') = 'remix' "
+        "AND (phase = 'Appending Hard Ad' OR phase LIKE 'Remote finalize%'))"
+        if preserve_remote_finalization
+        else ""
+    )
     with connect() as conn:
         result = conn.execute(
-            f"UPDATE jobs SET {', '.join(sets)} WHERE id = ? AND status = 'PROCESSING'",
+            f"UPDATE jobs SET {', '.join(sets)} "
+            f"WHERE id = ? AND status = 'PROCESSING'{finalize_predicate}",
             (*params, job_id),
         )
         return int(result.rowcount or 0) == 1
 
 
-FANOUT_STATE_COMPLETE = "complete"
-FANOUT_STATE_BLOCKED = "blocked"
+def begin_remote_remix_finalization(job_id: str, *, phase: str) -> bool:
+    """Claim finalization without reviving a terminal or paused Remix job."""
+
+    with connect() as conn:
+        result = conn.execute(
+            """
+            UPDATE jobs
+            SET phase = ?, progress = 99, error_message = NULL,
+                final_path = NULL, preview_url = NULL, updated_at = ?
+            WHERE id = ?
+              AND status = 'PROCESSING'
+              AND COALESCE(pipeline, 'remix') = 'remix'
+            """,
+            (str(phase), now_iso(), job_id),
+        )
+        return int(result.rowcount or 0) == 1
+
+
+def complete_remote_remix_finalization(
+    job_id: str,
+    *,
+    phase: str,
+    final_path: str,
+    work_dir: str,
+    preview_url: str,
+    original_path: str | None = None,
+    contamination_manifest_path: str | None = None,
+) -> bool:
+    """Publish a remote Remix result only while its finalize lease is live."""
+
+    sets = [
+        "status = 'COMPLETED'",
+        "phase = ?",
+        "progress = 100",
+        "final_path = ?",
+        "work_dir = ?",
+        "preview_url = ?",
+        "error_message = NULL",
+        "updated_at = ?",
+    ]
+    params: list[Any] = [
+        str(phase),
+        str(final_path),
+        str(work_dir),
+        str(preview_url),
+        now_iso(),
+    ]
+    if original_path is not None:
+        sets.append("original_path = ?")
+        params.append(str(original_path))
+    if contamination_manifest_path is not None:
+        sets.append("contamination_manifest_path = ?")
+        params.append(str(contamination_manifest_path))
+    with connect() as conn:
+        result = conn.execute(
+            f"""
+            UPDATE jobs
+            SET {', '.join(sets)}
+            WHERE id = ?
+              AND status = 'PROCESSING'
+              AND COALESCE(pipeline, 'remix') = 'remix'
+              AND (phase = 'Appending Hard Ad' OR phase LIKE 'Remote finalize%')
+            """,
+            (*params, job_id),
+        )
+        return int(result.rowcount or 0) == 1
+
+
+def fail_remote_remix_if_processing(
+    job_id: str,
+    *,
+    phase: str,
+    error: str,
+    finalizing_only: bool = False,
+) -> bool:
+    """Terminal CAS for remote Remix failure reports.
+
+    Normal worker failures cannot interrupt a finalizer that already owns the
+    job. Finalizer validation failures use ``finalizing_only`` so they cannot
+    overwrite a concurrent operator pause.
+    """
+
+    phase_predicate = (
+        "AND (phase = 'Appending Hard Ad' OR phase LIKE 'Remote finalize%')"
+        if finalizing_only
+        else "AND phase != 'Appending Hard Ad' AND phase NOT LIKE 'Remote finalize%'"
+    )
+    with connect() as conn:
+        result = conn.execute(
+            f"""
+            UPDATE jobs
+            SET status = 'FAILED', phase = ?, error_message = ?, updated_at = ?
+            WHERE id = ?
+              AND status = 'PROCESSING'
+              AND COALESCE(pipeline, 'remix') = 'remix'
+              {phase_predicate}
+            """,
+            (str(phase), str(error)[:4000], now_iso(), job_id),
+        )
+        return int(result.rowcount or 0) == 1
 
 
 def update_job_fanout(
@@ -2080,7 +2826,8 @@ def create_jobs_with_debits(payloads: list[dict[str, Any]]) -> int:
     """Atomically claim auto-discovered sources, debit credits, and create jobs.
 
     Multiple variants from one selected source share a single source claim. A
-    later request for that Reel fails before credits are touched.
+    later request fails before credits are touched unless the Reel is both in
+    the configured viral reuse set and beyond its cooldown.
     """
     if not payloads:
         raise ValueError("At least one job payload is required.")
@@ -2100,28 +2847,35 @@ def create_jobs_with_debits(payloads: list[dict[str, Any]]) -> int:
         if user is None or int(user["credits"] or 0) < total_cost:
             raise InsufficientCreditsError("Not enough credits for the selected videos.")
 
-        duplicate_keys: list[str] = []
-        prior_job_keys: set[str] = set()
-        for prior in conn.execute("SELECT remix_source_key, source_ref FROM jobs").fetchall():
-            stored_key = str(prior["remix_source_key"] or "").strip()
-            if stored_key:
-                prior_job_keys.add(stored_key)
-            match = INSTAGRAM_MEDIA_PATH_RE.search(str(prior["source_ref"] or ""))
-            if match:
-                prior_job_keys.add(f"instagram:{match.group(1)}")
-        for source_key, root_job_id in claim_roots.items():
-            if source_key in prior_job_keys:
-                duplicate_keys.append(source_key)
-                continue
-            try:
-                conn.execute(
-                    "INSERT INTO remix_source_claims (source_key, root_job_id, claimed_at) VALUES (?, ?, ?)",
-                    (source_key, root_job_id, now_iso()),
-                )
-            except sqlite3.IntegrityError:
-                duplicate_keys.append(source_key)
+        catalog_rows = conn.execute(
+            """
+            SELECT *
+            FROM remix_source_catalog
+            ORDER BY MAX(plays, views) DESC, comments DESC, likes DESC, posted_at DESC
+            """
+        ).fetchall()
+        last_used_at = _remix_source_last_used_at_by_key(conn)
+        reusable_keys = _reusable_remix_source_keys(catalog_rows, last_used_at)
+        duplicate_keys = [
+            source_key
+            for source_key in claim_roots
+            if source_key in last_used_at and source_key not in reusable_keys
+        ]
         if duplicate_keys:
             raise RemixSourceAlreadyClaimedError(duplicate_keys)
+
+        claimed_at = now_iso()
+        for source_key, root_job_id in claim_roots.items():
+            conn.execute(
+                """
+                INSERT INTO remix_source_claims (source_key, root_job_id, claimed_at)
+                VALUES (?, ?, ?)
+                ON CONFLICT(source_key) DO UPDATE SET
+                  root_job_id = excluded.root_job_id,
+                  claimed_at = excluded.claimed_at
+                """,
+                (source_key, root_job_id, claimed_at),
+            )
 
         next_credits = int(user["credits"]) - total_cost
         conn.execute("UPDATE workspace_user SET credits = ? WHERE id = ?", (next_credits, user["id"]))

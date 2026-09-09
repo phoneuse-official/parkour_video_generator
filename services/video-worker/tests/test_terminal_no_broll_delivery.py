@@ -16,6 +16,7 @@ so they keep their hard block.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import sys
@@ -46,6 +47,7 @@ from app.extraction_release_policy import (  # noqa: E402
     TERMINAL_UNWAIVABLE_ISSUE_TYPES,
 )
 from app import pipeline  # noqa: E402
+from app.remix_source_admissibility import normalize_source_admissibility  # noqa: E402
 
 import run_v1_precise_pipeline as precise_v1  # noqa: E402
 
@@ -91,6 +93,48 @@ def residual_non_fatal_qa() -> dict[str, object]:
             {"type": "undertrimmed", "severity": "medium", "start": 10.0, "end": 10.4},
         ],
     }
+
+
+def write_bound_source_admissibility(
+    report: Path,
+    original: Path,
+    *,
+    admissible: bool = True,
+) -> None:
+    payload = normalize_source_admissibility(
+        {
+            "admissible": admissible,
+            "confidence": 100,
+            "cleanExtractableBrollSecEstimate": 20.0,
+            "cleanSegments": [
+                {
+                    "start": 2.0,
+                    "end": 22.0,
+                    "content": "Reviewed source B-roll content.",
+                    "intrinsicContent": "All depicted pixels belong to the source.",
+                    "excludedTemplateLayers": [],
+                    "watermarkCheck": "No recurring watermark is visible.",
+                    "geometryConfidence": 0,
+                    "geometrySource": "provider",
+                    "regionsKeyframes": [],
+                }
+            ],
+            "blockingReasons": [],
+            "summary": "Fixture source-admission provider review.",
+        },
+        content_duration_sec=24.0,
+    )
+    payload.update(
+        {
+            "sourceSha256": hashlib.sha256(original.read_bytes()).hexdigest(),
+            "sourceBytes": original.stat().st_size,
+            "contentEndSec": 24.0,
+        }
+    )
+    report.write_text(
+        json.dumps(payload),
+        encoding="utf-8",
+    )
 
 
 class ResidualCleanupHardAdScopeTests(unittest.TestCase):
@@ -1294,38 +1338,53 @@ class TerminalRungEntryTests(unittest.TestCase):
 
     def test_no_ad_source_admission_still_requires_production_broll(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
-            report = Path(tmp_dir) / "source_admissibility.json"
-            report.write_text(
-                json.dumps(
-                    {
-                        "admissible": True,
-                        "requiredCleanBrollSec": 12.0,
-                        "cleanSegments": [{"start": 2.0, "end": 22.0}],
-                    }
-                ),
-                encoding="utf-8",
+            root = Path(tmp_dir)
+            original = root / "original.mp4"
+            report = root / "source_admissibility.json"
+            original.write_bytes(b"current-original")
+            write_bound_source_admissibility(report, original)
+
+            self.assertTrue(
+                precise_v1.source_admissibility_requires_broll(
+                    str(report),
+                    original=original,
+                    content_end_sec=24.0,
+                )
             )
 
-            self.assertTrue(precise_v1.source_admissibility_requires_broll(str(report)))
-
-    def test_missing_or_non_admissible_report_does_not_claim_production_broll(self) -> None:
+    def test_selected_source_admission_fails_closed_when_missing_or_invalid(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
-            report = Path(tmp_dir) / "source_admissibility.json"
-            report.write_text(
-                json.dumps(
-                    {
-                        "admissible": False,
-                        "requiredCleanBrollSec": 12.0,
-                        "cleanSegments": [{"start": 2.0, "end": 22.0}],
-                    }
-                ),
-                encoding="utf-8",
-            )
+            root = Path(tmp_dir)
+            original = root / "original.mp4"
+            report = root / "source_admissibility.json"
+            original.write_bytes(b"current-original")
 
-            self.assertFalse(precise_v1.source_admissibility_requires_broll(str(report)))
-            self.assertFalse(
-                precise_v1.source_admissibility_requires_broll(str(report.with_name("missing.json")))
-            )
+            with self.assertRaisesRegex(RuntimeError, "report not found"):
+                precise_v1.source_admissibility_requires_broll(
+                    str(report.with_name("missing.json")),
+                    original=original,
+                    content_end_sec=24.0,
+                )
+
+            write_bound_source_admissibility(report, original, admissible=False)
+            with self.assertRaisesRegex(RuntimeError, "malformed, inadmissible"):
+                precise_v1.source_admissibility_requires_broll(
+                    str(report),
+                    original=original,
+                    content_end_sec=24.0,
+                )
+
+            write_bound_source_admissibility(report, original)
+            original.write_bytes(b"changed-original")
+            with self.assertRaisesRegex(RuntimeError, "exact current original"):
+                precise_v1.source_admissibility_requires_broll(
+                    str(report),
+                    original=original,
+                    content_end_sec=24.0,
+                )
+
+    def test_no_source_admission_report_preserves_preflight_off_mode(self) -> None:
+        self.assertFalse(precise_v1.source_admissibility_requires_broll(None))
 
     def test_surviving_blockers_reach_the_rung_without_an_exhaustion_flag(self) -> None:
         entered, _reason = precise_v1.terminal_rung_entry_decision(

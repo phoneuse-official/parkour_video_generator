@@ -12,10 +12,132 @@ from typing import Any
 # deploy env file cannot flip production behavior. Default OFF = byte-identical
 # profiles/args.
 DIVERSIFY_OPENING_ENV = "PARKOURFORGE_DIVERSIFY_OPENING"
+FORGE_WEIGHTS_ENV = "PARKOURFORGE_USE_FORGE_WEIGHTS"
+FORGE_WEIGHTS_PATH_ENV = "FORGE_WEIGHTS_CACHE_PATH"
+DEFAULT_FORGE_WEIGHTS_PATH = "/data/parkourforge/runtime/generation-weights.json"
+_MAX_WEIGHTS_BYTES = 1024 * 1024
+_WEIGHTS_CACHE: dict[str, Any] = {
+    "path": "",
+    "mtime_ns": -1,
+    "size": -1,
+    "payload": {},
+    "version": None,
+}
 
 
 def diversify_opening_enabled() -> bool:
     return str(os.environ.get(DIVERSIFY_OPENING_ENV, "")).strip().lower() in {"1", "true", "yes", "on"}
+
+
+def forge_weights_enabled() -> bool:
+    return str(os.environ.get(FORGE_WEIGHTS_ENV, "")).strip().lower() in {"1", "true", "yes", "on"}
+
+
+def _reset_generation_weights_cache_for_tests() -> None:
+    _WEIGHTS_CACHE.update(
+        {"path": "", "mtime_ns": -1, "size": -1, "payload": {}, "version": None}
+    )
+
+
+def _generation_weights() -> tuple[dict[str, Any], str | None]:
+    if not forge_weights_enabled():
+        return {}, None
+    path = Path(
+        str(os.environ.get(FORGE_WEIGHTS_PATH_ENV) or DEFAULT_FORGE_WEIGHTS_PATH)
+    )
+    try:
+        stat = path.stat()
+        if not path.is_file() or stat.st_size <= 0 or stat.st_size > _MAX_WEIGHTS_BYTES:
+            return {}, None
+        resolved = str(path.resolve())
+        if (
+            _WEIGHTS_CACHE["path"] == resolved
+            and _WEIGHTS_CACHE["mtime_ns"] == stat.st_mtime_ns
+            and _WEIGHTS_CACHE["size"] == stat.st_size
+        ):
+            return dict(_WEIGHTS_CACHE["payload"]), _WEIGHTS_CACHE["version"]
+        raw = path.read_bytes()
+        parsed = json.loads(raw)
+        if not isinstance(parsed, dict):
+            return {}, None
+        version = hashlib.sha256(raw).hexdigest()[:16]
+        _WEIGHTS_CACHE.update(
+            {
+                "path": resolved,
+                "mtime_ns": stat.st_mtime_ns,
+                "size": stat.st_size,
+                "payload": parsed,
+                "version": version,
+            }
+        )
+        return dict(parsed), version
+    except (OSError, TypeError, ValueError):
+        return {}, None
+
+
+def generation_recipe_context(
+    company_id: str,
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Read one immutable Forge payload for an entire creation transaction."""
+
+    payload, version = _generation_weights()
+    normalized_company = str(company_id or "").strip().casefold()
+    company = payload.get(normalized_company)
+    dimensions = sorted(
+        key
+        for key, value in (company.items() if isinstance(company, dict) else [])
+        if isinstance(value, dict) and value
+    )
+    valid = bool(version and dimensions)
+    snapshot = {
+        "enabled": valid,
+        "weightsVersion": version,
+        "companyId": normalized_company or None,
+        "dimensions": dimensions,
+    }
+    return snapshot, dict(payload) if valid else {}
+
+
+def generation_recipe_snapshot(company_id: str) -> dict[str, Any]:
+    snapshot, _payload = generation_recipe_context(company_id)
+    return snapshot
+
+
+def _weighted_cycle_choice(
+    choices: list[str],
+    *,
+    seed: str,
+    dimension: str,
+    company_id: str,
+    generation_weights: dict[str, Any] | None = None,
+) -> str | None:
+    if not choices or not company_id:
+        return None
+    if generation_weights is None:
+        payload, _ = _generation_weights()
+    else:
+        payload = generation_weights
+    company = payload.get(str(company_id).strip().casefold())
+    dimension_weights = company.get(dimension) if isinstance(company, dict) else None
+    if not isinstance(dimension_weights, dict):
+        return None
+    weights: list[float] = []
+    for choice in choices:
+        try:
+            weight = float(dimension_weights.get(choice, 1.0))
+        except (TypeError, ValueError):
+            weight = 1.0
+        weights.append(min(2.0, max(0.5, weight)))
+    total = sum(weights)
+    if total <= 0:
+        return None
+    digest = hashlib.sha256(f"{seed}:forge:{dimension}".encode("utf-8")).digest()
+    cursor = int.from_bytes(digest[:8], "big") / float(2**64) * total
+    for choice, weight in zip(choices, weights):
+        cursor -= weight
+        if cursor < 0:
+            return choice
+    return choices[-1]
 
 
 BUILTIN_STEWIE_POSE_IDS = [
@@ -136,7 +258,13 @@ def _seed_cycle_index(seed: str, dimension: str, cycle_length: int) -> int:
     return int(digest[:8], 16) % cycle_length
 
 
-def select_variant_subtitle_template(base_template_id: str, variant_index: int | None, seed: str = "") -> str:
+def select_variant_subtitle_template(
+    base_template_id: str,
+    variant_index: int | None,
+    seed: str = "",
+    company_id: str = "",
+    generation_weights: dict[str, Any] | None = None,
+) -> str:
     base = str(base_template_id or "signal-yellow").strip() or "signal-yellow"
     index = _variant_index(variant_index)
     if index <= 0:
@@ -146,10 +274,24 @@ def select_variant_subtitle_template(base_template_id: str, variant_index: int |
     else:
         choices = [base if base in NON_KARAOKE_VARIANT_TEMPLATES else "signal-yellow"]
         choices.extend(item for item in NON_KARAOKE_VARIANT_TEMPLATES if item not in choices)
-    return choices[_seed_cycle_index(seed or f"variant:{index}", "subtitle_template", len(choices))]
+    stable_seed = seed or f"variant:{index}"
+    weighted = _weighted_cycle_choice(
+        choices,
+        seed=stable_seed,
+        dimension="subtitle_template",
+        company_id=company_id,
+        generation_weights=generation_weights,
+    )
+    return weighted or choices[_seed_cycle_index(stable_seed, "subtitle_template", len(choices))]
 
 
-def select_variant_subtitle_position(base_position: str, variant_index: int | None, seed: str = "") -> str:
+def select_variant_subtitle_position(
+    base_position: str,
+    variant_index: int | None,
+    seed: str = "",
+    company_id: str = "",
+    generation_weights: dict[str, Any] | None = None,
+) -> str:
     base = str(base_position or "bottom").strip().lower() or "bottom"
     if base == "none":
         return "none"
@@ -160,7 +302,15 @@ def select_variant_subtitle_position(base_position: str, variant_index: int | No
         return base
     choices = [base]
     choices.extend(item for item in SUBTITLE_POSITION_CYCLE if item not in choices)
-    return choices[_seed_cycle_index(seed or f"variant:{index}", "subtitle_position", len(choices))]
+    stable_seed = seed or f"variant:{index}"
+    weighted = _weighted_cycle_choice(
+        choices,
+        seed=stable_seed,
+        dimension="subtitle_position",
+        company_id=company_id,
+        generation_weights=generation_weights,
+    )
+    return weighted or choices[_seed_cycle_index(stable_seed, "subtitle_position", len(choices))]
 
 
 def build_variant_visual_profile(
@@ -172,6 +322,8 @@ def build_variant_visual_profile(
     subtitle_position: str = "bottom",
     subtitle_variant_already_selected: bool = False,
     diversify_opening: bool | None = None,
+    company_id: str = "",
+    generation_recipe: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     index = _variant_index(variant_index)
     seed = f"{parent_job_id or job_id}:{index}"
@@ -192,11 +344,13 @@ def build_variant_visual_profile(
             subtitle_template_id,
             index if is_variant else None,
             seed,
+            company_id,
         )
         selected_subtitle_position = select_variant_subtitle_position(
             subtitle_position,
             index if is_variant else None,
             seed,
+            company_id,
         )
 
     background_grade = dict(
@@ -233,6 +387,21 @@ def build_variant_visual_profile(
         "character_offset": CHARACTER_OFFSET_CYCLE[_seed_cycle_index(seed, "character_offset", len(CHARACTER_OFFSET_CYCLE))] if seeded_mild else CHARACTER_OFFSET_CYCLE[0],
         "character_motion": CHARACTER_MOTION_CYCLE[_seed_cycle_index(seed, "character_motion", len(CHARACTER_MOTION_CYCLE))] if is_variant else CHARACTER_MOTION_DEFAULT,
         **({"diversify_opening": True} if diversify else {}),
+        **(
+            {"generation_recipe": json.loads(json.dumps(recipe))}
+            if (
+                isinstance(
+                    recipe := (
+                        generation_recipe
+                        if generation_recipe is not None
+                        else generation_recipe_snapshot(company_id)
+                    ),
+                    dict,
+                )
+                and recipe.get("enabled") is True
+            )
+            else {}
+        ),
     }
 
 
