@@ -7,6 +7,32 @@ SOURCE=/opt/parkourforge/apps/web/public/generated/backgrounds
 GENERATED=/data/parkourforge/generated/backgrounds
 TARGET=/data/parkourforge/assets/backgrounds
 MARKER=/data/parkourforge/assets/backgrounds.migration.json
+# The production background pool was moved off the root disk after the
+# original migration. Keep the logical TARGET stable for every consumer, but
+# allow only the exact managed attached-volume directory as its indirection.
+# An arbitrary symlink here would let a deploy fingerprint or publish files
+# outside the operator-owned asset roots.
+MANAGED_OFFLOAD_TARGET=/mnt/HC_Volume_106427494/parkourforge-migrated/assets-backgrounds
+
+resolved_target() {
+  resolved=$(readlink -f "$TARGET" 2>/dev/null || true)
+  [ -n "$resolved" ] && [ -d "$resolved" ] && [ ! -L "$resolved" ] || {
+    echo "background target does not resolve to a real directory: $TARGET" >&2
+    return 1
+  }
+  if [ -L "$TARGET" ]; then
+    [ "$resolved" = "$MANAGED_OFFLOAD_TARGET" ] || {
+      echo "background target points outside the managed offload directory: $resolved" >&2
+      return 1
+    }
+  else
+    [ "$resolved" = "$TARGET" ] || {
+      echo "background target resolved unexpectedly: $resolved" >&2
+      return 1
+    }
+  fi
+  printf '%s\n' "$resolved"
+}
 
 fingerprint() {
   root="$1"
@@ -19,7 +45,8 @@ fingerprint() {
 }
 
 write_marker() {
-  values=$(fingerprint "$TARGET")
+  canonical_target=$(resolved_target)
+  values=$(fingerprint "$canonical_target")
   count=$(printf '%s' "$values" | cut -f1)
   bytes=$(printf '%s' "$values" | cut -f2)
   sample=$(printf '%s' "$values" | cut -f3)
@@ -40,11 +67,11 @@ PY
 }
 
 verify() {
-  [ -d "$TARGET" ] && [ ! -L "$TARGET" ] || { echo "background target is not a real directory: $TARGET" >&2; return 1; }
-  [ "$(readlink -f "$SOURCE" 2>/dev/null)" = "$TARGET" ] || { echo "legacy background path is not linked to target" >&2; return 1; }
-  [ "$(readlink -f "$GENERATED" 2>/dev/null)" = "$TARGET" ] || { echo "generated background path is not linked to target" >&2; return 1; }
+  canonical_target=$(resolved_target)
+  [ "$(readlink -f "$SOURCE" 2>/dev/null)" = "$canonical_target" ] || { echo "legacy background path is not linked to target" >&2; return 1; }
+  [ "$(readlink -f "$GENERATED" 2>/dev/null)" = "$canonical_target" ] || { echo "generated background path is not linked to target" >&2; return 1; }
   [ -f "$MARKER" ] || { echo "background migration marker is missing: $MARKER" >&2; return 1; }
-  values=$(fingerprint "$TARGET")
+  values=$(fingerprint "$canonical_target")
   python3 - "$MARKER" "$values" <<'PY'
 import json, sys
 marker = json.load(open(sys.argv[1]))
@@ -64,9 +91,9 @@ case "$MODE" in
     verify
     ;;
   --adopt-existing)
-    [ -d "$TARGET" ] && [ ! -L "$TARGET" ]
-    [ "$(readlink -f "$SOURCE")" = "$TARGET" ]
-    [ "$(readlink -f "$GENERATED")" = "$TARGET" ]
+    canonical_target=$(resolved_target)
+    [ "$(readlink -f "$SOURCE")" = "$canonical_target" ]
+    [ "$(readlink -f "$GENERATED")" = "$canonical_target" ]
     write_marker
     verify
     ;;
