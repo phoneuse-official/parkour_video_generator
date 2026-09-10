@@ -261,8 +261,10 @@ type TarSegment =
   | { kind: "file"; length: number; path: string };
 
 function bundleSegments(manifest: LibraryBundleManifest, manifestCsv: Buffer): TarSegment[] {
+  const createdAtMs = Date.parse(manifest.createdAt);
+  const archiveMtime = new Date(Number.isFinite(createdAtMs) ? createdAtMs : 0);
   const segments: TarSegment[] = [
-    { kind: "buffer", length: 512, buffer: () => Buffer.from(tarHeader("manifest.csv", manifestCsv.length)) },
+    { kind: "buffer", length: 512, buffer: () => Buffer.from(tarHeader("manifest.csv", manifestCsv.length, archiveMtime)) },
     { kind: "buffer", length: manifestCsv.length, buffer: () => manifestCsv },
   ];
   const csvPadding = padding(manifestCsv.length);
@@ -270,7 +272,7 @@ function bundleSegments(manifest: LibraryBundleManifest, manifestCsv: Buffer): T
     segments.push({ kind: "buffer", length: csvPadding.length, buffer: () => Buffer.alloc(csvPadding.length, 0) });
   }
   for (const file of manifest.files) {
-    segments.push({ kind: "buffer", length: 512, buffer: () => Buffer.from(tarHeader(file.archiveName, file.sizeBytes)) });
+    segments.push({ kind: "buffer", length: 512, buffer: () => Buffer.from(tarHeader(file.archiveName, file.sizeBytes, archiveMtime)) });
     segments.push({ kind: "file", length: file.sizeBytes, path: file.path });
     const filePadding = padding(file.sizeBytes);
     if (filePadding) {
