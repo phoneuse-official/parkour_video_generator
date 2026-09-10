@@ -22,6 +22,7 @@ WORKER_ROOT = Path(__file__).resolve().parents[2] / "services" / "video-worker"
 if str(WORKER_ROOT) not in sys.path:
     sys.path.insert(0, str(WORKER_ROOT))
 
+from app.broll_asset_ledger import BROLL_ASSET_LEDGER_VERSION
 from app.negative_profile import require_negative_profile
 
 from material_window_refiner import bbox_to_pixels, is_false_positive_window, resolve_material_window
@@ -2839,7 +2840,7 @@ class StandaloneBrollAssets:
 
     def __init__(self, ledger_path: str, hard_ad_manifest_path: str | None = None) -> None:
         payload = json.loads(Path(ledger_path).read_text(encoding="utf-8"))
-        if int(payload.get("version") or 0) != 4:
+        if int(payload.get("version") or 0) != BROLL_ASSET_LEDGER_VERSION:
             raise RuntimeError("Standalone B-roll ledger is missing or stale.")
         if payload.get("renderStrategy") != "standalone_image_video_assets_no_chroma_key":
             raise RuntimeError("Standalone B-roll ledger uses an unsupported render strategy.")

@@ -39,6 +39,23 @@ def _write_short_video(path: Path, color: tuple[int, int, int]) -> Path:
 
 
 class ComposeCharacterLayoutTests(unittest.TestCase):
+    def test_standalone_assets_reject_stale_ledger_version(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            ledger = Path(tmp_dir) / "ledger.json"
+            ledger.write_text(
+                json.dumps(
+                    {
+                        "version": compose.BROLL_ASSET_LEDGER_VERSION - 1,
+                        "renderStrategy": "standalone_image_video_assets_no_chroma_key",
+                        "items": [],
+                    }
+                ),
+                encoding="utf-8",
+            )
+
+            with self.assertRaisesRegex(RuntimeError, "missing or stale"):
+                compose.StandaloneBrollAssets(str(ledger))
+
     def test_standalone_assets_reauthor_hard_ad_over_minecraft(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             root = Path(tmp_dir)
@@ -55,7 +72,7 @@ class ComposeCharacterLayoutTests(unittest.TestCase):
             ledger.write_text(
                 json.dumps(
                     {
-                        "version": 4,
+                        "version": compose.BROLL_ASSET_LEDGER_VERSION,
                         "renderStrategy": "standalone_image_video_assets_no_chroma_key",
                         "protectedHardAdStartSec": 2.0,
                         "items": [
@@ -128,7 +145,7 @@ class ComposeCharacterLayoutTests(unittest.TestCase):
             ledger.write_text(
                 json.dumps(
                     {
-                        "version": 4,
+                        "version": compose.BROLL_ASSET_LEDGER_VERSION,
                         "renderStrategy": "standalone_image_video_assets_no_chroma_key",
                         "protectedHardAdStartSec": 0.0,
                         "items": [
@@ -209,7 +226,7 @@ class ComposeCharacterLayoutTests(unittest.TestCase):
             ledger.write_text(
                 json.dumps(
                     {
-                        "version": 4,
+                        "version": compose.BROLL_ASSET_LEDGER_VERSION,
                         "renderStrategy": "standalone_image_video_assets_no_chroma_key",
                         "protectedHardAdStartSec": 0.0,
                         "items": [
