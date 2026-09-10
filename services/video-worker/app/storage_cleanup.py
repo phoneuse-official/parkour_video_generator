@@ -434,8 +434,13 @@ def cleanup_completed_job_cache(
             continue
         preserve_files: set[Path] = {final_path}
         preserve_dirs: set[Path] = set()
+        if cleanup_root == work_dir:
+            publish_qa_report = work_dir / "remix_publish_qa.json"
+            if publish_qa_report.is_file() and not publish_qa_report.is_symlink():
+                preserve_files.add(publish_qa_report.resolve())
         if cleanup_root == work_dir and _completed_row_should_preserve_batch_master(row):
-            preserve_files, preserve_dirs = _preserved_batch_master_paths(row, work_dir, final_path)
+            master_files, preserve_dirs = _preserved_batch_master_paths(row, work_dir, final_path)
+            preserve_files.update(master_files)
         removed = _cleanup_directory_preserving_final(
             cleanup_root,
             final_path,

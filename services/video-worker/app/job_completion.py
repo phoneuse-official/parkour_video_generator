@@ -32,6 +32,7 @@ from .storage_cleanup import (
 )
 from .remix_master_quality import interviewcoder_master_quality_verdict
 from .remix_failure import remix_failure_record
+from .remix_publish_qa import remix_publish_qa_snapshot
 from .remix_lineage_contract import (
     daily_remix_child_contract_mismatch,
     row_is_daily_remix_namespace_owned,
@@ -214,6 +215,9 @@ def _sync_render_artifact_index(row: Any) -> dict[str, Any]:
         broll_qa = _broll_qa_snapshot(row)
         if broll_qa is not None:
             job["brollQa"] = broll_qa
+        publish_qa = remix_publish_qa_snapshot(row)
+        if publish_qa is not None:
+            job["publishQa"] = publish_qa
         payload = json.dumps({"job": job}, ensure_ascii=False).encode("utf-8")
         request = urllib_request.Request(callback_url, data=payload, headers=headers, method="POST")
         with urllib_request.urlopen(request, timeout=3) as response:

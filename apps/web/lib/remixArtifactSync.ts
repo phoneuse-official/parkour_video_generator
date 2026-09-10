@@ -67,6 +67,28 @@ export type RemixWorkerJob = {
     releaseReady?: boolean;
     issues?: unknown[];
   };
+  publishQa?: {
+    version?: number;
+    status?: string;
+    providerReview?: boolean;
+    fallback?: boolean;
+    reportPath?: string;
+    publishScore?: number;
+    decision?: string;
+    summary?: string;
+    issues?: unknown[];
+    checks?: Record<string, unknown>;
+    artifactBinding?: {
+      finalSha256?: string;
+      finalBytes?: number;
+      finalDurationSec?: number;
+    };
+    contractBinding?: {
+      jobId?: string;
+      selectedCharacterIds?: string[];
+      hardAdId?: string | null;
+    };
+  };
 };
 
 function selectedCharacterIds(job: RemixWorkerJob): string[] {
@@ -177,6 +199,19 @@ const EXTRACTION_ISSUE_TYPES = new Set<TwelveLabsGateIssue["type"]>([
   "undertrimmed",
   "missing_material",
 ]);
+const PUBLISH_ISSUE_TYPES = new Set<TwelveLabsGateIssue["type"]>([
+  "broll_mismatch",
+  "generic_visual",
+  "caption_unreadable",
+  "caption_blocking",
+  "hook_weak",
+  "cta_missing",
+  "cta_unclear",
+  "audio_desync",
+  "background_distracting",
+  "brand_mismatch",
+  "other",
+]);
 const GATE_ACTIONS = new Set<TwelveLabsGateIssue["suggestedAction"]>([
   "replace_broll",
   "rewrite_line",
@@ -218,6 +253,135 @@ function normalizedWorkerBrollQa(job: RemixWorkerJob): {
     reportPath: stringValue(job.brollQa.reportPath),
     releaseReady: job.brollQa.releaseReady === true,
     issues,
+  };
+}
+
+type WorkerPublishQa = {
+  reportPath: string;
+  publishScore: number;
+  decision: "pass" | "repair" | "fail";
+  summary: string;
+  issues: TwelveLabsGateIssue[];
+  checks: {
+    hookClearIn2s: boolean;
+    scriptMatchesVisuals: boolean;
+    captionsReadable: boolean;
+    ctaVisible: boolean;
+    brandSafe: boolean;
+    musicNotOverpowering: boolean;
+    backgroundNotDistracting: boolean;
+    looksPublishReady: boolean;
+  };
+  finalDurationSec: number;
+};
+
+function normalizedWorkerPublishQa(
+  job: RemixWorkerJob,
+  snapshot: Pick<AuthoritySnapshot, "contentSha256" | "size">,
+): WorkerPublishQa | undefined {
+  const qa = job.publishQa;
+  const binding = qa?.artifactBinding;
+  const contractBinding = qa?.contractBinding;
+  const expectedCharacters = selectedCharacterIds(job);
+  const expectedHardAdId = stringValue(job.hardAdId, job.hard_ad_id) ?? null;
+  if (
+    !qa || qa.version !== 1 || qa.status !== "completed" ||
+    qa.providerReview !== true || qa.fallback !== false ||
+    !binding || binding.finalSha256 !== snapshot.contentSha256 ||
+    binding.finalBytes !== snapshot.size ||
+    typeof binding.finalDurationSec !== "number" || !Number.isFinite(binding.finalDurationSec) ||
+    binding.finalDurationSec <= 0 || !Array.isArray(qa.issues) || !qa.checks ||
+    !contractBinding || contractBinding.jobId !== stringValue(job.id) ||
+    JSON.stringify(contractBinding.selectedCharacterIds ?? []) !== JSON.stringify(expectedCharacters) ||
+    (contractBinding.hardAdId ?? null) !== expectedHardAdId
+  ) return undefined;
+  const decision = String(qa.decision ?? "") as WorkerPublishQa["decision"];
+  const publishScore = Number(qa.publishScore);
+  if (
+    !["pass", "repair", "fail"].includes(decision) ||
+    !Number.isFinite(publishScore) || publishScore < 0 || publishScore > 100
+  ) return undefined;
+  const checkKeys = [
+    "hookClearIn2s",
+    "scriptMatchesVisuals",
+    "captionsReadable",
+    "ctaVisible",
+    "brandSafe",
+    "musicNotOverpowering",
+    "backgroundNotDistracting",
+    "looksPublishReady",
+  ] as const;
+  if (checkKeys.some((key) => typeof qa.checks?.[key] !== "boolean")) return undefined;
+  const issues: TwelveLabsGateIssue[] = [];
+  for (const raw of qa.issues.slice(0, 64)) {
+    if (!raw || typeof raw !== "object") return undefined;
+    const value = raw as Record<string, unknown>;
+    const type = String(value.type ?? "").trim().toLowerCase() as TwelveLabsGateIssue["type"];
+    if (!PUBLISH_ISSUE_TYPES.has(type)) return undefined;
+    const severity = String(value.severity ?? "").trim().toLowerCase();
+    const action = String(value.suggestedAction ?? "").trim().toLowerCase() as TwelveLabsGateIssue["suggestedAction"];
+    const startSec = Number(value.startSec);
+    const endSec = Number(value.endSec);
+    if (
+      !["low", "medium", "high"].includes(severity) || !GATE_ACTIONS.has(action) ||
+      !Number.isFinite(startSec) || !Number.isFinite(endSec) || startSec < 0 || endSec < startSec
+    ) return undefined;
+    issues.push({
+      startSec,
+      endSec,
+      type,
+      severity: severity as TwelveLabsGateIssue["severity"],
+      evidence: String(value.evidence ?? "").slice(0, 800),
+      suggestedAction: action,
+    });
+  }
+  return {
+    reportPath: stringValue(qa.reportPath) ?? "",
+    publishScore,
+    decision,
+    summary: String(qa.summary ?? "").slice(0, 1200),
+    issues,
+    checks: Object.fromEntries(checkKeys.map((key) => [key, qa.checks![key]])) as WorkerPublishQa["checks"],
+    finalDurationSec: binding.finalDurationSec,
+  };
+}
+
+function remixPublishProjection(
+  publishQa: WorkerPublishQa | undefined,
+  brollQa: ReturnType<typeof normalizedWorkerBrollQa>,
+): {
+  qaStatus: "unscored" | "pass" | "repair" | "fail";
+  gateScore?: number;
+  gateDecision?: "pass" | "repair" | "fail";
+  gateIssues: TwelveLabsGateIssue[];
+  gateReportPath?: string;
+  readyToPost: boolean;
+} {
+  if (!publishQa) {
+    return {
+      qaStatus: "unscored",
+      gateIssues: brollQa?.issues ?? [],
+      gateReportPath: brollQa?.reportPath,
+      readyToPost: false,
+    };
+  }
+  const extractionReady = brollQa?.releaseReady === true && brollQa.issues.length === 0;
+  const checksReady = Object.values(publishQa.checks).every((value) => value === true);
+  const hasHighIssue = publishQa.issues.some((issue) => issue.severity === "high");
+  const readyToPost = extractionReady && publishQa.decision === "pass" &&
+    publishQa.publishScore >= 85 && checksReady && !hasHighIssue && publishQa.issues.length === 0;
+  const qaStatus = readyToPost
+    ? "pass"
+    : publishQa.decision === "fail"
+    ? "fail"
+    : "repair";
+  return {
+    qaStatus,
+    gateScore: publishQa.publishScore,
+    gateDecision: publishQa.decision,
+    gateIssues: [...(brollQa?.issues ?? []), ...publishQa.issues],
+    gateReportPath: publishQa.reportPath,
+    readyToPost,
   };
 }
 
@@ -535,7 +699,10 @@ function activeRemixAliases(artifactId: string): string[] {
 /**
  * Imports completed Remix outputs into immutable content-addressed snapshots.
  * The stable remix:<jobId> semantic alias moves transactionally between
- * versions; a changed byte stream always creates/reactivates an unscored row.
+ * versions; a changed byte stream is publishable only when the Worker sends a
+ * provider verdict bound to that exact SHA-256 and the extraction gate is
+ * independently clean. Missing, malformed, fallback or stale QA stays
+ * unscored.
  */
 export async function syncRemixArtifactsFromJobs(
   jobs: RemixWorkerJob[],
@@ -588,6 +755,7 @@ export async function syncRemixArtifactsFromJobs(
     index?: number;
     title: string;
     brollQa?: ReturnType<typeof normalizedWorkerBrollQa>;
+    publishQa?: WorkerPublishQa;
   }> = [];
 
   // Phase 1 is read-only with respect to SQLite. Snapshot files are
@@ -670,7 +838,10 @@ export async function syncRemixArtifactsFromJobs(
         }
         if (
           brollQa &&
-          JSON.stringify(current.metadata.extractionGateIssues ?? []) !== JSON.stringify(brollQa.issues)
+          (
+            JSON.stringify(current.metadata.extractionGateIssues ?? []) !== JSON.stringify(brollQa.issues) ||
+            current.metadata.extractionReleaseReady !== brollQa.releaseReady
+          )
         ) {
           current = upsertRenderArtifact({
             ...current,
@@ -684,6 +855,33 @@ export async function syncRemixArtifactsFromJobs(
               extractionReleaseReady: brollQa.releaseReady,
             },
           });
+        }
+        const publishQa = normalizedWorkerPublishQa(job, {
+          contentSha256: String(current.metadata.contentSha256 ?? ""),
+          size: current.sizeBytes,
+        });
+        if (publishQa) {
+          const projection = remixPublishProjection(publishQa, brollQa);
+          if (
+            current.qaStatus !== projection.qaStatus ||
+            current.gateScore !== projection.gateScore ||
+            current.gateDecision !== projection.gateDecision ||
+            current.readyToPost !== projection.readyToPost ||
+            current.gateReportPath !== projection.gateReportPath ||
+            JSON.stringify(current.gateIssues) !== JSON.stringify(projection.gateIssues)
+          ) {
+            current = upsertRenderArtifact({
+              ...current,
+              ...projection,
+              durationSec: publishQa.finalDurationSec,
+              metadata: {
+                ...current.metadata,
+                remixPublishQaVersion: 1,
+                remixPublishQaSummary: publishQa.summary,
+                remixPublishQaChecks: publishQa.checks,
+              },
+            });
+          }
         }
         enqueueRenderCoverJob({ deliveryId: deliveryRoot, artifactId: current.id, pipeline: "remix", sourceKey });
         summary.artifacts.push(current);
@@ -702,6 +900,7 @@ export async function syncRemixArtifactsFromJobs(
       }
       const index = variantIndex(job);
       const title = stringValue(job.title, jobId)!;
+      const publishQa = normalizedWorkerPublishQa(job, snapshot);
       stagedWrites.push({
         job,
         jobId,
@@ -716,6 +915,7 @@ export async function syncRemixArtifactsFromJobs(
         index,
         title,
         brollQa,
+        publishQa,
       });
     } catch (error) {
       summary.errors.push(`${jobId}: ${error instanceof Error ? error.message : String(error)}`);
@@ -740,7 +940,9 @@ export async function syncRemixArtifactsFromJobs(
         index,
         title,
         brollQa,
+        publishQa,
       } = staged;
+      const projection = remixPublishProjection(publishQa, brollQa);
       const previous = getRenderArtifact(semanticId);
       const parentCurrent = parentId ? getRenderArtifact(remixArtifactId(parentId)) : null;
       const inserted = insertRenderArtifactIfMissing({
@@ -757,10 +959,8 @@ export async function syncRemixArtifactsFromJobs(
         title,
         filePath: snapshot.authorityPath,
         sizeBytes: snapshot.size,
-        qaStatus: "unscored",
-        gateIssues: brollQa?.issues ?? [],
-        gateReportPath: brollQa?.reportPath,
-        readyToPost: false,
+        durationSec: publishQa?.finalDurationSec,
+        ...projection,
         repairRound: previous ? previous.repairRound + 1 : 0,
         metadata: {
           artifactSource: "video-worker",
@@ -792,6 +992,11 @@ export async function syncRemixArtifactsFromJobs(
             extractionGateReportPath: brollQa.reportPath,
             extractionReleaseReady: brollQa.releaseReady,
           } : {}),
+          ...(publishQa ? {
+            remixPublishQaVersion: 1,
+            remixPublishQaSummary: publishQa.summary,
+            remixPublishQaChecks: publishQa.checks,
+          } : {}),
         },
       });
       let current = inserted.artifact;
@@ -801,12 +1006,8 @@ export async function syncRemixArtifactsFromJobs(
       if (current.qaStatus === "superseded") {
         current = upsertRenderArtifact({
           ...current,
-          qaStatus: "unscored",
-          gateScore: undefined,
-          gateDecision: undefined,
-          gateIssues: brollQa?.issues ?? [],
-          gateReportPath: brollQa?.reportPath,
-          readyToPost: false,
+          ...projection,
+          durationSec: publishQa?.finalDurationSec ?? current.durationSec,
           supersededBy: undefined,
           metadata: { ...current.metadata, reactivatedByWorkerJobId: jobId },
         });

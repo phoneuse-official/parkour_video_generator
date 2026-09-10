@@ -122,6 +122,41 @@ class JobCompletionArtifactCallbackTests(unittest.TestCase):
             ["background_leak", "subtitle_leak"],
         )
 
+    def test_callback_includes_independent_publish_qa(self):
+        captured = {}
+        publish_qa = {
+            "version": 1,
+            "status": "completed",
+            "providerReview": True,
+            "fallback": False,
+            "publishScore": 96,
+            "decision": "pass",
+            "issues": [],
+        }
+
+        def open_request(request, timeout):
+            captured["payload"] = json.loads(request.data.decode("utf-8"))
+            return _Response()
+
+        with (
+            mock.patch.dict(
+                "os.environ",
+                {"RENDER_ARTIFACT_CALLBACK_URL": "http://127.0.0.1:3000/api/library/remix-sync"},
+                clear=False,
+            ),
+            mock.patch.object(
+                job_completion,
+                "row_to_job",
+                return_value={"id": "remix-finished", "status": "COMPLETED"},
+            ),
+            mock.patch.object(job_completion, "remix_publish_qa_snapshot", return_value=publish_qa),
+            mock.patch.object(job_completion.urllib_request, "urlopen", side_effect=open_request),
+        ):
+            result = job_completion._sync_render_artifact_index({"id": "remix-finished"})
+
+        self.assertTrue(result["ok"])
+        self.assertEqual(captured["payload"]["job"]["publishQa"], publish_qa)
+
     def test_callback_serialization_failure_never_fails_completed_job(self):
         row = {"id": "remix-finished", "final_path": ""}
         with (

@@ -503,6 +503,76 @@ describe("Remix artifact authority sync", () => {
     }
   });
 
+  it("promotes only a hash-bound provider publish pass with clean extraction QA", async () => {
+    const source = path.join(root, "publish-gated-remix.mp4");
+    const bytes = fakeMp4("publish-gated-remix");
+    await writeFile(source, bytes);
+    const baseJob = {
+      id: "publish-gated-remix",
+      status: "COMPLETED",
+      finalPath: source,
+      brollQa: { version: 1, releaseReady: true, issues: [] },
+    };
+    const initial = await sync.syncRemixArtifactsFromJobs([baseJob]);
+    assert.deepEqual(initial.errors, []);
+    assert.equal(store.getRenderArtifact("remix:publish-gated-remix")?.qaStatus, "unscored");
+
+    const publishQa = {
+      version: 1,
+      status: "completed",
+      providerReview: true,
+      fallback: false,
+      reportPath: path.join(root, "remix_publish_qa.json"),
+      publishScore: 96,
+      decision: "pass",
+      summary: "Complete and publishable.",
+      issues: [],
+      checks: {
+        hookClearIn2s: true,
+        scriptMatchesVisuals: true,
+        captionsReadable: true,
+        ctaVisible: true,
+        brandSafe: true,
+        musicNotOverpowering: true,
+        backgroundNotDistracting: true,
+        looksPublishReady: true,
+      },
+      artifactBinding: {
+        finalSha256: sha256(bytes),
+        finalBytes: bytes.length,
+        finalDurationSec: 12.0,
+      },
+      contractBinding: {
+        jobId: "publish-gated-remix",
+        selectedCharacterIds: [],
+        hardAdId: null,
+      },
+    };
+    const scored = await sync.syncRemixArtifactsFromJobs([{ ...baseJob, publishQa }]);
+    assert.deepEqual(scored.errors, []);
+    const ready = store.getRenderArtifact("remix:publish-gated-remix")!;
+    assert.equal(ready.qaStatus, "pass");
+    assert.equal(ready.gateScore, 96);
+    assert.equal(ready.gateDecision, "pass");
+    assert.equal(ready.readyToPost, true);
+    assert.equal(ready.durationSec, 12.0);
+    assert.equal(ready.metadata.remixPublishQaVersion, 1);
+
+    const stalePath = path.join(root, "stale-publish-gate.mp4");
+    const staleBytes = fakeMp4("stale-publish-gate");
+    await writeFile(stalePath, staleBytes);
+    const stale = await sync.syncRemixArtifactsFromJobs([{
+      ...baseJob,
+      id: "stale-publish-gate",
+      finalPath: stalePath,
+      publishQa,
+    }]);
+    assert.deepEqual(stale.errors, []);
+    const rejected = store.getRenderArtifact("remix:stale-publish-gate")!;
+    assert.equal(rejected.qaStatus, "unscored");
+    assert.equal(rejected.readyToPost, false);
+  });
+
   it("keeps Library GET sync read-only while the durable deployment gate is active", async () => {
     const lockDir = path.join(root, "deploy-lock");
     await mkdir(lockDir, { recursive: true });

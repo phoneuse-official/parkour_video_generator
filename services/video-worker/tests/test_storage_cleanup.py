@@ -83,7 +83,7 @@ class StorageCleanupTests(unittest.TestCase):
             self.assertFalse(junk.exists())
             self.assertFalse(junk_video.exists())
 
-    def test_completed_variant_cleanup_keeps_only_final_mp4(self) -> None:
+    def test_completed_variant_cleanup_keeps_final_and_publish_qa_evidence(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             tmp = Path(tmp_dir)
             jobs_dir = tmp / "jobs"
@@ -94,6 +94,8 @@ class StorageCleanupTests(unittest.TestCase):
             original_path = write_file(work_dir / "job_parent_v1_abcdef_source_with_hard_ad.mp4")
             case_video = write_file(run_dir / "job_parent_v1_abcdef_full_video_case_v4_precise.mp4")
             subtitle_track = write_file(work_dir / "subtitle_track.json", b'{"segments":[]}')
+            publish_qa_report = write_file(work_dir / "remix_publish_qa.json", b'{"version":1}')
+            publish_qa_review = write_file(work_dir / "remix_publish_qa_review.mp4", b"cache")
 
             row = {
                 "id": "job_parent_v1_abcdef",
@@ -114,6 +116,8 @@ class StorageCleanupTests(unittest.TestCase):
 
             self.assertTrue(result["ok"])
             self.assertTrue(final_path.exists())
+            self.assertTrue(publish_qa_report.exists())
+            self.assertFalse(publish_qa_review.exists())
             self.assertFalse(original_path.exists())
             self.assertFalse(case_video.exists())
             self.assertFalse(subtitle_track.exists())
