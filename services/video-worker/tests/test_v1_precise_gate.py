@@ -176,7 +176,7 @@ class V1PreciseGateTests(unittest.TestCase):
             ), mock.patch.object(
                 precise_v1, "run_step_with_timeout", side_effect=run_fresh
             ), mock.patch.object(
-                precise_v1, "ffprobe_duration", return_value=10.0
+                precise_v1, "source_admission_video_duration", return_value=10.0
             ):
                 precise_v1.run_step_cached_with_timeout(
                     "qa", cmd, [qa_path], timeout_sec=30
@@ -213,6 +213,54 @@ class V1PreciseGateTests(unittest.TestCase):
                         precise_v1.run_step_cached_with_timeout(
                             "qa", cmd, [qa_path], timeout_sec=30
                         )
+
+    def test_final_qa_cache_uses_stream_duration_for_admission_binding(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir)
+            original = root / "original.mp4"
+            plan = root / "candidate.plan.json"
+            processed = root / "candidate.mp4"
+            admission = root / "source_admissibility.json"
+            qa_dir = root / "final_qa"
+            qa_path = qa_dir / "candidate_full_video_final_qa.json"
+            original.write_bytes(b"original")
+            plan.write_text('{"frames":[]}', encoding="utf-8")
+            processed.write_bytes(b"processed")
+            write_source_admissibility(admission, original, summary="clean")
+            qa_dir.mkdir()
+            cmd = [
+                precise_v1.PYTHON,
+                str(precise_v1.FINAL_QA),
+                "--original",
+                str(original),
+                "--plan",
+                str(plan),
+                "--processed",
+                str(processed),
+                "--work-dir",
+                str(qa_dir),
+                "--source-admissibility-report",
+                str(admission),
+            ]
+
+            def run_fresh(
+                name: str, _cmd: list[str], timeout_sec: int | None
+            ) -> dict[str, object]:
+                qa_path.write_text('{"pass":true}', encoding="utf-8")
+                return {"name": name, "returncode": 0, "timeout_sec": timeout_sec}
+
+            with mock.patch.object(
+                precise_v1, "source_admission_video_duration", return_value=10.0
+            ), mock.patch.object(
+                precise_v1, "ffprobe_duration", return_value=10.171
+            ), mock.patch.object(
+                precise_v1, "run_step_with_timeout", side_effect=run_fresh
+            ):
+                result = precise_v1.run_step_cached_with_timeout(
+                    "qa", cmd, [qa_path], timeout_sec=30
+                )
+
+            self.assertEqual(result["returncode"], 0)
 
     def test_broad_rect_repair_remains_as_baseline_between_dense_samples(self) -> None:
         final_issue = {

@@ -67,6 +67,7 @@ from app.remix_source_admissibility import (  # noqa: E402
 from app.terminal_no_broll_qa import (  # noqa: E402
     terminal_no_broll_cache_is_current,
 )
+from app.video_case_loop import video_duration  # noqa: E402
 
 
 MAX_PRODUCTION_INTENTIONAL_OMIT_ISSUE_SEC = 1.5
@@ -247,7 +248,7 @@ def _final_qa_input_contract(
 
     source_admissibility_value = os.getenv("PROVEN_SOURCE_ADMISSIBILITY_REPORT", "").strip()
     if source_admissibility_value:
-        original_duration = ffprobe_duration(input_paths["original"])
+        original_duration = source_admission_video_duration(input_paths["original"])
         try:
             hard_ad_index = cmd.index("--hard-ad-start-sec")
         except ValueError:
@@ -604,6 +605,13 @@ def ffprobe_duration(path: Path) -> float:
         text=True,
     )
     return float((result.stdout or "0").strip() or "0")
+
+
+def source_admission_video_duration(path: Path) -> float:
+    """Match the stream-first duration used to create admission evidence."""
+
+    duration, _width, _height, _fps = video_duration(path)
+    return float(duration)
 
 
 def merge_issues(issues: list[dict[str, object]], gap_sec: float = 0.15) -> list[dict[str, object]]:
@@ -4194,7 +4202,7 @@ def main() -> int:
     source_content_end_sec: float | None = None
     if source_admissibility_report:
         source_admissibility_path = Path(source_admissibility_report).resolve()
-        original_duration = ffprobe_duration(original)
+        original_duration = source_admission_video_duration(original)
         source_content_end_sec = min(
             original_duration,
             args.hard_ad_start_sec
