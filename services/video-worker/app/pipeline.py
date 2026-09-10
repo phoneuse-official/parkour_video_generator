@@ -6286,6 +6286,7 @@ def _apply_post_selection_repair(
     hard_ad_start_sec: float | None,
     output_stem: Path,
     job_id: str,
+    source_admission_work_dir: Path,
 ) -> tuple[Path, Path] | None:
     issues = list(repair_payload.get("issues") or [])
     if not issues:
@@ -6339,7 +6340,7 @@ def _apply_post_selection_repair(
     # repeated, otherwise each bounded pass would progressively shrink crops.
     constrain_case_plan_to_admitted_source_segments(
         repaired_plan,
-        work_dir=original_path.parent,
+        work_dir=source_admission_work_dir,
         source_path=original_path,
         hard_ad_start_sec=hard_ad_start_sec,
         inset_admitted_regions=False,
@@ -6367,6 +6368,7 @@ def _run_post_selection_final_qa(
     work_dir: Path,
     hard_ad_start_sec: float | None,
     job_id: str,
+    source_admission_work_dir: Path,
     mode: str = "final-qa",
     coarse_qa_path: Path | None = None,
 ) -> tuple[Path, dict[str, Any]]:
@@ -6388,7 +6390,7 @@ def _run_post_selection_final_qa(
         command.extend(["--hard-ad-start-sec", f"{hard_ad_start_sec:.3f}"])
     _append_source_admissibility_report_arg(
         command,
-        original_path.parent,
+        source_admission_work_dir,
         source_path=original_path,
         hard_ad_start_sec=hard_ad_start_sec,
     )
@@ -6432,7 +6434,7 @@ def _run_post_selection_final_qa(
             hard_ad_start_sec=hard_ad_start_sec,
             require_source_admission=True,
             source_path=original_path,
-            source_admission_work_dir=original_path.parent,
+            source_admission_work_dir=source_admission_work_dir,
             validate_retained_duration=False,
         )
         payload = adjudicate_source_admissibility_qa(
@@ -6464,6 +6466,7 @@ def _post_selection_repair_and_reqa(
     hard_ad_start_sec: float | None,
     prior_qa_payload: dict[str, Any],
     force_rerender: bool,
+    source_admission_work_dir: Path,
     require_source_admission: bool = True,
 ) -> tuple[Path, Path, Path, dict[str, Any]] | None:
     """Bind the final mutable sidecar to a fresh render and fresh QA.
@@ -6474,6 +6477,7 @@ def _post_selection_repair_and_reqa(
     receives fresh QA; only the single multi-anchor stage may add material.
     """
 
+    admission_root = source_admission_work_dir
     explicit = _explicit_post_selection_repair_payload(
         prior_qa_payload,
         hard_ad_start_sec,
@@ -6487,6 +6491,7 @@ def _post_selection_repair_and_reqa(
         hard_ad_start_sec=hard_ad_start_sec,
         output_stem=first_stem,
         job_id=job_id,
+        source_admission_work_dir=admission_root,
     )
     if repaired is None:
         if not force_rerender:
@@ -6498,7 +6503,7 @@ def _post_selection_repair_and_reqa(
         if require_source_admission:
             constrain_case_plan_to_admitted_source_segments(
                 case_plan,
-                work_dir=original_path.parent,
+                work_dir=admission_root,
                 source_path=original_path,
                 hard_ad_start_sec=hard_ad_start_sec,
                 inset_admitted_regions=False,
@@ -6519,6 +6524,7 @@ def _post_selection_repair_and_reqa(
         work_dir=run_dir / "final_qa_post_selection_v1",
         hard_ad_start_sec=hard_ad_start_sec,
         job_id=job_id,
+        source_admission_work_dir=admission_root,
     )
     if bool(qa_payload.get("fallback")):
         return plan_path, video_path, qa_path, qa_payload
@@ -6541,9 +6547,7 @@ def _post_selection_repair_and_reqa(
                 enforce_release_target=True,
                 require_source_admission=require_source_admission,
                 source_path=original_path if require_source_admission else None,
-                source_admission_work_dir=(
-                    original_path.parent if require_source_admission else None
-                ),
+                source_admission_work_dir=(admission_root if require_source_admission else None),
             )
             return plan_path, video_path, qa_path, qa_payload
         repair_prompt_path, repair_prompt = _run_post_selection_final_qa(
@@ -6553,6 +6557,7 @@ def _post_selection_repair_and_reqa(
             work_dir=run_dir / "repair_plan_post_selection_v2",
             hard_ad_start_sec=hard_ad_start_sec,
             job_id=job_id,
+            source_admission_work_dir=admission_root,
             mode="repair-plan",
             coarse_qa_path=qa_path,
         )
@@ -6571,6 +6576,7 @@ def _post_selection_repair_and_reqa(
         hard_ad_start_sec=hard_ad_start_sec,
         output_stem=second_stem,
         job_id=job_id,
+        source_admission_work_dir=admission_root,
     )
     if repaired_second is None:
         validate_case_plan_realizes_admitted_source_duration(
@@ -6579,9 +6585,7 @@ def _post_selection_repair_and_reqa(
             enforce_release_target=True,
             require_source_admission=require_source_admission,
             source_path=original_path if require_source_admission else None,
-            source_admission_work_dir=(
-                original_path.parent if require_source_admission else None
-            ),
+            source_admission_work_dir=(admission_root if require_source_admission else None),
         )
         return plan_path, video_path, qa_path, qa_payload
     plan_path, video_path = repaired_second
@@ -6592,6 +6596,7 @@ def _post_selection_repair_and_reqa(
         work_dir=run_dir / "final_qa_post_selection_v2",
         hard_ad_start_sec=hard_ad_start_sec,
         job_id=job_id,
+        source_admission_work_dir=admission_root,
     )
     # One last exact-only pass handles layered findings: once missing material
     # is restored, the reviewer may finally see a subtitle strip or a loose
@@ -6612,6 +6617,7 @@ def _post_selection_repair_and_reqa(
             hard_ad_start_sec=hard_ad_start_sec,
             output_stem=third_stem,
             job_id=job_id,
+            source_admission_work_dir=admission_root,
         )
         if repaired_third is not None:
             third_source = qa_path
@@ -6623,6 +6629,7 @@ def _post_selection_repair_and_reqa(
                 work_dir=run_dir / "final_qa_post_selection_v3",
                 hard_ad_start_sec=hard_ad_start_sec,
                 job_id=job_id,
+                source_admission_work_dir=admission_root,
             )
             third_meta = dict(qa_payload.get("meta") or {})
             third_meta["post_selection_exact_followup_source"] = str(third_source)
@@ -6662,6 +6669,7 @@ def _post_selection_repair_and_reqa(
                 work_dir=run_dir / "repair_plan_post_selection_v4",
                 hard_ad_start_sec=hard_ad_start_sec,
                 job_id=job_id,
+                source_admission_work_dir=admission_root,
                 mode="repair-plan",
                 coarse_qa_path=qa_path,
             )
@@ -6679,6 +6687,7 @@ def _post_selection_repair_and_reqa(
             hard_ad_start_sec=hard_ad_start_sec,
             output_stem=fourth_stem,
             job_id=job_id,
+            source_admission_work_dir=admission_root,
         )
         if repaired_fourth is not None:
             plan_path, video_path = repaired_fourth
@@ -6689,6 +6698,7 @@ def _post_selection_repair_and_reqa(
                 work_dir=run_dir / "final_qa_post_selection_v4",
                 hard_ad_start_sec=hard_ad_start_sec,
                 job_id=job_id,
+                source_admission_work_dir=admission_root,
             )
             final_meta = dict(qa_payload.get("meta") or {})
             final_meta["post_selection_final_geometry_source"] = str(final_prompt_path)
@@ -6719,6 +6729,7 @@ def _post_selection_repair_and_reqa(
             hard_ad_start_sec=hard_ad_start_sec,
             output_stem=cleanup_stem,
             job_id=job_id,
+            source_admission_work_dir=admission_root,
         )
         if repaired_cleanup is None:
             return False
@@ -6730,6 +6741,7 @@ def _post_selection_repair_and_reqa(
             work_dir=run_dir / f"final_qa_post_selection_v{cleanup_version}",
             hard_ad_start_sec=hard_ad_start_sec,
             job_id=job_id,
+            source_admission_work_dir=admission_root,
         )
         return True
 
@@ -6775,6 +6787,7 @@ def _post_selection_repair_and_reqa(
             hard_ad_start_sec=hard_ad_start_sec,
             output_stem=quality_stem,
             job_id=job_id,
+            source_admission_work_dir=admission_root,
         )
         if repaired_quality is not None:
             plan_path, video_path = repaired_quality
@@ -6785,6 +6798,7 @@ def _post_selection_repair_and_reqa(
                 work_dir=run_dir / "final_qa_post_selection_v7",
                 hard_ad_start_sec=hard_ad_start_sec,
                 job_id=job_id,
+                source_admission_work_dir=admission_root,
             )
             for cleanup_index, cleanup_version in enumerate((8, 9, 10)):
                 if not apply_cleanup_pass(
@@ -6802,9 +6816,7 @@ def _post_selection_repair_and_reqa(
         enforce_release_target=True,
         require_source_admission=require_source_admission,
         source_path=original_path if require_source_admission else None,
-        source_admission_work_dir=(
-            original_path.parent if require_source_admission else None
-        ),
+        source_admission_work_dir=(admission_root if require_source_admission else None),
     )
     return plan_path, video_path, qa_path, qa_payload
 
@@ -7126,6 +7138,7 @@ def run_proven_extract(
             hard_ad_start_sec=hard_ad_start_sec,
             prior_qa_payload=dict(final_qa_summary),
             force_rerender=wrapper_plan_changed,
+            source_admission_work_dir=work_dir,
         )
         if post_selection is not None:
             case_plan, case_video, post_selection_qa_path, final_qa_summary = post_selection

@@ -20,6 +20,7 @@ from app.pipeline import (
     _reset_case_plan_from_selected_full_plan,
     _restore_extracted_hard_ad_regions,
     _restore_release_coverage_checkpoint_if_regressed,
+    _run_post_selection_final_qa,
     apply_dense_audit_repairs_to_plan,
 )
 from app.remix_source_admissibility import REMIX_SOURCE_ADMISSIBILITY_CONTRACT_VERSION
@@ -81,6 +82,7 @@ class PlanAuditRepairTests(unittest.TestCase):
                     hard_ad_start_sec=None,
                     output_stem=root / "post-selection-v1",
                     job_id="job_test",
+                    source_admission_work_dir=root,
                 )
 
             self.assertEqual(result, (rendered_plan, rendered_video))
@@ -115,6 +117,51 @@ class PlanAuditRepairTests(unittest.TestCase):
             self.assertEqual(
                 command[-2:],
                 ["--source-admissibility-report", str(report)],
+            )
+
+    def test_post_selection_qa_keeps_job_root_when_source_is_in_uploads(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            uploads = root / "uploads"
+            job_root = root / "jobs" / "job_test"
+            uploads.mkdir()
+            job_root.mkdir(parents=True)
+            original = uploads / "source.mp4"
+            plan = job_root / "case.plan.json"
+            video = job_root / "case.mp4"
+            qa_dir = job_root / "final_qa"
+            qa_path = qa_dir / "case_full_video_final_qa.json"
+            original.write_bytes(b"source")
+            plan.write_text('{"frames":[]}', encoding="utf-8")
+            video.write_bytes(b"processed")
+            qa_dir.mkdir()
+            qa_path.write_text('{"pass":true,"issues":[]}', encoding="utf-8")
+
+            with patch(
+                "app.pipeline._append_source_admissibility_report_arg"
+            ) as append_report, patch(
+                "app.pipeline.run_process",
+                return_value=json.dumps({"qa": str(qa_path)}),
+            ), patch(
+                "app.pipeline.validate_case_plan_realizes_admitted_source_duration"
+            ) as validate_plan, patch(
+                "app.pipeline.adjudicate_source_admissibility_qa",
+                side_effect=lambda payload, **_kwargs: payload,
+            ):
+                _run_post_selection_final_qa(
+                    original_path=original,
+                    plan_path=plan,
+                    video_path=video,
+                    work_dir=qa_dir,
+                    hard_ad_start_sec=None,
+                    job_id="job_test",
+                    source_admission_work_dir=job_root,
+                )
+
+            self.assertEqual(append_report.call_args.args[1], job_root)
+            self.assertEqual(
+                validate_plan.call_args.kwargs["source_admission_work_dir"],
+                job_root,
             )
 
     def test_source_admissibility_report_argument_is_absent_without_evidence(self):
@@ -1023,6 +1070,7 @@ class PlanAuditRepairTests(unittest.TestCase):
                     hard_ad_start_sec=None,
                     prior_qa_payload=qa_rows[0],
                     force_rerender=True,
+                    source_admission_work_dir=root,
                     require_source_admission=False,
                 )
 
@@ -1124,6 +1172,7 @@ class PlanAuditRepairTests(unittest.TestCase):
                     hard_ad_start_sec=None,
                     prior_qa_payload=qa_rows[0],
                     force_rerender=True,
+                    source_admission_work_dir=root,
                     require_source_admission=False,
                 )
 
@@ -1228,6 +1277,7 @@ class PlanAuditRepairTests(unittest.TestCase):
                     hard_ad_start_sec=None,
                     prior_qa_payload={"pass": False, "issues": [exact_issue]},
                     force_rerender=True,
+                    source_admission_work_dir=root,
                     require_source_admission=False,
                 )
 
@@ -1343,6 +1393,7 @@ class PlanAuditRepairTests(unittest.TestCase):
                     hard_ad_start_sec=None,
                     prior_qa_payload={"pass": False, "issues": [exact_leak]},
                     force_rerender=True,
+                    source_admission_work_dir=root,
                     require_source_admission=False,
                 )
 
