@@ -42,6 +42,14 @@ describe("Remix artifact background boundary", () => {
     assert.match(script, /if \(!scheduled && summary\.errors\.length === 0/);
   });
 
+  it("retains callback-only QA evidence in a response-after background task", async () => {
+    const route = await source("apps/web/app/api/library/remix-sync/route.ts");
+    const callback = await source("apps/web/lib/remixArtifactCallback.ts");
+    assert.match(route, /scheduleRemixArtifactCallback\(body\.job\)/);
+    assert.match(callback, /\bafter\(async \(\) =>/);
+    assert.match(callback, /syncRemixArtifactsFromJobs\(\[job\]\)/);
+  });
+
   it("keeps the scheduler's Twelve Labs post-step compatible with the CJS tsx transform", async () => {
     const script = await source("apps/web/scripts/process-twelvelabs-samples.ts");
     assert.doesNotMatch(script, /^await\s/m);

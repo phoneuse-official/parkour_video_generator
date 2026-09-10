@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 
+import { scheduleRemixArtifactCallback } from "@/lib/remixArtifactCallback";
 import { remixAutoSyncEnabled, type RemixWorkerJob } from "@/lib/remixArtifactSync";
 import { auditedOperatorRoute } from "@/lib/operatorAuditRemote";
 import { requireWorkerProxyAuthForLocalFallback } from "@/lib/workerProxyAccess";
@@ -26,6 +27,7 @@ async function post(request: Request) {
       reason: "Remix artifact auto-sync is not enabled.",
     }, { status: 202 });
   }
+  scheduleRemixArtifactCallback(body.job);
   return NextResponse.json({
     ok: true,
     accepted: true,
