@@ -66,6 +66,7 @@ export type RemixWorkerJob = {
     reportPath?: string;
     releaseReady?: boolean;
     issues?: unknown[];
+    historicalIssues?: unknown[];
   };
   publishQa?: {
     version?: number;
@@ -221,14 +222,9 @@ const GATE_ACTIONS = new Set<TwelveLabsGateIssue["suggestedAction"]>([
   "none",
 ]);
 
-function normalizedWorkerBrollQa(job: RemixWorkerJob): {
-  reportPath?: string;
-  releaseReady: boolean;
-  issues: TwelveLabsGateIssue[];
-} | undefined {
-  if (!job.brollQa || !Array.isArray(job.brollQa.issues)) return undefined;
+function normalizedExtractionIssues(rawIssues: unknown[]): TwelveLabsGateIssue[] {
   const issues: TwelveLabsGateIssue[] = [];
-  for (const raw of job.brollQa.issues.slice(0, 64)) {
+  for (const raw of rawIssues.slice(0, 64)) {
     if (!raw || typeof raw !== "object") continue;
     const value = raw as Record<string, unknown>;
     const type = String(value.type ?? "").trim().toLowerCase() as TwelveLabsGateIssue["type"];
@@ -249,10 +245,23 @@ function normalizedWorkerBrollQa(job: RemixWorkerJob): {
       suggestedAction: GATE_ACTIONS.has(actionValue) ? actionValue : "manual_review",
     });
   }
+  return issues;
+}
+
+function normalizedWorkerBrollQa(job: RemixWorkerJob): {
+  reportPath?: string;
+  releaseReady: boolean;
+  issues: TwelveLabsGateIssue[];
+  historicalIssues: TwelveLabsGateIssue[];
+} | undefined {
+  if (!job.brollQa || !Array.isArray(job.brollQa.issues)) return undefined;
   return {
     reportPath: stringValue(job.brollQa.reportPath),
     releaseReady: job.brollQa.releaseReady === true,
-    issues,
+    issues: normalizedExtractionIssues(job.brollQa.issues),
+    historicalIssues: normalizedExtractionIssues(
+      Array.isArray(job.brollQa.historicalIssues) ? job.brollQa.historicalIssues : [],
+    ),
   };
 }
 
@@ -840,6 +849,7 @@ export async function syncRemixArtifactsFromJobs(
           brollQa &&
           (
             JSON.stringify(current.metadata.extractionGateIssues ?? []) !== JSON.stringify(brollQa.issues) ||
+            JSON.stringify(current.metadata.extractionHistoricalGateIssues ?? []) !== JSON.stringify(brollQa.historicalIssues) ||
             current.metadata.extractionReleaseReady !== brollQa.releaseReady
           )
         ) {
@@ -851,6 +861,7 @@ export async function syncRemixArtifactsFromJobs(
             metadata: {
               ...current.metadata,
               extractionGateIssues: brollQa.issues,
+              extractionHistoricalGateIssues: brollQa.historicalIssues,
               extractionGateReportPath: brollQa.reportPath,
               extractionReleaseReady: brollQa.releaseReady,
             },
@@ -989,6 +1000,7 @@ export async function syncRemixArtifactsFromJobs(
           ...remixIdentityMetadata(job),
           ...(brollQa ? {
             extractionGateIssues: brollQa.issues,
+            extractionHistoricalGateIssues: brollQa.historicalIssues,
             extractionGateReportPath: brollQa.reportPath,
             extractionReleaseReady: brollQa.releaseReady,
           } : {}),

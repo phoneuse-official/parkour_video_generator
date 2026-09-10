@@ -149,31 +149,37 @@ def _broll_qa_snapshot(row: Any) -> dict[str, object] | None:
         return None
     if not isinstance(report, dict):
         return None
-    issue_sources = (
-        "final_qa_summary",
+    terminal_summary = report.get("final_qa_summary")
+    terminal_issues: list[dict[str, object]] = []
+    if isinstance(terminal_summary, dict):
+        for raw_issue in terminal_summary.get("issues") or []:
+            normalized = _normalize_extraction_issue(raw_issue, source="final_qa_summary")
+            if normalized is not None:
+                terminal_issues.append(normalized)
+    historical_sources = (
         "final_qa_v4_summary",
         "final_qa_v5_summary",
         "dense_keep_v4_summary",
         "dense_keep_v5_summary",
     )
-    issues: list[dict[str, object]] = []
-    for source in issue_sources:
+    historical_issues: list[dict[str, object]] = []
+    for source in historical_sources:
         payload = report.get(source)
         if not isinstance(payload, dict):
             continue
         for raw_issue in payload.get("issues") or []:
             normalized = _normalize_extraction_issue(raw_issue, source=source)
             if normalized is not None:
-                issues.append(normalized)
+                historical_issues.append(normalized)
     safe_fallback = report.get("safe_fallback")
     if isinstance(safe_fallback, dict):
         for event in safe_fallback.get("events") or []:
             normalized = _normalize_extraction_issue(event, source="safe_fallback")
             if normalized is not None:
-                issues.append(normalized)
-    deduplicated: list[dict[str, object]] = []
+                historical_issues.append(normalized)
+    deduplicated_history: list[dict[str, object]] = []
     seen: set[tuple[object, ...]] = set()
-    for issue in issues:
+    for issue in historical_issues:
         key = (
             issue["type"],
             issue["startSec"],
@@ -183,10 +189,15 @@ def _broll_qa_snapshot(row: Any) -> dict[str, object] | None:
         if key in seen:
             continue
         seen.add(key)
-        deduplicated.append(issue)
-        if len(deduplicated) >= 64:
+        deduplicated_history.append(issue)
+        if len(deduplicated_history) >= 64:
             break
     gate_result = report.get("gate_result")
+    terminal_clean = (
+        isinstance(terminal_summary, dict)
+        and terminal_summary.get("pass") is True
+        and not terminal_issues
+    )
     return {
         "version": 1,
         "reportPath": str(report_path.resolve()),
@@ -194,8 +205,9 @@ def _broll_qa_snapshot(row: Any) -> dict[str, object] | None:
             gate_result.get("release_ready")
             if isinstance(gate_result, dict)
             else False
-        ),
-        "issues": deduplicated,
+        ) and terminal_clean,
+        "issues": terminal_issues,
+        "historicalIssues": deduplicated_history,
     }
 
 

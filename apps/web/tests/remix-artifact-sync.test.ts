@@ -511,7 +511,19 @@ describe("Remix artifact authority sync", () => {
       id: "publish-gated-remix",
       status: "COMPLETED",
       finalPath: source,
-      brollQa: { version: 1, releaseReady: true, issues: [] },
+      brollQa: {
+        version: 1,
+        releaseReady: true,
+        issues: [],
+        historicalIssues: [{
+          startSec: 1,
+          endSec: 2,
+          type: "background_leak",
+          severity: "high",
+          evidence: "A repaired earlier pass.",
+          suggestedAction: "manual_review",
+        }],
+      },
     };
     const initial = await sync.syncRemixArtifactsFromJobs([baseJob]);
     assert.deepEqual(initial.errors, []);
@@ -557,6 +569,7 @@ describe("Remix artifact authority sync", () => {
     assert.equal(ready.readyToPost, true);
     assert.equal(ready.durationSec, 12.0);
     assert.equal(ready.metadata.remixPublishQaVersion, 1);
+    assert.equal((ready.metadata.extractionHistoricalGateIssues as unknown[]).length, 1);
 
     const stalePath = path.join(root, "stale-publish-gate.mp4");
     const staleBytes = fakeMp4("stale-publish-gate");

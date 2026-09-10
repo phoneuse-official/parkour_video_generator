@@ -87,6 +87,7 @@ class JobCompletionArtifactCallbackTests(unittest.TestCase):
                         "dense_keep_v4_summary": {
                             "issues": [{"type": "subtitle_leak", "start": 3, "end": 4}]
                         },
+                        "final_qa_summary": {"pass": True, "issues": []},
                         "gate_result": {"release_ready": True},
                     }
                 ),
@@ -117,8 +118,9 @@ class JobCompletionArtifactCallbackTests(unittest.TestCase):
         self.assertTrue(result["ok"])
         broll_qa = captured["payload"]["job"]["brollQa"]
         self.assertTrue(broll_qa["releaseReady"])
+        self.assertEqual(broll_qa["issues"], [])
         self.assertEqual(
-            [issue["type"] for issue in broll_qa["issues"]],
+            [issue["type"] for issue in broll_qa["historicalIssues"]],
             ["background_leak", "subtitle_leak"],
         )
 
