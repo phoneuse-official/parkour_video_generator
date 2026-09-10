@@ -107,6 +107,8 @@ assert python == "3.12.13"
 
 runtime_env = root / "deploy/systemd/parkourforge-runtime.env"
 assert runtime_env.is_file()
+runtime_env_text = runtime_env.read_text()
+assert "RENDER_ARTIFACT_CALLBACK_URL=http://127.0.0.1:3000/api/library/remix-sync" in runtime_env_text
 ci = (root / ".github/workflows/ci.yml").read_text()
 assert "apt-get install --no-install-recommends --yes ffmpeg" in ci
 deploy = (root / "scripts/deploy-vps.sh").read_text()
