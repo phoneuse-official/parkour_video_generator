@@ -6,6 +6,7 @@ import {
   HARD_AD_UPLOAD_TICKET_TTL_SECONDS,
   directUploadTargetOrigin,
   issueHardAdUploadTicket,
+  issueSourceUploadTicket,
 } from "../lib/directUploadTicket";
 
 
@@ -79,6 +80,24 @@ describe("hard-ad direct upload tickets", () => {
       PRODUCTION_WORKER_BASE_URL: undefined,
     }, () => {
       assert.equal(directUploadTargetOrigin(), "https://video.example");
+    });
+  });
+
+  it("issues a source-video ticket for the dedicated raw upload path", () => {
+    withEnv({ HARD_AD_UPLOAD_TICKET_SECRET: SECRET }, () => {
+      const ticket = issueSourceUploadTicket({
+        sourceOrigin: "https://parkour.example",
+        targetOrigin: "https://video.example",
+        fileName: "large-source.mov",
+        contentType: "video/quicktime",
+        fileBytes: 22_000_000,
+        nowSeconds: 2_000,
+      });
+      const [payload] = ticket.token.split(".");
+      const claims = JSON.parse(Buffer.from(payload!, "base64url").toString("utf8"));
+      assert.equal(claims.scope, "source-upload");
+      assert.equal(claims.fileBytes, 22_000_000);
+      assert.equal(ticket.uploadUrl, "https://video.example/api/direct-upload/source");
     });
   });
 });

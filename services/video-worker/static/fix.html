@@ -77,6 +77,29 @@
         </div>
       </main>
     </div>
+    <dialog id="manualRangeDialog" class="fix-dialog">
+      <form method="dialog">
+        <h2>Add a problem range</h2>
+        <label>Start time (seconds)<input id="manualRangeStart" type="number" min="0" step="0.01" required /></label>
+        <label>End time (seconds)<input id="manualRangeEnd" type="number" min="0" step="0.01" required /></label>
+        <p id="manualRangeError" class="fix-dialog-error" aria-live="polite"></p>
+        <div class="fix-dialog-actions">
+          <button value="cancel" class="ghost" type="submit">Cancel</button>
+          <button id="manualRangeSave" value="default" class="primary" type="button">Add range</button>
+        </div>
+      </form>
+    </dialog>
+    <dialog id="variantCountDialog" class="fix-dialog">
+      <form method="dialog">
+        <h2>Create background variants</h2>
+        <label>Number of variants (1–10)<input id="variantCountInput" type="number" min="1" max="10" step="1" value="3" required /></label>
+        <p id="variantCountError" class="fix-dialog-error" aria-live="polite"></p>
+        <div class="fix-dialog-actions">
+          <button value="cancel" class="ghost" type="submit">Cancel</button>
+          <button id="variantCountSave" value="default" class="primary" type="button">Create variants</button>
+        </div>
+      </form>
+    </dialog>
     <script src="/static/fix.js"></script>
   </body>
 </html>

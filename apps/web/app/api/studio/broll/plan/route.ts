@@ -25,6 +25,22 @@ function primarySearchMode(slot: StudioVisualSlot): StudioCandidateMode {
   return "meme";
 }
 
+async function mapWithConcurrency<T, R>(
+  values: readonly T[],
+  limit: number,
+  mapper: (value: T, index: number) => Promise<R>,
+): Promise<R[]> {
+  const results = new Array<R>(values.length);
+  let cursor = 0;
+  await Promise.all(Array.from({ length: Math.min(limit, values.length) }, async () => {
+    while (cursor < values.length) {
+      const index = cursor++;
+      results[index] = await mapper(values[index]!, index);
+    }
+  }));
+  return results;
+}
+
 async function post(req: Request) {
   const proxied = await proxyToProductionWorker(req, new URL(req.url).pathname);
   if (proxied) {
@@ -55,8 +71,7 @@ async function post(req: Request) {
 
     const sourceUrl = typeof body.sourceUrl === "string" ? body.sourceUrl : undefined;
     const company = resolveCompanyConfig(body.companyId);
-    const hydrated = await Promise.all(
-      slots.map(async (slot) => {
+    const hydrated = await mapWithConcurrency(slots, 2, async (slot) => {
         const candidates = await searchStudioBrollCandidates({
           mode: primarySearchMode(slot),
           query: slot.query,
@@ -72,8 +87,7 @@ async function post(req: Request) {
           })),
           selectedCandidateId: undefined,
         };
-      }),
-    );
+      });
     return NextResponse.json({ slots: hydrated, planSource: plan.source });
   } catch (error) {
     return NextResponse.json(

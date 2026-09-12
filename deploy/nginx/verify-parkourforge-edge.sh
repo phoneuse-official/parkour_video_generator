@@ -130,6 +130,18 @@ if [ -n "$UPLOAD_ORIGIN" ]; then
       --data-binary 'x')"
   expect_code "hard-ad direct endpoint rejects non-PUT methods" 405 \
     "$(request_code GET "$ORIGIN/api/direct-upload/hard-ad" -H "Origin: $UPLOAD_ORIGIN")"
+  expect_code "source direct upload preflight" 204 \
+    "$(request_code OPTIONS "$ORIGIN/api/direct-upload/source" \
+      -H "Origin: $UPLOAD_ORIGIN" \
+      -H 'Access-Control-Request-Method: PUT' \
+      -H 'Access-Control-Request-Headers: authorization,content-type')"
+  expect_code "source direct PUT requires a signed bearer ticket" 401 \
+    "$(request_code PUT "$ORIGIN/api/direct-upload/source" \
+      -H "Origin: $UPLOAD_ORIGIN" \
+      -H 'Content-Type: video/mp4' \
+      --data-binary 'x')"
+  expect_code "source direct endpoint rejects non-PUT methods" 405 \
+    "$(request_code GET "$ORIGIN/api/direct-upload/source" -H "Origin: $UPLOAD_ORIGIN")"
 else
   bad "HARD_AD_UPLOAD_ALLOWED_ORIGINS unavailable; direct-upload CORS was not verified"
 fi

@@ -35,6 +35,15 @@ const pageTitle    = document.getElementById("pageTitle");
 const pageMeta     = document.getElementById("pageMeta");
 const currentLbl   = document.getElementById("currentTimeLabel");
 const durationLbl  = document.getElementById("durationLabel");
+const manualRangeDialog = document.getElementById("manualRangeDialog");
+const manualRangeStart = document.getElementById("manualRangeStart");
+const manualRangeEnd = document.getElementById("manualRangeEnd");
+const manualRangeError = document.getElementById("manualRangeError");
+const manualRangeSave = document.getElementById("manualRangeSave");
+const variantCountDialog = document.getElementById("variantCountDialog");
+const variantCountInput = document.getElementById("variantCountInput");
+const variantCountError = document.getElementById("variantCountError");
+const variantCountSave = document.getElementById("variantCountSave");
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 function fmt(sec) {
@@ -530,14 +539,22 @@ function markedTimelineCoverageSec(segments) {
 // Manual add button
 addBtn.addEventListener("click", () => {
   const suggestedStart = Math.min(video.currentTime || 0, state.maxEditableEndSec || state.duration || 0);
-  const startStr = prompt("Start time in seconds", suggestedStart.toFixed(2));
-  if (startStr === null) return;
-  const endStr = prompt("End time in seconds", Math.min(suggestedStart + 3, state.maxEditableEndSec || state.duration || suggestedStart + 3).toFixed(2));
-  if (endStr === null) return;
-  const start = parseFloat(startStr);
-  const end   = parseFloat(endStr);
-  if (isNaN(start) || isNaN(end) || end <= start) { alert("Invalid time range."); return; }
+  manualRangeStart.value = suggestedStart.toFixed(2);
+  manualRangeEnd.value = Math.min(suggestedStart + 3, state.maxEditableEndSec || state.duration || suggestedStart + 3).toFixed(2);
+  manualRangeError.textContent = "";
+  manualRangeDialog.showModal();
+});
+
+manualRangeSave.addEventListener("click", () => {
+  const start = parseFloat(manualRangeStart.value);
+  const end = parseFloat(manualRangeEnd.value);
+  const maxEnd = state.maxEditableEndSec || state.duration || Infinity;
+  if (!Number.isFinite(start) || !Number.isFinite(end) || start < 0 || end <= start || end > maxEnd + 0.001) {
+    manualRangeError.textContent = `Enter a valid range${Number.isFinite(maxEnd) ? ` ending by ${maxEnd.toFixed(2)}s` : ""}.`;
+    return;
+  }
   addSegment(parseFloat(start.toFixed(2)), parseFloat(end.toFixed(2)));
+  manualRangeDialog.close();
 });
 
 // ── Submit ────────────────────────────────────────────────────────────────────
@@ -678,10 +695,18 @@ function startPolling() {
 
 // ── Batch from fixed ──────────────────────────────────────────────────────────
 async function openBatchFromFixed() {
-  const countStr = prompt("How many background variants? (1-10)", "3");
-  if (!countStr) return;
-  const count = parseInt(countStr, 10);
-  if (!count || count < 1 || count > 10) { alert("Enter a number from 1 to 10."); return; }
+  variantCountInput.value = "3";
+  variantCountError.textContent = "";
+  variantCountDialog.showModal();
+}
+
+variantCountSave.addEventListener("click", async () => {
+  const count = parseInt(variantCountInput.value, 10);
+  if (!count || count < 1 || count > 10) {
+    variantCountError.textContent = "Enter a whole number from 1 to 10.";
+    return;
+  }
+  variantCountSave.disabled = true;
   try {
     await api(`/api/jobs/${state.jobId}/batch-variants`, {
       method: "POST",
@@ -689,11 +714,14 @@ async function openBatchFromFixed() {
       body: JSON.stringify({ count }),
     });
     alert(`Created ${count} variant job(s). Returning to the queue.`);
+    variantCountDialog.close();
     location.href = "/";
   } catch (e) {
-    alert("Create variants failed: " + e.message);
+    variantCountError.textContent = "Create variants failed: " + e.message;
+  } finally {
+    variantCountSave.disabled = false;
   }
-}
+});
 
 // ── Initial canvas setup ──────────────────────────────────────────────────────
 resizeCanvas();

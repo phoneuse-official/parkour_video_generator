@@ -8,9 +8,18 @@ type CreateIdeaFallbackParams = {
   scriptMode?: ScriptMode;
 };
 
+export function createIdeaExplicitlyDisablesAds(value: string): boolean {
+  return /\b(?:no|without)\s+(?:soft[ -]?)?(?:advertis(?:ement|ing)?|ads?|promotion|promo|product placement|sponsor(?:ship)?)\b|不要(?:选)?软?广告|不要.*(?:广告|推广)|无广告|非广告/i.test(value);
+}
+
 function compactIdea(value: string, maxLength = 220): string {
   const normalized = value
     .replace(/^(idea|topic|hook)\s*:\s*/i, "")
+    .replace(
+      /\b(?:no|without)\s+(?:soft[ -]?)?(?:advertis(?:ement|ing)?|ads?|promotion|promo|product placement|sponsor(?:ship)?)\b/gi,
+      " ",
+    )
+    .replace(/不要(?:选)?软?广告|不要.*(?:广告|推广)|无广告|非广告/gi, " ")
     .replace(/\b(?:Peter|Stewie)\s*:/gi, " ")
     .replace(/\s+/g, " ")
     .trim();
@@ -54,6 +63,9 @@ function isInterviewCodingIdea(value: string): boolean {
 }
 
 function interviewCodingCta(topic: string, brand: string, ctaText: string): string {
+  if (createIdeaExplicitlyDisablesAds(topic)) {
+    return "Practice the explanation out loud, then repeat it once with a timer and a screen share.";
+  }
   const wantsSoftAd = /\b(soft\s*ad|soft ad|subtle|not scammy|no hard sell|quiet|natural)\b|软广|自然|不要硬广/i.test(topic);
   if (wantsSoftAd) {
     return `Try ${brand} before your next live coding round if you freeze when someone watches you code.`;
@@ -78,6 +90,7 @@ function interviewCodingFallbackLines(
   cta: string,
   scriptMode: ScriptMode,
 ): string[] {
+  const noAd = createIdeaExplicitlyDisablesAds(topic);
   const mentionsResources =
     /\b(free|resource|resources|github|repo|repos|roadmap|leetcode|mock interview|system design guide|study material|guide|guides)\b/i.test(topic);
   const mentionsFreeze =
@@ -102,7 +115,7 @@ function interviewCodingFallbackLines(
   }
 
   if (scriptMode === "technical_explainer") {
-    return [
+    const lines = [
       "Stewie: The trick in coding interviews is not memorizing the answer. It is naming the mechanism.",
       "Peter: Mechanism? I thought I just needed to type fast and look employed.",
       "Stewie: No. You explain the invariant, the edge case, the complexity, and why your tradeoff is acceptable.",
@@ -110,9 +123,12 @@ function interviewCodingFallbackLines(
       "Stewie: That is why candidates freeze. They know the move, but they cannot explain why the move works.",
       "Peter: So the real bug is my mouth, not my code?",
       "Stewie: Unfortunately, yes. The interviewer grades your reasoning while your cursor is still blinking.",
-      `Peter: And ${brand} helps me keep that explanation in order?`,
-      `Stewie: Precisely. ${cta}`,
+      noAd
+        ? "Peter: So the fix is to rehearse the explanation, not buy another shortcut?"
+        : `Peter: And ${brand} helps me keep that explanation in order?`,
+      noAd ? `Stewie: Precisely. ${cta}` : `Stewie: Precisely. ${cta}`,
     ];
+    return lines;
   }
 
   if (scriptMode === "fix_tutorial") {
@@ -322,6 +338,7 @@ export function expandCreateIdeaToStudioScript({
   const topic = compactIdea(idea);
   const brand = companyName.trim() || "the tool";
   const mode = scriptMode ?? "soft_ad_short";
+  const noAd = createIdeaExplicitlyDisablesAds(topic);
 
   if (companyId === "cluely") {
     return cluelyFallbackLines(topic, callCta(topic)).join("\n");
@@ -340,7 +357,9 @@ export function expandCreateIdeaToStudioScript({
     return interviewCodingFallbackLines(topic, brand, cta, mode).join("\n");
   }
 
-  const cta = genericCtaForTopic(topic);
+  const cta = noAd
+    ? "Use one small action, one obvious trigger, and one immediate check today."
+    : genericCtaForTopic(topic);
   if (mode === "tool_or_resource") {
     return [
       `Stewie: Save this resource before you overcomplicate ${topic}.`,
@@ -350,7 +369,7 @@ export function expandCreateIdeaToStudioScript({
       "Stewie: That is the trap. A resource only works when it turns into a repeatable action.",
       "Peter: So the point is not more links. It is less guessing.",
       `Stewie: Exactly. Use the resource to start ${topic}, then practice the first action immediately.`,
-      "Peter: So where do I get the simple version instead of hoarding tabs?",
+      noAd ? "Peter: So I use the resource and actually do the first step?" : "Peter: So where do I get the simple version instead of hoarding tabs?",
       `Stewie: Precisely. ${cta}`,
     ].join("\n");
   }
@@ -364,7 +383,7 @@ export function expandCreateIdeaToStudioScript({
       "Stewie: That is why it fails. Big identity promises collapse when the first step is vague.",
       "Peter: So the system matters more than the motivational speech?",
       `Stewie: Exactly. Make ${topic} easy to start before you make it impressive.`,
-      "Peter: So where do I get the simple version instead of overthinking it?",
+      noAd ? "Peter: So I test the system instead of shopping for motivation?" : "Peter: So where do I get the simple version instead of overthinking it?",
       `Stewie: Precisely. ${cta}`,
     ].join("\n");
   }
@@ -378,7 +397,7 @@ export function expandCreateIdeaToStudioScript({
       "Stewie: Then attach it to a trigger you already do, and give yourself immediate feedback.",
       "Peter: So I stop relying on future me, the least reliable employee?",
       `Stewie: Exactly. ${topic} needs a starting ritual, not a fantasy schedule.`,
-      "Peter: So where do I get the simple checklist?",
+      noAd ? "Peter: So I start with the smallest action and measure it?" : "Peter: So where do I get the simple checklist?",
       `Stewie: Precisely. ${cta}`,
     ].join("\n");
   }
@@ -391,7 +410,7 @@ export function expandCreateIdeaToStudioScript({
     `Stewie: That is the trap. For ${topic}, make the trigger obvious, the first step tiny, and the reward immediate.`,
     "Peter: So I should stop trying to become a completely new person overnight?",
     `Stewie: Yes. Win the first two minutes, then let ${topic} build momentum instead of pressure.`,
-    "Peter: So where do I get the simple version instead of overthinking it?",
+    noAd ? "Peter: So I stop browsing and do the first two minutes?" : "Peter: So where do I get the simple version instead of overthinking it?",
     `Stewie: Precisely. ${cta}`,
   ].join("\n");
 }

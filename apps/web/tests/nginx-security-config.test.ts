@@ -42,7 +42,7 @@ describe("nginx production boundary", () => {
     assert.doesNotMatch(template, /location[^\n]*\/api\/library\/file[^\n]*return (?:403|404)/);
   });
 
-  it("exposes only the exact ticketed hard-ad upload path to the Python worker", () => {
+  it("exposes only the exact ticketed direct-upload paths to the Python worker", () => {
     const direct = template.indexOf("location = /api/direct-upload/hard-ad");
     const api = template.indexOf("location /api/");
     assert.ok(direct >= 0 && direct < api);
@@ -66,6 +66,7 @@ describe("nginx production boundary", () => {
   it("enforces the persistent deployment gate before every public app proxy", () => {
     for (const [location, upstream] of [
       ["location = /api/direct-upload/hard-ad", "proxy_pass http://127.0.0.1:8789;"],
+      ["location = /api/direct-upload/source", "proxy_pass http://127.0.0.1:8789;"],
       ["location = /api/auth/login", "proxy_pass http://127.0.0.1:3000;"],
       ["location /api/", "proxy_pass http://127.0.0.1:3000;"],
       ["location /", "proxy_pass http://127.0.0.1:3000;"],

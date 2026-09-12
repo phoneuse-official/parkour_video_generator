@@ -138,8 +138,7 @@ export function RenderCard({
           </Link>
           {render.availability === "available" && <a
             href={render.downloadHref}
-            target="_blank"
-            rel="noreferrer"
+            download
             onClick={onDownloadStarted}
             data-spatial-control data-spatial-button="glass"
             className="inline-flex h-9 items-center justify-center gap-2 border-green-500/35 px-3 text-xs font-medium text-green-300 [.light_&]:text-[#167A53]"

@@ -97,9 +97,27 @@ function fallbackCandidateModes(slot: StudioVisualSlot, primaryMode: StudioCandi
     return primaryMode === "proof" ? ["ai_image"] : ["proof", "ai_image"];
   }
   if (slot.timingHint === "cta") {
-    return primaryMode === "ai_image" ? ["proof"] : ["ai_image", "proof"];
+    const hasProof = /\b(github|website|post|repo|tool|dashboard|official|source|report|study|data|chart|graph|survey|\$|percent|%)\b/i.test(`${slot.scriptText} ${slot.query}`);
+    return primaryMode === "ai_image" ? (hasProof ? ["proof"] : []) : (hasProof ? ["ai_image", "proof"] : ["ai_image"]);
   }
-  return primaryMode === "ai_image" ? ["proof"] : ["ai_image", "proof"];
+  const hasProof = /\b(github|website|post|repo|tool|dashboard|official|source|report|study|data|chart|graph|survey|\$|percent|%)\b/i.test(`${slot.scriptText} ${slot.query}`);
+  return primaryMode === "ai_image" ? (hasProof ? ["proof"] : []) : (hasProof ? ["ai_image", "proof"] : ["ai_image"]);
+}
+
+async function mapWithConcurrency<T, R>(
+  values: readonly T[],
+  limit: number,
+  mapper: (value: T) => Promise<R>,
+): Promise<R[]> {
+  const results = new Array<R>(values.length);
+  let cursor = 0;
+  await Promise.all(Array.from({ length: Math.min(limit, values.length) }, async () => {
+    while (cursor < values.length) {
+      const index = cursor++;
+      results[index] = await mapper(values[index]!);
+    }
+  }));
+  return results;
 }
 
 export async function hydrateMissingAutoAttachCandidates(
@@ -112,8 +130,7 @@ export async function hydrateMissingAutoAttachCandidates(
     return slots;
   }
 
-  const searches = await Promise.all(
-    missing.map(async (slot) => {
+  const searches = await mapWithConcurrency(missing, 2, async (slot) => {
       const primaryMode = primaryCandidateMode(slot);
       const primaryCandidates = await fetchSlotCandidates({
         slot,
@@ -150,8 +167,7 @@ export async function hydrateMissingAutoAttachCandidates(
         slotId: slot.id,
         candidates: [...primaryCandidates, ...fallbackCandidates],
       };
-    }),
-  );
+    });
   const bySlot = new Map(searches.map((result) => [result.slotId, result.candidates]));
   return slots.map((slot) => {
     const candidates = bySlot.get(slot.id);

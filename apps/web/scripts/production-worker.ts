@@ -988,7 +988,10 @@ async function handleSource(task: ProductionTask<WorkerPayloads["source"]>): Pro
     body: JSON.stringify({
       companyId: job.companyId,
       providers: SOURCE_SCAN_PROVIDERS?.join(","),
-      resetQueue: task.payload.resetQueue === true,
+      // If the existing queue has no usable source, refresh provider seen-state
+      // and retain only already-published history. Otherwise repeated scans can
+      // rediscover zero candidates forever.
+      resetQueue: true,
     }),
   }, { attempts: 1, timeoutMs: SOURCE_SCAN_TIMEOUT_MS });
   const latestJob = getProductionJob(task.jobId);

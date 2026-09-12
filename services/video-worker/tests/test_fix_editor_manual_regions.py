@@ -99,6 +99,10 @@ class FixEditorManualRegionApiTests(unittest.TestCase):
             'state.repairMode !== "coverage" && !payload.fixState && qaIssues.length',
             script,
         )
+        self.assertNotIn("prompt(", script)
+        html = (WORKER_ROOT / "static" / "fix.html").read_text(encoding="utf-8")
+        self.assertIn('id="manualRangeDialog"', html)
+        self.assertIn('id="variantCountDialog"', html)
 
     def test_natural_language_broll_qa_failures_are_eligible(self) -> None:
         errors = [

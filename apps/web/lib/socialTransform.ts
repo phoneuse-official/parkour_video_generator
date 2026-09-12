@@ -11,7 +11,12 @@ import {
 } from "@/lib/discovery/store";
 import { appendHistoryEntry } from "@/lib/history";
 import { gradeSourceQuality } from "@/lib/sourceQuality";
-import { expandCreateIdeaToStudioScript } from "@/lib/studioIdeaFallback";
+import {
+  createIdeaExplicitlyDisablesAds,
+  expandCreateIdeaToStudioScript,
+  normalizeStudioDialogueScript,
+} from "@/lib/studioIdeaFallback";
+import { openaiStructuredOutput } from "@/lib/openai";
 import { rewriteLinkedinPostToViralScripts } from "@/lib/viralRewrite";
 import { isScriptMode } from "@/lib/types";
 import type {
@@ -175,7 +180,60 @@ function isCreateIdeaPost(post: SocialSourcePost): boolean {
   );
 }
 
-function fastCreateIdeaRewrite(request: SocialTransformRequest): ViralRewriteAcceptedResponse | null {
+type CreateIdeaGenerator = (params: {
+  idea: string;
+  company: CompanyConfig;
+  scriptMode: ScriptMode;
+  noAd: boolean;
+}) => Promise<string>;
+
+async function generateCreateIdeaScript(params: {
+  idea: string;
+  company: CompanyConfig;
+  scriptMode: ScriptMode;
+  noAd: boolean;
+}): Promise<string> {
+  const response = await openaiStructuredOutput<{ script: string }>({
+    schemaName: "studio_create_idea_script",
+    schema: {
+      type: "object",
+      additionalProperties: false,
+      required: ["script"],
+      properties: { script: { type: "string", minLength: 120, maxLength: 1800 } },
+    },
+    model: process.env.OPENAI_STRUCTURED_MODEL?.trim() || "gpt-4.1-mini",
+    maxOutputTokens: 900,
+    temperature: 0.65,
+    requestAttempts: 1,
+    timeoutMs: 18_000,
+    prompt: [
+      "Turn the user's short idea into a concise, high-retention vertical-video dialogue.",
+      "Return 6 to 9 newline-separated dialogue turns, alternating Stewie and Peter. Begin with Stewie.",
+      "Each line must start exactly with 'Stewie:' or 'Peter:'. Make every turn advance the idea; never repeat or paste the full prompt.",
+      `Mode: ${params.scriptMode}. Technical explainer means explain the actual mechanism; fix tutorial means ordered actions; tool/resource means demonstrate the resource.`,
+      params.noAd
+        ? "The user explicitly requested NO advertising. Do not mention a product, brand, discount, link, comment keyword, DM, CTA, sponsorship, or promotion. End with a useful takeaway."
+        : `If a natural final product bridge is useful, mention ${params.company.name} only near the end and keep it brief.`,
+      "Do not invent statistics, company policies, personal testimony, or unverifiable claims.",
+      `Idea:\n${params.idea.slice(0, 3000)}`,
+    ].join("\n\n"),
+  });
+  const normalized = normalizeStudioDialogueScript(response.script);
+  if (!normalized) throw new Error("Create idea model returned fewer than six dialogue turns.");
+  const lines = normalized.split("\n");
+  if (lines.some((line, index) => !line.startsWith(index % 2 === 0 ? "Stewie:" : "Peter:"))) {
+    throw new Error("Create idea model did not alternate Stewie and Peter.");
+  }
+  if (params.noAd && /\b(?:comment|dm|discount|coupon|promo|sponsor|try|download|sign up|link in bio|interviewcoder|cluely|dapital|levels\.fyi)\b/i.test(normalized)) {
+    throw new Error("Create idea model violated the no-ad instruction.");
+  }
+  return normalized;
+}
+
+async function fastCreateIdeaRewrite(
+  request: SocialTransformRequest,
+  generator: CreateIdeaGenerator | null,
+): Promise<ViralRewriteAcceptedResponse | null> {
   if (request.source !== "discovery" || !isCreateIdeaPost(request.post)) {
     return null;
   }
@@ -183,13 +241,37 @@ function fastCreateIdeaRewrite(request: SocialTransformRequest): ViralRewriteAcc
   if (!company) {
     throw new Error(companyIdErrorMessage());
   }
-  return fallbackRewriteResponse({
+  const fallback = fallbackRewriteResponse({
     company,
     post: request.post,
     recommendedVariantId: "create-idea-fast",
     angle: "Fast Create idea rewrite",
     scriptMode: request.scriptMode,
   });
+  if (!generator) return fallback;
+  try {
+    const scriptMode = request.scriptMode ?? "soft_ad_short";
+    const script = await generator({
+      idea: request.post.postText,
+      company,
+      scriptMode,
+      noAd: createIdeaExplicitlyDisablesAds(request.post.postText),
+    });
+    return {
+      ...fallback,
+      variants: fallback.variants.map((variant) => ({
+        ...variant,
+        script,
+        hook: script.split(/\r?\n/)[0]?.replace(/^Stewie:\s*/i, "") ?? variant.hook,
+      })),
+    };
+  } catch (error) {
+    console.warn(
+      "[socialTransform] Create idea model failed; using deterministic fallback:",
+      error instanceof Error ? error.message : String(error),
+    );
+    return fallback;
+  }
 }
 
 function fallbackRewriteResponse(params: {
@@ -288,14 +370,20 @@ async function withTimeout<T>(promise: Promise<T>, timeoutMs: number, label: str
 
 export async function transformSocialPost(
   request: SocialTransformRequest,
-  options: { appendHistoryOnAccepted?: boolean } = {},
+  options: {
+    appendHistoryOnAccepted?: boolean;
+    createIdeaGenerator?: CreateIdeaGenerator | null;
+  } = {},
 ): Promise<ViralRewriteResponse> {
   const company = resolveCompanyConfig(request.companyId);
   if (!company) {
     throw new Error(companyIdErrorMessage());
   }
 
-  const fastRewrite = fastCreateIdeaRewrite(request);
+  const fastRewrite = await fastCreateIdeaRewrite(
+    request,
+    options.createIdeaGenerator === undefined ? generateCreateIdeaScript : options.createIdeaGenerator,
+  );
   if (fastRewrite) {
     if (options.appendHistoryOnAccepted) {
       await appendHistoryEntry(request.post, fastRewrite);

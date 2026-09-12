@@ -219,3 +219,25 @@
   0%,100% { opacity:1; }
   50%      { opacity:0.4; }
 }
+
+.fix-dialog {
+  width: min(420px, calc(100vw - 32px));
+  border: 1px solid #394357;
+  border-radius: 12px;
+  background: #151a22;
+  color: #fff;
+  padding: 20px;
+}
+.fix-dialog::backdrop { background: rgba(0, 0, 0, 0.7); }
+.fix-dialog form, .fix-dialog label { display: grid; gap: 10px; }
+.fix-dialog form { gap: 16px; }
+.fix-dialog h2 { margin: 0; font-size: 18px; }
+.fix-dialog input {
+  border: 1px solid #445064;
+  border-radius: 7px;
+  background: #0e1218;
+  color: #fff;
+  padding: 10px;
+}
+.fix-dialog-actions { display: flex; justify-content: flex-end; gap: 10px; }
+.fix-dialog-error { min-height: 18px; margin: 0; color: #ff7b7b; font-size: 12px; }

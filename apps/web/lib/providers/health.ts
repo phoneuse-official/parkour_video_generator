@@ -32,6 +32,9 @@ export function providerPlanLabel(value: unknown): string | undefined {
 
 function classifyHttp(name: string, status: number, body: string): Pick<ProviderHealthRow, "status" | "detail"> {
   const compact = body.replace(/\s+/g, " ").slice(0, 180);
+  if (/\binvalid tokens?\b/i.test(compact)) {
+    return { status: "degraded", detail: `${name} rejected the configured credential or placed it in a temporary credential cooldown (HTTP ${status}).` };
+  }
   if (status === 402 || /quota|credit|billing|usage limit/i.test(compact)) {
     return { status: "exhausted", detail: `${name} quota or billing limit reached (HTTP ${status}).` };
   }
@@ -85,8 +88,21 @@ async function probeOpenAI(config: ProviderConfig): Promise<ProviderHealthRow> {
   const checkedAt = new Date().toISOString();
   const key = process.env.OPENAI_API_KEY || process.env.VECTORENGINE_API_KEY || "";
   const baseUrl = resolveOpenAIBaseUrl(process.env).replace(/\/+$/, "");
-  const response = await fetchWithTimeout(`${baseUrl}/models`, {
-    headers: { authorization: `Bearer ${key}` },
+  const model = process.env.PUBLISHING_ASSETS_TEXT_MODEL ||
+    process.env.OPENAI_SCRIPT_MODEL ||
+    process.env.OPENAI_STRUCTURED_MODEL ||
+    "gpt-4.1-mini";
+  const response = await fetchWithTimeout(`${baseUrl}/responses`, {
+    method: "POST",
+    headers: {
+      authorization: `Bearer ${key}`,
+      "content-type": "application/json",
+    },
+    body: JSON.stringify({
+      model,
+      input: "Reply with exactly OK.",
+      max_output_tokens: 32,
+    }),
   });
   const body = await response.text();
   if (!response.ok) return { name: config.name, configured: true, required: true, checkedAt, ...classifyHttp(config.name, response.status, body) };
@@ -96,7 +112,39 @@ async function probeOpenAI(config: ProviderConfig): Promise<ProviderHealthRow> {
     required: true,
     status: "healthy",
     checkedAt,
-    detail: `API reachable at ${new URL(baseUrl).host}.`,
+    detail: `Real generation succeeded with ${model} at ${new URL(baseUrl).host}.`,
+  };
+}
+
+async function probeHeyToken(config: ProviderConfig): Promise<ProviderHealthRow> {
+  const checkedAt = new Date().toISOString();
+  const key = process.env.HEYTOKEN_API_KEY || "";
+  const baseUrl = (process.env.HEYTOKEN_API_BASE || "https://api.vectorengine.ai/v1").replace(/\/+$/, "");
+  const model = process.env.HEYTOKEN_HEALTH_MODEL || "gemini-3-flash-preview";
+  const response = await fetchWithTimeout(`${baseUrl}/chat/completions`, {
+    method: "POST",
+    headers: {
+      authorization: `Bearer ${key}`,
+      "content-type": "application/json",
+    },
+    body: JSON.stringify({
+      model,
+      messages: [{ role: "user", content: "Reply OK" }],
+      max_tokens: 8,
+      temperature: 0,
+    }),
+  });
+  const body = await response.text();
+  if (!response.ok) {
+    return { name: config.name, configured: true, required: true, checkedAt, ...classifyHttp(config.name, response.status, body) };
+  }
+  return {
+    name: config.name,
+    configured: true,
+    required: true,
+    status: "healthy",
+    checkedAt,
+    detail: `Real generation succeeded with ${model} at ${new URL(baseUrl).host}.`,
   };
 }
 
@@ -117,6 +165,7 @@ async function providerRow(config: ProviderConfig): Promise<ProviderHealthRow> {
   try {
     if (config.probe === "apify") return await probeApify(config);
     if (config.probe === "openai") return await probeOpenAI(config);
+    if (config.probe === "heytoken") return await probeHeyToken(config);
     return {
       name: config.name,
       configured: true,

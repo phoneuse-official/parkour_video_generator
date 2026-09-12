@@ -13,7 +13,9 @@ from urllib.parse import urlsplit
 
 
 HARD_AD_DIRECT_UPLOAD_PATH = "/api/direct-upload/hard-ad"
+SOURCE_DIRECT_UPLOAD_PATH = "/api/direct-upload/source"
 HARD_AD_UPLOAD_SCOPE = "hard-ad-upload"
+SOURCE_UPLOAD_SCOPE = "source-upload"
 HARD_AD_UPLOAD_MAX_BYTES = 1_000_000_000
 HARD_AD_UPLOAD_MAX_TTL_SECONDS = 5 * 60
 HARD_AD_UPLOAD_CLOCK_SKEW_SECONDS = 30
@@ -67,65 +69,68 @@ def _ticket_secret() -> bytes:
     return secret.encode("utf-8")
 
 
-def verify_hard_ad_upload_ticket(
+def _verify_upload_ticket(
     authorization: str,
     *,
     request_origin: str,
     content_type: str,
     content_length: int | None,
     now_epoch: int | None = None,
+    expected_scope: str = HARD_AD_UPLOAD_SCOPE,
+    label_required: bool = True,
+    noun: str = "Hard-ad",
 ) -> dict[str, Any]:
     prefix = "Bearer "
     if not str(authorization or "").startswith(prefix):
-        raise DirectUploadTicketError("Hard-ad upload authorization is missing.")
+        raise DirectUploadTicketError(f"{noun} upload authorization is missing.")
     token = str(authorization)[len(prefix):].strip()
     parts = token.split(".")
     if len(parts) != 2 or not parts[0] or not parts[1]:
-        raise DirectUploadTicketError("Hard-ad upload ticket is malformed.")
+        raise DirectUploadTicketError(f"{noun} upload ticket is malformed.")
     payload, supplied_signature = parts
     expected_signature = _base64url_encode(hmac.new(_ticket_secret(), payload.encode("ascii"), hashlib.sha256).digest())
     if not hmac.compare_digest(supplied_signature, expected_signature):
-        raise DirectUploadTicketError("Hard-ad upload ticket signature is invalid.")
+        raise DirectUploadTicketError(f"{noun} upload ticket signature is invalid.")
     try:
         claims = json.loads(_base64url_decode(payload).decode("utf-8"))
     except Exception as exc:
-        raise DirectUploadTicketError("Hard-ad upload ticket payload is invalid.") from exc
+        raise DirectUploadTicketError(f"{noun} upload ticket payload is invalid.") from exc
     if not isinstance(claims, dict):
-        raise DirectUploadTicketError("Hard-ad upload ticket payload is invalid.")
+        raise DirectUploadTicketError(f"{noun} upload ticket payload is invalid.")
     now = int(time.time() if now_epoch is None else now_epoch)
     try:
         expires = int(claims.get("exp"))
         file_bytes = int(claims.get("fileBytes"))
     except (TypeError, ValueError) as exc:
-        raise DirectUploadTicketError("Hard-ad upload ticket numbers are invalid.") from exc
-    if claims.get("v") != 1 or claims.get("scope") != HARD_AD_UPLOAD_SCOPE:
-        raise DirectUploadTicketError("Hard-ad upload ticket scope is invalid.")
+        raise DirectUploadTicketError(f"{noun} upload ticket numbers are invalid.") from exc
+    if claims.get("v") != 1 or claims.get("scope") != expected_scope:
+        raise DirectUploadTicketError(f"{noun} upload ticket scope is invalid.")
     if expires < now - HARD_AD_UPLOAD_CLOCK_SKEW_SECONDS:
-        raise DirectUploadTicketError("Hard-ad upload ticket has expired.")
+        raise DirectUploadTicketError(f"{noun} upload ticket has expired.")
     if expires > now + HARD_AD_UPLOAD_MAX_TTL_SECONDS + HARD_AD_UPLOAD_CLOCK_SKEW_SECONDS:
-        raise DirectUploadTicketError("Hard-ad upload ticket lifetime is invalid.")
+        raise DirectUploadTicketError(f"{noun} upload ticket lifetime is invalid.")
     jti = str(claims.get("jti") or "")
     if not re.fullmatch(r"[a-f0-9]{32}", jti):
-        raise DirectUploadTicketError("Hard-ad upload ticket id is invalid.")
+        raise DirectUploadTicketError(f"{noun} upload ticket id is invalid.")
     origin = _normalized_origin(str(claims.get("origin") or ""))
     if not origin or origin != _normalized_origin(request_origin):
-        raise DirectUploadTicketError("Hard-ad upload origin is invalid.")
+        raise DirectUploadTicketError(f"{noun} upload origin is invalid.")
     audience = _normalized_origin(str(claims.get("aud") or ""))
     expected_audience = _expected_audience()
     if not audience or not expected_audience or audience != expected_audience:
-        raise DirectUploadTicketError("Hard-ad upload audience is invalid.")
+        raise DirectUploadTicketError(f"{noun} upload audience is invalid.")
     if file_bytes <= 0 or file_bytes > HARD_AD_UPLOAD_MAX_BYTES:
-        raise DirectUploadTicketError("Hard-ad upload file size is invalid.")
+        raise DirectUploadTicketError(f"{noun} upload file size is invalid.")
     if content_length is None or content_length != file_bytes:
-        raise DirectUploadTicketError("Hard-ad upload Content-Length does not match the signed file size.")
+        raise DirectUploadTicketError(f"{noun} upload Content-Length does not match the signed file size.")
     signed_content_type = str(claims.get("contentType") or "application/octet-stream")
     if str(content_type or "").split(";", 1)[0].strip().lower() != signed_content_type.split(";", 1)[0].strip().lower():
-        raise DirectUploadTicketError("Hard-ad upload content type does not match the ticket.")
+        raise DirectUploadTicketError(f"{noun} upload content type does not match the ticket.")
     file_name = Path(str(claims.get("fileName") or "")).name
     if not file_name or len(file_name) > 180 or Path(file_name).suffix.lower() not in HARD_AD_UPLOAD_SUFFIXES:
-        raise DirectUploadTicketError("Hard-ad upload filename is invalid.")
+        raise DirectUploadTicketError(f"{noun} upload filename is invalid.")
     label = str(claims.get("label") or "").strip()
-    if not label or len(label) > 120:
+    if label_required and (not label or len(label) > 120):
         raise DirectUploadTicketError("Hard-ad upload name is invalid.")
     claims["fileName"] = file_name
     claims["label"] = label
@@ -136,3 +141,40 @@ def verify_hard_ad_upload_ticket(
     claims["origin"] = origin
     claims["aud"] = audience
     return claims
+
+
+def verify_hard_ad_upload_ticket(
+    authorization: str,
+    *,
+    request_origin: str,
+    content_type: str,
+    content_length: int | None,
+    now_epoch: int | None = None,
+) -> dict[str, Any]:
+    return _verify_upload_ticket(
+        authorization,
+        request_origin=request_origin,
+        content_type=content_type,
+        content_length=content_length,
+        now_epoch=now_epoch,
+    )
+
+
+def verify_source_upload_ticket(
+    authorization: str,
+    *,
+    request_origin: str,
+    content_type: str,
+    content_length: int | None,
+    now_epoch: int | None = None,
+) -> dict[str, Any]:
+    return _verify_upload_ticket(
+        authorization,
+        request_origin=request_origin,
+        content_type=content_type,
+        content_length=content_length,
+        now_epoch=now_epoch,
+        expected_scope=SOURCE_UPLOAD_SCOPE,
+        label_required=False,
+        noun="Source",
+    )

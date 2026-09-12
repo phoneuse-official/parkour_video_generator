@@ -113,6 +113,44 @@ describe("video worker API URLs", () => {
     }
   });
 
+  it("uploads browser source videos directly to the VPS with a signed ticket", async () => {
+    const originalFetch = globalThis.fetch;
+    const originalWindow = globalThis.window;
+    const file = new File(["source-video-bytes"], "source.mp4", { type: "video/mp4" });
+    const calls: Array<{ url: string; init?: RequestInit }> = [];
+    Object.defineProperty(globalThis, "window", { configurable: true, value: {} });
+    globalThis.fetch = (async (input, init) => {
+      calls.push({ url: String(input), init });
+      if (calls.length === 1) {
+        return Response.json({
+          ok: true,
+          uploadUrl: "https://video.example/api/direct-upload/source",
+          token: "source-ticket",
+          expiresAt: "2026-09-12T00:00:00Z",
+        });
+      }
+      return Response.json({ inputType: "upload", inputValue: "source.mp4", sourceVideos: [{ id: "upload_1" }] });
+    }) as typeof fetch;
+    try {
+      const result = await videoWorkerApi.uploadVideo(file) as { inputType?: string };
+      assert.equal(result.inputType, "upload");
+      assert.equal(calls[0]?.url, "/api/uploads/source-ticket");
+      assert.deepEqual(JSON.parse(String(calls[0]?.init?.body)), {
+        fileName: "source.mp4",
+        contentType: "video/mp4",
+        fileBytes: file.size,
+      });
+      assert.equal(calls[1]?.url, "https://video.example/api/direct-upload/source");
+      assert.equal(calls[1]?.init?.method, "PUT");
+      assert.equal(calls[1]?.init?.body, file);
+      assert.equal(new Headers(calls[1]?.init?.headers).get("Authorization"), "Bearer source-ticket");
+      assert.equal(calls[1]?.init?.credentials, "omit");
+    } finally {
+      globalThis.fetch = originalFetch;
+      Object.defineProperty(globalThis, "window", { configurable: true, value: originalWindow });
+    }
+  });
+
   it("falls back to local upload when the worker returns a legacy plain 500", async () => {
     const originalFetch = globalThis.fetch;
     const calls: string[] = [];

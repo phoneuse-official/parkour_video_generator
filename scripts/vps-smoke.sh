@@ -663,6 +663,23 @@ if [ -n "$PUB" ]; then
     c=$(code -H "Origin: $UPLOAD_ORIGIN" "$PUB/api/direct-upload/hard-ad")
     [ "$c" = "405" ] && ok "hard-ad direct endpoint is PUT-only -> 405" \
                      || bad "hard-ad direct endpoint GET -> $c (expected 405)"
+    c=$(code -X OPTIONS \
+      -H "Origin: $UPLOAD_ORIGIN" \
+      -H 'Access-Control-Request-Method: PUT' \
+      -H 'Access-Control-Request-Headers: authorization,content-type' \
+      "$PUB/api/direct-upload/source")
+    [ "$c" = "204" ] && ok "source direct upload CORS preflight -> 204" \
+                     || bad "source direct upload CORS preflight -> $c (expected 204)"
+    c=$(code -X PUT \
+      -H "Origin: $UPLOAD_ORIGIN" \
+      -H 'Content-Type: video/mp4' \
+      --data-binary 'x' \
+      "$PUB/api/direct-upload/source")
+    [ "$c" = "401" ] && ok "source direct PUT requires signed bearer ticket -> 401" \
+                     || bad "source direct PUT without ticket -> $c (expected 401)"
+    c=$(code -H "Origin: $UPLOAD_ORIGIN" "$PUB/api/direct-upload/source")
+    [ "$c" = "405" ] && ok "source direct endpoint is PUT-only -> 405" \
+                     || bad "source direct endpoint GET -> $c (expected 405)"
   else
     bad "hard-ad direct-upload CORS origin unavailable"
   fi

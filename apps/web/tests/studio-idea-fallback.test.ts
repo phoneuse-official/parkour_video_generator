@@ -57,6 +57,19 @@ describe("Create idea Studio fallback", () => {
     assert.doesNotMatch(script, /Comment FREEZE|interviewpeter20/i);
   });
 
+  it("never adds a product or CTA when the idea explicitly requests no advertising", () => {
+    const script = expandCreateIdeaToStudioScript({
+      idea: "Explain binary search clearly. No advertisement or product promotion.",
+      companyName: "InterviewCoder",
+      ctaText: "Comment SEARCH below. Try InterviewCoder.",
+      scriptMode: "technical_explainer",
+    });
+
+    assert.equal(script.split("\n").length, 9);
+    assert.doesNotMatch(script, /InterviewCoder|Comment SEARCH|Try InterviewCoder/i);
+    assert.match(script, /timer|screen share|explain/i);
+  });
+
   it("expands InterviewCoder tool/resource mode into a resource-first structure", () => {
     const script = expandCreateIdeaToStudioScript({
       idea: "free GitHub repo for coding interview patterns",

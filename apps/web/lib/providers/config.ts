@@ -3,11 +3,12 @@ export type ProviderConfig = {
   keys: string[];
   keyMode?: "any" | "all";
   required?: boolean;
-  probe?: "openai" | "apify";
+  probe?: "openai" | "apify" | "heytoken";
 };
 
 export const providerConfigs: ProviderConfig[] = [
   { name: "OpenAI", keys: ["OPENAI_API_KEY", "VECTORENGINE_API_KEY"], required: true, probe: "openai" },
+  { name: "Gemini video", keys: ["HEYTOKEN_API_KEY"], required: true, probe: "heytoken" },
   { name: "Anthropic", keys: ["ANTHROPIC_API_KEY"] },
   { name: "Fish", keys: ["FISH_AUDIO_API_KEY", "FISH_API_KEY"] },
   { name: "ElevenLabs", keys: ["ELEVENLABS_API_KEY"] },

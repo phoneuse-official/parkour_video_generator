@@ -27,6 +27,7 @@ SECRET = "hard-ad-upload-test-secret-that-is-long-enough"
 APP_ORIGIN = "https://app.example"
 VPS_ORIGIN = "https://video.example"
 DIRECT_PATH = "/api/direct-upload/hard-ad"
+SOURCE_DIRECT_PATH = "/api/direct-upload/source"
 
 
 def _base64url(value: bytes) -> str:
@@ -266,6 +267,53 @@ class HardAdDirectUploadTests(unittest.TestCase):
         self.assertEqual(files, [])
         create.assert_not_called()
 
+    def test_source_ticket_streams_a_large_source_without_multipart(self) -> None:
+        body = b"raw-source-video"
+        token = _ticket(
+            body,
+            scope="source-upload",
+            fileName="source.mp4",
+            label=None,
+            brand=None,
+            variant=None,
+        )
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            uploads_dir = Path(tmp_dir)
+            with (
+                _env(),
+                mock.patch.dict(os.environ, {"SOURCE_UPLOAD_MIN_FREE_DISK_BYTES": "0"}),
+                mock.patch.object(worker_main, "UPLOADS_DIR", uploads_dir),
+                mock.patch.object(worker_main, "claim_direct_upload_ticket", return_value=True) as claim,
+                mock.patch.object(worker_main, "ffprobe_duration", return_value=12.4),
+            ):
+                response = self.client.put(
+                    SOURCE_DIRECT_PATH,
+                    content=body,
+                    headers={
+                        "Origin": APP_ORIGIN,
+                        "Authorization": f"Bearer {token}",
+                        "Content-Type": "video/mp4",
+                    },
+                )
+            saved_bytes = [
+                path.read_bytes()
+                for path in uploads_dir.iterdir()
+                if not path.name.endswith(".part")
+            ]
+
+        self.assertEqual(response.status_code, 200, response.text)
+        payload = response.json()
+        self.assertEqual(payload["inputType"], "upload")
+        self.assertEqual(payload["sourceVideos"][0]["durationLabel"], "00:12")
+        self.assertEqual(saved_bytes, [body])
+        claim.assert_called_once_with(
+            "a" * 32,
+            "source-upload",
+            mock.ANY,
+            now_epoch=mock.ANY,
+            file_bytes=len(body),
+        )
+
 
 class DirectUploadTicketClaimTests(unittest.TestCase):
     def test_sqlite_claim_is_atomic_and_single_use(self) -> None:
@@ -317,6 +365,38 @@ class DirectUploadTicketClaimTests(unittest.TestCase):
                         now + 300,
                         now_epoch=now,
                         file_bytes=60,
+                    )
+
+    def test_source_uploads_have_an_independent_daily_quota(self) -> None:
+        now = int(time.time())
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            runtime_dir = Path(tmp_dir)
+            db_path = runtime_dir / "worker.sqlite"
+            with (
+                mock.patch.object(worker_db, "RUNTIME_DIR", runtime_dir),
+                mock.patch.object(worker_db, "DB_PATH", db_path),
+                mock.patch.dict(
+                    os.environ,
+                    {
+                        "HARD_AD_UPLOAD_MAX_DAILY_ATTEMPTS": "1",
+                        "SOURCE_UPLOAD_MAX_DAILY_ATTEMPTS": "1",
+                    },
+                ),
+            ):
+                worker_db.init_db()
+                self.assertTrue(
+                    worker_db.claim_direct_upload_ticket(
+                        "e" * 32, "hard-ad-upload", now + 300, now_epoch=now
+                    )
+                )
+                self.assertTrue(
+                    worker_db.claim_direct_upload_ticket(
+                        "f" * 32, "source-upload", now + 300, now_epoch=now
+                    )
+                )
+                with self.assertRaises(worker_db.DirectUploadQuotaError):
+                    worker_db.claim_direct_upload_ticket(
+                        "0" * 32, "source-upload", now + 300, now_epoch=now
                     )
 
 

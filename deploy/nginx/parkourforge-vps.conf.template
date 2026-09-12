@@ -171,6 +171,40 @@ server {
         proxy_set_header X-ParkourForge-Operator-Name "";
     }
 
+    location = /api/direct-upload/source {
+        set $parkourforge_deploy_gate 0;
+        if (-f /opt/parkourforge-deploy-lock/write-gate) { set $parkourforge_deploy_gate 1; }
+        if (-f /opt/parkourforge-deploy-lock/transaction-active) { set $parkourforge_deploy_gate 1; }
+        if (-f /opt/parkourforge-deploy-lock/recovery-required) { set $parkourforge_deploy_gate 1; }
+        if (-f /opt/parkourforge-deploy-lock/activation-committed) { set $parkourforge_deploy_gate 1; }
+        if ($parkourforge_deploy_probe_local = 1) { set $parkourforge_deploy_gate 0; }
+        if ($parkourforge_deploy_gate = 1) { return 503; }
+
+        client_max_body_size 1000m;
+        client_body_timeout 3600s;
+        limit_req zone=parkourforge_upload_rate burst=5 nodelay;
+        limit_req_status 429;
+        limit_conn parkourforge_upload 2;
+        limit_conn_status 429;
+        proxy_pass http://127.0.0.1:8789;
+        proxy_http_version 1.1;
+        proxy_request_buffering off;
+        proxy_buffering off;
+        proxy_read_timeout 3600s;
+        proxy_send_timeout 3600s;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Host $host;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header Authorization $http_authorization;
+        proxy_set_header X-Worker-Token "";
+        proxy_set_header X-ParkourForge-Worker-Proxy-Token "";
+        proxy_set_header X-Middleware-Subrequest "";
+        proxy_set_header X-ParkourForge-Operator-Email "";
+        proxy_set_header X-ParkourForge-Operator-Name "";
+    }
+
     location = /api/auth/login {
         set $parkourforge_deploy_gate 0;
         if (-f /opt/parkourforge-deploy-lock/write-gate) { set $parkourforge_deploy_gate 1; }

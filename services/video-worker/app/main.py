@@ -124,7 +124,10 @@ from .direct_upload import (
     DirectUploadTicketError,
     HARD_AD_DIRECT_UPLOAD_PATH,
     HARD_AD_UPLOAD_SCOPE,
+    SOURCE_DIRECT_UPLOAD_PATH,
+    SOURCE_UPLOAD_SCOPE,
     verify_hard_ad_upload_ticket,
+    verify_source_upload_ticket,
 )
 from .hard_ads import (
     append_hard_ad_to_video,
@@ -992,11 +995,13 @@ app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 
 @app.middleware("http")
 async def video_worker_access_middleware(request, call_next):
-    if request.url.path == HARD_AD_DIRECT_UPLOAD_PATH:
+    if request.url.path in {HARD_AD_DIRECT_UPLOAD_PATH, SOURCE_DIRECT_UPLOAD_PATH}:
+        source_upload = request.url.path == SOURCE_DIRECT_UPLOAD_PATH
+        upload_label = "Source" if source_upload else "Hard-ad"
         origin = _direct_upload_allowed_origin(request.headers.get("origin"))
         if not origin:
             return JSONResponse(
-                {"error": "Hard-ad direct upload origin is not allowed."},
+                {"error": f"{upload_label} direct upload origin is not allowed."},
                 status_code=403,
                 headers={"Cache-Control": "no-store", "Vary": "Origin"},
             )
@@ -1012,7 +1017,7 @@ async def video_worker_access_middleware(request, call_next):
                 {"authorization", "content-type"}
             ):
                 return JSONResponse(
-                    {"error": "Hard-ad direct upload preflight is invalid."},
+                    {"error": f"{upload_label} direct upload preflight is invalid."},
                     status_code=403,
                     headers=_direct_upload_cors_headers(origin),
                 )
@@ -1020,7 +1025,7 @@ async def video_worker_access_middleware(request, call_next):
 
         if request.method.upper() != "PUT":
             return JSONResponse(
-                {"error": "Hard-ad direct upload requires PUT."},
+                {"error": f"{upload_label} direct upload requires PUT."},
                 status_code=405,
                 headers={**_direct_upload_cors_headers(origin), "Allow": "PUT, OPTIONS"},
             )
@@ -1031,7 +1036,8 @@ async def video_worker_access_middleware(request, call_next):
         except (TypeError, ValueError):
             content_length = None
         try:
-            claims = verify_hard_ad_upload_ticket(
+            verify_ticket = verify_source_upload_ticket if source_upload else verify_hard_ad_upload_ticket
+            claims = verify_ticket(
                 request.headers.get("authorization", ""),
                 request_origin=origin,
                 content_type=request.headers.get("content-type", ""),
@@ -1045,41 +1051,45 @@ async def video_worker_access_middleware(request, call_next):
             )
 
         required_bytes = int(claims["fileBytes"])
-        HARD_ADS_DIR.mkdir(parents=True, exist_ok=True)
+        upload_dir = UPLOADS_DIR if source_upload else HARD_ADS_DIR
+        upload_dir.mkdir(parents=True, exist_ok=True)
         disk_reserve_bytes = _env_int(
-            "HARD_AD_UPLOAD_MIN_FREE_DISK_BYTES",
+            "SOURCE_UPLOAD_MIN_FREE_DISK_BYTES" if source_upload else "HARD_AD_UPLOAD_MIN_FREE_DISK_BYTES",
             10_000_000_000,
             0,
             1_000_000_000_000,
         )
-        if int(shutil.disk_usage(HARD_ADS_DIR).free) < required_bytes + disk_reserve_bytes:
+        if int(shutil.disk_usage(upload_dir).free) < required_bytes + disk_reserve_bytes:
             return JSONResponse(
-                {"error": "Hard-ad upload is unavailable because the video server disk reserve is low."},
+                {"error": f"{upload_label} upload is unavailable because the video server disk reserve is low."},
                 status_code=507,
                 headers=_direct_upload_cors_headers(origin),
             )
         try:
             claimed = claim_direct_upload_ticket(
                 str(claims["jti"]),
-                HARD_AD_UPLOAD_SCOPE,
+                SOURCE_UPLOAD_SCOPE if source_upload else HARD_AD_UPLOAD_SCOPE,
                 int(claims["exp"]),
                 now_epoch=int(time.time()),
                 file_bytes=required_bytes,
             )
         except DirectUploadQuotaError:
             return JSONResponse(
-                {"error": "The daily hard-ad upload safety quota has been reached."},
+                {"error": f"The daily {upload_label.lower()} upload safety quota has been reached."},
                 status_code=429,
                 headers={**_direct_upload_cors_headers(origin), "Retry-After": "3600"},
             )
         if not claimed:
             return JSONResponse(
-                {"error": "Hard-ad upload ticket has already been used."},
+                {"error": f"{upload_label} upload ticket has already been used."},
                 status_code=409,
                 headers=_direct_upload_cors_headers(origin),
             )
 
-        request.state.hard_ad_upload_claims = claims
+        if source_upload:
+            request.state.source_upload_claims = claims
+        else:
+            request.state.hard_ad_upload_claims = claims
         response = await call_next(request)
         for name, value in _direct_upload_cors_headers(origin).items():
             response.headers[name] = value
@@ -1453,10 +1463,10 @@ def _remix_preflight_payload(request: JobCreateRequest) -> dict[str, Any]:
         ),
         _preflight_check(
             "provider-env",
-            "Gemini provider",
+            "Gemini configuration",
             bool(provider_base and provider_key),
             True,
-            "HEYTOKEN provider settings are loaded from the root env."
+            "Gemini API settings are configured; live quota is shown in Settings and checked when generation starts."
             if bool(provider_base and provider_key)
             else "HEYTOKEN_API_BASE and HEYTOKEN_API_KEY are missing from the root .env.local.",
         ),
@@ -2189,6 +2199,72 @@ async def direct_upload_hard_ad(request: Request) -> dict[str, Any]:
         raise HTTPException(status_code=507, detail="Hard-ad upload could not be stored.") from exc
     except Exception as exc:
         raise HTTPException(status_code=500, detail="Hard-ad upload failed while processing the video.") from exc
+    finally:
+        try:
+            staged_path.unlink(missing_ok=True)
+        except Exception:
+            pass
+
+
+@app.put(SOURCE_DIRECT_UPLOAD_PATH)
+async def direct_upload_source(request: Request) -> dict[str, Any]:
+    claims = getattr(request.state, "source_upload_claims", None)
+    if not isinstance(claims, dict):
+        raise HTTPException(status_code=401, detail="Source upload ticket was not verified.")
+
+    original_name = str(claims.get("fileName") or "")
+    suffix = _source_upload_suffix(original_name)
+    expected_bytes = int(claims.get("fileBytes") or 0)
+    if expected_bytes <= 0 or expected_bytes > HARD_AD_UPLOAD_MAX_BYTES:
+        raise HTTPException(status_code=400, detail="Source upload size is invalid.")
+
+    UPLOADS_DIR.mkdir(parents=True, exist_ok=True)
+    target_name = f"upload_{uuid.uuid4().hex[:8]}{suffix}"
+    target_path = UPLOADS_DIR / target_name
+    staged_path = UPLOADS_DIR / f".direct-upload-{claims['jti']}{suffix}.part"
+    total = 0
+    try:
+        with staged_path.open("xb") as output:
+            async for chunk in request.stream():
+                if not chunk:
+                    continue
+                total += len(chunk)
+                if total > expected_bytes or total > HARD_AD_UPLOAD_MAX_BYTES:
+                    raise HTTPException(status_code=413, detail="Uploaded source video is too large.")
+                output.write(chunk)
+            output.flush()
+            os.fsync(output.fileno())
+        if total != expected_bytes:
+            raise HTTPException(status_code=400, detail="Uploaded source video size does not match its ticket.")
+        try:
+            duration_sec = ffprobe_duration(str(staged_path))
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail="Upload a valid source video file.") from exc
+        staged_path.replace(target_path)
+        label = "Uploaded file"
+        if duration_sec > 0:
+            rounded = max(0, round(duration_sec))
+            label = f"{str(rounded // 60).zfill(2)}:{str(rounded % 60).zfill(2)}"
+        source_video = {
+            "id": f"upload_video_{uuid.uuid4().hex[:8]}",
+            "title": Path(original_name or "upload.mp4").stem,
+            "durationLabel": label,
+            "publishedAt": "Local upload",
+            "sourceType": "upload",
+            "sourceLabel": "Local file",
+            "posterSeed": target_name,
+            "posterUrl": None,
+            "previewUrl": f"/api/uploads/{target_name}",
+            "sourceRef": f"upload:{target_name}",
+            "selected": True,
+        }
+        return {"inputType": "upload", "inputValue": original_name, "sourceVideos": [source_video]}
+    except HTTPException:
+        raise
+    except OSError as exc:
+        raise HTTPException(status_code=507, detail="Source upload could not be stored.") from exc
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail="Source upload failed while processing the video.") from exc
     finally:
         try:
             staged_path.unlink(missing_ok=True)

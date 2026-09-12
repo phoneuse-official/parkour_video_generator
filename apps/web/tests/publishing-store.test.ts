@@ -36,6 +36,13 @@ function artifact(id: string, readyToPost = true) {
 }
 
 describe("publishing ledger", () => {
+  it("drops meaningless stop-word hashtags", () => {
+    assert.deepEqual(
+      publishing.normalizePublishingHashtags(["#The", "#the", "#How", "#CodingInterview"]),
+      ["#codinginterview"],
+    );
+  });
+
   it("assigns only strict QA-pass artifacts to matching active accounts", () => {
     artifact("production:ready");
     artifact("production:repair", false);

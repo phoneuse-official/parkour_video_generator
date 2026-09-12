@@ -1274,6 +1274,76 @@ class RemixSourceAdmissibilityPipelineTests(unittest.TestCase):
             self.assertEqual(rows[2.0]["action"], "full_green")
             self.assertEqual(payload["source_admissibility"]["autoSeededGeometryRows"], 1)
 
+    def test_subtractive_repair_preserves_strict_full_frame_source_proof(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir)
+            source = root / "source.mp4"
+            source.write_bytes(b"bound-source")
+            report_dir = root / "source_admissibility"
+            report_dir.mkdir()
+            full = {"shape": "rect", "x": 0.0, "y": 0.0, "w": 1.0, "h": 1.0}
+            (report_dir / "source_admissibility.json").write_text(
+                json.dumps(
+                    complete_admission_report({
+                        "contractVersion": REMIX_SOURCE_ADMISSIBILITY_CONTRACT_VERSION,
+                        "admissible": True,
+                        "confidence": 100,
+                        "sourceSha256": pipeline._sha256_file(source),
+                        "sourceBytes": source.stat().st_size,
+                        "contentEndSec": 30.0,
+                        "requiredCleanBrollSec": 4.5,
+                        "cleanSegments": [{"start": 0.0, "end": 30.0}],
+                        "blockingReasons": [],
+                        "segmentEvidence": [
+                            {
+                                "start": 0.0,
+                                "end": 30.0,
+                                "content": "Standalone abstract source animation",
+                                "intrinsicContent": "Every pixel belongs to the source animation",
+                                "excludedTemplateLayers": [],
+                                "watermarkCheck": "No recurring watermark is visible",
+                                "geometryConfidence": 100,
+                                "autoGeometryReady": True,
+                                "regionsKeyframes": [
+                                    {"t": 0.0, "regionsNorm": [full], "contentBoundaryEvidence": "full frame start"},
+                                    {"t": 29.999, "regionsNorm": [full], "contentBoundaryEvidence": "full frame end"},
+                                ],
+                            }
+                        ],
+                    })
+                ),
+                encoding="utf-8",
+            )
+            plan = root / "plan.json"
+            plan.write_text(
+                json.dumps({
+                    "frames": [
+                        {"time_sec": 0.0, "action": "full_green", "regions_norm": []},
+                        {"time_sec": 30.0, "action": "full_green", "regions_norm": []},
+                    ]
+                }),
+                encoding="utf-8",
+            )
+
+            pipeline.constrain_case_plan_to_admitted_source_segments(
+                plan,
+                work_dir=root,
+                source_path=source,
+                hard_ad_start_sec=None,
+                inset_admitted_regions=False,
+                enforce_required_duration=False,
+            )
+
+            payload = json.loads(plan.read_text(encoding="utf-8"))
+            rows = {float(row["time_sec"]): row for row in payload["frames"]}
+            self.assertEqual(rows[0.0]["action"], "keep_regions")
+            self.assertEqual(rows[0.0]["regions_norm"], [full])
+            self.assertEqual(
+                rows[0.0]["source_admissibility_geometry_source"],
+                "provider_full_frame",
+            )
+            self.assertEqual(payload["source_admissibility"]["retainedCleanBrollSec"], 30.0)
+
     def test_qa_waives_only_missing_material_fully_outside_admitted_segments(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             plan = Path(tmp_dir) / "plan.json"

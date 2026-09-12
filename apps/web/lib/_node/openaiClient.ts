@@ -707,16 +707,19 @@ function sanitizeProviderError(body: string): string {
     .slice(0, 260);
 }
 
-function isCredentialFailure(status: number, body: string): boolean {
+export function isOpenAICredentialFailure(status: number, body: string): boolean {
   return (
-    status === 401 &&
-    /\b(incorrect api key|invalid_api_key|invalid api key|unauthorized)\b/i.test(body)
+    (status === 401 || status === 403) &&
+    /\b(incorrect api key|invalid_api_key|invalid api key|invalid token|unauthorized)\b/i.test(body)
+  ) || (
+    status === 429 &&
+    /\b(?:used\s+)?invalid tokens?\b.{0,80}\b(?:multiple times|wait|cooldown)\b/i.test(body)
   );
 }
 
 function isProviderUnavailableFailure(status: number, body: string): boolean {
   return (
-    isCredentialFailure(status, body) ||
+    isOpenAICredentialFailure(status, body) ||
     /\bno available channel for model\b/i.test(body)
   );
 }
@@ -776,7 +779,7 @@ function rememberProviderUnavailable(
     reason,
   };
 
-  if (isCredentialFailure(status, body)) {
+  if (isOpenAICredentialFailure(status, body)) {
     const wasAvailable =
       !unavailableCredentials || unavailableCredentials.until <= Date.now();
     unavailableCredentials = record;

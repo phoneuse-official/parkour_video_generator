@@ -1335,9 +1335,13 @@ export async function POST(req: Request) {
   const renderScope = parseRenderScope(body);
   const inputPropsPath = getGeneratedPropsPath(company.id, variantId);
   const outputPath = getGeneratedRenderPath(company.id, variantId, renderScope);
+  // The render runs on the same VPS as Next. A proxied request may arrive with
+  // an externally-forced https scheme while its rewritten host is localhost;
+  // using that origin makes Chromium request https://localhost:3000 from a
+  // plain-HTTP listener and fail with EPROTO. Keep renderer asset reads local.
   const renderAssetOrigin = (
     process.env.RENDER_ASSET_BASE_URL?.trim() ||
-    new URL(req.url).origin
+    `http://127.0.0.1:${process.env.PORT?.trim() || "3000"}`
   ).replace(/\/+$/, "");
 
   let inputPropsStats;

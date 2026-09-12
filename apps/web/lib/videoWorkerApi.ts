@@ -43,6 +43,8 @@ type HardAdUploadTicket = {
   expiresAt: string;
 };
 
+type SourceUploadTicket = HardAdUploadTicket;
+
 type RemixSourceCatalogResponse = {
   ok: boolean;
   sources: unknown[];
@@ -304,6 +306,30 @@ export const videoWorkerApi = {
       body: JSON.stringify({ value }),
     }),
   uploadVideo: async (file: File) => {
+    if (typeof window !== "undefined") {
+      const ticket = await localJsonRequest<SourceUploadTicket>("/api/uploads/source-ticket", {
+        method: "POST",
+        body: JSON.stringify({
+          fileName: file.name,
+          contentType: file.type || "application/octet-stream",
+          fileBytes: file.size,
+        }),
+      });
+      const response = await fetch(ticket.uploadUrl, {
+        method: "PUT",
+        headers: {
+          Authorization: `Bearer ${ticket.token}`,
+          "Content-Type": file.type || "application/octet-stream",
+        },
+        body: file,
+        credentials: "omit",
+      });
+      const payload = await readResponseBody(response);
+      if (!response.ok) {
+        throw new Error(responseErrorMessage(payload, response.status, "Source upload failed"));
+      }
+      return payload;
+    }
     try {
       return await uploadFileTo(
         buildVideoWorkerUrl("/api/intake/upload"),

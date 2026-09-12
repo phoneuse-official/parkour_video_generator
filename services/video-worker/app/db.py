@@ -440,9 +440,14 @@ def claim_direct_upload_ticket(
     if not clean_jti or not clean_scope or int(expires_at) < int(now_epoch):
         return False
     upload_bytes = max(1, int(file_bytes))
-    max_daily_attempts = _env_int("HARD_AD_UPLOAD_MAX_DAILY_ATTEMPTS", 10, 1, 1000)
+    quota_prefix = "SOURCE_UPLOAD" if clean_scope == "source-upload" else "HARD_AD_UPLOAD"
+    default_daily_attempts = 1_000 if clean_scope == "source-upload" else 10
+    default_daily_bytes = 100_000_000_000 if clean_scope == "source-upload" else 2_000_000_000
+    max_daily_attempts = _env_int(
+        f"{quota_prefix}_MAX_DAILY_ATTEMPTS", default_daily_attempts, 1, 100_000
+    )
     max_daily_bytes = _env_int(
-        "HARD_AD_UPLOAD_MAX_DAILY_BYTES", 2_000_000_000, 1, 100_000_000_000
+        f"{quota_prefix}_MAX_DAILY_BYTES", default_daily_bytes, 1, 1_000_000_000_000
     )
     day_start = datetime.fromtimestamp(int(now_epoch), timezone.utc).replace(
         hour=0, minute=0, second=0, microsecond=0
@@ -454,15 +459,15 @@ def claim_direct_upload_ticket(
             """
             SELECT COUNT(*) AS attempts, COALESCE(SUM(file_bytes), 0) AS bytes
             FROM direct_upload_tickets
-            WHERE claimed_at >= ?
+            WHERE claimed_at >= ? AND scope = ?
             """,
-            (day_start,),
+            (day_start, clean_scope),
         ).fetchone()
         if (
             int(usage["attempts"] or 0) >= max_daily_attempts
             or int(usage["bytes"] or 0) + upload_bytes > max_daily_bytes
         ):
-            raise DirectUploadQuotaError("Daily hard-ad upload safety quota is exhausted.")
+            raise DirectUploadQuotaError(f"Daily {clean_scope} safety quota is exhausted.")
         try:
             conn.execute(
                 """

@@ -4741,6 +4741,13 @@ def constrain_case_plan_to_admitted_source_segments(
     exact_verified_memory = (
         str(admission.get("learningMode") or "") == "exact_source_verified"
     )
+    try:
+        admission_confidence = int(admission.get("confidence") or 0)
+        admission_content_end = float(admission.get("contentEndSec") or 0.0)
+    except (TypeError, ValueError):
+        admission_confidence = 0
+        admission_content_end = 0.0
+    admission_has_no_blockers = not list(admission.get("blockingReasons") or [])
     for item in list(admission.get("segmentEvidence") or []):
         if not isinstance(item, dict):
             continue
@@ -4762,11 +4769,52 @@ def constrain_case_plan_to_admitted_source_segments(
             for clean_start, clean_end in segments
         ):
             continue
+        raw_keyframes = [
+            keyframe
+            for keyframe in list(item.get("regionsKeyframes") or [])
+            if isinstance(keyframe, dict)
+        ]
+        normalized_keyframe_regions = [
+            [
+                normalized
+                for region in list(keyframe.get("regionsNorm") or [])
+                if (normalized := normalize_source_geometry_region(region)) is not None
+            ]
+            for keyframe in raw_keyframes
+        ]
+        full_frame_keyframes = bool(raw_keyframes) and all(
+            len(regions) == 1
+            and str(regions[0].get("shape") or "rect") == "rect"
+            and float(regions[0].get("x") or 0.0) <= 0.001
+            and float(regions[0].get("y") or 0.0) <= 0.001
+            and float(regions[0].get("w") or 0.0) >= 0.999
+            and float(regions[0].get("h") or 0.0) >= 0.999
+            for regions in normalized_keyframe_regions
+        )
+        anchored_full_frame = (
+            full_frame_keyframes
+            and abs(float(raw_keyframes[0].get("t") or start) - start) <= 0.051
+            and abs(float(raw_keyframes[-1].get("t") or end) - end) <= 0.051
+            and start <= 0.051
+            and end >= admission_content_end - 0.051
+            and admission_content_end > 0.0
+            and admission_confidence >= 95
+            and confidence >= 95
+            and admission_has_no_blockers
+            and not list(item.get("excludedTemplateLayers") or [])
+            and bool(str(item.get("content") or "").strip())
+            and bool(str(item.get("intrinsicContent") or "").strip())
+            and re.search(
+                r"\b(?:not applicable|none|no)\b",
+                str(item.get("watermarkCheck") or ""),
+                re.IGNORECASE,
+            ) is not None
+        )
         geometry_source = (
             "operator_verified"
             if exact_verified_memory
             and str(item.get("geometrySource") or "") == "operator_verified"
-            else "provider"
+            else "provider_full_frame" if anchored_full_frame else "provider"
         )
         keyframes: list[dict[str, Any]] = []
         for keyframe in list(item.get("regionsKeyframes") or []):
@@ -4815,7 +4863,11 @@ def constrain_case_plan_to_admitted_source_segments(
     # subtractive QA/repair passes deliberately call with insetting disabled;
     # never resurrect a crop that one of those passes removed.
     if not inset_admitted_regions:
-        admission_geometry = []
+        admission_geometry = [
+            item
+            for item in admission_geometry
+            if item.get("source") in {"operator_verified", "provider_full_frame"}
+        ]
     rows = [row for row in list(payload.get("frames") or []) if isinstance(row, dict)]
     if not segments or not rows:
         return 0
@@ -4915,7 +4967,7 @@ def constrain_case_plan_to_admitted_source_segments(
         ):
             rows_by_time[start_key] = admitted_start_row(start, end)
         for geometry in geometry_for_segment(start, end):
-            authoritative = geometry.get("source") == "operator_verified"
+            authoritative = geometry.get("source") in {"operator_verified", "provider_full_frame"}
             for seeded in list(geometry.get("keyframes") or []):
                 seed_key = round(float(seeded.get("time_sec") or start), 3)
                 current = rows_by_time.get(seed_key)
@@ -4970,7 +5022,7 @@ def constrain_case_plan_to_admitted_source_segments(
                 continue
             if not inset_admitted_regions:
                 continue
-            if row.get("source_admissibility_geometry_source") == "operator_verified":
+            if row.get("source_admissibility_geometry_source") in {"operator_verified", "provider_full_frame"}:
                 # The stored rectangle is the exact pixel geometry that the
                 # operator saw and the fresh QA approved. Applying another 1%
                 # inset would execute different pixels than the proof.

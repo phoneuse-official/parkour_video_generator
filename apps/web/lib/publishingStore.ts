@@ -1135,10 +1135,15 @@ export function normalizePublishingCaption(value: string): string {
 }
 
 export function normalizePublishingHashtags(values: string[]): string[] {
+  const stopwords = new Set([
+    "a", "an", "and", "are", "as", "at", "be", "by", "for", "from", "has", "have",
+    "how", "in", "is", "it", "of", "on", "or", "that", "the", "this", "to", "was",
+    "what", "when", "where", "which", "who", "why", "will", "with", "you", "your",
+  ]);
   return Array.from(new Set(values.flatMap((value) => {
     const normalized = value.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}_#]/gu, "");
     const body = normalized.replace(/^#+/, "");
-    return body ? [`#${body}`] : [];
+    return body && !stopwords.has(body) ? [`#${body}`] : [];
   })));
 }
 
