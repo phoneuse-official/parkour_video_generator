@@ -1,4 +1,4 @@
-import { resolveOpenAIBaseUrl } from "@/lib/_node/openaiConfig";
+import { resolveOpenAIApiKeys, resolveOpenAIBaseUrl } from "@/lib/_node/openaiConfig";
 import { hasProviderConfig, providerConfigs, type ProviderConfig } from "@/lib/providers/config";
 
 export type ProviderHealthStatus = "healthy" | "configured" | "degraded" | "exhausted" | "missing" | "optional";
@@ -86,7 +86,7 @@ async function probeApify(config: ProviderConfig): Promise<ProviderHealthRow> {
 
 async function probeOpenAI(config: ProviderConfig): Promise<ProviderHealthRow> {
   const checkedAt = new Date().toISOString();
-  const key = process.env.OPENAI_API_KEY || process.env.VECTORENGINE_API_KEY || "";
+  const key = resolveOpenAIApiKeys(process.env)[0] || "";
   const baseUrl = resolveOpenAIBaseUrl(process.env).replace(/\/+$/, "");
   const model = process.env.PUBLISHING_ASSETS_TEXT_MODEL ||
     process.env.OPENAI_SCRIPT_MODEL ||

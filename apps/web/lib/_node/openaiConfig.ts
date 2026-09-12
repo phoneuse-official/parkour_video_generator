@@ -9,3 +9,19 @@ export function resolveOpenAIBaseUrl(env: EnvLike = process.env): string {
     env.VECTOR_ENGINE_BASE_URL?.trim();
   return (configured || OFFICIAL_OPENAI_API_BASE).replace(/\/+$/, "");
 }
+
+export function resolveOpenAIApiKeys(env: EnvLike = process.env): string[] {
+  const primary = env.OPENAI_API_KEY?.trim() || env.VECTORENGINE_API_KEY?.trim() || "";
+  const pool = (env.OPENAI_API_KEYS ?? "")
+    .split(",")
+    .map((key) => key.trim())
+    .filter(Boolean);
+  const rotationEnabled = /^(1|true|yes|on)$/i.test(env.OPENAI_KEY_ROTATION_ENABLED?.trim() ?? "");
+
+  // A stale pool used to silently override a freshly rotated primary key.
+  // Prefer the explicit primary unless an operator deliberately enables key
+  // rotation. Keep pool-only installations backward compatible.
+  if (primary && !rotationEnabled) return [primary];
+  if (pool.length > 0) return pool;
+  return primary ? [primary] : [];
+}

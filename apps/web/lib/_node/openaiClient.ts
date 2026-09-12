@@ -16,7 +16,7 @@ import os from "node:os";
 import path from "node:path";
 
 import { loadEnvFiles } from "@/lib/_node/loadEnv";
-import { resolveOpenAIBaseUrl } from "@/lib/_node/openaiConfig";
+import { resolveOpenAIApiKeys, resolveOpenAIBaseUrl } from "@/lib/_node/openaiConfig";
 import { resolveOpenAIUsageBudgetConfig } from "@/lib/_node/openaiUsageBudgetConfig";
 import { parseStructuredJsonText } from "@/lib/structuredOutput";
 
@@ -891,27 +891,17 @@ async function fetchWithRetry(
 
 let apiKeyRotationCursor = 0;
 
-/** Relay API keys. OPENAI_API_KEYS (comma-separated) enables a round-robin
- * pool — each call takes the next key, so retries naturally land on a
- * different relay token (and often a different upstream routing group),
- * which sidesteps a single sticky degraded upstream. Falls back to the
- * single OPENAI_API_KEY / VECTORENGINE_API_KEY. */
+/** Relay API keys. A configured primary is authoritative unless explicit
+ * rotation is enabled; this prevents stale pool entries from overriding a
+ * freshly rotated production credential. */
 function getOpenAIApiKey(): string {
-  const pool = (process.env.OPENAI_API_KEYS ?? "")
-    .split(",")
-    .map((key) => key.trim())
-    .filter(Boolean);
+  const pool = resolveOpenAIApiKeys(process.env);
   if (pool.length > 0) {
     const apiKey = pool[apiKeyRotationCursor % pool.length]!;
     apiKeyRotationCursor = (apiKeyRotationCursor + 1) % pool.length;
     return apiKey;
   }
-  const apiKey = process.env.OPENAI_API_KEY?.trim() || process.env.VECTORENGINE_API_KEY?.trim();
-  if (!apiKey) {
-    throw new Error("Missing OPENAI_API_KEY or VECTORENGINE_API_KEY in environment.");
-  }
-
-  return apiKey;
+  throw new Error("Missing OPENAI_API_KEY or VECTORENGINE_API_KEY in environment.");
 }
 
 function extractOutputText(payload: ResponseOutput): string {
