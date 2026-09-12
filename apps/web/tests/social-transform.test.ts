@@ -145,6 +145,36 @@ describe("social transform fast paths", () => {
     assert.equal(calls, 1);
     assert.equal(response.kind, "accepted");
     assert.doesNotMatch(response.variants[0]?.script ?? "", /InterviewCoder|comment|discount/i);
+    assert.equal(response.variants.every((variant) => variant.cta === ""), true);
+    assert.equal(response.variants.every((variant) => !variant.visualBeats.includes("CTA")), true);
     assert.match(response.variants[0]?.script ?? "", /cutting a sorted search space in half/i);
+  });
+
+  it("keeps the deterministic no-ad fallback free of CTA metadata", async () => {
+    const response = await transformSocialPost({
+      companyId: "interviewcoder",
+      source: "discovery",
+      scriptMode: "technical_explainer",
+      post: {
+        sourcePlatform: "web",
+        sourceUrl: "manual://create/idea/no-ad-fallback",
+        canonicalUrl: null,
+        authorName: "ParkourForge Create",
+        authorHeadline: null,
+        companyName: null,
+        postText: "Explain binary search. No advertisement or product promotion.",
+        postDate: null,
+        reactionCount: null,
+        commentCount: null,
+        shareCount: null,
+        media: [],
+        raw: { sourceKind: "idea" },
+      },
+    }, { createIdeaGenerator: null });
+
+    assert.equal(response.kind, "accepted");
+    assert.doesNotMatch(response.variants[0]?.script ?? "", /comment|dm|link|promotion|advertis|InterviewCoder/i);
+    assert.equal(response.variants.every((variant) => variant.cta === ""), true);
+    assert.equal(response.variants.every((variant) => !variant.visualBeats.includes("CTA")), true);
   });
 });

@@ -19,6 +19,7 @@ function compactIdea(value: string, maxLength = 220): string {
       /\b(?:no|without)\s+(?:soft[ -]?)?(?:advertis(?:ement|ing)?|ads?|promotion|promo|product placement|sponsor(?:ship)?)\b/gi,
       " ",
     )
+    .replace(/\b(?:and|or)\s+(?:product\s+)?(?:advertis(?:ement|ing)?|ads?|promotion|promo|sponsor(?:ship)?)\b/gi, " ")
     .replace(/不要(?:选)?软?广告|不要.*(?:广告|推广)|无广告|非广告/gi, " ")
     .replace(/\b(?:Peter|Stewie)\s*:/gi, " ")
     .replace(/\s+/g, " ")
@@ -335,10 +336,50 @@ export function expandCreateIdeaToStudioScript({
     return normalizedDialogue;
   }
 
+  const noAd = createIdeaExplicitlyDisablesAds(idea);
   const topic = compactIdea(idea);
   const brand = companyName.trim() || "the tool";
   const mode = scriptMode ?? "soft_ad_short";
-  const noAd = createIdeaExplicitlyDisablesAds(topic);
+
+  if (noAd) {
+    if (mode === "fix_tutorial") {
+      return [
+        `Stewie: Here is the practical fix for ${topic}.`,
+        "Peter: Good, because my current method is mostly panic followed by guessing.",
+        "Stewie: First, define the exact result you need before changing anything.",
+        "Peter: So I stop fixing five imaginary problems at once?",
+        "Stewie: Correct. Then change the smallest testable step and check what actually improved.",
+        "Peter: And if it still fails?",
+        "Stewie: Keep the evidence, undo the bad change, and test the next likely cause.",
+        "Peter: So the plan is observe, change one thing, and verify?",
+        "Stewie: Exactly. Small verified steps turn a vague problem into a solvable one.",
+      ].join("\n");
+    }
+    if (mode === "tool_or_resource") {
+      return [
+        `Stewie: Use one focused resource to understand ${topic}.`,
+        "Peter: One resource? What happens to my collection of forty open tabs?",
+        "Stewie: Close them. Pick the example that shows the mechanism, not the one with the loudest headline.",
+        "Peter: Bro, I have been collecting links instead of learning.",
+        "Stewie: Exactly. Read one explanation, reproduce its example, then change one input yourself.",
+        "Peter: So the resource is only useful if I can use it without copying?",
+        "Stewie: Correct. Retrieval and adaptation prove that the idea actually stuck.",
+        "Peter: Then I keep the notes short and practice immediately?",
+        "Stewie: Precisely. One useful example plus one repetition beats a folder you never open.",
+      ].join("\n");
+    }
+    return [
+      `Stewie: Here is the core mechanism behind ${topic}.`,
+      "Peter: Please make it simpler than the explanation I pretended to understand.",
+      "Stewie: Start with the input, identify the rule that changes it, and track the result after each step.",
+      "Peter: So I should not memorize the final answer without the middle?",
+      "Stewie: Correct. The middle is the mechanism. It tells you why the result changes and when it will not.",
+      "Peter: What is the fastest way to see whether I understand it?",
+      "Stewie: Use a tiny example, predict the next step, and compare your prediction with the actual result.",
+      "Peter: So if my prediction is wrong, I found the part I need to learn?",
+      "Stewie: Exactly. Explain the rule in one sentence, test it once, and keep the evidence.",
+    ].join("\n");
+  }
 
   if (companyId === "cluely") {
     return cluelyFallbackLines(topic, callCta(topic)).join("\n");
@@ -357,9 +398,7 @@ export function expandCreateIdeaToStudioScript({
     return interviewCodingFallbackLines(topic, brand, cta, mode).join("\n");
   }
 
-  const cta = noAd
-    ? "Use one small action, one obvious trigger, and one immediate check today."
-    : genericCtaForTopic(topic);
+  const cta = genericCtaForTopic(topic);
   if (mode === "tool_or_resource") {
     return [
       `Stewie: Save this resource before you overcomplicate ${topic}.`,

@@ -283,6 +283,7 @@ function fallbackRewriteResponse(params: {
 }): ViralRewriteAcceptedResponse {
   const { company, post, recommendedVariantId, angle } = params;
   const scriptMode = params.scriptMode ?? "soft_ad_short";
+  const noAd = createIdeaExplicitlyDisablesAds(post.postText);
   const script = expandCreateIdeaToStudioScript({
     idea: post.postText,
     companyId: company.id,
@@ -299,8 +300,8 @@ function fallbackRewriteResponse(params: {
       hook: script.split(/\r?\n/)[0]?.replace(/^Stewie:\s*/i, "") ?? post.postText,
       script,
       caption: post.postText,
-      cta: company.discountCtaText,
-      visualBeats: ["Topic hook", "Reaction beat", "Simple steps", "CTA"],
+      cta: noAd ? "" : company.discountCtaText,
+      visualBeats: ["Topic hook", "Reaction beat", "Simple steps", noAd ? "Takeaway" : "CTA"],
       score: 88,
       readyToRender: true,
       viralPotentialScore: 82,
@@ -315,8 +316,8 @@ function fallbackRewriteResponse(params: {
       hook: script.split(/\r?\n/)[0]?.replace(/^Stewie:\s*/i, "") ?? post.postText,
       script,
       caption: post.postText,
-      cta: company.discountCtaText,
-      visualBeats: ["Clean cut", "Captions", "CTA"],
+      cta: noAd ? "" : company.discountCtaText,
+      visualBeats: ["Clean cut", "Captions", noAd ? "Takeaway" : "CTA"],
       score: 84,
       readyToRender: true,
       viralPotentialScore: 78,
@@ -331,8 +332,8 @@ function fallbackRewriteResponse(params: {
       hook: script.split(/\r?\n/)[0]?.replace(/^Stewie:\s*/i, "") ?? post.postText,
       script,
       caption: post.postText,
-      cta: company.discountCtaText,
-      visualBeats: ["Hook cutaway", "Speed meme", "Proof or concept visual", "CTA"],
+      cta: noAd ? "" : company.discountCtaText,
+      visualBeats: ["Hook cutaway", "Speed meme", "Proof or concept visual", noAd ? "Takeaway" : "CTA"],
       score: 83,
       readyToRender: true,
       viralPotentialScore: 77,

@@ -66,8 +66,9 @@ describe("Create idea Studio fallback", () => {
     });
 
     assert.equal(script.split("\n").length, 9);
-    assert.doesNotMatch(script, /InterviewCoder|Comment SEARCH|Try InterviewCoder/i);
-    assert.match(script, /timer|screen share|explain/i);
+    assert.doesNotMatch(script, /InterviewCoder|comment|dm|discount|link|promotion|advertis/i);
+    assert.doesNotMatch(script, /or product promotion/i);
+    assert.match(script, /mechanism|predict|explain/i);
   });
 
   it("expands InterviewCoder tool/resource mode into a resource-first structure", () => {
