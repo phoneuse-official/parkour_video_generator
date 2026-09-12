@@ -4400,6 +4400,12 @@ def _stop_job_from_row(row) -> dict[str, Any]:
             status_code=409,
             detail="Job state changed before the stop could be applied.",
         )
+    if int(_worker_row_value(row, "credits_cost", 0) or 0) > 0:
+        # A paused job is recoverable, so return its wallet credits now and
+        # let _retry_job_from_row debit them again only if the operator later
+        # resumes it. Otherwise a stopped batch permanently strands the full
+        # batch cost and prevents the operator from choosing a better source.
+        refund_failed_job_credits(job_id, "Refunded paused job")
     stop_job(job_id, work_dir)
     return {"ok": True}
 

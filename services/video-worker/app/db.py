@@ -3061,7 +3061,12 @@ def estimate_credits_for_video(video: dict[str, Any]) -> int:
 
 
 def refund_failed_job_credits(job_id: str, reason: str) -> bool:
-    """Refund one failed job exactly once in a single database transaction."""
+    """Refund one job attempt exactly once in a single database transaction.
+
+    Failed jobs use this automatically. Operator-paused paid Remix jobs use it
+    too, so stopping a batch releases the wallet credits; a later retry debits
+    a fresh attempt before the job is queued again.
+    """
 
     with connect() as conn:
         conn.execute("BEGIN IMMEDIATE")

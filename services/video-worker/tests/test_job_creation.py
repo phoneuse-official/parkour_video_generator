@@ -37,12 +37,17 @@ class JobCreationTests(unittest.TestCase):
             "status": "PROCESSING",
             "updated_at": "2026-07-30T01:02:03Z",
             "work_dir": None,
+            "credits_cost": 22,
         }
         with (
             mock.patch(
                 "app.main.pause_job_if_active_snapshot",
                 return_value=True,
             ) as pause_snapshot,
+            mock.patch(
+                "app.main.refund_failed_job_credits",
+                return_value=True,
+            ) as refund,
             mock.patch("app.main.stop_job") as stop,
         ):
             self.assertEqual(_stop_job_from_row(row), {"ok": True})
@@ -51,6 +56,7 @@ class JobCreationTests(unittest.TestCase):
             expected_status="PROCESSING",
             expected_updated_at="2026-07-30T01:02:03Z",
         )
+        refund.assert_called_once_with("job_pause", "Refunded paused job")
         stop.assert_called_once_with("job_pause", None)
 
     def test_stop_does_not_signal_process_when_snapshot_lost_the_race(self) -> None:
@@ -67,13 +73,32 @@ class JobCreationTests(unittest.TestCase):
                 "app.main.pause_job_if_active_snapshot",
                 return_value=False,
             ),
+            mock.patch("app.main.refund_failed_job_credits") as refund,
             mock.patch("app.main.stop_job") as stop,
             self.assertRaises(HTTPException) as caught,
         ):
             _stop_job_from_row(row)
 
         self.assertEqual(caught.exception.status_code, 409)
+        refund.assert_not_called()
         stop.assert_not_called()
+
+    def test_zero_credit_pause_does_not_create_refund_receipt(self) -> None:
+        row = {
+            "id": "job_free_pause",
+            "status": "QUEUED",
+            "updated_at": "2026-07-30T01:02:03Z",
+            "work_dir": None,
+            "credits_cost": 0,
+        }
+        with (
+            mock.patch("app.main.pause_job_if_active_snapshot", return_value=True),
+            mock.patch("app.main.refund_failed_job_credits") as refund,
+            mock.patch("app.main.stop_job"),
+        ):
+            self.assertEqual(_stop_job_from_row(row), {"ok": True})
+
+        refund.assert_not_called()
 
     def test_job_title_drops_hashtags_and_stays_compact(self) -> None:
         request = JobCreateRequest(
