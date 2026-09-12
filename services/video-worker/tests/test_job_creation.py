@@ -117,6 +117,7 @@ class JobCreationTests(unittest.TestCase):
         )
         self.assertNotIn("#", payload["title"])
         self.assertLessEqual(len(payload["title"]), 72)
+        self.assertEqual(payload["credits_cost"], 0)
 
     def test_remix_requires_one_left_and_one_right_character(self) -> None:
         from fastapi import HTTPException
@@ -253,11 +254,13 @@ class JobCreationTests(unittest.TestCase):
         inserted: list[dict[str, object]] = []
         with (
             mock.patch("app.main._validated_character_ids", side_effect=lambda value: value),
-            mock.patch("app.main.create_jobs_with_debits", side_effect=lambda rows: inserted.extend(rows)),
+            mock.patch(
+                "app.main.create_jobs_without_internal_billing",
+                side_effect=lambda rows: inserted.extend(rows),
+            ),
             mock.patch("app.main.trigger_queue"),
             mock.patch("app.main.list_jobs", return_value=[]),
             mock.patch("app.main.get_user", return_value={}),
-            mock.patch("app.main.list_transactions", return_value=[]),
         ):
             create_jobs(request)
 
@@ -276,6 +279,7 @@ class JobCreationTests(unittest.TestCase):
         self.assertEqual(len(roots_b), 1)
         self.assertNotEqual(roots_a, roots_b)
         self.assertTrue(str(next(iter(roots_a))).startswith("remix:job_"))
+        self.assertTrue(all(row["credits_cost"] == 0 for row in inserted))
 
     def test_growth_master_persists_declared_variant_target(self) -> None:
         request = JobCreateRequest(
@@ -296,11 +300,13 @@ class JobCreationTests(unittest.TestCase):
         with (
             mock.patch("app.main._validated_character_ids", side_effect=lambda value: value),
             mock.patch("app.main._validated_hard_ad_id", return_value="ad_interviewcoder"),
-            mock.patch("app.main.create_jobs_with_debits", side_effect=lambda rows: inserted.extend(rows)),
+            mock.patch(
+                "app.main.create_jobs_without_internal_billing",
+                side_effect=lambda rows: inserted.extend(rows),
+            ),
             mock.patch("app.main.trigger_queue"),
             mock.patch("app.main.list_jobs", return_value=[]),
             mock.patch("app.main.get_user", return_value={}),
-            mock.patch("app.main.list_transactions", return_value=[]),
         ):
             create_jobs(request)
 

@@ -627,7 +627,6 @@ function renderWorkspaceStatus() {
     <p class="eyebrow">Workspace</p>
     <h2>${state.jobs.length} tracked runs</h2>
     <p class="subtle">${processing} processing · ${queued} queued · ${failed} failed</p>
-    <p class="subtle">${escapeHtml(state.user.planName)}</p>
   `;
 }
 

@@ -66,7 +66,6 @@ def row_to_job(row):
         "posterSeed": row["poster_seed"],
         "sourceRef": row["source_ref"],
         "previewUrl": f"/api/jobs/{row['id']}/download" if row["status"] == "COMPLETED" and row["final_path"] else row["preview_url"],
-        "creditsCost": row["credits_cost"],
         "selectedCharacterIds": parse_json(row["selected_character_ids"], []),
         "subtitleTemplateId": row["subtitle_template_id"],
         "subtitlePosition": row["subtitle_position"],

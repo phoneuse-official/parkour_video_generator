@@ -90,18 +90,28 @@ class RemixSourceCatalogTests(unittest.TestCase):
         self.assertIn("instagram:TECHLOW", {source["sourceKey"] for source in sources})
         self.assertIn("instagram:FULLLOW", {source["sourceKey"] for source in sources})
 
-    def test_job_creation_claims_source_before_debit_and_allows_sibling_variants(self) -> None:
+    def test_job_creation_claims_source_without_credit_gate_and_allows_sibling_variants(self) -> None:
         first = self._job("job_first", "instagram:REEL123", variant_index=1)
         sibling = self._job("job_sibling", "instagram:REEL123", variant_index=2)
-        before = int(db.get_user()["credits"])  # type: ignore[index]
+        with db.connect() as conn:
+            conn.execute("UPDATE workspace_user SET credits = 0")
 
-        remaining = db.create_jobs_with_debits([first, sibling])
+        db.create_jobs_without_internal_billing([first, sibling])
 
-        self.assertEqual(remaining, before - 44)
         self.assertEqual(len(db.list_jobs()), 2)
+        with db.connect() as conn:
+            stored = conn.execute(
+                "SELECT credits_cost FROM jobs ORDER BY id"
+            ).fetchall()
+            balance = int(conn.execute("SELECT credits FROM workspace_user").fetchone()[0])
+            transaction_count = int(conn.execute("SELECT COUNT(*) FROM transactions").fetchone()[0])
+        self.assertEqual([int(row["credits_cost"]) for row in stored], [0, 0])
+        self.assertEqual(balance, 0)
+        self.assertEqual(transaction_count, 0)
         with self.assertRaises(db.RemixSourceAlreadyClaimedError):
-            db.create_jobs_with_debits([self._job("job_duplicate", "instagram:REEL123")])
-        self.assertEqual(int(db.get_user()["credits"]), remaining)  # type: ignore[index]
+            db.create_jobs_without_internal_billing(
+                [self._job("job_duplicate", "instagram:REEL123")]
+            )
 
     def test_declared_variant_target_survives_the_insert_boundary(self) -> None:
         master = self._job("job_master", "")
@@ -121,20 +131,19 @@ class RemixSourceCatalogTests(unittest.TestCase):
         historical["source_ref"] = "https://www.instagram.com/reel/OLDREEL?igsh=legacy"
         historical["remix_source_key"] = None
         db.insert_job(historical)
-        before = int(db.get_user()["credits"])  # type: ignore[index]
-
         self.assertEqual(db.list_available_remix_sources(), [])
         duplicate = self._job("job_duplicate_historical", "instagram:OLDREEL")
         duplicate["source_ref"] = "https://www.instagram.com/reel/OLDREEL/"
         with self.assertRaises(db.RemixSourceAlreadyClaimedError):
-            db.create_jobs_with_debits([duplicate])
-        self.assertEqual(int(db.get_user()["credits"]), before)  # type: ignore[index]
+            db.create_jobs_without_internal_billing([duplicate])
 
     def test_week_old_top_viral_source_resurfaces_and_can_be_reclaimed(self) -> None:
         db.upsert_remix_source_catalog(
             [self._source("VIRAL1", "griffins.tech", 2_000_000, comments=1_000)]
         )
-        db.create_jobs_with_debits([self._job("job_viral_first", "instagram:VIRAL1")])
+        db.create_jobs_without_internal_billing(
+            [self._job("job_viral_first", "instagram:VIRAL1")]
+        )
         with db.connect() as conn:
             conn.execute(
                 "UPDATE remix_source_claims SET claimed_at = ? WHERE source_key = ?",
@@ -150,7 +159,7 @@ class RemixSourceCatalogTests(unittest.TestCase):
             self.assertTrue(sources[0]["previouslyUsed"])
             self.assertEqual(sources[0]["lastUsedAt"], "2020-01-01T00:00:00Z")
             self.assertIsNotNone(db.remix_source_catalog_entry_for_key("instagram:VIRAL1"))
-            db.create_jobs_with_debits(
+            db.create_jobs_without_internal_billing(
                 [self._job("job_viral_second", "instagram:VIRAL1")]
             )
 
@@ -170,7 +179,9 @@ class RemixSourceCatalogTests(unittest.TestCase):
                 self._source("LOW1", "technerdpeter", 100_000, comments=10),
             ]
         )
-        db.create_jobs_with_debits([self._job("job_low_first", "instagram:LOW1")])
+        db.create_jobs_without_internal_billing(
+            [self._job("job_low_first", "instagram:LOW1")]
+        )
         with db.connect() as conn:
             conn.execute(
                 "UPDATE remix_source_claims SET claimed_at = ? WHERE source_key = ?",
@@ -184,7 +195,7 @@ class RemixSourceCatalogTests(unittest.TestCase):
             keys = {source["sourceKey"] for source in db.list_available_remix_sources()}
             self.assertEqual(keys, {"instagram:TOP1", "instagram:LOW1"})
             self.assertIsNotNone(db.remix_source_catalog_entry_for_key("instagram:LOW1"))
-            db.create_jobs_with_debits(
+            db.create_jobs_without_internal_billing(
                 [self._job("job_low_second", "instagram:LOW1")]
             )
 
@@ -195,7 +206,7 @@ class RemixSourceCatalogTests(unittest.TestCase):
                 self._source("FRESH", "technerdpeter", 100_000, comments=10),
             ]
         )
-        db.create_jobs_with_debits(
+        db.create_jobs_without_internal_billing(
             [self._job("job_old_viral", "instagram:OLDVIRAL")]
         )
         with db.connect() as conn:

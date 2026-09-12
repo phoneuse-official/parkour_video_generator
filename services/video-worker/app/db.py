@@ -11,7 +11,7 @@ from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from typing import Any, Callable
 
-from .config import CREDIT_PACKS, DB_PATH, DEFAULT_USER, RUNTIME_DIR
+from .config import DB_PATH, DEFAULT_USER, RUNTIME_DIR
 from .remix_failure import remix_failure_record
 from .remix_lineage_contract import (
     DailyRemixContractError,
@@ -413,15 +413,6 @@ def init_db() -> None:
                     DEFAULT_USER["renewal_label"],
                 ),
             )
-        txn = conn.execute("SELECT id FROM transactions LIMIT 1").fetchone()
-        if not txn:
-            conn.execute(
-                """
-                INSERT INTO transactions (id, kind, label, credits_delta, amount_label, created_at)
-                VALUES (?, ?, ?, ?, ?, ?)
-                """,
-                ("txn_demo_topup", "topup", "Initial wallet load", DEFAULT_USER["credits"], "$29", now_label()),
-            )
         conn.execute(
             """
             INSERT OR IGNORE INTO remix_source_refresh_state (
@@ -483,10 +474,6 @@ def claim_direct_upload_ticket(
         except sqlite3.IntegrityError:
             return False
     return True
-
-
-class InsufficientCreditsError(RuntimeError):
-    pass
 
 
 class ExclusiveDailyLimitError(RuntimeError):
@@ -967,11 +954,8 @@ def row_to_user(row: sqlite3.Row | None) -> dict[str, Any] | None:
         "name": row["name"],
         "email": row["email"],
         "tier": row["tier"],
-        "credits": row["credits"],
         "provider": row["provider"],
         "billingStatus": row["billing_status"],
-        "planName": row["plan_name"],
-        "renewalLabel": row["renewal_label"],
     }
 
 
@@ -1016,7 +1000,6 @@ def row_to_job(row: sqlite3.Row) -> dict[str, Any]:
         "posterSeed": row["poster_seed"],
         "sourceRef": row["source_ref"],
         "previewUrl": f"/api/jobs/{row['id']}/download" if row["status"] == "COMPLETED" and row["final_path"] else row["preview_url"],
-        "creditsCost": row["credits_cost"],
         "selectedCharacterIds": json.loads(row["selected_character_ids"]),
         "subtitleTemplateId": row["subtitle_template_id"],
         "subtitlePosition": row["subtitle_position"],
@@ -1809,7 +1792,7 @@ def update_job(job_id: str, patch: dict[str, Any]) -> None:
             UPDATE jobs
             SET title = ?, status = ?, phase = ?, progress = ?, created_at = ?, updated_at = ?, preview_url = ?, subtitle_template_id = ?,
                 subtitle_position = ?, resolution = ?, output_label = ?, original_path = ?, work_dir = ?,
-	                final_path = ?, error_message = ?, credits_refunded = ?, project_mode = ?, video_style_id = ?,
+	                final_path = ?, error_message = ?, credits_cost = ?, credits_refunded = ?, project_mode = ?, video_style_id = ?,
 	                script_input_mode = ?, product_name = ?, product_summary = ?, product_url = ?, target_audience = ?, cta_text = ?, editor_state_json = ?,
 	                hard_ad_id = ?, parent_job_id = ?, variant_index = ?, fix_state_json = ?,
 	                resume_attempts = ?, remix_source_key = ?, source_identity_json = ?,
@@ -1832,6 +1815,7 @@ def update_job(job_id: str, patch: dict[str, Any]) -> None:
                 next_row.get("work_dir"),
                 next_row.get("final_path"),
                 next_row.get("error_message"),
+                next_row.get("credits_cost", 0),
                 next_row.get("credits_refunded", 0),
                 next_row.get("project_mode", "growth"),
                 next_row.get("video_style_id", "educational"),
@@ -1919,6 +1903,7 @@ def retry_failed_exclusive_job(job_id: str) -> bool:
                 updated_at = ?,
                 error_message = NULL,
                 final_path = NULL,
+                credits_cost = 0,
                 credits_refunded = 0,
                 resume_attempts = 0,
                 generate_post_intent = 0
@@ -2822,16 +2807,17 @@ def insert_transaction(item: dict[str, Any]) -> None:
         )
 
 
-def create_jobs_with_debits(payloads: list[dict[str, Any]]) -> int:
-    """Atomically claim auto-discovered sources, debit credits, and create jobs.
+def create_jobs_without_internal_billing(payloads: list[dict[str, Any]]) -> None:
+    """Atomically claim auto-discovered sources and create internal jobs.
 
     Multiple variants from one selected source share a single source claim. A
-    later request fails before credits are touched unless the Reel is both in
-    the configured viral reuse set and beyond its cooldown.
+    later request fails unless the Reel is both in the configured viral reuse
+    set and beyond its cooldown. Any legacy client-supplied internal credit
+    fields are normalized to zero before insertion; external provider billing
+    and quota enforcement remain independent of this database path.
     """
     if not payloads:
         raise ValueError("At least one job payload is required.")
-    total_cost = sum(max(0, int(item.get("credits_cost") or 0)) for item in payloads)
     claim_roots: dict[str, str] = {}
     for payload in payloads:
         source_key = str(payload.get("remix_source_key") or "").strip()
@@ -2839,14 +2825,9 @@ def create_jobs_with_debits(payloads: list[dict[str, Any]]) -> int:
             claim_roots[source_key] = str(payload["id"])
 
     with connect() as conn:
-        # Serialize the balance read with the source claims and debit. Without
-        # an immediate transaction, two requests for different Reels can both
-        # observe the same pre-debit balance and overspend it.
+        # Serialize source claims with job insertion so concurrent requests
+        # cannot both consume the same Reel.
         conn.execute("BEGIN IMMEDIATE")
-        user = conn.execute("SELECT id, credits FROM workspace_user LIMIT 1").fetchone()
-        if user is None or int(user["credits"] or 0) < total_cost:
-            raise InsufficientCreditsError("Not enough credits for the selected videos.")
-
         catalog_rows = conn.execute(
             """
             SELECT *
@@ -2877,26 +2858,13 @@ def create_jobs_with_debits(payloads: list[dict[str, Any]]) -> int:
                 (source_key, root_job_id, claimed_at),
             )
 
-        next_credits = int(user["credits"]) - total_cost
-        conn.execute("UPDATE workspace_user SET credits = ? WHERE id = ?", (next_credits, user["id"]))
-        created_label = now_label()
         for payload in payloads:
-            conn.execute(JOB_INSERT_SQL, _job_insert_params(payload))
-            conn.execute(
-                """
-                INSERT INTO transactions (id, kind, label, credits_delta, amount_label, created_at)
-                VALUES (?, ?, ?, ?, ?, ?)
-                """,
-                (
-                    f"txn_{payload['id']}",
-                    "debit",
-                    f"Queued render: {str(payload['title'])[:48]}",
-                    -int(payload["credits_cost"]),
-                    f"{payload['credits_cost']} credits",
-                    created_label,
-                ),
-            )
-    return next_credits
+            internal_payload = {
+                **payload,
+                "credits_cost": 0,
+                "credits_refunded": 0,
+            }
+            conn.execute(JOB_INSERT_SQL, _job_insert_params(internal_payload))
 
 
 def create_exclusive_jobs(
@@ -3048,24 +3016,12 @@ def create_exclusive_jobs(
     return [row_to_job(row) for row in rows], True
 
 
-def estimate_credits_for_video(video: dict[str, Any]) -> int:
-    duration_label = str(video.get("durationLabel") or "00:40")
-    if duration_label == "Uploaded file":
-        return 28
-    parts = duration_label.split(":")
-    try:
-        seconds = int(parts[-1])
-    except ValueError:
-        seconds = 40
-    return 28 if seconds >= 45 else 22
-
-
 def refund_failed_job_credits(job_id: str, reason: str) -> bool:
-    """Refund one job attempt exactly once in a single database transaction.
+    """Refund one legacy paid job attempt exactly once.
 
-    Failed jobs use this automatically. Operator-paused paid Remix jobs use it
-    too, so stopping a batch releases the wallet credits; a later retry debits
-    a fresh attempt before the job is queued again.
+    New internal jobs always have zero cost. This compatibility path remains so
+    an older charged job can still release money it held before internal
+    billing was removed.
     """
 
     with connect() as conn:
@@ -3074,9 +3030,12 @@ def refund_failed_job_credits(job_id: str, reason: str) -> bool:
         user = conn.execute("SELECT id, credits FROM workspace_user LIMIT 1").fetchone()
         if row is None or user is None or int(row["credits_refunded"] or 0) == 1:
             return False
-        # A human retry reuses the job row, debits a fresh attempt, and resets
-        # credits_refunded to zero.  Bind the refund receipt to that latest
-        # debit attempt; the legacy first-attempt receipt remains unchanged.
+        cost = max(0, int(row["credits_cost"] or 0))
+        if cost == 0:
+            return False
+        # Historical human retries reused the job row, debited a fresh attempt,
+        # and reset credits_refunded to zero. Bind a legacy refund receipt to
+        # that latest debit; the first-attempt receipt remains unchanged.
         retry_prefix = f"txn_retry_{job_id}_"
         debit = conn.execute(
             """
@@ -3097,7 +3056,6 @@ def refund_failed_job_credits(job_id: str, reason: str) -> bool:
         )
         if conn.execute("SELECT 1 FROM transactions WHERE id = ?", (refund_id,)).fetchone():
             return False
-        cost = max(0, int(row["credits_cost"] or 0))
         claimed = conn.execute(
             """
             UPDATE jobs
@@ -3127,23 +3085,3 @@ def refund_failed_job_credits(job_id: str, reason: str) -> bool:
             ),
         )
     return True
-
-
-def top_up_wallet(pack_id: str) -> tuple[dict[str, Any] | None, list[dict[str, Any]]]:
-    pack = next((item for item in CREDIT_PACKS if item["id"] == pack_id), None)
-    user = get_user()
-    if pack is None or user is None:
-        return None, []
-    added = int(pack["credits"]) + int(pack["bonus_credits"])
-    update_user_credits(int(user["credits"]) + added)
-    insert_transaction(
-        {
-            "id": f"txn_topup_{pack_id}_{int(datetime.now().timestamp())}",
-            "kind": "topup",
-            "label": f"{pack['credits']} credits top-up",
-            "credits_delta": added,
-            "amount_label": pack["price_label"],
-            "created_at": now_label(),
-        }
-    )
-    return get_user(), list_transactions()

@@ -292,20 +292,16 @@ SUBTITLE_POSITIONS = [
     {"id": "none", "name": "No subtitles"},
 ]
 
-CREDIT_PACKS = [
-    {"id": "pack_120", "credits": 120, "bonus_credits": 0, "price_label": "$29"},
-    {"id": "pack_360", "credits": 360, "bonus_credits": 30, "price_label": "$79"},
-    {"id": "pack_1200", "credits": 1200, "bonus_credits": 180, "price_label": "$199"},
-]
-
 DEFAULT_USER = {
     "id": "demo_user_01",
     "name": "Maya Chen",
     "email": "maya@videocoding.ai",
     "tier": "CREATOR",
-    "credits": 999,
+    # Retained only for compatibility with the existing SQLite schema. Remix
+    # generation is an internal service and never reads or charges this value.
+    "credits": 0,
     "provider": "google",
     "billing_status": "ACTIVE",
-    "plan_name": "Creator Credit Wallet",
-    "renewal_label": "Top up anytime",
+    "plan_name": "Internal workspace",
+    "renewal_label": "External API billing only",
 }

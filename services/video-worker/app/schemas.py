@@ -42,10 +42,6 @@ class JobCreateRequest(BaseModel):
     batchVariantCanary: int = Field(default=0, ge=0, le=10)
 
 
-class TopUpRequest(BaseModel):
-    packId: str
-
-
 class BatchVariantsRequest(BaseModel):
     count: int = 3
     subtitleTemplateId: str = ""

@@ -39,7 +39,6 @@ from fastapi.staticfiles import StaticFiles
 from .ad_copy import build_soft_ad_seed
 from .config import (
     ASR_PYTHON,
-    CREDIT_PACKS,
     CHARACTER_OPTIONS,
     CHARACTER_UPLOADS_DIR,
     CHARACTER_UPLOADS_INDEX,
@@ -77,16 +76,14 @@ from .db import (
     ExclusiveDailyLimitError,
     ExclusiveRetryCooldownError,
     ExclusiveRequestKeyConflictError,
-    InsufficientCreditsError,
     RemixSourceAlreadyClaimedError,
     claim_direct_upload_ticket,
     claim_next_queued_job,
     complete_exclusive_job,
     complete_remote_remix_finalization,
     create_exclusive_jobs,
-    create_jobs_with_debits,
+    create_jobs_without_internal_billing,
     delete_job,
-    estimate_credits_for_video,
     exclusive_worker_count,
     fail_exclusive_job,
     fail_remote_remix_if_processing,
@@ -99,7 +96,6 @@ from .db import (
     insert_batch_variant_jobs,
     insert_batch_variant_replacement_jobs,
     insert_job,
-    insert_transaction,
     job_has_children,
     list_job_rows,
     list_daily_remix_job_rows,
@@ -109,7 +105,6 @@ from .db import (
     requeue_processing_job_if_unchanged,
     pause_job_if_active_snapshot,
     list_jobs,
-    list_transactions,
     list_available_remix_sources,
     now_label,
     pause_job_if_active_snapshot,
@@ -120,9 +115,7 @@ from .db import (
     remix_source_refresh_summary,
     refund_failed_job_credits,
     retry_failed_exclusive_job,
-    top_up_wallet,
     update_job,
-    update_user_credits,
     upsert_remix_source_catalog,
     used_remix_source_keys,
 )
@@ -187,7 +180,6 @@ from .schemas import (
     SoftAdVisualReviewItem,
     SoftAdVisualReviewRequest,
     StorageCleanupRequest,
-    TopUpRequest,
     VoiceMatchRequest,
     WorkerClaimRequest,
     WorkerCompleteRequest,
@@ -2033,11 +2025,9 @@ def bootstrap() -> dict[str, Any]:
     return {
         "user": get_user(),
         "jobs": jobs,
-        "transactions": list_transactions(),
         "characters": characters,
         "subtitleTemplates": SUBTITLE_TEMPLATES,
         "subtitlePositions": SUBTITLE_POSITIONS,
-        "creditPacks": CREDIT_PACKS,
         "projectModes": PROJECT_MODES,
         "videoStyles": VIDEO_STYLE_OPTIONS,
         "durationOptions": DURATION_OPTIONS,
@@ -2872,13 +2862,6 @@ def instagram_preview(shortcode: str):
             "X-Content-Type-Options": "nosniff",
         },
     )
-
-
-def _require_user() -> dict[str, Any]:
-    user = get_user()
-    if user is None:
-        raise HTTPException(status_code=500, detail="Workspace user is missing.")
-    return user
 
 
 def _worker_uploads_dir() -> Path:
@@ -3942,7 +3925,7 @@ def _queue_job_payload(
         "poster_seed": poster_seed,
         "source_ref": str(video.get("sourceRef") or ""),
         "preview_url": str(video.get("previewUrl") or ""),
-        "credits_cost": estimate_credits_for_video(video),
+        "credits_cost": 0,
         "selected_character_ids": json.dumps(selected_character_ids),
         "subtitle_template_id": subtitle_template_id,
         "subtitle_position": variant_subtitle_position,
@@ -4051,7 +4034,6 @@ def create_jobs(request: JobCreateRequest) -> dict[str, Any]:
                 "created": False,
                 "jobs": [row_to_job(existing)],
                 "user": get_user(),
-                "transactions": list_transactions(),
             }
     if int(request.batchVariantTarget) > 0 and (
         variant_count != 1 or request.projectMode != "growth"
@@ -4096,9 +4078,7 @@ def create_jobs(request: JobCreateRequest) -> dict[str, Any]:
             payload["delivery_root_id"] = delivery_root_id
         payloads.extend(delivery_payloads)
     try:
-        create_jobs_with_debits(payloads)
-    except InsufficientCreditsError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+        create_jobs_without_internal_billing(payloads)
     except RemixSourceAlreadyClaimedError as exc:
         raise HTTPException(
             status_code=409,
@@ -4125,7 +4105,6 @@ def create_jobs(request: JobCreateRequest) -> dict[str, Any]:
             "created": False,
             "jobs": [row_to_job(existing)],
             "user": get_user(),
-            "transactions": list_transactions(),
         }
     trigger_queue()
     return {
@@ -4133,7 +4112,6 @@ def create_jobs(request: JobCreateRequest) -> dict[str, Any]:
         "created": True,
         "jobs": list_jobs(),
         "user": get_user(),
-        "transactions": list_transactions(),
     }
 
 
@@ -4299,24 +4277,6 @@ def _retry_job_from_row(row, *, trigger: bool = True) -> dict[str, Any]:
                 "operator review."
             ),
         )
-    user = _require_user()
-    credits_cost = int(row["credits_cost"] or 0)
-    credits_refunded = int(row["credits_refunded"] or 0)
-    if credits_refunded == 1:
-        if int(user["credits"]) < credits_cost:
-            raise HTTPException(status_code=400, detail="Not enough credits to retry this job.")
-        update_user_credits(int(user["credits"]) - credits_cost)
-        insert_transaction(
-            {
-                "id": f"txn_retry_{job_id}_{uuid.uuid4().hex[:6]}",
-                "kind": "debit",
-                "label": f"Retry render: {str(row['title'])[:48]}",
-                "credits_delta": -credits_cost,
-                "amount_label": f"{credits_cost} credits",
-                "created_at": now_label(),
-            }
-        )
-
     work_dir = Path(str(row["work_dir"])) if row["work_dir"] else None
     # A3: retrying a FAILED exclusive row is a deliberate fresh render
     # attempt. Consult the prior attempt's durable spend marker atomically;
@@ -4355,6 +4315,7 @@ def _retry_job_from_row(row, *, trigger: bool = True) -> dict[str, Any]:
                 "phase": "Subtitle Render",
                 "progress": 97,
                 "error_message": None,
+                "credits_cost": 0,
                 "credits_refunded": 0,
             },
         )
@@ -4373,6 +4334,7 @@ def _retry_job_from_row(row, *, trigger: bool = True) -> dict[str, Any]:
             "created_at": now_iso(),
             "error_message": None,
             "final_path": None,
+            "credits_cost": 0,
             "credits_refunded": 0,
             # Human explicitly retried — give it a fresh resume budget.
             "resume_attempts": 0,
@@ -4657,14 +4619,6 @@ def cleanup_job_cache(job_id: str) -> dict[str, Any]:
         raise HTTPException(status_code=400, detail="Stop the job before cleaning cache.")
     result = cleanup_completed_job_cache(row, dry_run=False, ignore_root_grace=True)
     return {"ok": bool(result.get("ok")), "storage": result}
-
-
-@app.post("/api/wallet/top-up")
-def wallet_top_up(request: TopUpRequest) -> dict[str, Any]:
-    user, transactions = top_up_wallet(request.packId)
-    if user is None:
-        raise HTTPException(status_code=400, detail="Invalid credit pack.")
-    return {"ok": True, "user": user, "transactions": transactions}
 
 
 def _work_dir_artifacts(job_id: str) -> list[dict[str, str]]:

@@ -96,6 +96,10 @@ class ExclusiveQueueDbTestCase(unittest.TestCase):
         assert row is not None
         return row
 
+    def _legacy_credit_balance(self) -> int:
+        with db.connect() as conn:
+            return int(conn.execute("SELECT credits FROM workspace_user LIMIT 1").fetchone()[0])
+
 
 class ExclusiveSchemaTests(ExclusiveQueueDbTestCase):
     def test_schema_gains_exclusive_columns_and_request_key_uniqueness(self) -> None:
@@ -286,6 +290,34 @@ class ExclusiveRequeueTests(ExclusiveQueueDbTestCase):
 
 
 class ExclusiveHumanRetryTests(ExclusiveQueueDbTestCase):
+    def test_legacy_paid_job_retries_without_internal_credit_gate(self) -> None:
+        db.insert_job(
+            _job_payload(
+                "job_free_retry",
+                status="PAUSED",
+                phase="Paused by user",
+                credits_cost=22,
+                credits_refunded=1,
+            )
+        )
+        with db.connect() as conn:
+            conn.execute("UPDATE workspace_user SET credits = 0")
+
+        main._retry_job_from_row(self._row("job_free_retry"), trigger=False)
+
+        row = self._row("job_free_retry")
+        self.assertEqual(row["status"], "QUEUED")
+        self.assertEqual(int(row["credits_cost"]), 0)
+        self.assertEqual(int(row["credits_refunded"]), 0)
+        self.assertEqual(self._legacy_credit_balance(), 0)
+        with db.connect() as conn:
+            debit_count = int(
+                conn.execute(
+                    "SELECT COUNT(*) FROM transactions WHERE kind = 'debit'"
+                ).fetchone()[0]
+            )
+        self.assertEqual(debit_count, 0)
+
     def test_stale_stop_cannot_rewrite_worker_failure_as_paused(self) -> None:
         from fastapi import HTTPException
 
@@ -474,7 +506,7 @@ class ExclusiveCreateTests(ExclusiveQueueDbTestCase):
         ]
 
     def test_create_is_idempotent_per_request_key_and_debits_nothing(self) -> None:
-        user_before = db.get_user()
+        credits_before = self._legacy_credit_balance()
         jobs, created = db.create_exclusive_jobs(
             self._payloads("k1", 3), company_id="dapital", request_key="k1"
         )
@@ -505,9 +537,7 @@ class ExclusiveCreateTests(ExclusiveQueueDbTestCase):
                 different_day, company_id="dapital", request_key="k1"
             )
 
-        user_after = db.get_user()
-        assert user_before is not None and user_after is not None
-        self.assertEqual(user_before["credits"], user_after["credits"])
+        self.assertEqual(credits_before, self._legacy_credit_balance())
 
     def test_rolling_daily_limit_is_enforced_at_creation(self) -> None:
         with mock.patch.dict(
@@ -971,6 +1001,19 @@ class ExclusiveSuccessGoalTests(ExclusiveQueueDbTestCase):
 
 
 class BootstrapRowCapTests(ExclusiveQueueDbTestCase):
+    def test_bootstrap_does_not_expose_internal_credit_wallet(self) -> None:
+        payload = main.bootstrap()
+
+        self.assertNotIn("credits", payload["user"])
+        self.assertNotIn("planName", payload["user"])
+        self.assertNotIn("renewalLabel", payload["user"])
+        self.assertNotIn("transactions", payload)
+        self.assertNotIn("creditPacks", payload)
+        self.assertNotIn(
+            "/api/wallet/top-up",
+            {route.path for route in main.app.routes},
+        )
+
     def test_row_cap_prunes_terminal_history_but_keeps_active_jobs(self) -> None:
         db.insert_job(_job_payload("job_active_old", status="QUEUED"))
         for index in range(5):
@@ -1204,12 +1247,12 @@ class ExclusiveWorkerEndpointTests(ExclusiveQueueDbTestCase):
                 credits_refunded=0,
             )
         )
-        before = int(db.get_user()["credits"])
+        before = self._legacy_credit_balance()
 
         self.assertTrue(db.refund_failed_job_credits(job_id, "QA failed"))
         self.assertFalse(db.refund_failed_job_credits(job_id, "duplicate callback"))
 
-        self.assertEqual(int(db.get_user()["credits"]), before + 22)
+        self.assertEqual(self._legacy_credit_balance(), before + 22)
         self.assertEqual(int(self._row(job_id)["credits_refunded"]), 1)
         refunds = [
             item
@@ -1259,12 +1302,12 @@ class ExclusiveWorkerEndpointTests(ExclusiveQueueDbTestCase):
                 "created_at": "Aug 11, 2026 08:54",
             }
         )
-        before = int(db.get_user()["credits"])
+        before = self._legacy_credit_balance()
 
         self.assertTrue(db.refund_failed_job_credits(job_id, "QA failed again"))
         self.assertFalse(db.refund_failed_job_credits(job_id, "duplicate callback"))
 
-        self.assertEqual(int(db.get_user()["credits"]), before + 22)
+        self.assertEqual(self._legacy_credit_balance(), before + 22)
         refunds = [
             item
             for item in db.list_transactions()
@@ -1316,7 +1359,7 @@ class ExclusiveWorkerEndpointTests(ExclusiveQueueDbTestCase):
             self.assertEqual(job["pipeline"], "exclusive")
             self.assertEqual(job["companyId"], "dapital")
             self.assertEqual(job["batchDayKey"], "2026-07-28")
-            self.assertEqual(int(job["creditsCost"]), 0)
+            self.assertNotIn("creditsCost", job)
             self.assertEqual(job["goalTarget"], 2)
             self.assertEqual(job["goalStatus"], "active")
 
