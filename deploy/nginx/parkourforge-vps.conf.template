@@ -24,7 +24,8 @@ map $parkourforge_deploy_probe_local $parkourforge_upload_limit_key {
 }
 
 limit_req_zone $binary_remote_addr zone=parkourforge_login:10m rate=5r/m;
-limit_req_zone $parkourforge_upload_limit_key zone=parkourforge_upload_rate:10m rate=1r/m;
+limit_req_zone $parkourforge_upload_limit_key zone=parkourforge_hard_ad_upload_rate:10m rate=1r/m;
+limit_req_zone $parkourforge_upload_limit_key zone=parkourforge_source_upload_rate:10m rate=10r/m;
 limit_conn_zone $parkourforge_upload_limit_key zone=parkourforge_upload:10m;
 
 # Unknown Host values never reach Next.js. The TLS default needs a certificate
@@ -148,7 +149,7 @@ server {
         # A small public burst absorbs browser preflight/retry races; sustained
         # uploads remain capped at one request per minute per IP. Loopback
         # deploy probes use the non-spoofable empty limit key defined above.
-        limit_req zone=parkourforge_upload_rate burst=5 nodelay;
+        limit_req zone=parkourforge_hard_ad_upload_rate burst=5 nodelay;
         limit_req_status 429;
         limit_conn parkourforge_upload 2;
         limit_conn_status 429;
@@ -182,7 +183,10 @@ server {
 
         client_max_body_size 1000m;
         client_body_timeout 3600s;
-        limit_req zone=parkourforge_upload_rate burst=5 nodelay;
+        # Source-video intake is independent from the infrequent hard-ad path.
+        # A separate, wider bucket allows normal multi-source studio work while
+        # the signed-ticket and daily byte quotas remain authoritative.
+        limit_req zone=parkourforge_source_upload_rate burst=20 nodelay;
         limit_req_status 429;
         limit_conn parkourforge_upload 2;
         limit_conn_status 429;

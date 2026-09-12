@@ -51,8 +51,10 @@ describe("nginx production boundary", () => {
     assert.match(template, /map \$parkourforge_deploy_probe_local \$parkourforge_upload_limit_key/);
     assert.match(template, /1\s+"";/);
     assert.match(template, /limit_conn_zone \$parkourforge_upload_limit_key zone=parkourforge_upload/);
-    assert.match(template, /limit_req_zone \$parkourforge_upload_limit_key zone=parkourforge_upload_rate:10m rate=1r\/m;/);
-    assert.match(block, /limit_req zone=parkourforge_upload_rate burst=5 nodelay;/);
+    assert.match(template, /limit_req_zone \$parkourforge_upload_limit_key zone=parkourforge_hard_ad_upload_rate:10m rate=1r\/m;/);
+    assert.match(template, /limit_req_zone \$parkourforge_upload_limit_key zone=parkourforge_source_upload_rate:10m rate=10r\/m;/);
+    assert.match(block, /limit_req zone=parkourforge_hard_ad_upload_rate burst=5 nodelay;/);
+    assert.match(block, /limit_req zone=parkourforge_source_upload_rate burst=20 nodelay;/);
     assert.match(block, /limit_conn parkourforge_upload 2;/);
     assert.match(block, /limit_conn_status 429;/);
     assert.match(block, /proxy_pass http:\/\/127\.0\.0\.1:8789;/);
