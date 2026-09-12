@@ -16,7 +16,11 @@ import os from "node:os";
 import path from "node:path";
 
 import { loadEnvFiles } from "@/lib/_node/loadEnv";
-import { resolveOpenAIApiKeys, resolveOpenAIBaseUrl } from "@/lib/_node/openaiConfig";
+import {
+  resolveOpenAIApiKeys,
+  resolveOpenAIBaseUrl,
+  resolveOpenAIRuntimeRoot,
+} from "@/lib/_node/openaiConfig";
 import { resolveOpenAIUsageBudgetConfig } from "@/lib/_node/openaiUsageBudgetConfig";
 import { parseStructuredJsonText } from "@/lib/structuredOutput";
 
@@ -154,9 +158,7 @@ export type ImageReferenceInput = {
 
 const MAX_IMAGE_EDIT_REFERENCES = 16;
 
-const GENERATED_DIR =
-  process.env.GENERATED_DIR?.trim() ||
-  path.join(/*turbopackIgnore: true*/ os.homedir(), "Movies", "InterviewPeterTool");
+const GENERATED_DIR = resolveOpenAIRuntimeRoot(process.env);
 const OPENAI_USAGE_DIR = path.join(/*turbopackIgnore: true*/ GENERATED_DIR, "history");
 const OPENAI_USAGE_LOG_PATH = path.join(
   /*turbopackIgnore: true*/ OPENAI_USAGE_DIR,

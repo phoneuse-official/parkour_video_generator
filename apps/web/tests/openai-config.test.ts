@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { resolveOpenAIApiKeys } from "../lib/_node/openaiConfig";
+import { resolveOpenAIApiKeys, resolveOpenAIRuntimeRoot } from "../lib/_node/openaiConfig";
 
 describe("OpenAI credential selection", () => {
   it("keeps a stale rotation pool from overriding the primary key", () => {
@@ -20,5 +20,16 @@ describe("OpenAI credential selection", () => {
     assert.deepEqual(resolveOpenAIApiKeys({
       OPENAI_API_KEYS: "pool-one,pool-two",
     }), ["pool-one", "pool-two"]);
+  });
+
+  it("uses writable temporary storage for the usage ledger on Vercel", () => {
+    assert.equal(resolveOpenAIRuntimeRoot(
+      { VERCEL: "1" },
+      { homeDir: "/home/unwritable", tmpDir: "/tmp" },
+    ), "/tmp/parkourforge");
+    assert.equal(resolveOpenAIRuntimeRoot(
+      { VERCEL: "1", GENERATED_DIR: "/data/explicit" },
+      { homeDir: "/home/unwritable", tmpDir: "/tmp" },
+    ), "/data/explicit");
   });
 });

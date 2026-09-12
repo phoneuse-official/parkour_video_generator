@@ -1,3 +1,6 @@
+import os from "node:os";
+import path from "node:path";
+
 const OFFICIAL_OPENAI_API_BASE = "https://api.openai.com/v1";
 
 type EnvLike = Record<string, string | undefined>;
@@ -24,4 +27,16 @@ export function resolveOpenAIApiKeys(env: EnvLike = process.env): string[] {
   if (primary && !rotationEnabled) return [primary];
   if (pool.length > 0) return pool;
   return primary ? [primary] : [];
+}
+
+export function resolveOpenAIRuntimeRoot(
+  env: EnvLike = process.env,
+  dirs: { homeDir?: string; tmpDir?: string } = {},
+): string {
+  const configured = env.GENERATED_DIR?.trim();
+  if (configured) return configured;
+  if (env.VERCEL) {
+    return path.join(dirs.tmpDir ?? os.tmpdir(), "parkourforge");
+  }
+  return path.join(dirs.homeDir ?? os.homedir(), "Movies", "InterviewPeterTool");
 }

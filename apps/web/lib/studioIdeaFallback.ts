@@ -22,6 +22,9 @@ function compactIdea(value: string, maxLength = 220): string {
     .replace(/\b(?:and|or)\s+(?:product\s+)?(?:advertis(?:ement|ing)?|ads?|promotion|promo|sponsor(?:ship)?)\b/gi, " ")
     .replace(/不要(?:选)?软?广告|不要.*(?:广告|推广)|无广告|非广告/gi, " ")
     .replace(/\b(?:Peter|Stewie)\s*:/gi, " ")
+    .replace(/\s+([,.;!?])/g, "$1")
+    .replace(/\.{2,}/g, ".")
+    .replace(/[.,;\s]+$/g, "")
     .replace(/\s+/g, " ")
     .trim();
 
