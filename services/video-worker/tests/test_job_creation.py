@@ -259,10 +259,11 @@ class JobCreationTests(unittest.TestCase):
                 side_effect=lambda rows: inserted.extend(rows),
             ),
             mock.patch("app.main.trigger_queue"),
-            mock.patch("app.main.list_jobs", return_value=[]),
+            mock.patch("app.main.get_job_row", side_effect=lambda job_id: {"id": job_id}),
+            mock.patch("app.main.row_to_job", side_effect=lambda row: {"id": row["id"]}),
             mock.patch("app.main.get_user", return_value={}),
         ):
-            create_jobs(request)
+            response = create_jobs(request)
 
         self.assertEqual(len(inserted), 2)
         roots_a = {
@@ -282,6 +283,10 @@ class JobCreationTests(unittest.TestCase):
         self.assertTrue(all(row["credits_cost"] == 0 for row in inserted))
         self.assertTrue(all(row["batch_variant_target"] == 3 for row in inserted))
         self.assertTrue(all(row["batch_variant_canary"] == 3 for row in inserted))
+        self.assertEqual(
+            [job["id"] for job in response["jobs"]],
+            [row["id"] for row in inserted],
+        )
 
     def test_interactive_growth_batch_limits_first_release_to_three_canaries(self) -> None:
         request = JobCreateRequest(
@@ -303,7 +308,7 @@ class JobCreationTests(unittest.TestCase):
                 side_effect=lambda rows: inserted.extend(rows),
             ),
             mock.patch("app.main.trigger_queue"),
-            mock.patch("app.main.list_jobs", return_value=[]),
+            mock.patch("app.main.get_job_row", return_value=None),
             mock.patch("app.main.get_user", return_value={}),
         ):
             create_jobs(request)
@@ -338,7 +343,7 @@ class JobCreationTests(unittest.TestCase):
                 side_effect=lambda rows: inserted.extend(rows),
             ),
             mock.patch("app.main.trigger_queue"),
-            mock.patch("app.main.list_jobs", return_value=[]),
+            mock.patch("app.main.get_job_row", return_value=None),
             mock.patch("app.main.get_user", return_value={}),
         ):
             create_jobs(request)

@@ -146,8 +146,7 @@ try:
         changed.append(row["id"])
     conn.commit()
 
-    jobs = [row_to_job(row) for row in conn.execute("SELECT * FROM jobs ORDER BY rowid DESC").fetchall()]
-    print(json.dumps({"ok": True, "title": title, "changed": changed, "missing": missing, "jobs": jobs}))
+    print(json.dumps({"ok": True, "title": title, "changed": changed, "missing": missing}))
 finally:
     conn.close()
 `;

@@ -197,6 +197,10 @@ class RemixPreflightTests(unittest.TestCase):
         hard_ad_check = next(check for check in payload["checks"] if check["id"] == "hard-ad")
         self.assertTrue(hard_ad_check["ok"])
         self.assertIn("No hard ad", hard_ad_check["message"])
+        soft_ad_check = next(check for check in payload["checks"] if check["id"] == "soft-ad-brief")
+        self.assertTrue(soft_ad_check["ok"])
+        self.assertFalse(soft_ad_check["required"])
+        self.assertEqual(soft_ad_check["message"], "Soft Ad is not selected; no product details are needed.")
 
     def test_preflight_requires_product_brief_for_soft_ad(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:

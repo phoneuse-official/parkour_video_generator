@@ -1014,6 +1014,23 @@ class BootstrapRowCapTests(ExclusiveQueueDbTestCase):
             {route.path for route in main.app.routes},
         )
 
+    def test_bootstrap_omits_large_payloads_that_have_dedicated_endpoints(self) -> None:
+        payload = _exclusive_payload("job_heavy")
+        payload.update(
+            {
+                "script_json": json.dumps({"script": "large"}),
+                "contract_json": json.dumps({"lines": ["large"]}),
+                "provenance_json": json.dumps({"provider": "large"}),
+                "editor_state_json": json.dumps({"timeline": ["large"]}),
+            }
+        )
+        db.insert_job(payload)
+
+        job = next(item for item in main.bootstrap()["jobs"] if item["id"] == "job_heavy")
+
+        for field in ("script", "contract", "provenance", "editorState"):
+            self.assertNotIn(field, job)
+
     def test_row_cap_prunes_terminal_history_but_keeps_active_jobs(self) -> None:
         db.insert_job(_job_payload("job_active_old", status="QUEUED"))
         for index in range(5):

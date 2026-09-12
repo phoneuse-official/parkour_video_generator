@@ -1430,9 +1430,13 @@ def _remix_preflight_payload(request: JobCreateRequest) -> dict[str, Any]:
             "Soft Ad brief",
             (not wants_soft_ad) or has_soft_ad_brief,
             wants_soft_ad,
-            "Product name plus a summary or product URL are set."
-            if (not wants_soft_ad) or has_soft_ad_brief
-            else "Add a product name and either a product summary or product URL before queueing Soft Ad.",
+            (
+                "Soft Ad is not selected; no product details are needed."
+                if not wants_soft_ad
+                else "Product name plus a summary or product URL are set."
+                if has_soft_ad_brief
+                else "Add a product name and either a product summary or product URL before queueing Soft Ad."
+            ),
         ),
         _preflight_check(
             "variant-count",
@@ -2028,6 +2032,13 @@ def bootstrap() -> dict[str, Any]:
     # jobs table absorbs 210 exclusive jobs/day; active jobs always survive the
     # cap so the deploy guard's queueSummary never undercounts.
     jobs = list_jobs(limit=_env_int("CODEX_BOOTSTRAP_MAX_JOBS", 500, 50, 10_000))
+    # The queue UI only needs operational metadata. Script contracts,
+    # provenance, and editor snapshots can be very large and have dedicated
+    # endpoints for the views that need them. Shipping them for hundreds of
+    # historical rows pushed /api/bootstrap beyond proxy response limits.
+    for job in jobs:
+        for field in ("script", "contract", "provenance", "editorState"):
+            job.pop(field, None)
     characters = [
         {
             **item,
@@ -4208,10 +4219,18 @@ def create_jobs(request: JobCreateRequest) -> dict[str, Any]:
             "user": get_user(),
         }
     trigger_queue()
+    created_jobs = [
+        row_to_job(row)
+        for payload in payloads
+        if (row := get_job_row(str(payload["id"]))) is not None
+    ]
     return {
         "ok": True,
         "created": True,
-        "jobs": list_jobs(),
+        # Return only this request's jobs. Returning the entire historical
+        # queue grew this response past common reverse-proxy limits and made a
+        # successful bulk submission look like a failed request in the UI.
+        "jobs": created_jobs,
         "user": get_user(),
     }
 
@@ -4601,7 +4620,6 @@ def batch_job_action(request: JobBatchActionRequest) -> dict[str, Any]:
         "changed": changed,
         "skipped": skipped,
         "missing": missing,
-        "jobs": list_jobs(),
         "user": get_user(),
     }
 
@@ -4645,7 +4663,6 @@ def rename_job_parent_title(job_id: str, request: JobParentRenameRequest) -> dic
         "title": parent_title,
         "changed": changed,
         "missing": missing,
-        "jobs": list_jobs(),
     }
 
 

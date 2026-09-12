@@ -583,7 +583,7 @@ export const videoWorkerApi = {
       body: JSON.stringify(payload),
     }),
   renameJobParent: async (jobId: string, payload: { title: string; jobIds: string[] }) => {
-    type RenameResponse = { ok: boolean; title: string; changed: string[]; missing: string[]; jobs: VideoJob[] };
+    type RenameResponse = { ok: boolean; title: string; changed: string[]; missing: string[]; jobs?: VideoJob[] };
     try {
       return await request<RenameResponse>(
         `/api/jobs/${encodeURIComponent(jobId)}/parent-title`,
