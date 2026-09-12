@@ -214,6 +214,12 @@ export const ZH_DICT: Record<string, string> = {
   "Variants per source": "每个源视频的变体数",
   "{n} total": "共 {n} 个",
   "Remix setup ready": "混剪配置就绪",
+  "Safety test started. {n} videos will be released only after it passes.":
+    "安全测试已开始。测试通过后才会开始生成 {n} 个视频。",
+  "Safety test in progress. {n} remaining videos are waiting and will start only after it passes.":
+    "正在进行安全测试。剩余 {n} 个视频会等待，只有测试通过后才会开始。",
+  "This source failed the safety test. {n} remaining videos were not started.":
+    "这个素材未通过安全测试，剩余 {n} 个视频没有开始生成。",
   "Remix setup needs attention": "混剪配置需要处理",
   OK: "通过",
   FIX: "修复",

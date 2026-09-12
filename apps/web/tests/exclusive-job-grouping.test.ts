@@ -85,6 +85,34 @@ describe("normalizeJob exclusive fields", () => {
   });
 });
 
+describe("staged Remix batch fields", () => {
+  it("parses the worker safety-gate contract", () => {
+    const parsed = normalizeJob({
+      id: "job_master",
+      batchVariantTarget: 65,
+      batchVariantCanary: 3,
+      fanoutState: "canary",
+      fanoutBlockedReason: "",
+    });
+    assert.equal(parsed.batchVariantTarget, 65);
+    assert.equal(parsed.batchVariantCanary, 3);
+    assert.equal(parsed.fanoutState, "canary");
+  });
+
+  it("shows the requested total while the remaining variants are held", () => {
+    const groups = buildRemixJobGroups([
+      job({
+        id: "job_master",
+        projectMode: "growth",
+        batchVariantTarget: 65,
+        batchVariantCanary: 3,
+      }),
+    ]);
+    assert.equal(groups[0]?.jobs.length, 1);
+    assert.equal(groups[0]?.variantCount, 65);
+  });
+});
+
 describe("exclusive company/day grouping", () => {
   it("groups sibling exclusive jobs of the same company and UTC day", () => {
     const groups = buildRemixJobGroups([

@@ -239,7 +239,7 @@ class JobCreationTests(unittest.TestCase):
         self.assertEqual(second["variant_index"], 2)
         self.assertNotEqual(first["poster_seed"], second["poster_seed"])
 
-    def test_create_jobs_assigns_one_server_owned_delivery_per_source(self) -> None:
+    def test_interactive_growth_batch_stages_one_master_per_source(self) -> None:
         request = JobCreateRequest(
             sourceVideos=[
                 {"id": "source_a", "title": "A", "sourceRef": "/uploads/a.mp4", "selected": True},
@@ -264,22 +264,55 @@ class JobCreationTests(unittest.TestCase):
         ):
             create_jobs(request)
 
-        self.assertEqual(len(inserted), 6)
+        self.assertEqual(len(inserted), 2)
         roots_a = {
             row["delivery_root_id"]
             for row in inserted
-            if str(row["source_video_id"]).startswith("source_a_")
+            if str(row["source_video_id"]) == "source_a"
         }
         roots_b = {
             row["delivery_root_id"]
             for row in inserted
-            if str(row["source_video_id"]).startswith("source_b_")
+            if str(row["source_video_id"]) == "source_b"
         }
         self.assertEqual(len(roots_a), 1)
         self.assertEqual(len(roots_b), 1)
         self.assertNotEqual(roots_a, roots_b)
         self.assertTrue(str(next(iter(roots_a))).startswith("remix:job_"))
         self.assertTrue(all(row["credits_cost"] == 0 for row in inserted))
+        self.assertTrue(all(row["batch_variant_target"] == 3 for row in inserted))
+        self.assertTrue(all(row["batch_variant_canary"] == 3 for row in inserted))
+
+    def test_interactive_growth_batch_limits_first_release_to_three_canaries(self) -> None:
+        request = JobCreateRequest(
+            sourceVideos=[
+                {"id": "source_a", "title": "A", "sourceRef": "/uploads/a.mp4", "selected": True},
+            ],
+            selectedCharacterIds=["stewie_clean", "peter_clean"],
+            subtitleTemplateId="signal-yellow",
+            subtitlePosition="bottom",
+            variantCount=65,
+            projectMode="growth",
+            scriptInputMode="remix",
+        )
+        inserted: list[dict[str, object]] = []
+        with (
+            mock.patch("app.main._validated_character_ids", side_effect=lambda value: value),
+            mock.patch(
+                "app.main.create_jobs_without_internal_billing",
+                side_effect=lambda rows: inserted.extend(rows),
+            ),
+            mock.patch("app.main.trigger_queue"),
+            mock.patch("app.main.list_jobs", return_value=[]),
+            mock.patch("app.main.get_user", return_value={}),
+        ):
+            create_jobs(request)
+
+        self.assertEqual(len(inserted), 1)
+        self.assertEqual(inserted[0]["source_video_id"], "source_a")
+        self.assertIsNone(inserted[0]["variant_index"])
+        self.assertEqual(inserted[0]["batch_variant_target"], 65)
+        self.assertEqual(inserted[0]["batch_variant_canary"], 3)
 
     def test_growth_master_persists_declared_variant_target(self) -> None:
         request = JobCreateRequest(

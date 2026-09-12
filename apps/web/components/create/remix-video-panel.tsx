@@ -800,7 +800,6 @@ export function RemixVideoPanel({ view = "create" }: RemixVideoPanelProps) {
         : selectedPeterCharacterId || peterCharacters[0]?.id || "";
     setSelectedCharacterIds([left, right].filter(Boolean));
   };
-
   const createJobs = async () => {
     if (
       selectedVideoIds.size === 0 ||
@@ -861,11 +860,12 @@ export function RemixVideoPanel({ view = "create" }: RemixVideoPanelProps) {
       );
       setSelectedVideoIds(new Set());
       await loadPopularSources(false);
-      toast.success(
-        queuedVariantTotal === 1
+      const queuedMessage = projectMode === "growth" && variantCount > 1
+        ? t("Safety test started. {n} videos will be released only after it passes.", { n: queuedVariantTotal })
+        : queuedVariantTotal === 1
           ? t("Queued 1 remix video.")
-          : t("Queued {n} remix videos.", { n: queuedVariantTotal }),
-      );
+          : t("Queued {n} remix videos.", { n: queuedVariantTotal });
+      toast.success(queuedMessage);
       if (view === "create") {
         router.push("/jobs#remix-jobs");
       }

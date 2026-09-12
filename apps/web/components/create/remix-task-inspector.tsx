@@ -175,6 +175,17 @@ export function RemixTaskInspector({
   const leadJobs = primaryJobs.length > 0 ? primaryJobs : [group.primaryJob];
   const leadJobIds = new Set(leadJobs.map((job) => job.id));
   const variantJobs = group.jobs.filter((job) => !leadJobIds.has(job.id));
+  const declaredVariantTarget = Math.max(
+    0,
+    group.primaryJob.batchVariantTarget ?? 0,
+  );
+  const remainingStagedVariants = Math.max(
+    0,
+    declaredVariantTarget - variantJobs.length,
+  );
+  const stagedBatchStopped =
+    group.primaryJob.status === "FAILED" ||
+    group.primaryJob.fanoutState === "blocked";
   const progressJobs = variantJobs.length > 0 ? variantJobs : group.jobs;
   const progress = jobsProgressPercent(progressJobs);
   const completedCount = progressJobs.filter(
@@ -495,6 +506,27 @@ export function RemixTaskInspector({
 
         {group.variantCount > 0 ? (
           <div className="mt-4 min-w-0 sm:ml-[6.5rem] sm:max-w-[68rem]">
+            {remainingStagedVariants > 0 ? (
+              <div
+                role={stagedBatchStopped ? "alert" : "status"}
+                className={cn(
+                  "mb-3 rounded-[10px] border px-3 py-2.5 text-xs font-medium",
+                  stagedBatchStopped
+                    ? "border-[#E66A73]/35 bg-[#E66A73]/10 text-[#F5A0A6] [.light_&]:border-[#B53A45]/25 [.light_&]:bg-[#B53A45]/[0.07] [.light_&]:text-[#9D303A]"
+                    : "border-[#667CF3]/30 bg-[#667CF3]/10 text-[#B7C0FF] [.light_&]:border-[#4E63C6]/25 [.light_&]:bg-[#4E63C6]/[0.07] [.light_&]:text-[#3144B8]",
+                )}
+              >
+                {stagedBatchStopped
+                  ? t(
+                      "This source failed the safety test. {n} remaining videos were not started.",
+                      { n: remainingStagedVariants },
+                    )
+                  : t(
+                      "Safety test in progress. {n} remaining videos are waiting and will start only after it passes.",
+                      { n: remainingStagedVariants },
+                    )}
+              </div>
+            ) : null}
             <RemixVariantStatusGrid group={group} />
           </div>
         ) : null}

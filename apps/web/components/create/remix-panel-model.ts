@@ -308,6 +308,16 @@ export function normalizeJob(raw: unknown): Job {
     hardAdId: optionalString(job.hardAdId),
     parentJobId: optionalString(job.parentJobId),
     variantIndex: optionalNumber(job.variantIndex),
+    batchVariantTarget: optionalNumber(
+      field(job, "batchVariantTarget", "batch_variant_target"),
+    ),
+    batchVariantCanary: optionalNumber(
+      field(job, "batchVariantCanary", "batch_variant_canary"),
+    ),
+    fanoutState: optionalString(field(job, "fanoutState", "fanout_state")),
+    fanoutBlockedReason: optionalString(
+      field(job, "fanoutBlockedReason", "fanout_blocked_reason"),
+    ),
     durationLabel: optionalString(job.durationLabel),
     pipeline: optionalString(field(job, "pipeline")),
     companyId: optionalString(field(job, "companyId", "company_id")),
@@ -605,9 +615,11 @@ export function buildRemixJobGroups(jobs: Job[]): RemixJobGroup[] {
         queuedCount,
         pausedCount,
         failedCount,
-        variantCount: sortedJobs.filter(
-          (job) => job.parentJobId || job.variantIndex,
-        ).length,
+        variantCount: Math.max(
+          sortedJobs.filter((job) => job.parentJobId || job.variantIndex)
+            .length,
+          exclusive ? 0 : primaryJob.batchVariantTarget ?? 0,
+        ),
         createdAt,
         latestUpdatedAt: sortedJobs.reduce(
           (latest, job) =>

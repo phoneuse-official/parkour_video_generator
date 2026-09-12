@@ -1478,12 +1478,16 @@ def _remix_preflight_payload(request: JobCreateRequest) -> dict[str, Any]:
         ),
         _preflight_check(
             "source-admissibility",
-            "Source suitability preflight",
+            "Source safety gate",
             RUN_REMIX_SOURCE_ADMISSIBILITY.exists(),
             True,
-            "Source suitability preflight is present."
+            (
+                "The source will be tested before the rest of the batch starts."
+                if int(request.variantCount or 1) > 1
+                else "The source will be tested before the full render starts."
+            )
             if RUN_REMIX_SOURCE_ADMISSIBILITY.exists()
-            else f"Missing source suitability preflight: {RUN_REMIX_SOURCE_ADMISSIBILITY}",
+            else f"Missing source safety gate: {RUN_REMIX_SOURCE_ADMISSIBILITY}",
         ),
         _preflight_check(
             "instagram-downloader",
@@ -4005,6 +4009,7 @@ def create_jobs(request: JobCreateRequest) -> dict[str, Any]:
         raise HTTPException(status_code=400, detail="Select at least one video.")
     request.selectedCharacterIds = _validated_character_ids(request.selectedCharacterIds)
     variant_count = max(1, min(100, int(request.variantCount or 1)))
+    requested_variant_count = variant_count
     request_key = str(request.requestKey or "").strip()
     company_id = str(request.companyId or "").strip().lower()
     batch_day_key = str(request.batchDayKey or "").strip()
@@ -4049,6 +4054,26 @@ def create_jobs(request: JobCreateRequest) -> dict[str, Any]:
         )
     if len(selected_videos) * variant_count > 100:
         raise HTTPException(status_code=400, detail="Queue up to 100 remix jobs at once.")
+
+    # Interactive growth batches must prove the source before they fan out.
+    # Previously, variantCount=65 inserted 65 independent full-pipeline jobs at
+    # once. A source with baked-in template gameplay, characters, or captions
+    # could therefore consume many provider calls before the first rejection
+    # was visible. Reuse the existing declared-master Canary contract instead:
+    # render one master, then up to three variants, and release the remainder
+    # only after every test render succeeds. Explicit automation/operator
+    # contracts already provide their own target and remain unchanged.
+    staged_interactive_growth = bool(
+        not request_key
+        and request.projectMode == "growth"
+        and requested_variant_count > 1
+        and int(request.batchVariantTarget or 0) == 0
+    )
+    if staged_interactive_growth:
+        request.variantCount = 1
+        request.batchVariantTarget = requested_variant_count
+        request.batchVariantCanary = min(3, requested_variant_count)
+        variant_count = 1
     selected_source_keys = [
         key
         for video in selected_videos

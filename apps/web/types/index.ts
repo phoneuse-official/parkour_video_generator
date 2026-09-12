@@ -99,6 +99,10 @@ export interface Job {
   hardAdId?: string | null;
   parentJobId?: string;
   variantIndex?: number;
+  batchVariantTarget?: number;
+  batchVariantCanary?: number;
+  fanoutState?: string;
+  fanoutBlockedReason?: string;
   durationLabel?: string;
   /** Worker queue discriminator. Absent (legacy feeds) or "remix" means the
    * remix pipeline; "exclusive" marks per-video dapital/cluely queue jobs. */
