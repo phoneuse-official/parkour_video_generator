@@ -446,6 +446,7 @@ class RemoteWorkerCompletionApiTests(unittest.TestCase):
             final_path: str,
             work_dir: str,
             preview_url: str,
+            resolution: str | None = None,
             original_path: str | None = None,
             contamination_manifest_path: str | None = None,
         ) -> bool:
@@ -462,6 +463,8 @@ class RemoteWorkerCompletionApiTests(unittest.TestCase):
             }
             if original_path is not None:
                 patch["original_path"] = original_path
+            if resolution is not None:
+                patch["resolution"] = resolution
             if contamination_manifest_path is not None:
                 patch["contamination_manifest_path"] = contamination_manifest_path
             update_job(_job_id, patch)

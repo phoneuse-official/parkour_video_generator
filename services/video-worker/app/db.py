@@ -2207,6 +2207,7 @@ def complete_remote_remix_finalization(
     final_path: str,
     work_dir: str,
     preview_url: str,
+    resolution: str | None = None,
     original_path: str | None = None,
     contamination_manifest_path: str | None = None,
 ) -> bool:
@@ -2232,6 +2233,9 @@ def complete_remote_remix_finalization(
     if original_path is not None:
         sets.append("original_path = ?")
         params.append(str(original_path))
+    if resolution is not None:
+        sets.append("resolution = ?")
+        params.append(str(resolution))
     if contamination_manifest_path is not None:
         sets.append("contamination_manifest_path = ?")
         params.append(str(contamination_manifest_path))

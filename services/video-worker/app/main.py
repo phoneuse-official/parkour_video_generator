@@ -1907,12 +1907,14 @@ def worker_job_complete(
             failure_phase = "Hard Ad Failed" if row_hard_ad_id(row_for_completion) else "Remote finalize failed"
             final_for_job = _append_hard_ad_for_job(job_id, row_for_completion, final_path)
             failure_phase = "Remote finalize validation failed"
-            _validate_remote_finalized_output(
+            finalized_probe = _validate_remote_finalized_output(
                 final_for_job,
                 uploaded_final_path=final_path,
                 uploaded_probe=uploaded_probe,
                 row=row_for_completion,
             )
+            if not isinstance(finalized_probe, dict):
+                finalized_probe = uploaded_probe
 
             original_relative: Path | None = None
             manifest_relative: Path | None = None
@@ -1943,6 +1945,9 @@ def worker_job_complete(
                 final_path=str(final_for_job),
                 work_dir=str(canonical_work_dir),
                 preview_url=f"/api/jobs/{job_id}/download",
+                resolution=(
+                    f"{int(finalized_probe['width'])}x{int(finalized_probe['height'])}"
+                ),
                 original_path=str(original_for_job) if original_for_job is not None else None,
                 contamination_manifest_path=(
                     str(contamination_manifest_for_job)

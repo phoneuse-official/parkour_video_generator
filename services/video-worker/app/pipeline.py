@@ -1017,6 +1017,26 @@ def _safe_video_duration(path: Path | str) -> float:
         return 0.0
 
 
+def _safe_video_resolution(path: Path | str, fallback: str = "") -> str:
+    """Return the final file's real pixel dimensions for job metadata."""
+
+    cap = None
+    try:
+        cap = cv2.VideoCapture(str(path))
+        if not cap.isOpened():
+            return fallback
+        width = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH) or 0)
+        height = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT) or 0)
+        if width <= 0 or height <= 0:
+            return fallback
+        return f"{width}x{height}"
+    except Exception:
+        return fallback
+    finally:
+        if cap is not None:
+            cap.release()
+
+
 def _source_admission_video_duration(path: Path | str) -> float:
     """Use the exact stream-first duration resolver used by the admission runner."""
 
@@ -7581,6 +7601,10 @@ def render_soft_ad_job(job_id: str) -> None:
                 "phase": "Ready",
                 "progress": 100,
                 "final_path": str(final_output),
+                "resolution": _safe_video_resolution(
+                    final_output,
+                    _row_str(row, "resolution", ""),
+                ),
                 "preview_url": f"/api/jobs/{job_id}/download",
                 "output_label": f"{row['title']} · soft ad final render",
                 "editor_state_json": json.dumps(render_snapshot, ensure_ascii=False),
@@ -7983,6 +8007,10 @@ def process_queued_job(job_id: str) -> None:
                 "phase": "Ready to review",
                 "progress": 100,
                 "final_path": str(final_output),
+                "resolution": _safe_video_resolution(
+                    final_output,
+                    _row_str(row, "resolution", ""),
+                ),
                 "preview_url": f"/api/jobs/{job_id}/download",
                 "error_message": None,
             },
@@ -8031,6 +8059,10 @@ def resume_subtitle_render_job(job_id: str) -> None:
                 "phase": "Ready to review",
                 "progress": 100,
                 "final_path": str(final_output),
+                "resolution": _safe_video_resolution(
+                    final_output,
+                    _row_str(row, "resolution", ""),
+                ),
                 "preview_url": f"/api/jobs/{job_id}/download",
                 "error_message": None,
             },
@@ -9882,6 +9914,10 @@ def render_batch_variant_job(variant_job_id: str) -> None:
                 "phase": "Ready to review",
                 "progress": 100,
                 "final_path": str(final_output),
+                "resolution": _safe_video_resolution(
+                    final_output,
+                    _row_str(row, "resolution", ""),
+                ),
                 "preview_url": f"/api/jobs/{variant_job_id}/download",
                 "error_message": None,
             },
@@ -10844,6 +10880,10 @@ def run_fix_segments_job(
         "status": "COMPLETED",
         "progress": 100,
         "final_path": str(final_output),
+        "resolution": _safe_video_resolution(
+            final_output,
+            _row_str(row, "resolution", ""),
+        ),
         "preview_url": f"/api/jobs/{job_id}/download",
         "phase": "Fixed · Ready to review",
         "output_label": f"{row['title']} · fixed",
