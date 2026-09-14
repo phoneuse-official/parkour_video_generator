@@ -5279,47 +5279,60 @@ def _fix_context_issues(work_dir: Path) -> list[dict[str, Any]]:
         key=lambda path: path.stat().st_mtime,
         reverse=True,
     )
-    issues: list[dict[str, Any]] = []
-    seen: set[tuple[float, float, str]] = set()
-    for report in reports[:20]:
+    # A failed render can have several historical QA/repair rounds in the same
+    # work directory.  Only the newest real QA verdict describes the plan the
+    # Fix Editor opens.  Aggregating every older report made already-repaired
+    # ranges reappear (and could turn two current findings into dozens of
+    # misleading rows for the operator).
+    current_payload: dict[str, Any] | None = None
+    for report in reports:
         try:
             payload = json.loads(report.read_text(encoding="utf-8") or "{}")
         except Exception:
             continue
-        for issue in list(payload.get("issues") or []):
-            if not isinstance(issue, dict):
-                continue
-            try:
-                start = round(float(issue.get("start") or 0.0), 3)
-                end = round(float(issue.get("end") or start), 3)
-            except (TypeError, ValueError):
-                continue
-            issue_type = str(issue.get("type") or "").strip().lower()
-            if issue_type not in {
-                "background_leak",
-                "character_leak",
-                "missing_material",
-                "overtrimmed",
-                "subtitle_leak",
-                "undertrimmed",
-                "wrong_region",
-            }:
-                continue
-            identity = (start, end, issue_type)
-            if identity in seen:
-                continue
-            seen.add(identity)
-            issues.append(
-                {
-                    "start": start,
-                    "end": end,
-                    "issue_type": issue_type,
-                    "description": str(issue.get("description") or "")[:500],
-                    "severity": str(issue.get("severity") or ""),
-                }
-            )
-            if len(issues) >= 30:
-                return issues
+        if isinstance(payload, dict) and isinstance(payload.get("issues"), list):
+            current_payload = payload
+            break
+
+    if current_payload is None:
+        return []
+
+    issues: list[dict[str, Any]] = []
+    seen: set[tuple[float, float, str]] = set()
+    for issue in current_payload["issues"]:
+        if not isinstance(issue, dict):
+            continue
+        try:
+            start = round(float(issue.get("start") or 0.0), 3)
+            end = round(float(issue.get("end") or start), 3)
+        except (TypeError, ValueError):
+            continue
+        issue_type = str(issue.get("type") or "").strip().lower()
+        if issue_type not in {
+            "background_leak",
+            "character_leak",
+            "missing_material",
+            "overtrimmed",
+            "subtitle_leak",
+            "undertrimmed",
+            "wrong_region",
+        }:
+            continue
+        identity = (start, end, issue_type)
+        if identity in seen:
+            continue
+        seen.add(identity)
+        issues.append(
+            {
+                "start": start,
+                "end": end,
+                "issue_type": issue_type,
+                "description": str(issue.get("description") or "")[:500],
+                "severity": str(issue.get("severity") or ""),
+            }
+        )
+        if len(issues) >= 30:
+            break
     return issues
 
 

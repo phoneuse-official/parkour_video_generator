@@ -83,6 +83,87 @@ class FixEditorManualRegionApiTests(unittest.TestCase):
         self.assertEqual(payload["qaIssues"][0]["issue_type"], "character_leak")
         self.assertEqual(response.path, str(source))
 
+    def test_fix_context_shows_only_newest_qa_round(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir)
+            source = root / "source.mp4"
+            case = root / "case.mp4"
+            plan = root / "case.plan.json"
+            for path in (source, case):
+                path.write_bytes(b"video")
+            plan.write_text('{"frames":[]}', encoding="utf-8")
+
+            old_qa = root / "old_final_qa.json"
+            old_qa.write_text(
+                json.dumps(
+                    {
+                        "issues": [
+                            {"start": 1, "end": 2, "type": "character_leak"},
+                            {"start": 3, "end": 4, "type": "missing_material"},
+                        ]
+                    }
+                ),
+                encoding="utf-8",
+            )
+            newest_dir = root / "final_qa_post_selection_v2"
+            newest_dir.mkdir()
+            newest_qa = newest_dir / "current_final_qa.json"
+            newest_qa.write_text(
+                json.dumps(
+                    {
+                        "issues": [
+                            {"start": 8, "end": 9, "type": "overtrimmed"}
+                        ]
+                    }
+                ),
+                encoding="utf-8",
+            )
+            old_qa.touch()
+            newest_qa.touch()
+
+            with (
+                mock.patch.object(worker_main, "get_job_row", return_value=self._row()),
+                mock.patch.object(
+                    worker_main,
+                    "_resolve_job_artifacts",
+                    return_value=(source, case, plan, None, root),
+                ),
+                mock.patch.object(worker_main, "ffprobe_duration", return_value=10.0),
+            ):
+                payload = worker_main.fix_context("job-failed")
+
+        self.assertEqual(
+            payload["qaIssues"],
+            [
+                {
+                    "start": 8.0,
+                    "end": 9.0,
+                    "issue_type": "overtrimmed",
+                    "description": "",
+                    "severity": "",
+                }
+            ],
+        )
+
+    def test_clean_newest_qa_does_not_resurrect_old_findings(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir)
+            old_qa = root / "old_final_qa.json"
+            old_qa.write_text(
+                json.dumps(
+                    {"issues": [{"start": 1, "end": 2, "type": "wrong_region"}]}
+                ),
+                encoding="utf-8",
+            )
+            current_qa = root / "current_targeted_audit.json"
+            current_qa.write_text(json.dumps({"issues": []}), encoding="utf-8")
+            old_qa.touch()
+            current_qa.touch()
+
+            issues = worker_main._fix_context_issues(root)
+
+        self.assertEqual(issues, [])
+
     def test_non_broll_failure_stays_ineligible(self) -> None:
         with mock.patch.object(
             worker_main,
