@@ -124,6 +124,19 @@ class FixSegmentsSafetyTests(unittest.TestCase):
                     focus_end=5.0,
                 )
 
+    def test_full_verification_uses_shorter_processed_duration(self) -> None:
+        original = Path("/tmp/source.mp4")
+        processed = Path("/tmp/reapplied.mp4")
+
+        with mock.patch.object(
+            pipeline,
+            "_safe_video_duration",
+            side_effect=lambda path: 51.988 if path == original else 51.867,
+        ):
+            focus_end = pipeline._fix_verification_end(original, processed)
+
+        self.assertEqual(focus_end, 51.867)
+
     @staticmethod
     def _row(work_dir: Path, original: Path, *, protected: bool = False) -> dict[str, object]:
         return {

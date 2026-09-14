@@ -10067,6 +10067,21 @@ def _validated_fix_audit_issues(
     return list(payload.get("issues") or [])
 
 
+def _fix_verification_end(original: Path, processed: Path) -> float:
+    """Return a full-audit boundary both decoded videos can actually cover.
+
+    Re-applying an extraction plan can end one or two frames before the source.
+    The targeted-audit producer correctly clamps to that shorter duration, so
+    asking the consumer to validate against the longer source duration makes a
+    genuine provider verdict look stale or unbound.
+    """
+
+    return round(
+        min(_safe_video_duration(original), _safe_video_duration(processed)),
+        3,
+    )
+
+
 def _resolve_job_artifacts(job_id: str):
     """Return (original_path, case_video, case_plan, negative_profile, work_dir) for a completed job."""
     row = get_job_row(job_id)
@@ -10500,7 +10515,7 @@ def run_fix_segments_job(
     if all_audit_issues or protected_handles or manual_evidence_path is not None:
         verification_dir = fix_dir / "creator_verification"
         verification_dir.mkdir(parents=True, exist_ok=True)
-        verification_end = round(_safe_video_duration(original_path), 3)
+        verification_end = _fix_verification_end(original_path, fixed_case_video)
         verification_args = [
             sys.executable,
             str(RUN_FULL_VIDEO_TARGETED_AUDIT),

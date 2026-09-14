@@ -174,6 +174,27 @@ class FixEditorManualRegionApiTests(unittest.TestCase):
                 worker_main._fix_editor_row("job-failed")
         self.assertEqual(caught.exception.status_code, 400)
 
+    def test_processing_broll_repair_stays_open_after_reload(self) -> None:
+        row = self._row(status="PROCESSING", error="")
+        row["phase"] = "B-roll repair"
+        with mock.patch.object(worker_main, "get_job_row", return_value=row):
+            reopened = worker_main._fix_editor_row("job-failed")
+
+        self.assertEqual(reopened["status"], "PROCESSING")
+        self.assertEqual(worker_main._fix_editor_mode(reopened), "qa")
+
+    def test_failed_broll_repair_stays_open_for_correction(self) -> None:
+        row = self._row(
+            status="FAILED",
+            error="B-roll verification is stale or unbound.",
+        )
+        row["phase"] = "B-roll repair failed"
+        with mock.patch.object(worker_main, "get_job_row", return_value=row):
+            reopened = worker_main._fix_editor_row("job-failed")
+
+        self.assertEqual(reopened["status"], "FAILED")
+        self.assertEqual(worker_main._fix_editor_mode(reopened), "qa")
+
     def test_coverage_editor_does_not_preload_rejected_qa_ranges(self) -> None:
         script = (WORKER_ROOT / "static" / "fix.js").read_text(encoding="utf-8")
         self.assertIn(

@@ -5229,8 +5229,16 @@ def _fix_editor_mode(row: Any) -> str | None:
     status = str(row["status"] or "")
     if status == "COMPLETED":
         return "qa"
+    # Keep an in-flight repair reopenable.  The page loads fix-status and
+    # fix-context together; rejecting the context while the reserved parent is
+    # PROCESSING made a refresh replace the live progress UI with
+    # "Error loading job" even though the repair was healthy.
+    if status == "PROCESSING" and str(row["phase"] or "") == "B-roll repair":
+        return "qa"
     if status != "FAILED":
         return None
+    if str(row["phase"] or "") == "B-roll repair failed":
+        return "qa"
     error = str(row["error_message"] or "") if "error_message" in row.keys() else ""
     if SOURCE_COVERAGE_FAILURE_RE.search(error):
         return "coverage"
