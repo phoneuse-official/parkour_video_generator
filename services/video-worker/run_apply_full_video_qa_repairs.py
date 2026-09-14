@@ -407,16 +407,22 @@ def apply_repairs_to_frames(
             start, end = end, start
         issue_changed = False
         current_rows = [rows_by_time[key] for key in sorted(rows_by_time)]
-        restore = nearest_frame_row(current_rows, end)
-        restore["time_sec"] = end
+        # Provider audit windows are inclusive: an issue reported through
+        # 5.499s includes the frame at 5.499s.  Restoring the old plan exactly
+        # at ``end`` used to undo the repair on that final reviewed frame and
+        # caused the next full-video audit to report a one-frame failure at
+        # every repaired boundary.  Keep the repaired geometry at ``end`` and
+        # restore one serialized-plan tick later instead.
+        restore_time = round(end + 0.001, 3)
+        restore = nearest_frame_row(current_rows, restore_time)
+        restore["time_sec"] = restore_time
         patch_times = {
             time_sec
             for time_sec in rows_by_time
-            if start - 1e-6 <= time_sec < end - 1e-6
+            if start - 1e-6 <= time_sec <= end + 1e-6
         }
         patch_times.add(start)
-        if end - start > 0.001:
-            patch_times.add(round(end - min(0.001, (end - start) / 2.0), 3))
+        patch_times.add(end)
         for time_sec in sorted(patch_times):
             base = rows_by_time.get(time_sec) or nearest_frame_row(current_rows, time_sec)
             repaired = repaired_frame_row(base, issue, time_sec)
@@ -426,8 +432,8 @@ def apply_repairs_to_frames(
                 rows_by_time[time_sec] = repaired
                 changed += 1
                 issue_changed = True
-        if issue_changed and end > start and rows_by_time.get(end) != restore:
-            rows_by_time[end] = restore
+        if issue_changed and end > start and rows_by_time.get(restore_time) != restore:
+            rows_by_time[restore_time] = restore
             changed += 1
     return [rows_by_time[key] for key in sorted(rows_by_time)], changed
 

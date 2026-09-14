@@ -18,6 +18,44 @@ import run_apply_full_video_plan as apply_full_plan  # noqa: E402
 
 
 class FullVideoQaRepairTests(unittest.TestCase):
+    def test_frame_repair_keeps_reviewed_end_inclusive_then_restores(self) -> None:
+        corrected_regions = [
+            {"shape": "rect", "x": 0.265, "y": 0.023, "w": 0.47, "h": 0.27}
+        ]
+        frames = [
+            {
+                "time_sec": 1.5,
+                "action": "keep_regions",
+                "regions_norm": [
+                    {"shape": "rect", "x": 0.2, "y": 0.02, "w": 0.6, "h": 0.28}
+                ],
+            },
+            {"time_sec": 5.499, "action": "full_green", "regions_norm": []},
+            {"time_sec": 5.5, "action": "full_green", "regions_norm": []},
+        ]
+
+        repaired, changed = repairs.apply_repairs_to_frames(
+            frames,
+            [
+                {
+                    "start": 1.5,
+                    "end": 5.499,
+                    "suggested_action": "adjust_regions",
+                    "suggested_regions_keyframes": [
+                        {"t": 1.5, "regions_norm": corrected_regions}
+                    ],
+                    "description": "remove thin gameplay edge strips",
+                }
+            ],
+        )
+
+        self.assertGreater(changed, 0)
+        by_time = {float(row["time_sec"]): row for row in repaired}
+        self.assertEqual(by_time[5.499]["action"], "keep_regions")
+        self.assertEqual(by_time[5.499]["regions_norm"], corrected_regions)
+        self.assertEqual(by_time[5.5]["action"], "full_green")
+        self.assertEqual(by_time[5.5]["regions_norm"], [])
+
     def test_subtractive_frame_repair_writes_geometry_reseed_tombstone(self) -> None:
         frames = [
             {
@@ -131,7 +169,8 @@ class FullVideoQaRepairTests(unittest.TestCase):
             self.assertGreater(payload["repair_changed_segments"], 0)
             frames = {float(row["time_sec"]): row for row in payload["frames"]}
             self.assertEqual(frames[1.0]["regions_norm"], corrected_regions)
-            self.assertEqual(frames[1.5]["regions_norm"], original_regions)
+            self.assertEqual(frames[1.5]["regions_norm"], corrected_regions)
+            self.assertEqual(frames[1.501]["regions_norm"], original_regions)
 
     def test_frames_plan_repair_clamps_restored_crop_above_negative_profile(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
