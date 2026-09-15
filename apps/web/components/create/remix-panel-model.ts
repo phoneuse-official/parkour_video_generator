@@ -645,6 +645,21 @@ export function buildRemixJobGroups(jobs: Job[]): RemixJobGroup[] {
     .sort(compareGroupsByCreatedAt);
 }
 
+export function deletableRemixJobIds(jobs: Job[]): string[] {
+  const activeBatchParentIds = new Set<string>();
+  for (const job of jobs) {
+    if (job.status !== "QUEUED" && job.status !== "PROCESSING") continue;
+    activeBatchParentIds.add(job.parentJobId || job.id);
+  }
+  return jobs
+    .filter(
+      (job) =>
+        job.status !== "PROCESSING" &&
+        (!job.parentJobId || !activeBatchParentIds.has(job.parentJobId)),
+    )
+    .map((job) => job.id);
+}
+
 export function buildRemixJobDayGroups(
   groups: RemixJobGroup[],
 ): RemixJobDayGroup[] {

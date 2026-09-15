@@ -60,6 +60,10 @@ class JobBatchActionRequest(BaseModel):
     action: str
 
 
+class JobBatchDeleteRequest(BaseModel):
+    jobIds: list[str] = Field(default_factory=list)
+
+
 class HardAdUpdateRequest(BaseModel):
     label: str | None = None
     brand: str | None = None

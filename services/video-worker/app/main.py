@@ -83,7 +83,7 @@ from .db import (
     complete_remote_remix_finalization,
     create_exclusive_jobs,
     create_jobs_without_internal_billing,
-    delete_job,
+    delete_job_if_batch_inactive,
     exclusive_worker_count,
     fail_exclusive_job,
     fail_remote_remix_if_processing,
@@ -173,6 +173,7 @@ from .schemas import (
     HardAdUpdateRequest,
     IntakeRequest,
     JobBatchActionRequest,
+    JobBatchDeleteRequest,
     JobCreateRequest,
     JobParentRenameRequest,
     PageCaptureRequest,
@@ -4671,6 +4672,36 @@ def rename_job_parent_title(job_id: str, request: JobParentRenameRequest) -> dic
     }
 
 
+@app.post("/api/jobs/batch-delete")
+def remove_jobs(request: JobBatchDeleteRequest) -> dict[str, Any]:
+    job_ids = _unique_job_ids(request.jobIds, "")
+    if not job_ids:
+        raise HTTPException(status_code=400, detail="Pick at least one job.")
+    if len(job_ids) > 200:
+        raise HTTPException(status_code=400, detail="Batch delete is limited to 200 jobs.")
+
+    deleted: list[str] = []
+    skipped: list[dict[str, str]] = []
+    missing: list[str] = []
+    for job_id in job_ids:
+        try:
+            remove_job(job_id)
+            deleted.append(job_id)
+        except HTTPException as exc:
+            if exc.status_code == 404:
+                missing.append(job_id)
+                continue
+            detail = exc.detail if isinstance(exc.detail, str) else "delete failed"
+            skipped.append({"id": job_id, "reason": detail})
+
+    return {
+        "ok": True,
+        "deleted": deleted,
+        "skipped": skipped,
+        "missing": missing,
+    }
+
+
 @app.delete("/api/jobs/{job_id}")
 def remove_job(job_id: str) -> dict[str, Any]:
     row = get_job_row(job_id)
@@ -4699,8 +4730,25 @@ def remove_job(job_id: str) -> dict[str, Any]:
                 "their audit rows are part of target accounting. Clean completed cache instead."
             ),
         )
+    delete_outcome = delete_job_if_batch_inactive(job_id)
+    if delete_outcome == "not_found":
+        raise HTTPException(status_code=404, detail="Job not found.")
+    if delete_outcome == "processing":
+        raise HTTPException(status_code=400, detail="Stop the job before removing it.")
+    if delete_outcome == "batch_active":
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                "This video belongs to an active batch. Pause or finish the whole "
+                "batch before deleting any of its videos."
+            ),
+        )
+    if delete_outcome == "has_children":
+        raise HTTPException(
+            status_code=409,
+            detail="A batch master with child variants cannot be removed.",
+        )
     storage = remove_job_storage(row)
-    delete_job(job_id)
     return {"ok": True, "storage": storage}
 
 

@@ -28,6 +28,7 @@ import {
   buildRemixJobGroups,
   compactMetric,
   defaultPopularSourceIds,
+  deletableRemixJobIds,
   formatBytes,
   isExclusiveJob,
   mergeSourceVideos,
@@ -263,8 +264,7 @@ export function RemixVideoPanel({ view = "create" }: RemixVideoPanelProps) {
     [allSelectableJobIds],
   );
   const allDeletableJobIds = useMemo(
-    () =>
-      jobs.filter((job) => job.status !== "PROCESSING").map((job) => job.id),
+    () => deletableRemixJobIds(jobs),
     [jobs],
   );
   const allDeletableJobIdSet = useMemo(

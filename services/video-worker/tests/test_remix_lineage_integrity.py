@@ -382,7 +382,7 @@ class ManagedLineageMutationGuardTests(unittest.TestCase):
             mock.patch.object(main, "get_job_row", return_value=ordinary_master),
             mock.patch.object(main, "job_has_children", return_value=True),
             mock.patch.object(main, "remove_job_storage") as remove_storage,
-            mock.patch.object(main, "delete_job") as delete,
+            mock.patch.object(main, "delete_job_if_batch_inactive") as delete,
         ):
             with self.assertRaises(HTTPException) as error:
                 main.remove_job("job_master")
@@ -403,7 +403,7 @@ class ManagedLineageMutationGuardTests(unittest.TestCase):
                 side_effect=[self.child, self.master],
             ),
             mock.patch.object(main, "remove_job_storage") as remove_storage,
-            mock.patch.object(main, "delete_job") as delete,
+            mock.patch.object(main, "delete_job_if_batch_inactive") as delete,
         ):
             with self.assertRaises(HTTPException) as delete_error:
                 main.remove_job("job_child")
@@ -471,6 +471,122 @@ class ManagedLineageMutationGuardTests(unittest.TestCase):
 
         self.assertEqual(update.call_args.args[1]["status"], "FAILED")
         reconcile.assert_called_once_with("job_master")
+
+
+class PublicBatchDeleteGuardTests(unittest.TestCase):
+    def _with_db(self, callback):
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            database = Path(tmp_dir) / "public-delete.sqlite3"
+            with mock.patch.object(db, "DB_PATH", database):
+                db.init_db()
+                return callback()
+
+    def test_completed_child_cannot_be_deleted_while_sibling_is_queued(self) -> None:
+        def exercise():
+            db.insert_job(payload("job_master", status="COMPLETED"))
+            db.insert_job(
+                payload(
+                    "job_completed_child",
+                    status="COMPLETED",
+                    parent_job_id="job_master",
+                    variant_index=1,
+                )
+            )
+            db.insert_job(
+                payload(
+                    "job_queued_child",
+                    status="QUEUED",
+                    parent_job_id="job_master",
+                    variant_index=2,
+                )
+            )
+            with mock.patch.object(main, "remove_job_storage") as remove_storage:
+                with self.assertRaises(HTTPException) as caught:
+                    main.remove_job("job_completed_child")
+            return caught.exception, remove_storage, db.get_job_row("job_completed_child")
+
+        error, remove_storage, remaining = self._with_db(exercise)
+        self.assertEqual(error.status_code, 409)
+        self.assertIn("active batch", str(error.detail))
+        remove_storage.assert_not_called()
+        self.assertIsNotNone(remaining)
+
+    def test_queued_child_cannot_delete_itself_from_active_batch(self) -> None:
+        def exercise():
+            db.insert_job(payload("job_master", status="COMPLETED"))
+            db.insert_job(
+                payload(
+                    "job_queued_child",
+                    status="QUEUED",
+                    parent_job_id="job_master",
+                    variant_index=1,
+                )
+            )
+            return db.delete_job_if_batch_inactive("job_queued_child")
+
+        self.assertEqual(self._with_db(exercise), "batch_active")
+
+    def test_batch_delete_skips_every_child_when_batch_is_active(self) -> None:
+        def exercise():
+            db.insert_job(payload("job_master", status="COMPLETED"))
+            db.insert_job(
+                payload(
+                    "job_completed_child",
+                    status="COMPLETED",
+                    parent_job_id="job_master",
+                    variant_index=1,
+                )
+            )
+            db.insert_job(
+                payload(
+                    "job_queued_child",
+                    status="QUEUED",
+                    parent_job_id="job_master",
+                    variant_index=2,
+                )
+            )
+            with mock.patch.object(main, "remove_job_storage") as remove_storage:
+                result = main.remove_jobs(
+                    main.JobBatchDeleteRequest(
+                        jobIds=["job_completed_child", "job_queued_child"]
+                    )
+                )
+            return (
+                result,
+                remove_storage,
+                db.get_job_row("job_completed_child"),
+                db.get_job_row("job_queued_child"),
+            )
+
+        result, remove_storage, completed, queued = self._with_db(exercise)
+        self.assertEqual(result["deleted"], [])
+        self.assertEqual(len(result["skipped"]), 2)
+        remove_storage.assert_not_called()
+        self.assertIsNotNone(completed)
+        self.assertIsNotNone(queued)
+
+    def test_terminal_child_can_be_deleted_after_batch_finishes(self) -> None:
+        def exercise():
+            db.insert_job(payload("job_master", status="COMPLETED"))
+            child = payload(
+                "job_completed_child",
+                status="COMPLETED",
+                parent_job_id="job_master",
+                variant_index=1,
+            )
+            db.insert_job(child)
+            with mock.patch.object(
+                main,
+                "remove_job_storage",
+                return_value={"jobId": "job_completed_child"},
+            ) as remove_storage:
+                result = main.remove_job("job_completed_child")
+            return result, remove_storage, db.get_job_row("job_completed_child")
+
+        result, remove_storage, remaining = self._with_db(exercise)
+        self.assertTrue(result["ok"])
+        remove_storage.assert_called_once()
+        self.assertIsNone(remaining)
 
 
 if __name__ == "__main__":

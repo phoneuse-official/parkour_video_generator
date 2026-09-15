@@ -2793,6 +2793,55 @@ def delete_job(job_id: str) -> None:
         conn.execute("DELETE FROM jobs WHERE id = ?", (job_id,))
 
 
+def delete_job_if_batch_inactive(job_id: str) -> str:
+    """Atomically delete a public job without breaking an active batch.
+
+    The jobs UI may submit many child deletes concurrently. Checking the
+    child's status in the API handler is insufficient because a completed
+    child can still belong to a batch whose other variants are queued or
+    processing. Keep the lineage check and delete in one write transaction so
+    neither a worker claim nor another delete can race between them.
+
+    Returns a stable outcome string for the HTTP layer to translate.
+    """
+
+    with connect() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        row = conn.execute(
+            "SELECT id, status, parent_job_id FROM jobs WHERE id = ?",
+            (job_id,),
+        ).fetchone()
+        if row is None:
+            return "not_found"
+        if str(row["status"] or "") == "PROCESSING":
+            return "processing"
+
+        parent_job_id = str(row["parent_job_id"] or "").strip()
+        if parent_job_id:
+            active_lineage_row = conn.execute(
+                """
+                SELECT 1
+                FROM jobs
+                WHERE (id = ? OR parent_job_id = ?)
+                  AND status IN ('QUEUED', 'PROCESSING')
+                LIMIT 1
+                """,
+                (parent_job_id, parent_job_id),
+            ).fetchone()
+            if active_lineage_row is not None:
+                return "batch_active"
+
+        child_row = conn.execute(
+            "SELECT 1 FROM jobs WHERE parent_job_id = ? LIMIT 1",
+            (job_id,),
+        ).fetchone()
+        if child_row is not None:
+            return "has_children"
+
+        conn.execute("DELETE FROM jobs WHERE id = ?", (job_id,))
+        return "deleted"
+
+
 def update_user_credits(next_credits: int) -> None:
     with connect() as conn:
         conn.execute("UPDATE workspace_user SET credits = ?", (next_credits,))

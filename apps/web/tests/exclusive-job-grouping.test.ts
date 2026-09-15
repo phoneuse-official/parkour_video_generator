@@ -5,6 +5,7 @@ import {
   buildExclusiveRackItems,
   buildRemixJobDayGroups,
   buildRemixJobGroups,
+  deletableRemixJobIds,
   exclusiveCompanyLabel,
   isExclusiveJob,
   normalizeJob,
@@ -110,6 +111,26 @@ describe("staged Remix batch fields", () => {
     ]);
     assert.equal(groups[0]?.jobs.length, 1);
     assert.equal(groups[0]?.variantCount, 65);
+  });
+});
+
+describe("active Remix batch deletion safety", () => {
+  it("protects terminal and queued children until the whole batch is terminal", () => {
+    const activeJobs = [
+      job({ id: "master", status: "COMPLETED" }),
+      job({ id: "done", status: "COMPLETED", parentJobId: "master" }),
+      job({ id: "waiting", status: "QUEUED", parentJobId: "master" }),
+    ];
+    assert.deepEqual(deletableRemixJobIds(activeJobs), ["master"]);
+
+    const finishedJobs = activeJobs.map((item) =>
+      item.id === "waiting" ? { ...item, status: "COMPLETED" as const } : item,
+    );
+    assert.deepEqual(deletableRemixJobIds(finishedJobs), [
+      "master",
+      "done",
+      "waiting",
+    ]);
   });
 });
 
