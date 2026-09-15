@@ -180,6 +180,7 @@ class FixSegmentsSafetyTests(unittest.TestCase):
             case_plan.write_text(json.dumps({"segments": []}), encoding="utf-8")
             row = self._row(work_dir, original)
             updates: list[dict[str, object]] = []
+            fix_states: list[dict[str, object]] = []
             commands: list[list[str]] = []
             ad_output = work_dir / "job_fix_with_hard_ad.mp4"
 
@@ -252,7 +253,11 @@ class FixSegmentsSafetyTests(unittest.TestCase):
                 mock.patch.object(
                     pipeline, "update_job", side_effect=lambda _job_id, patch: updates.append(dict(patch))
                 ),
-                mock.patch.object(pipeline, "_update_fix_state"),
+                mock.patch.object(
+                    pipeline,
+                    "_update_fix_state",
+                    side_effect=lambda _job_id, patch: fix_states.append(dict(patch)),
+                ),
                 mock.patch.object(pipeline, "handle_job_completed") as completed,
                 mock.patch.object(pipeline, "FIX_ANNOTATIONS_FILE", root / "annotations.jsonl"),
             ):
@@ -286,6 +291,11 @@ class FixSegmentsSafetyTests(unittest.TestCase):
             self.assertEqual(completion_patch["status"], "COMPLETED")
             self.assertEqual(completion_patch["progress"], 100)
             self.assertIsNone(completion_patch["error_message"])
+            completed_fix_state = next(
+                state for state in reversed(fix_states) if state.get("status") == "completed"
+            )
+            self.assertIsNone(completed_fix_state["error"])
+            self.assertEqual(completed_fix_state["verification_issues"], [])
             completed.assert_called_once_with("job_fix")
 
     def test_creator_verification_blocks_a_remaining_follow_overlay(self) -> None:

@@ -10909,5 +10909,11 @@ def run_fix_segments_job(
         "progress": 100,
         "fixed_video_url": f"/api/jobs/{job_id}/download",
         "issues_found": len(all_audit_issues),
+        # _update_fix_state intentionally merges incremental progress.  A
+        # successful retry must explicitly retire findings from the previous
+        # failed attempt, otherwise the Fix UI keeps rendering the old
+        # "needs B-roll repair" banner beside a completed, verified video.
+        "error": None,
+        "verification_issues": [],
     })
     handle_job_completed(job_id)
