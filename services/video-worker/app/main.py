@@ -103,6 +103,7 @@ from .db import (
     row_to_job,
     now_iso,
     requeue_processing_job_if_unchanged,
+    resume_paused_job_if_unchanged,
     pause_job_if_active_snapshot,
     list_jobs,
     list_available_remix_sources,
@@ -4383,7 +4384,25 @@ def _daily_managed_remix_owner_row(row: Any) -> Any | None:
 
 def _retry_job_from_row(row, *, trigger: bool = True) -> dict[str, Any]:
     job_id = str(row["id"])
-    if _daily_managed_remix_owner_row(row) is not None:
+    daily_managed_owner = _daily_managed_remix_owner_row(row)
+    if daily_managed_owner is not None and str(row["status"] or "") == "PAUSED":
+        resumed = resume_paused_job_if_unchanged(
+            job_id,
+            expected_updated_at=str(row["updated_at"] or ""),
+        )
+        if not resumed:
+            raise HTTPException(
+                status_code=409,
+                detail="Job state changed before the resume could be applied.",
+            )
+        if trigger:
+            trigger_queue()
+        return {
+            "ok": True,
+            "job": next((item for item in list_jobs() if item["id"] == job_id), None),
+            "user": get_user(),
+        }
+    if daily_managed_owner is not None:
         raise HTTPException(
             status_code=409,
             detail=(
@@ -4550,6 +4569,7 @@ def batch_job_action(request: JobBatchActionRequest) -> dict[str, Any]:
             if (
                 action in {"start", "retry"}
                 and _daily_managed_remix_owner_row(row) is not None
+                and not (action == "start" and status == "PAUSED")
             ):
                 skipped.append(
                     {

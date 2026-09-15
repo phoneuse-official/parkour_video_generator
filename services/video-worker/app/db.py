@@ -2748,6 +2748,35 @@ def requeue_processing_job_if_unchanged(
         return int(result.rowcount or 0) == 1
 
 
+def resume_paused_job_if_unchanged(
+    job_id: str,
+    *,
+    expected_updated_at: str,
+) -> bool:
+    """Resume exactly the paused revision observed by the operator.
+
+    Unlike retrying a failed attempt, resuming a pause preserves the existing
+    row identity and lineage contract.  The timestamp predicate ensures that
+    a concurrent state change wins instead of being overwritten.
+    """
+    with connect() as conn:
+        result = conn.execute(
+            """
+            UPDATE jobs
+            SET status = 'QUEUED',
+                phase = 'Waiting for slot',
+                progress = 0,
+                error_message = NULL,
+                updated_at = ?
+            WHERE id = ?
+              AND status = 'PAUSED'
+              AND updated_at = ?
+            """,
+            (now_iso(), job_id, expected_updated_at),
+        )
+        return int(result.rowcount or 0) == 1
+
+
 def pause_job_if_active_snapshot(
     job_id: str,
     *,

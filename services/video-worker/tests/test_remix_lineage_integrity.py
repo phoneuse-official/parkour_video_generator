@@ -443,6 +443,45 @@ class ManagedLineageMutationGuardTests(unittest.TestCase):
         self.assertIn("automation-managed", result["skipped"][0]["reason"])
         requeue.assert_not_called()
 
+    def test_paused_daily_attempt_can_resume_without_replay(self) -> None:
+        paused_child = dict(self.child)
+        paused_child.update(
+            {
+                "status": "PAUSED",
+                "phase": "Paused by user",
+                "updated_at": "2026-08-18T00:00:00Z",
+            }
+        )
+        with (
+            mock.patch.object(
+                main,
+                "get_job_row",
+                side_effect=[paused_child, self.master, self.master],
+            ),
+            mock.patch.object(main, "list_jobs", return_value=[]),
+            mock.patch.object(main, "get_user", return_value={}),
+            mock.patch.object(
+                main,
+                "resume_paused_job_if_unchanged",
+                return_value=True,
+            ) as resume,
+            mock.patch.object(main, "trigger_queue") as trigger,
+        ):
+            result = main.batch_job_action(
+                main.JobBatchActionRequest(
+                    action="start",
+                    jobIds=["job_child"],
+                )
+            )
+
+        self.assertEqual(result["changed"], ["job_child"])
+        self.assertEqual(result["skipped"], [])
+        resume.assert_called_once_with(
+            "job_child",
+            expected_updated_at="2026-08-18T00:00:00Z",
+        )
+        trigger.assert_called_once()
+
     def test_local_variant_failure_reconciles_parent(self) -> None:
         with (
             mock.patch.object(pipeline, "update_job") as update,
