@@ -48,7 +48,7 @@ from app.video_case_loop import (
 )
 
 PLANNER_TIMEOUT_SEC = 30
-PLANNER_MAX_ATTEMPTS = 2
+PLANNER_MAX_ATTEMPTS = 1
 REVIEWER_TIMEOUT_SEC = 70
 REVIEWER_MAX_ATTEMPTS = 2
 
@@ -58,13 +58,18 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--original", required=True)
     parser.add_argument("--work-dir", required=True)
     parser.add_argument("--negative-profile")
-    parser.add_argument("--model", default="gemini-3.1-pro-preview")
-    parser.add_argument("--fallback-models", default="gemini-3.1-flash-lite-preview,gemini-3-flash-preview")
+    parser.add_argument("--model", default="gemini-3-flash-preview")
+    parser.add_argument("--fallback-models", default="gemini-3.1-flash-lite-preview,gemini-3.1-pro-preview")
     parser.add_argument("--planner-temperature", type=float, default=0.3)
     parser.add_argument("--reviewer-temperature", type=float, default=0.0)
     parser.add_argument("--director-mode", choices=("dual", "single"), default="dual")
     parser.add_argument("--planning-mode", choices=("segmented", "full"), default="segmented")
-    parser.add_argument("--sample-every-sec", type=float, default=1.0)
+    parser.add_argument("--sample-every-sec", type=float, default=2.0)
+    parser.add_argument(
+        "--max-planner-samples",
+        type=int,
+        default=int(os.getenv("PROVEN_MAX_PLANNER_SAMPLES", "64")),
+    )
     parser.add_argument("--clip-radius-sec", type=float, default=0.9)
     parser.add_argument("--max-workers", type=int, default=3)
     parser.add_argument("--reviewer-max-points", type=int, default=0)
@@ -206,8 +211,23 @@ def frames_to_segments_payload(frame_plan: dict[str, object], duration_sec: floa
 
 
 def choose_effective_sample_every(duration: float, requested_sample_every_sec: float) -> float:
-    sample_every_sec = max(0.1, float(requested_sample_every_sec))
-    return round(min(sample_every_sec, 1.0), 3)
+    del duration
+    sample_every_sec = max(0.5, float(requested_sample_every_sec))
+    return round(min(sample_every_sec, 4.0), 3)
+
+
+def limit_sample_times(times: list[float], max_samples: int) -> list[float]:
+    """Uniformly cap paid planner samples while preserving both endpoints."""
+
+    ordered = sorted(set(round(float(value), 3) for value in times))
+    limit = max(2, int(max_samples or 0))
+    if len(ordered) <= limit:
+        return ordered
+    indices = {
+        round(index * (len(ordered) - 1) / (limit - 1))
+        for index in range(limit)
+    }
+    return [ordered[index] for index in sorted(indices)]
 
 
 def chunk_sample_times(times: list[float], chunk_sec: float) -> list[list[float]]:
@@ -727,8 +747,9 @@ def run_full_video_plan_single_pass(
         api_key,
         models,
         timeout_sec=90,
-        max_attempts=2,
+        max_attempts=1,
         temperature=planner_temperature,
+        stage="full_video_plan",
     )
     raw_path = work_dir / f"{original.stem}_full_video_plan_raw.txt"
     raw_path.write_text(raw_text, encoding="utf-8")
@@ -759,6 +780,7 @@ def run_full_video_plan_segmented(
     reviewer_max_points: int,
     timeline_chunk_sec: float,
     hard_ad_start_sec: float | None = None,
+    max_planner_samples: int = 64,
 ) -> tuple[Path, Path]:
     effective_sample_every_sec = choose_effective_sample_every(duration, sample_every_sec)
     base_times = sample_times(duration, effective_sample_every_sec)
@@ -776,6 +798,7 @@ def run_full_video_plan_segmented(
         scene_cut_times,
         duration=duration,
     )
+    times = limit_sample_times(times, max_planner_samples)
     time_batches = chunk_sample_times(times, timeline_chunk_sec)
     samples_dir = work_dir / "segmented_plan_samples"
     planner_raw_dir = work_dir / "segmented_plan_planner_raw"
@@ -828,7 +851,7 @@ def run_full_video_plan_segmented(
         extract_clip(original, original_clip, start, end)
         extract_frame_image(original, target_frame, target_time)
         raw_path = planner_raw_dir / f"sample_{index:03d}_{target_time:05.2f}.txt"
-        attempts = 2
+        attempts = 1
         last_exc: Exception | None = None
         for attempt in range(1, attempts + 1):
             try:
@@ -1115,6 +1138,7 @@ def main() -> int:
             reviewer_max_points=max(0, args.reviewer_max_points),
             timeline_chunk_sec=max(0.0, args.timeline_chunk_sec),
             hard_ad_start_sec=args.hard_ad_start_sec,
+            max_planner_samples=max(2, args.max_planner_samples),
         )
 
     print(json.dumps({"raw": str(raw_path), "plan": str(plan_path)}, ensure_ascii=False, indent=2))

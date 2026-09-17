@@ -4,13 +4,26 @@ from __future__ import annotations
 
 import json
 import mimetypes
+import os
 import subprocess
+import sys
 import time
 import urllib.error
 import urllib.request
 import uuid
 from pathlib import Path
 from typing import Any
+
+WORKER_ROOT = Path(
+    os.getenv(
+        "VIDEO_WORKER_ROOT_DIR",
+        str(Path(__file__).resolve().parents[2] / "services" / "video-worker"),
+    )
+)
+if str(WORKER_ROOT) not in sys.path:
+    sys.path.insert(0, str(WORKER_ROOT))
+
+from app.llm_usage import record_llm_attempt, reserve_llm_request
 
 
 def model_sequence(primary_model: str, fallback_models: str) -> list[str]:
@@ -47,13 +60,18 @@ def chat_completion(
     temperature: float | None = None,
     top_p: float | None = None,
     request_timeout_sec: int = 240,
-    max_retries: int = 3,
+    max_retries: int = 2,
     retry_backoff_sec: float = 4.0,
 ) -> str:
     errors: list[str] = []
     for model in models:
         last_error: Exception | None = None
         for attempt in range(max_retries):
+            reserve_llm_request(
+                stage="legacy_video_analysis",
+                provider="legacy_provider",
+                model=model,
+            )
             payload = {
                 "model": model,
                 "messages": [{"role": "user", "content": content}],
@@ -71,17 +89,47 @@ def chat_completion(
                 },
                 method="POST",
             )
+            started = time.perf_counter()
             try:
                 with urllib.request.urlopen(request, timeout=request_timeout_sec) as response:
                     data = json.loads(response.read().decode("utf-8"))
+                    status_code = getattr(response, "status", 200)
+                record_llm_attempt(
+                    stage="legacy_video_analysis",
+                    provider="legacy_provider",
+                    model=model,
+                    outcome="success",
+                    status_code=status_code,
+                    duration_ms=round((time.perf_counter() - started) * 1000),
+                    usage=data.get("usage"),
+                )
                 return data["choices"][0]["message"]["content"]
             except urllib.error.HTTPError as exc:
                 body = exc.read().decode("utf-8", errors="ignore")[:500]
                 last_error = RuntimeError(f"{model} HTTP {exc.code}: {body or exc.reason}")
-                if exc.code in (400, 401, 403, 404, 413, 422):
+                record_llm_attempt(
+                    stage="legacy_video_analysis",
+                    provider="legacy_provider",
+                    model=model,
+                    outcome="http_error",
+                    status_code=exc.code,
+                    error_kind="http_error",
+                    duration_ms=round((time.perf_counter() - started) * 1000),
+                )
+                if exc.code in (400, 401, 403, 404, 413, 422) or any(
+                    marker in body.lower() for marker in ("insufficient", "quota", "credit")
+                ):
                     break
             except urllib.error.URLError as exc:
                 last_error = exc
+                record_llm_attempt(
+                    stage="legacy_video_analysis",
+                    provider="legacy_provider",
+                    model=model,
+                    outcome="network_error",
+                    error_kind=type(exc).__name__,
+                    duration_ms=round((time.perf_counter() - started) * 1000),
+                )
             if attempt < max_retries - 1:
                 time.sleep(min(20.0, retry_backoff_sec * (2**attempt)))
         if last_error:

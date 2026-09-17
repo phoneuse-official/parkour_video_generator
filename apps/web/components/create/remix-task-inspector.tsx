@@ -25,6 +25,7 @@ import {
 import type { RemixJobGroup } from "@/components/create/remix-panel-model";
 import { RemixVariantStatusGrid } from "@/components/create/remix-variant-status-grid";
 import { useLanguage, useT } from "@/lib/i18n";
+import { remixFailureDisposition } from "@/lib/remixFailureDisposition";
 import { cn } from "@/lib/utils";
 import type { Job } from "@/types";
 
@@ -186,6 +187,9 @@ export function RemixTaskInspector({
   const stagedBatchStopped =
     group.primaryJob.status === "FAILED" ||
     group.primaryJob.fanoutState === "blocked";
+  const stagedFailureJob =
+    group.jobs.find((job) => job.status === "FAILED") ?? group.primaryJob;
+  const stagedFailureDisposition = remixFailureDisposition(stagedFailureJob);
   const progressJobs = variantJobs.length > 0 ? variantJobs : group.jobs;
   const progress = jobsProgressPercent(progressJobs);
   const completedCount = progressJobs.filter(
@@ -517,10 +521,20 @@ export function RemixTaskInspector({
                 )}
               >
                 {stagedBatchStopped
-                  ? t(
-                      "This source failed the safety test. {n} remaining videos were not started.",
-                      { n: remainingStagedVariants },
-                    )
+                  ? stagedFailureDisposition === "replace-source"
+                    ? t(
+                        "This source cannot be used safely. Choose another source. {n} videos were not started.",
+                        { n: remainingStagedVariants },
+                      )
+                    : stagedFailureDisposition === "manual-broll"
+                      ? t(
+                          "The first video needs a B-roll correction. {n} videos were not started.",
+                          { n: remainingStagedVariants },
+                        )
+                      : t(
+                          "The first video stopped because of a temporary AI service problem. {n} videos were not started. Please retry.",
+                          { n: remainingStagedVariants },
+                        )
                   : t(
                       "Safety test in progress. {n} remaining videos are waiting and will start only after it passes.",
                       { n: remainingStagedVariants },

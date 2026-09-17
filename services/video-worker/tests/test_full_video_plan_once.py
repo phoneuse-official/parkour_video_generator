@@ -52,8 +52,18 @@ class FullVideoPlanOnceTests(unittest.TestCase):
         self.assertEqual(planner.choose_effective_sample_every(52.0, 0.75), 0.75)
 
     def test_sample_cadence_caps_coarse_requests(self) -> None:
-        self.assertEqual(planner.choose_effective_sample_every(69.567, 4.0), 1.0)
+        self.assertEqual(planner.choose_effective_sample_every(69.567, 4.0), 4.0)
         self.assertEqual(planner.choose_effective_sample_every(69.567, 0.5), 0.5)
+
+    def test_planner_sample_cap_preserves_timeline_endpoints(self) -> None:
+        times = [float(value) for value in range(101)]
+
+        limited = planner.limit_sample_times(times, 12)
+
+        self.assertEqual(len(limited), 12)
+        self.assertEqual(limited[0], 0.0)
+        self.assertEqual(limited[-1], 100.0)
+        self.assertEqual(limited, sorted(set(limited)))
 
     def test_scene_cuts_add_dense_samples_without_replacing_base_cadence(self) -> None:
         times = augment_times_near_scene_cuts(

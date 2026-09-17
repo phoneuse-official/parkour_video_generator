@@ -109,7 +109,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--work-dir", required=True)
     parser.add_argument("--tag", default="")
     parser.add_argument("--window-sec", type=float, default=5.0)
-    parser.add_argument("--dense-audit-mode", choices=("fast", "balanced", "strict"), default=os.getenv("PROVEN_DENSE_AUDIT_MODE", "balanced"))
+    parser.add_argument("--dense-audit-mode", choices=("fast", "balanced", "strict"), default=os.getenv("PROVEN_DENSE_AUDIT_MODE", "fast"))
     parser.add_argument("--dense-step-sec", type=float, default=None)
     parser.add_argument("--dense-pad-sec", type=float, default=0.2)
     parser.add_argument("--max-risk-points", type=int, default=9)
@@ -117,9 +117,9 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--planner-temperature", type=float, default=0.3)
     parser.add_argument("--reviewer-temperature", type=float, default=0.0)
     parser.add_argument("--director-mode", choices=("dual", "single"), default="dual")
-    parser.add_argument("--model", default="gemini-3.1-pro-preview")
-    parser.add_argument("--fallback-models", default="gemini-3.1-flash-lite-preview,gemini-3-flash-preview")
-    parser.add_argument("--director-sample-every-sec", type=float, default=1.0)
+    parser.add_argument("--model", default="gemini-3-flash-preview")
+    parser.add_argument("--fallback-models", default="gemini-3.1-flash-lite-preview,gemini-3.1-pro-preview")
+    parser.add_argument("--director-sample-every-sec", type=float, default=2.0)
     parser.add_argument("--director-clip-radius-sec", type=float, default=0.9)
     parser.add_argument("--director-max-workers", type=int, default=4)
     parser.add_argument("--timeline-chunk-sec", type=float, default=0.0)
@@ -140,9 +140,9 @@ def optional_timeout(value: int | str | None) -> int | None:
 
 def effective_dense_keep_step(sample_every_sec: float | None, mode: str = "balanced") -> float:
     defaults = {
-        "fast": 1.25,
-        "balanced": 0.75,
-        "strict": 0.25,
+        "fast": 1.5,
+        "balanced": 1.0,
+        "strict": 0.5,
     }
     selected_mode = str(mode or "balanced").strip().lower()
     default_step = defaults.get(selected_mode, defaults["balanced"])
@@ -157,11 +157,14 @@ def effective_dense_keep_step(sample_every_sec: float | None, mode: str = "balan
 
 def dense_keep_sample_budget(mode: str = "balanced") -> int:
     selected_mode = str(mode or "balanced").strip().lower()
-    if selected_mode == "fast":
-        return 64
-    if selected_mode == "strict":
-        return 0
-    return 96
+    defaults = {"fast": 24, "balanced": 48, "strict": 96}
+    default = defaults.get(selected_mode, defaults["balanced"])
+    env_name = f"PROVEN_DENSE_AUDIT_MAX_SAMPLES_{selected_mode.upper()}"
+    try:
+        configured = int(os.getenv(env_name, str(default)))
+    except ValueError:
+        configured = default
+    return max(8, min(128, configured))
 
 
 def run_step(name: str, cmd: list[str]) -> dict[str, object]:

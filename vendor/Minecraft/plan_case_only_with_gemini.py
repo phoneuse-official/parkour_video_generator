@@ -18,6 +18,7 @@ import cv2
 import numpy as np
 
 from case_only_memory import summarize_memory_for_prompt
+from gemini_video_api import reserve_llm_request
 from videocoding2_plan import enrich_rows_videocoding2, normalize_plan_row_videocoding2
 
 
@@ -28,8 +29,8 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--frames-dir", required=True)
     parser.add_argument("--api-base", required=True)
     parser.add_argument("--api-key", required=True)
-    parser.add_argument("--model", default="gemini-3-pro-preview")
-    parser.add_argument("--fallback-models", default="gemini-3-flash-preview")
+    parser.add_argument("--model", default="gemini-3-flash-preview")
+    parser.add_argument("--fallback-models", default="gemini-3.1-flash-lite-preview,gemini-3.1-pro-preview")
     parser.add_argument("--sample-every-sec", type=float, default=1.0)
     parser.add_argument("--analysis-sample-every-sec", type=float, default=2.0)
     parser.add_argument("--batch-size", type=int, default=6)
@@ -309,6 +310,7 @@ def chat_completion(
     for model in models:
         last_error: Exception | None = None
         for attempt in range(max_retries):
+            reserve_llm_request(stage="legacy_case_plan", provider="legacy_provider", model=model)
             payload = {
                 "model": model,
                 "messages": [{"role": "user", "content": content}],

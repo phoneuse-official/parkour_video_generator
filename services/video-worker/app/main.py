@@ -687,7 +687,7 @@ def _vectorengine_voice_match(samples: dict[str, list[Path]]) -> tuple[dict[str,
     ]
     models = [
         model.strip()
-        for model in os.environ.get("VOICE_MATCH_MODELS", "gemini-3.1-pro-preview,gemini-3-flash-preview,gemini-3.1-flash-lite-preview").split(",")
+        for model in os.environ.get("VOICE_MATCH_MODELS", "gemini-3-flash-preview,gemini-3.1-flash-lite-preview,gemini-3.1-pro-preview").split(",")
         if model.strip()
     ]
     errors: list[str] = []

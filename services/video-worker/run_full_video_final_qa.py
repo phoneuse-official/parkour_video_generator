@@ -57,8 +57,8 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument("--coarse-qa")
     parser.add_argument("--timeout-sec", type=int, default=300)
-    parser.add_argument("--model", default="gemini-3.1-pro-preview")
-    parser.add_argument("--fallback-models", default="gemini-3.1-flash-lite-preview,gemini-3-flash-preview")
+    parser.add_argument("--model", default="gemini-3-flash-preview")
+    parser.add_argument("--fallback-models", default="gemini-3.1-flash-lite-preview,gemini-3.1-pro-preview")
     parser.add_argument("--hard-ad-start-sec", type=float)
     parser.add_argument("--subtitle-passthrough-windows")
     parser.add_argument("--source-admissibility-report")
@@ -645,7 +645,15 @@ def main() -> int:
         raw_text = f"provider_fallback\n{json.dumps(parsed, ensure_ascii=False, indent=2)}\n"
     else:
         try:
-            raw_text = chat_completion(content, api_base, api_key, models, timeout_sec=int(args.timeout_sec))
+            raw_text = chat_completion(
+                content,
+                api_base,
+                api_key,
+                models,
+                timeout_sec=int(args.timeout_sec),
+                max_attempts=1,
+                stage="final_qa",
+            )
             parsed = extract_json(raw_text)
         except Exception as exc:
             if strict_final_qa_enabled():

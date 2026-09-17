@@ -31,10 +31,10 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--source", required=True)
     parser.add_argument("--work-dir", required=True)
     parser.add_argument("--content-end-sec", type=float)
-    parser.add_argument("--model", default="gemini-3.1-pro-preview")
+    parser.add_argument("--model", default="gemini-3-flash-preview")
     parser.add_argument(
         "--fallback-models",
-        default="gemini-3.1-flash-lite-preview,gemini-3-flash-preview",
+        default="gemini-3.1-flash-lite-preview,gemini-3.1-pro-preview",
     )
     return parser.parse_args()
 
@@ -216,8 +216,9 @@ def main() -> int:
             api_key,
             model_sequence(args.model, args.fallback_models),
             timeout_sec=90,
-            max_attempts=3,
+            max_attempts=1,
             temperature=0.0,
+            stage="source_admissibility",
         )
         _assert_source_unchanged(
             source,

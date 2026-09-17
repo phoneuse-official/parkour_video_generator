@@ -8,7 +8,9 @@ import difflib
 import http.client
 import json
 import math
+import os
 import re
+import sys
 import time
 import urllib.error
 import urllib.request
@@ -18,6 +20,17 @@ from typing import Dict, List
 import cv2
 import numpy as np
 
+WORKER_ROOT = Path(
+    os.getenv(
+        "VIDEO_WORKER_ROOT_DIR",
+        str(Path(__file__).resolve().parents[2] / "services" / "video-worker"),
+    )
+)
+if str(WORKER_ROOT) not in sys.path:
+    sys.path.insert(0, str(WORKER_ROOT))
+
+from app.llm_usage import record_llm_attempt, reserve_llm_request
+
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser()
@@ -26,8 +39,8 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--frames-dir", required=True)
     parser.add_argument("--api-base", required=True)
     parser.add_argument("--api-key", required=True)
-    parser.add_argument("--model", default="gemini-3-pro-preview")
-    parser.add_argument("--fallback-models", default="gemini-3-flash-preview")
+    parser.add_argument("--model", default="gemini-3-flash-preview")
+    parser.add_argument("--fallback-models", default="gemini-3.1-flash-lite-preview,gemini-3.1-pro-preview")
     parser.add_argument("--sample-every-sec", type=float, default=0.12)
     parser.add_argument("--batch-size", type=int, default=8)
     return parser.parse_args()
@@ -203,7 +216,12 @@ def chat_completion(content: list[dict[str, object]], api_base: str, api_key: st
     errors: list[str] = []
     for model in models:
         last_error: Exception | None = None
-        for attempt in range(6):
+        for attempt in range(2):
+            reserve_llm_request(
+                stage="subtitle_vision_fallback",
+                provider="subtitle_provider",
+                model=model,
+            )
             payload = {"model": model, "messages": [{"role": "user", "content": content}]}
             request = urllib.request.Request(
                 f"{api_base.rstrip('/')}/chat/completions",
@@ -211,18 +229,49 @@ def chat_completion(content: list[dict[str, object]], api_base: str, api_key: st
                 headers={"Content-Type": "application/json", "Authorization": f"Bearer {api_key}"},
                 method="POST",
             )
+            started = time.perf_counter()
             try:
                 with urllib.request.urlopen(request, timeout=240) as response:
                     data = json.loads(response.read().decode("utf-8"))
+                    status_code = getattr(response, "status", 200)
+                record_llm_attempt(
+                    stage="subtitle_vision_fallback",
+                    provider="subtitle_provider",
+                    model=model,
+                    outcome="success",
+                    status_code=status_code,
+                    duration_ms=round((time.perf_counter() - started) * 1000),
+                    usage=data.get("usage"),
+                )
                 return data["choices"][0]["message"]["content"]
             except urllib.error.HTTPError as exc:
                 body = exc.read().decode("utf-8", errors="ignore")[:500]
                 last_error = RuntimeError(f"{model} HTTP {exc.code}: {body or exc.reason}")
-                if exc.code in (400, 401, 403, 404, 422):
+                record_llm_attempt(
+                    stage="subtitle_vision_fallback",
+                    provider="subtitle_provider",
+                    model=model,
+                    outcome="http_error",
+                    status_code=exc.code,
+                    error_kind="http_error",
+                    duration_ms=round((time.perf_counter() - started) * 1000),
+                )
+                if exc.code in (400, 401, 403, 404, 422) or any(
+                    marker in body.lower() for marker in ("insufficient", "quota", "credit")
+                ):
                     break
             except (urllib.error.URLError, http.client.RemoteDisconnected, ConnectionResetError, TimeoutError) as exc:
                 last_error = exc
-            time.sleep(min(45, 3 * (2**attempt)))
+                record_llm_attempt(
+                    stage="subtitle_vision_fallback",
+                    provider="subtitle_provider",
+                    model=model,
+                    outcome="network_error",
+                    error_kind=type(exc).__name__,
+                    duration_ms=round((time.perf_counter() - started) * 1000),
+                )
+            if attempt + 1 < 2:
+                time.sleep(min(6, 2 * (2**attempt)))
         if last_error:
             errors.append(str(last_error))
     raise RuntimeError("chat_completion failed across models: " + " | ".join(errors))

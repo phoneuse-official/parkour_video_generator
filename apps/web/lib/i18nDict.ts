@@ -220,6 +220,12 @@ export const ZH_DICT: Record<string, string> = {
     "正在进行安全测试。剩余 {n} 个视频会等待，只有测试通过后才会开始。",
   "This source failed the safety test. {n} remaining videos were not started.":
     "这个素材未通过安全测试，剩余 {n} 个视频没有开始生成。",
+  "This source cannot be used safely. Choose another source. {n} videos were not started.":
+    "这个素材无法安全使用。请选择其他素材。{n} 个视频没有开始生成。",
+  "The first video needs a B-roll correction. {n} videos were not started.":
+    "第一个视频需要修正 B-roll 区域。{n} 个视频没有开始生成。",
+  "The first video stopped because of a temporary AI service problem. {n} videos were not started. Please retry.":
+    "第一个视频因 AI 服务临时问题而停止。{n} 个视频没有开始生成，请重试。",
   "Remix setup needs attention": "混剪配置需要处理",
   OK: "通过",
   FIX: "修复",

@@ -99,6 +99,23 @@ class ChildProcessEnvTests(unittest.TestCase):
         )
         self.assertEqual(completed.returncode, 0, completed.stderr)
 
+    def test_child_process_env_binds_usage_and_budget_to_the_current_job(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            work_dir = Path(tmp_dir) / "job-work"
+            with (
+                mock.patch.object(pipeline, "ACTIVE_JOB_ID", "job-cost-guard"),
+                mock.patch.object(pipeline, "ACTIVE_WORK_DIR", work_dir),
+            ):
+                env = pipeline.child_process_env()
+
+        self.assertEqual(env["PARKOURFORGE_JOB_ID"], "job-cost-guard")
+        self.assertEqual(env["PARKOURFORGE_LLM_USAGE_PATH"], str(work_dir / "llm_usage.jsonl"))
+        self.assertEqual(
+            env["PARKOURFORGE_LLM_BUDGET_PATH"],
+            str(work_dir / ".llm_request_budget.json"),
+        )
+        self.assertEqual(int(env["PARKOURFORGE_LLM_MAX_REQUESTS"]), pipeline.PROVEN_LLM_MAX_REQUESTS)
+
 
 if __name__ == "__main__":
     unittest.main()

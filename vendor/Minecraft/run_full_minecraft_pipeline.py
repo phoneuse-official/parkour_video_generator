@@ -26,7 +26,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--env-file", default=str(DEFAULT_ENV_FILE))
     parser.add_argument("--seed", type=int, default=None)
     parser.add_argument("--memory-file")
-    parser.add_argument("--model", default="gemini-3-pro-preview")
+    parser.add_argument("--model", default="gemini-3-flash-preview")
     parser.add_argument("--sample-every-sec", type=float, default=2.0)
     parser.add_argument("--batch-size", type=int, default=3)
     parser.add_argument("--qa-sample-every-sec", type=float, default=2.0)
@@ -39,8 +39,8 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--iterative-window-sec", type=float, default=0.8)
     parser.add_argument("--iterative-sample-every-sec", type=float, default=0.12)
     parser.add_argument("--iterative-max-windows", type=int, default=8)
-    parser.add_argument("--iterative-model", default="gemini-3-pro-preview")
-    parser.add_argument("--iterative-fallback-models", default="gemini-3-flash-preview")
+    parser.add_argument("--iterative-model", default="gemini-3-flash-preview")
+    parser.add_argument("--iterative-fallback-models", default="gemini-3.1-flash-lite-preview,gemini-3.1-pro-preview")
     parser.add_argument(
         "--stewie-asset",
         default=str(SCRIPT_DIR / "character_assets" / "stewie_nano_banana_model_test_transparent_v2.png"),

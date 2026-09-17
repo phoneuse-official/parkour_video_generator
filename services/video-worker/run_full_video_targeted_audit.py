@@ -292,7 +292,9 @@ def guarded_provider_review(
         api_key,
         models,
         timeout_sec=timeout_sec,
+        max_attempts=1,
         temperature=temperature,
+        stage="targeted_audit",
     )
     assert_artifact_binding_unchanged(
         expected_binding,
@@ -387,8 +389,8 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--issue-description", default="")
     parser.add_argument("--negative-profile")
     parser.add_argument("--manual-region-evidence")
-    parser.add_argument("--model", default="gemini-3-pro-preview")
-    parser.add_argument("--fallback-models", default="gemini-3-flash-preview")
+    parser.add_argument("--model", default="gemini-3-flash-preview")
+    parser.add_argument("--fallback-models", default="gemini-3.1-flash-lite-preview,gemini-3.1-pro-preview")
     parser.add_argument("--reviewer-temperature", type=float, default=0.0)
     return parser.parse_args()
 

@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any, Callable
 from uuid import uuid4
 
+from .config import PROVEN_LLM_MAX_REQUESTS
 from .hard_ads import probe_video
 from .video_case_loop import chat_completion, extract_json, video_content
 
@@ -376,7 +377,7 @@ def remix_publish_qa_snapshot(
             name.strip()
             for name in os.getenv(
                 "REMIX_PUBLISH_QA_MODELS",
-                "gemini-3.1-pro-preview,gemini-3-flash-preview,gemini-3.1-flash-lite-preview",
+                "gemini-3-flash-preview,gemini-3.1-flash-lite-preview,gemini-3.1-pro-preview",
             ).split(",")
             if name.strip()
         ]
@@ -391,8 +392,12 @@ def remix_publish_qa_snapshot(
             os.getenv("HEYTOKEN_API_KEY", ""),
             models,
             timeout_sec=120,
-            max_attempts=2,
+            max_attempts=1,
             temperature=0.0,
+            stage="publish_qa",
+            usage_path=work_dir / "llm_usage.jsonl",
+            budget_path=work_dir / ".llm_request_budget.json",
+            max_requests=PROVEN_LLM_MAX_REQUESTS,
         )
         normalized = _normalize_payload(extract_json(raw))
         if _stable_binding(final_path) != binding:

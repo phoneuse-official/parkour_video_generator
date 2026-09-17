@@ -18,8 +18,8 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--clip-radius-sec", type=float, default=0.7)
     parser.add_argument("--max-repair-rounds", type=int, default=1)
     parser.add_argument("--max-workers", type=int, default=3)
-    parser.add_argument("--model", default="gemini-3.1-pro-preview")
-    parser.add_argument("--fallback-models", default="gemini-3.1-flash-lite-preview,gemini-3-flash-preview")
+    parser.add_argument("--model", default="gemini-3-flash-preview")
+    parser.add_argument("--fallback-models", default="gemini-3.1-flash-lite-preview,gemini-3.1-pro-preview")
     return parser.parse_args()
 
 

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import base64
 import concurrent.futures
+import hashlib
 import json
 import math
 import os
@@ -18,6 +19,7 @@ import cv2
 import numpy as np
 
 from .config import ENV_FILE, PIPELINE_ROOT
+from .llm_usage import LlmRequestBudgetExceeded, record_llm_attempt, reserve_llm_request
 
 
 if str(PIPELINE_ROOT) not in sys.path:
@@ -27,21 +29,22 @@ from temporal_region_tracker import RegionTrackRequest, TemporalRegionTracker
 
 
 LAST_RESORT_MODELS = (
-    "gemini-3.1-flash-lite-preview",
     "gemini-3-flash-preview",
+    "gemini-3.1-flash-lite-preview",
+    "gemini-3.1-pro-preview",
 )
 IMAGE_ONLY_FALLBACK_MODELS = (
-    "gemini-3.1-pro-preview",
-    "gemini-3.1-flash-lite-preview",
     "gemini-3-flash-preview",
+    "gemini-3.1-flash-lite-preview",
+    "gemini-3.1-pro-preview",
 )
 PROJECTX_RUNTIME_DIR = Path(os.getenv("PROJECTX_RUNTIME_DIR", str(Path(__file__).resolve().parents[2] / "projectX" / "runtime")))
 COMFLY_BASE_URL = os.getenv("COMFLY_BASE_URL", "https://ai.comfly.chat/v1")
 VECTORENGINE_BASE_URL = os.getenv("VECTORENGINE_BASE_URL", "https://api.vectorengine.ai/v1")
 PROVEN_LLM_ROUTE_MODELS = (
-    "gemini-3.1-pro-preview",
     "gemini-3-flash-preview",
     "gemini-3.1-flash-lite-preview",
+    "gemini-3.1-pro-preview",
 )
 SAFE_FRAME_END_PADDING_SEC = 0.12
 # Frame-plan timestamps are serialized to millisecond precision before
@@ -568,10 +571,14 @@ def chat_completion(
     models: list[str],
     *,
     timeout_sec: int = 60,
-    max_attempts: int = 5,
+    max_attempts: int = 2,
     temperature: float | None = None,
     top_p: float | None = None,
     provider_order: list[str] | tuple[str, ...] | None = None,
+    stage: str = "chat_completion",
+    usage_path: str | Path | None = None,
+    budget_path: str | Path | None = None,
+    max_requests: int | None = None,
 ) -> str:
     errors: list[str] = []
     env_values = read_env_file(ENV_FILE)
@@ -621,9 +628,11 @@ def chat_completion(
             if route_base and route_key:
                 ordered_attempts.append((route_name, route_base, route_key, model))
     model_count = max(1, len(ordered_attempts))
-    seen_attempts: set[tuple[str, str]] = set()
+    seen_attempts: set[tuple[str, str, str]] = set()
     for route_name, route_base, route_key, model in ordered_attempts:
-        attempt_key = (route_name, model)
+        normalized_base = route_base.rstrip("/").casefold()
+        credential_fingerprint = hashlib.sha256(route_key.encode("utf-8")).hexdigest()
+        attempt_key = (normalized_base, credential_fingerprint, model)
         if attempt_key in seen_attempts:
             continue
         seen_attempts.add(attempt_key)
@@ -631,6 +640,13 @@ def chat_completion(
             continue
         last_error: Exception | None = None
         for attempt in range(max(1, int(max_attempts))):
+            reserve_llm_request(
+                stage=stage,
+                provider=route_name,
+                model=model,
+                budget_path=budget_path,
+                max_requests=max_requests,
+            )
             payload = {"model": model, "messages": [{"role": "user", "content": content}]}
             if temperature is not None:
                 payload["temperature"] = float(temperature)
@@ -646,16 +662,52 @@ def chat_completion(
                 },
                 method="POST",
             )
+            text_chars = sum(
+                len(str(item.get("text") or ""))
+                for item in content
+                if isinstance(item, dict) and item.get("type") == "text"
+            )
+            media_bytes = sum(
+                len(str(item.get("image_url", {}).get("url") or item.get("video_url", {}).get("url") or "")) * 3 // 4
+                for item in content
+                if isinstance(item, dict) and item.get("type") in {"image_url", "video_url"}
+            )
+            started = time.perf_counter()
             try:
                 with urllib.request.urlopen(request, timeout=timeout_sec) as response:
                     data = json.loads(response.read().decode("utf-8"))
+                    status_code = getattr(response, "status", 200)
+                record_llm_attempt(
+                    stage=stage,
+                    provider=route_name,
+                    model=model,
+                    outcome="success",
+                    status_code=status_code,
+                    duration_ms=round((time.perf_counter() - started) * 1000),
+                    usage=data.get("usage"),
+                    text_chars=text_chars,
+                    media_bytes=media_bytes,
+                    usage_path=usage_path,
+                )
                 return data["choices"][0]["message"]["content"]
             except urllib.error.HTTPError as exc:
                 body = exc.read().decode("utf-8", errors="ignore")[:500]
                 last_error = RuntimeError(f"{route_name}:{model} HTTP {exc.code}: {body or exc.reason}")
                 body_lower = body.lower()
+                record_llm_attempt(
+                    stage=stage,
+                    provider=route_name,
+                    model=model,
+                    outcome="http_error",
+                    status_code=exc.code,
+                    error_kind="http_error",
+                    duration_ms=round((time.perf_counter() - started) * 1000),
+                    text_chars=text_chars,
+                    media_bytes=media_bytes,
+                    usage_path=usage_path,
+                )
                 if exc.code == 429:
-                    if "model_not_found" in body_lower:
+                    if any(marker in body_lower for marker in ("model_not_found", "insufficient", "quota", "credit")):
                         break
                     if attempt + 1 < max(1, int(max_attempts)):
                         time.sleep(min(12, 2 * (2**attempt)))
@@ -665,6 +717,17 @@ def chat_completion(
                     break
             except (urllib.error.URLError, TimeoutError, socket.timeout) as exc:
                 last_error = RuntimeError(f"{route_name}:{model} {exc}")
+                record_llm_attempt(
+                    stage=stage,
+                    provider=route_name,
+                    model=model,
+                    outcome="network_error",
+                    error_kind=type(exc).__name__,
+                    duration_ms=round((time.perf_counter() - started) * 1000),
+                    text_chars=text_chars,
+                    media_bytes=media_bytes,
+                    usage_path=usage_path,
+                )
                 if model_count > 1:
                     break
             if attempt + 1 < max(1, int(max_attempts)):
@@ -1585,6 +1648,7 @@ def request_plan_for_time_image_fallback(
         timeout_sec=min(timeout_sec, 30),
         max_attempts=2,
         temperature=temperature,
+        stage="planner_image_fallback",
     )
     raw_path.write_text(raw_text, encoding="utf-8")
     normalized = normalize_plan_row(
@@ -1715,6 +1779,7 @@ def request_plan_for_time(
             timeout_sec=timeout_sec,
             max_attempts=max_attempts,
             temperature=temperature,
+            stage="planner",
         )
         raw_path.write_text(raw_text, encoding="utf-8")
         return apply_near_fullframe_guardrail(
@@ -1728,6 +1793,8 @@ def request_plan_for_time(
             ),
             target_frame,
         )
+    except LlmRequestBudgetExceeded:
+        raise
     except Exception as primary_exc:
         try:
             return request_plan_for_time_image_fallback(
@@ -1814,6 +1881,7 @@ def request_audit_for_time(
         timeout_sec=timeout_sec,
         max_attempts=max_attempts,
         temperature=temperature,
+        stage="reviewer",
     )
     raw_path.write_text(raw_text, encoding="utf-8")
     payload = extract_json(raw_text)
@@ -1932,7 +2000,15 @@ def request_qa_for_time(
     content.append(video_content(processed_clip, api_base=api_base))
     content.append({"type": "text", "text": "Reference 6: exact processed target frame."})
     content.append(frame_content(processed_frame))
-    raw_text = chat_completion(content, api_base, api_key, models, temperature=temperature)
+    raw_text = chat_completion(
+        content,
+        api_base,
+        api_key,
+        models,
+        max_attempts=1,
+        temperature=temperature,
+        stage="point_qa",
+    )
     raw_path.write_text(raw_text, encoding="utf-8")
     payload = extract_json(raw_text)
     score = normalize_score(payload.get("score", 0.0))
@@ -2243,8 +2319,8 @@ def run_video_case_loop(
     clip_radius_sec: float = 0.7,
     max_repair_rounds: int = 1,
     max_workers: int = 1,
-    model: str = "gemini-3.1-pro-preview",
-    fallback_models: str = "gemini-3.1-flash-lite-preview,gemini-3-flash-preview",
+    model: str = "gemini-3-flash-preview",
+    fallback_models: str = "gemini-3.1-flash-lite-preview,gemini-3.1-pro-preview",
 ) -> dict[str, object]:
     env_values = read_env_file(ENV_FILE)
     api_base = env_values.get("HEYTOKEN_API_BASE", "")

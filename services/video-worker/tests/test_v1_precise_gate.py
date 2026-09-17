@@ -2203,14 +2203,14 @@ class V1PreciseGateTests(unittest.TestCase):
         )
 
     def test_dense_keep_step_defaults_to_balanced(self) -> None:
-        self.assertEqual(precise_v1.effective_dense_keep_step(None, "balanced"), 0.75)
-        self.assertEqual(precise_v1.effective_dense_keep_step(None, "fast"), 1.25)
-        self.assertEqual(precise_v1.effective_dense_keep_step(None, "strict"), 0.25)
+        self.assertEqual(precise_v1.effective_dense_keep_step(None, "balanced"), 1.0)
+        self.assertEqual(precise_v1.effective_dense_keep_step(None, "fast"), 1.5)
+        self.assertEqual(precise_v1.effective_dense_keep_step(None, "strict"), 0.5)
         self.assertEqual(precise_v1.effective_dense_keep_step(0.25, "balanced"), 0.25)
         self.assertEqual(precise_v1.effective_dense_keep_step(3.0, "balanced"), 1.5)
-        self.assertEqual(precise_v1.dense_keep_sample_budget("balanced"), 96)
-        self.assertEqual(precise_v1.dense_keep_sample_budget("fast"), 64)
-        self.assertEqual(precise_v1.dense_keep_sample_budget("strict"), 0)
+        self.assertEqual(precise_v1.dense_keep_sample_budget("balanced"), 48)
+        self.assertEqual(precise_v1.dense_keep_sample_budget("fast"), 24)
+        self.assertEqual(precise_v1.dense_keep_sample_budget("strict"), 96)
 
     def test_new_hard_ad_scope_invalidates_old_cached_plans_once(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:

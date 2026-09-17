@@ -40,6 +40,10 @@ from .config import (
     PROVEN_DIRECTOR_MODE,
     PROVEN_DIRECTOR_MAX_WORKERS,
     PROVEN_DIRECTOR_SAMPLE_EVERY_SEC,
+    PROVEN_LLM_FALLBACK_MODELS,
+    PROVEN_LLM_MAX_REQUESTS,
+    PROVEN_LLM_MODEL,
+    PROVEN_MAX_PLANNER_SAMPLES,
     PROVEN_MAX_RISK_POINTS,
     PROVEN_PLANNER_TEMPERATURE,
     PROVEN_REVIEWER_TEMPERATURE,
@@ -1213,6 +1217,18 @@ def child_process_env() -> dict[str, str]:
             "PROJECTX_ROOT_DIR": str(PROJECTX_ROOT),
         }
     )
+    current_job_id = getattr(WORKER_CONTEXT, "job_id", None) or ACTIVE_JOB_ID
+    current_work_dir = getattr(WORKER_CONTEXT, "work_dir", None) or ACTIVE_WORK_DIR
+    if current_job_id and current_work_dir:
+        env.update(
+            {
+                "PARKOURFORGE_JOB_ID": str(current_job_id),
+                "PARKOURFORGE_LLM_USAGE_PATH": str(Path(current_work_dir) / "llm_usage.jsonl"),
+                "PARKOURFORGE_LLM_BUDGET_PATH": str(Path(current_work_dir) / ".llm_request_budget.json"),
+                "PARKOURFORGE_LLM_MAX_REQUESTS": str(PROVEN_LLM_MAX_REQUESTS),
+                "PROVEN_MAX_PLANNER_SAMPLES": str(PROVEN_MAX_PLANNER_SAMPLES),
+            }
+        )
     return env
 
 
@@ -1268,6 +1284,63 @@ def _sha256_file(path: Path) -> str:
         while chunk := handle.read(1024 * 1024):
             digest.update(chunk)
     return digest.hexdigest()
+
+
+def _source_admissibility_cache_path(
+    *,
+    source_sha256: str,
+    source_bytes: int,
+    content_end_sec: float,
+) -> Path:
+    content_end_ms = round(max(0.0, float(content_end_sec)) * 1000)
+    cache_name = (
+        f"v{REMIX_SOURCE_ADMISSIBILITY_CONTRACT_VERSION}_"
+        f"{source_sha256}_{int(source_bytes)}_{content_end_ms}.json"
+    )
+    return RUNTIME_DIR / "source_admissibility_cache" / cache_name
+
+
+def _source_admissibility_shared_cache_enabled(work_dir: Path) -> bool:
+    configured = os.getenv("REMIX_SOURCE_ADMISSIBILITY_SHARED_CACHE", "").strip().casefold()
+    if configured in {"0", "false", "no", "off"}:
+        return False
+    if configured in {"1", "true", "yes", "on"}:
+        return True
+    try:
+        Path(work_dir).resolve().relative_to(RUNTIME_DIR.resolve())
+        return True
+    except (OSError, ValueError):
+        return False
+
+
+def _load_bound_source_admissibility(
+    path: Path,
+    *,
+    source_sha256: str,
+    source_bytes: int,
+    content_end_sec: float,
+) -> dict[str, Any] | None:
+    if not path.is_file():
+        return None
+    try:
+        cached = json.loads(path.read_text(encoding="utf-8"))
+        if (
+            isinstance(cached, dict)
+            and int(cached.get("contractVersion") or 0)
+            == REMIX_SOURCE_ADMISSIBILITY_CONTRACT_VERSION
+            and str(cached.get("sourceSha256") or "") == source_sha256
+            and int(cached.get("sourceBytes") or -1) == source_bytes
+            and abs(float(cached.get("contentEndSec") or -1.0) - content_end_sec)
+            <= 0.05
+            and source_admissibility_report_is_valid(
+                cached,
+                content_duration_sec=content_end_sec,
+            )
+        ):
+            return cached
+    except (OSError, json.JSONDecodeError, TypeError, ValueError):
+        return None
+    return None
 
 
 def committed_creator_sanitized_source(
@@ -1761,13 +1834,17 @@ def ensure_gemini_speaker_track(
         api_base=api_base,
         api_key=api_key,
         models=model_sequence(
-            os.getenv("SPEAKER_REVIEW_MODEL", "gemini-3.1-pro-preview"),
-            os.getenv("SPEAKER_REVIEW_FALLBACK_MODELS", "gemini-3-flash-preview,gemini-3.1-flash-lite-preview"),
+            os.getenv("SPEAKER_REVIEW_MODEL", "gemini-3-flash-preview"),
+            os.getenv("SPEAKER_REVIEW_FALLBACK_MODELS", "gemini-3.1-flash-lite-preview,gemini-3.1-pro-preview"),
         ),
         timeout_sec=int(os.getenv("SPEAKER_REVIEW_TIMEOUT_SEC", "180")),
         max_attempts=1,
         temperature=0.0,
         provider_order=provider_order,
+        stage="speaker_review",
+        usage_path=work_dir / "llm_usage.jsonl",
+        budget_path=work_dir / ".llm_request_budget.json",
+        max_requests=PROVEN_LLM_MAX_REQUESTS,
     )
     payload = _extract_json_object(raw)
     segments = payload.get("segments")
@@ -2913,25 +2990,37 @@ def ensure_remix_source_admissible(
     report_path = review_dir / "source_admissibility.json"
     source_size = source.stat().st_size
     source_sha = _sha256_file(source)
-    payload: dict[str, Any] | None = None
-    if report_path.is_file():
-        try:
-            cached = json.loads(report_path.read_text(encoding="utf-8"))
-            if (
-                isinstance(cached, dict)
-                and int(cached.get("contractVersion") or 0)
-                == REMIX_SOURCE_ADMISSIBILITY_CONTRACT_VERSION
-                and str(cached.get("sourceSha256") or "") == source_sha
-                and int(cached.get("sourceBytes") or -1) == source_size
-                and abs(float(cached.get("contentEndSec") or -1.0) - content_end) <= 0.05
-                and source_admissibility_report_is_valid(
-                    cached,
-                    content_duration_sec=content_end,
-                )
-            ):
-                payload = cached
-        except (OSError, TypeError, ValueError):
-            payload = None
+    global_cache_path = (
+        _source_admissibility_cache_path(
+            source_sha256=source_sha,
+            source_bytes=source_size,
+            content_end_sec=content_end,
+        )
+        if _source_admissibility_shared_cache_enabled(work_dir)
+        else None
+    )
+    payload = _load_bound_source_admissibility(
+        report_path,
+        source_sha256=source_sha,
+        source_bytes=source_size,
+        content_end_sec=content_end,
+    )
+    if payload is None and global_cache_path is not None:
+        payload = _load_bound_source_admissibility(
+            global_cache_path,
+            source_sha256=source_sha,
+            source_bytes=source_size,
+            content_end_sec=content_end,
+        )
+        if payload is not None:
+            _atomic_write_json(report_path, payload)
+            update_job(
+                job_id,
+                {
+                    "phase": "Source suitability · reused exact-source review",
+                    "progress": 10,
+                },
+            )
     if payload is None:
         remembered = load_verified_broll_geometry_memory(
             source=source,
@@ -3021,6 +3110,9 @@ def ensure_remix_source_admissible(
         content_duration_sec=current_content_end,
     ):
         raise RuntimeError(source_admissibility_block_reason(payload))
+    _atomic_write_json(report_path, payload)
+    if global_cache_path is not None:
+        _atomic_write_json(global_cache_path, payload)
     return source
 
 
@@ -6919,6 +7011,10 @@ def run_proven_extract(
         str(PROVEN_REVIEWER_TEMPERATURE),
         "--director-mode",
         str(PROVEN_DIRECTOR_MODE),
+        "--model",
+        str(PROVEN_LLM_MODEL),
+        "--fallback-models",
+        str(PROVEN_LLM_FALLBACK_MODELS),
         "--director-sample-every-sec",
         str(PROVEN_DIRECTOR_SAMPLE_EVERY_SEC),
         "--director-clip-radius-sec",
@@ -7448,9 +7544,9 @@ def ensure_subtitle_track(job_id: str, row, work_dir: Path) -> Path | None:
             "--api-key",
             env_values.get("HEYTOKEN_API_KEY", os.getenv("HEYTOKEN_API_KEY", "")),
             "--model",
-            "gemini-3.1-pro-preview",
+            str(PROVEN_LLM_MODEL),
             "--fallback-models",
-            "gemini-3.1-flash-lite-preview,gemini-3-flash-preview",
+            str(PROVEN_LLM_FALLBACK_MODELS),
             "--asr-model",
             "small.en",
             "--segment-mode",
@@ -7477,9 +7573,9 @@ def ensure_subtitle_track(job_id: str, row, work_dir: Path) -> Path | None:
                         "--api-key",
                         env_values.get("HEYTOKEN_API_KEY", os.getenv("HEYTOKEN_API_KEY", "")),
                         "--model",
-                        "gemini-3.1-pro-preview",
+                        str(PROVEN_LLM_MODEL),
                         "--fallback-models",
-                        "gemini-3.1-flash-lite-preview,gemini-3-flash-preview",
+                        str(PROVEN_LLM_FALLBACK_MODELS),
                         *gemini_subtitle_sampling_args(),
                     ],
                     on_heartbeat=lambda: _advance_job_progress(job_id, 72, 2, "Subtitle Analysis"),

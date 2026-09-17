@@ -40,8 +40,8 @@ def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser()
     parser.add_argument("--original", required=True)
     parser.add_argument("--work-dir", required=True)
-    parser.add_argument("--model", default="gemini-3.1-pro-preview")
-    parser.add_argument("--fallback-models", default="gemini-3.1-flash-lite-preview,gemini-3-flash-preview")
+    parser.add_argument("--model", default="gemini-3-flash-preview")
+    parser.add_argument("--fallback-models", default="gemini-3.1-flash-lite-preview,gemini-3.1-pro-preview")
     return parser.parse_args()
 
 
@@ -473,29 +473,16 @@ def main() -> int:
     content.append(video_content(review_video, api_base=api_base))
 
     try:
-        try:
-            raw_text = chat_completion(
-                content,
-                api_base,
-                api_key,
-                models,
-                timeout_sec=30,
-                max_attempts=2,
-                temperature=0.0,
-            )
-        except Exception as exc:
-            if not _is_timeout_like_error(exc):
-                raise
-            time.sleep(2.0)
-            raw_text = chat_completion(
-                content,
-                api_base,
-                api_key,
-                models,
-                timeout_sec=45,
-                max_attempts=3,
-                temperature=0.0,
-            )
+        raw_text = chat_completion(
+            content,
+            api_base,
+            api_key,
+            models,
+            timeout_sec=45,
+            max_attempts=1,
+            temperature=0.0,
+            stage="negative_profile",
+        )
         raw_path.write_text(raw_text, encoding="utf-8")
         parsed = extract_json(raw_text)
         if not isinstance(parsed, dict):

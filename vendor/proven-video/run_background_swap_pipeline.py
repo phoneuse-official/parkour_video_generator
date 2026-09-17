@@ -248,7 +248,10 @@ def main() -> int:
     duration, width, height, _fps = video_duration(original)
     effective_sample_every = choose_effective_sample_every(duration, args.sample_every_sec)
     times = sample_times(duration, effective_sample_every)
-    models = model_sequence("gemini-3-pro-preview", "gemini-3-flash-preview")
+    models = model_sequence(
+        "gemini-3-flash-preview",
+        "gemini-3.1-flash-lite-preview,gemini-3.1-pro-preview",
+    )
 
     stem = original.stem
     samples_dir = run_dir / "foreground_plan_samples"

@@ -59,10 +59,10 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--iterative-sample-every-sec", type=float, default=0.12)
     parser.add_argument("--iterative-max-windows", type=int, default=8)
     parser.add_argument("--iterative-batch-size", type=int, default=4)
-    parser.add_argument("--iterative-model", default="gemini-3-pro-preview")
-    parser.add_argument("--iterative-fallback-models", default="gemini-3-flash-preview")
-    parser.add_argument("--model", default="gemini-3-pro-preview")
-    parser.add_argument("--fallback-models", default="gemini-3-flash-preview")
+    parser.add_argument("--iterative-model", default="gemini-3-flash-preview")
+    parser.add_argument("--iterative-fallback-models", default="gemini-3.1-flash-lite-preview,gemini-3.1-pro-preview")
+    parser.add_argument("--model", default="gemini-3-flash-preview")
+    parser.add_argument("--fallback-models", default="gemini-3.1-flash-lite-preview,gemini-3.1-pro-preview")
     parser.add_argument("--video-understanding-model", default="")
     parser.add_argument("--video-review-model", default="")
     parser.add_argument("--app-fast-mode", action="store_true")
@@ -110,7 +110,7 @@ def timed_python(args: list[str]) -> tuple[float, str]:
     return time.time() - start, result.stdout
 
 
-def timed_python_retry(args: list[str], attempts: int = 3, fallback_output: Path | None = None) -> tuple[float, str]:
+def timed_python_retry(args: list[str], attempts: int = 1, fallback_output: Path | None = None) -> tuple[float, str]:
     start = time.time()
     last_error: Exception | None = None
     for attempt in range(attempts):

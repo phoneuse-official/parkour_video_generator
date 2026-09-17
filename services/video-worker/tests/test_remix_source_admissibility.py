@@ -1985,6 +1985,54 @@ class RemixSourceAdmissibilityPipelineTests(unittest.TestCase):
             self.assertEqual(selected, source)
             run_process.assert_not_called()
 
+    def test_exact_source_review_is_reused_across_separate_jobs(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir)
+            runtime = root / "runtime"
+            source = root / "source.mp4"
+            source.write_bytes(b"shared-exact-source-bytes")
+            decision = complete_admission_report({
+                "contractVersion": REMIX_SOURCE_ADMISSIBILITY_CONTRACT_VERSION,
+                "admissible": True,
+                "confidence": 95,
+                "requiredCleanBrollSec": 4.0,
+                "cleanExtractableBrollSecEstimate": 4.0,
+                "cleanSegments": [{"start": 1.0, "end": 5.0}],
+                "sourceSha256": pipeline._sha256_file(source),
+                "sourceBytes": source.stat().st_size,
+                "contentEndSec": 20.0,
+            })
+            first_work_dir = runtime / "jobs" / "job-a"
+            second_work_dir = runtime / "jobs" / "job-b"
+
+            with (
+                mock.patch.object(pipeline, "RUNTIME_DIR", runtime),
+                mock.patch.object(pipeline, "RUN_REMIX_SOURCE_ADMISSIBILITY", Path(__file__)),
+                mock.patch.object(
+                    pipeline, "_source_admission_video_duration", return_value=20.0
+                ),
+                mock.patch.object(pipeline, "_hard_ad_start_for_visual_qa", return_value=None),
+                mock.patch.object(pipeline, "update_job"),
+                mock.patch.object(
+                    pipeline,
+                    "run_process",
+                    return_value=json.dumps({"decision": decision}),
+                ) as run_process,
+            ):
+                first = pipeline.ensure_remix_source_admissible(
+                    "job-a", {}, source, first_work_dir
+                )
+                second = pipeline.ensure_remix_source_admissible(
+                    "job-b", {}, source, second_work_dir
+                )
+
+            self.assertEqual(first, source)
+            self.assertEqual(second, source)
+            self.assertEqual(run_process.call_count, 1)
+            self.assertTrue(
+                (second_work_dir / "source_admissibility" / "source_admissibility.json").is_file()
+            )
+
     def test_admission_uses_runner_stream_duration_not_container_tail(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             root = Path(tmp_dir)

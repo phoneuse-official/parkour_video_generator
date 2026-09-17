@@ -17,6 +17,8 @@ from typing import Dict, List
 import cv2
 import numpy as np
 
+from gemini_video_api import reserve_llm_request
+
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser()
@@ -26,7 +28,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--audit-dir", required=True)
     parser.add_argument("--api-base", default="https://ai.comfly.chat/v1")
     parser.add_argument("--api-key", required=True)
-    parser.add_argument("--model", default="gemini-3.1-pro-preview")
+    parser.add_argument("--model", default="gemini-3-flash-preview")
     parser.add_argument("--sample-every-sec", type=float, default=1.0)
     parser.add_argument("--times", help="Comma-separated explicit times in seconds to audit")
     parser.add_argument("--batch-size", type=int, default=8)
@@ -266,7 +268,8 @@ def chat_completion(content: List[Dict[str, object]], api_base: str, api_key: st
     )
 
     last_error = None
-    for attempt in range(1, 4):
+    for attempt in range(1, 3):
+        reserve_llm_request(stage="legacy_case_audit", provider="legacy_provider", model=args.model)
         try:
             with urllib.request.urlopen(request, timeout=180) as response:
                 raw = response.read().decode("utf-8")

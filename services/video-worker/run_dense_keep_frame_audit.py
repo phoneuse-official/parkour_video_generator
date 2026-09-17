@@ -64,8 +64,8 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--window-sec", type=float, default=0.16)
     parser.add_argument("--max-samples", type=int, default=0)
     parser.add_argument("--max-workers", type=int, default=2)
-    parser.add_argument("--model", default="gemini-3-pro-preview")
-    parser.add_argument("--fallback-models", default="gemini-3-flash-preview")
+    parser.add_argument("--model", default="gemini-3-flash-preview")
+    parser.add_argument("--fallback-models", default="gemini-3.1-flash-lite-preview,gemini-3.1-pro-preview")
     parser.add_argument("--reviewer-temperature", type=float, default=0.0)
     parser.add_argument("--hard-ad-start-sec", type=float)
     parser.add_argument("--subtitle-passthrough-windows")
@@ -193,7 +193,9 @@ def request_dense_keep_audit_for_time(
             api_key,
             models,
             timeout_sec=180,
+            max_attempts=1,
             temperature=reviewer_temperature,
+            stage="dense_keep_audit",
         )
         try:
             parsed = extract_json(raw_text)

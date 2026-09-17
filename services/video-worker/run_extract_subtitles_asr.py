@@ -19,7 +19,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--frames-dir", required=True)
     parser.add_argument("--api-base", default="")
     parser.add_argument("--api-key", default="")
-    parser.add_argument("--model", default="gemini-3-pro-preview")
+    parser.add_argument("--model", default="gemini-3-flash-preview")
     parser.add_argument("--fallback-models", default="")
     parser.add_argument("--asr-model", default="small.en")
     parser.add_argument("--language", default="en")

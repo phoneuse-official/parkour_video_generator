@@ -16,6 +16,7 @@ import cv2
 import numpy as np
 
 from case_only_memory import summarize_memory_for_prompt
+from gemini_video_api import reserve_llm_request
 from plan_action_utils import is_keep_action
 
 
@@ -28,8 +29,8 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--frames-dir", required=True)
     parser.add_argument("--api-base", required=True)
     parser.add_argument("--api-key", required=True)
-    parser.add_argument("--model", default="gemini-3-pro-preview")
-    parser.add_argument("--fallback-models", default="gemini-3-flash-preview")
+    parser.add_argument("--model", default="gemini-3-flash-preview")
+    parser.add_argument("--fallback-models", default="gemini-3.1-flash-lite-preview,gemini-3.1-pro-preview")
     parser.add_argument("--batch-size", type=int, default=1)
     parser.add_argument("--max-targets", type=int, default=10)
     parser.add_argument("--low-confidence-threshold", type=float, default=0.78)
@@ -273,7 +274,8 @@ def chat_completion(content: list[dict[str, object]], api_base: str, api_key: st
     errors: list[str] = []
     for model in models:
         last_error: Exception | None = None
-        for attempt in range(6):
+        for attempt in range(2):
+            reserve_llm_request(stage="legacy_case_refine", provider="legacy_provider", model=model)
             payload = {"model": model, "messages": [{"role": "user", "content": content}]}
             request = urllib.request.Request(
                 f"{api_base.rstrip('/')}/chat/completions",
@@ -292,7 +294,8 @@ def chat_completion(content: list[dict[str, object]], api_base: str, api_key: st
                     break
             except urllib.error.URLError as exc:
                 last_error = exc
-            time.sleep(min(45, 3 * (2**attempt)))
+            if attempt + 1 < 2:
+                time.sleep(min(6, 2 * (2**attempt)))
         if last_error:
             errors.append(str(last_error))
     raise RuntimeError("chat_completion failed across models: " + " | ".join(errors))
