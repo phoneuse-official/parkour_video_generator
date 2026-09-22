@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 import sys
 import tempfile
 import unittest
@@ -118,8 +119,14 @@ class FixEditorManualRegionApiTests(unittest.TestCase):
                 ),
                 encoding="utf-8",
             )
-            old_qa.touch()
-            newest_qa.touch()
+            # CI overlay filesystems may give consecutive touch() calls the
+            # same mtime. Make the chronology under test explicit.
+            old_mtime_ns = 1_700_000_000_000_000_000
+            os.utime(old_qa, ns=(old_mtime_ns, old_mtime_ns))
+            os.utime(
+                newest_qa,
+                ns=(old_mtime_ns + 1_000_000_000, old_mtime_ns + 1_000_000_000),
+            )
 
             with (
                 mock.patch.object(worker_main, "get_job_row", return_value=self._row()),
@@ -157,8 +164,12 @@ class FixEditorManualRegionApiTests(unittest.TestCase):
             )
             current_qa = root / "current_targeted_audit.json"
             current_qa.write_text(json.dumps({"issues": []}), encoding="utf-8")
-            old_qa.touch()
-            current_qa.touch()
+            old_mtime_ns = 1_700_000_000_000_000_000
+            os.utime(old_qa, ns=(old_mtime_ns, old_mtime_ns))
+            os.utime(
+                current_qa,
+                ns=(old_mtime_ns + 1_000_000_000, old_mtime_ns + 1_000_000_000),
+            )
 
             issues = worker_main._fix_context_issues(root)
 
