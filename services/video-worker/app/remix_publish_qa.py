@@ -19,6 +19,7 @@ from uuid import uuid4
 
 from .config import PROVEN_LLM_MAX_REQUESTS
 from .hard_ads import probe_video
+from .remix_ai_policy import publish_qa_ai_enabled
 from .video_case_loop import chat_completion, extract_json, video_content
 
 
@@ -340,6 +341,8 @@ def remix_publish_qa_snapshot(
     """Return a cached/current report or run one fail-closed provider review."""
 
     if str(_row_value(row, "pipeline", "") or "").strip().lower() == "exclusive":
+        return None
+    if not publish_qa_ai_enabled():
         return None
     final_value = str(_row_value(row, "final_path", "") or "").strip()
     work_value = str(_row_value(row, "work_dir", "") or "").strip()

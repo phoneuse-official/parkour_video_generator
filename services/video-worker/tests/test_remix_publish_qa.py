@@ -43,6 +43,16 @@ class RemixPublishQaTests(unittest.TestCase):
         self.assertIsNone(result)
         reviewer.assert_not_called()
 
+    def test_provider_publish_qa_is_off_by_default(self) -> None:
+        reviewer = mock.Mock()
+        with mock.patch.dict("os.environ", {}, clear=True):
+            result = remix_publish_qa.remix_publish_qa_snapshot(
+                {"id": "normal_job", "pipeline": "remix"},
+                reviewer=reviewer,
+            )
+        self.assertIsNone(result)
+        reviewer.assert_not_called()
+
     def test_writes_hash_bound_provider_pass_and_reuses_it(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
             work = Path(temp_dir)
@@ -64,6 +74,7 @@ class RemixPublishQaTests(unittest.TestCase):
                 "finalDurationSec": 12.0,
             }
             with (
+                mock.patch.dict("os.environ", {"REMIX_PUBLISH_QA_AI": "1"}, clear=False),
                 mock.patch.object(remix_publish_qa, "_stable_binding", return_value=binding),
                 mock.patch.object(remix_publish_qa, "_prepare_review", return_value=review),
                 mock.patch.object(remix_publish_qa, "video_content", return_value={"type": "image_url"}),
@@ -92,6 +103,7 @@ class RemixPublishQaTests(unittest.TestCase):
                 "finalDurationSec": 8.0,
             }
             with (
+                mock.patch.dict("os.environ", {"REMIX_PUBLISH_QA_AI": "1"}, clear=False),
                 mock.patch.object(remix_publish_qa, "_stable_binding", return_value=binding),
                 mock.patch.object(remix_publish_qa, "_prepare_review", side_effect=RuntimeError("provider unavailable")),
             ):

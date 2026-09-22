@@ -167,6 +167,12 @@ from .remix_source_admissibility import (
     source_admissibility_block_reason,
     source_admissibility_report_is_valid,
 )
+from .remix_ai_policy import (
+    adaptive_geometry_extract_enabled,
+    policy_snapshot as remix_ai_policy_snapshot,
+    speaker_review_ai_enabled,
+)
+from .local_source_admission import detect_local_source_admission
 from .variant_uniqueness import write_variant_uniqueness_report
 from .variant_visual_profile import (
     build_variant_visual_profile,
@@ -3039,6 +3045,30 @@ def ensure_remix_source_admissible(
                 job_id,
                 {
                     "phase": "Source suitability · verified geometry memory",
+                    "progress": 10,
+                },
+            )
+    if payload is None:
+        local_admission = (
+            detect_local_source_admission(
+                source=source,
+                content_end_sec=content_end,
+                proof_path=review_dir / "local_source_admission_proof.json",
+            )
+            if adaptive_geometry_extract_enabled()
+            else None
+        )
+        if local_admission is not None and source_admissibility_report_is_valid(
+            local_admission,
+            content_duration_sec=content_end,
+        ):
+            review_dir.mkdir(parents=True, exist_ok=True)
+            _atomic_write_json(report_path, local_admission)
+            payload = local_admission
+            update_job(
+                job_id,
+                {
+                    "phase": "Source suitability · local panel proof",
                     "progress": 10,
                 },
             )
@@ -6985,6 +7015,363 @@ def _post_selection_repair_and_reqa(
     return plan_path, video_path, qa_path, qa_payload
 
 
+def _merge_timeline_intervals(
+    intervals: list[tuple[float, float]],
+) -> list[tuple[float, float]]:
+    merged: list[tuple[float, float]] = []
+    for start, end in sorted(intervals):
+        if end <= start:
+            continue
+        if merged and start <= merged[-1][1] + 1e-6:
+            merged[-1] = (merged[-1][0], max(merged[-1][1], end))
+        else:
+            merged.append((start, end))
+    return merged
+
+
+def admission_geometry_extract_verdict(
+    admission: dict[str, Any],
+) -> dict[str, object]:
+    """Decide whether signed admission geometry can replace AI planning.
+
+    This is intentionally stricter than source admission itself: enough of the
+    admitted timeline must have boundary-anchored, high-confidence rectangles
+    to meet the same release-coverage target used by the final plan validator.
+    """
+
+    if admission.get("admissible") is not True:
+        return {"ok": False, "reason": "source is not admissible"}
+    if list(admission.get("blockingReasons") or []):
+        return {"ok": False, "reason": "source admission still has blockers"}
+    try:
+        required_sec = max(0.0, float(admission.get("requiredCleanBrollSec") or 0.0))
+        content_end = max(0.0, float(admission.get("contentEndSec") or 0.0))
+    except (TypeError, ValueError):
+        return {"ok": False, "reason": "source admission duration is invalid"}
+
+    clean_intervals: list[tuple[float, float]] = []
+    for raw in list(admission.get("cleanSegments") or []):
+        if not isinstance(raw, dict):
+            continue
+        try:
+            start = max(0.0, float(raw.get("start") or 0.0))
+            end = min(content_end, float(raw.get("end") or start))
+        except (TypeError, ValueError):
+            continue
+        if end - start >= 0.25:
+            clean_intervals.append((start, end))
+    clean_intervals = _merge_timeline_intervals(clean_intervals)
+    candidate_sec = sum(end - start for start, end in clean_intervals)
+    target_sec = max(required_sec, candidate_sec * REMIX_SOURCE_RELEASE_COVERAGE_RATIO)
+    if not clean_intervals or target_sec <= 0.0:
+        return {"ok": False, "reason": "source admission has no usable clean timeline"}
+
+    geometry_intervals: list[tuple[float, float]] = []
+    eligible_segments = 0
+    for raw in list(admission.get("segmentEvidence") or []):
+        if not isinstance(raw, dict):
+            continue
+        try:
+            start = max(0.0, float(raw.get("start") or 0.0))
+            end = min(content_end, float(raw.get("end") or start))
+            confidence = int(raw.get("geometryConfidence") or 0)
+        except (TypeError, ValueError):
+            continue
+        keyframes = [
+            item
+            for item in list(raw.get("regionsKeyframes") or [])
+            if isinstance(item, dict)
+            and any(
+                normalize_source_geometry_region(region) is not None
+                for region in list(item.get("regionsNorm") or [])
+            )
+        ]
+        if (
+            raw.get("autoGeometryReady") is not True
+            or confidence < REMIX_SOURCE_GEOMETRY_MIN_CONFIDENCE
+            or len(keyframes) < 2
+            or end - start < 0.25
+        ):
+            continue
+        if not any(
+            clean_start - 1e-6 <= start and end <= clean_end + 1e-6
+            for clean_start, clean_end in clean_intervals
+        ):
+            continue
+        geometry_intervals.append((start, end))
+        eligible_segments += 1
+    geometry_intervals = _merge_timeline_intervals(geometry_intervals)
+    geometry_sec = sum(end - start for start, end in geometry_intervals)
+    ok = geometry_sec + 1e-6 >= target_sec
+    return {
+        "ok": ok,
+        "reason": (
+            ""
+            if ok
+            else (
+                f"only {geometry_sec:.3f}s of signed geometry is available; "
+                f"{target_sec:.3f}s is required"
+            )
+        ),
+        "candidateCleanSec": round(candidate_sec, 3),
+        "requiredCleanSec": round(required_sec, 3),
+        "releaseTargetSec": round(target_sec, 3),
+        "signedGeometrySec": round(geometry_sec, 3),
+        "eligibleSegments": eligible_segments,
+    }
+
+
+def _local_static_panel_green_qa_is_safe(
+    admission: dict[str, Any],
+    green_report: Any,
+) -> bool:
+    """Treat intrinsic text as advisory only for the bounded local detector."""
+
+    return bool(
+        str(admission.get("reviewMethod") or "")
+        == "deterministic_static_panel_v1"
+        and green_report.middle_subtitle_spans
+        and not green_report.leak_spans
+        and not green_report.subtitle_spans
+        and not green_report.caption_keep_rects
+        and not green_report.giant_motion_spans
+    )
+
+
+def run_admission_geometry_extract(
+    job_id: str,
+    original_path: Path,
+    work_dir: Path,
+    row: Any,
+) -> dict[str, Any]:
+    """Render a precise case from already signed source geometry, with no AI."""
+
+    hard_ad_start_sec = _hard_ad_start_for_visual_qa(
+        job_id,
+        row,
+        original_path,
+        work_dir,
+    )
+    if (
+        hard_ad_start_sec is not None
+        and not hard_ad_remix_uses_extracted_broll_only(work_dir)
+    ):
+        raise RuntimeError(
+            "adaptive local extract does not support this hard-ad visual strategy"
+        )
+    report_path, admission = _require_current_source_admissibility_report(
+        work_dir=work_dir,
+        source_path=original_path,
+        hard_ad_start_sec=hard_ad_start_sec,
+    )
+    verdict = admission_geometry_extract_verdict(admission)
+    if not verdict.get("ok"):
+        raise RuntimeError(str(verdict.get("reason") or "signed geometry is incomplete"))
+
+    update_job(job_id, {"phase": "Local B-roll Extract", "progress": 10})
+    run_dir = work_dir / "adaptive_local" / job_id
+    run_dir.mkdir(parents=True, exist_ok=True)
+    content_end = float(admission.get("contentEndSec") or 0.0)
+    authored_plan = run_dir / f"{job_id}_admission_geometry.plan.json"
+    authored_plan.write_text(
+        json.dumps(
+            {
+                "frames": [
+                    {
+                        "time_sec": 0.0,
+                        "action": "full_green",
+                        "confidence": 100.0,
+                        "regions_norm": [],
+                        "bbox_norm": None,
+                        "notes": "adaptive local extract seed",
+                        "safe_fallback": "",
+                    },
+                    {
+                        "time_sec": round(content_end, 3),
+                        "action": "full_green",
+                        "confidence": 100.0,
+                        "regions_norm": [],
+                        "bbox_norm": None,
+                        "notes": "adaptive local extract terminal marker",
+                        "safe_fallback": "",
+                    },
+                ],
+                "adaptive_local_extract": {
+                    "version": 1,
+                    "sourceAdmissionReport": str(report_path),
+                    "verdict": verdict,
+                },
+            },
+            ensure_ascii=False,
+            indent=2,
+        ),
+        encoding="utf-8",
+    )
+    constrain_case_plan_to_admitted_source_segments(
+        authored_plan,
+        work_dir=work_dir,
+        source_path=original_path,
+        hard_ad_start_sec=hard_ad_start_sec,
+    )
+    restored_hard_ad_rows = _restore_extracted_hard_ad_regions(
+        case_plan=authored_plan,
+        work_dir=work_dir,
+        original_path=original_path,
+        job_id=job_id,
+        row=row,
+        hard_ad_start_sec=hard_ad_start_sec,
+    )
+    pixel_refinement = refine_broll_plan_regions(
+        source=original_path,
+        plan_path=authored_plan,
+        protected_start_sec=hard_ad_start_sec,
+    )
+    validate_case_plan_realizes_admitted_source_duration(
+        authored_plan,
+        hard_ad_start_sec=hard_ad_start_sec,
+        enforce_release_target=True,
+        require_source_admission=True,
+        source_path=original_path,
+        source_admission_work_dir=work_dir,
+    )
+
+    case_plan, case_video = _render_post_selection_case(
+        original_path=original_path,
+        source_plan=authored_plan,
+        output_video=run_dir / f"{job_id}_admission_geometry_case.mp4",
+        job_id=job_id,
+    )
+    extract_ok, extract_note = validate_case_only_not_empty(case_plan, case_video)
+    if not extract_ok:
+        raise RuntimeError(extract_note)
+    retained_sec = validate_case_plan_realizes_admitted_source_duration(
+        case_plan,
+        hard_ad_start_sec=hard_ad_start_sec,
+        enforce_release_target=True,
+        require_source_admission=True,
+        source_path=original_path,
+        source_admission_work_dir=work_dir,
+    )
+    green_report = detect_green_contamination(case_video, case_plan)
+    # The deterministic detector has already proven that every admitted rect
+    # is a temporally stable upper source card and clamps it above the known
+    # dialogue-caption band.  In that narrowly bounded case, green QA's
+    # generic middle-text heuristic may legitimately see words inside a UI,
+    # diagram, or article screenshot.  Keep that signal in the audit payload,
+    # but do not spend an AI call merely to relabel intrinsic panel text.
+    local_middle_text_only = _local_static_panel_green_qa_is_safe(
+        admission,
+        green_report,
+    )
+    green_release_ok = green_report.ok or local_middle_text_only
+    if not green_release_ok or "skipped" in green_report.note.casefold():
+        raise RuntimeError(
+            "local B-roll safety check needs AI review: " + green_report.note
+        )
+    _residue_ok, residue_note, residue_payload = detect_background_residue_in_composite(
+        case_plan,
+        original_path,
+    )
+    if "skipped" in residue_note.casefold() or int(residue_payload.get("repair_grade") or 0) > 0:
+        raise RuntimeError(
+            "local B-roll background check needs AI review: " + residue_note
+        )
+
+    green_payload = green_report.payload()
+    green_payload["raw_ok"] = bool(green_payload.get("ok"))
+    green_payload["ok"] = green_release_ok
+    green_payload["middle_subtitle_enforcement"] = (
+        "advisory_local_static_panel_proof"
+        if local_middle_text_only
+        else "enforced"
+    )
+    final_qa_summary = {
+        "pass": True,
+        "summary": (
+            "Signed source geometry was rendered locally and passed deterministic "
+            "coverage, green-screen, and background-residue checks."
+        ),
+        "issues": [],
+        "providerReview": False,
+        "deterministicOnly": True,
+        "humanReviewRecommended": True,
+    }
+    precise_report = run_dir / f"{job_id}_v1_precise_report.json"
+    report_payload = {
+        "version": 1,
+        "run_dir": str(run_dir),
+        "mode": "adaptive_local_signed_geometry",
+        "ai_policy": remix_ai_policy_snapshot(),
+        "source_admission": verdict,
+        "pixel_region_refinement": pixel_refinement,
+        "green_screen_qa": green_payload,
+        "background_residue_qa": residue_payload,
+        "retained_clean_broll_sec": round(retained_sec, 3),
+        "restored_hard_ad_rows": restored_hard_ad_rows,
+        "artifacts": {
+            "selected_plan": str(case_plan),
+            "selected_video": str(case_video),
+            "plan_v4": str(case_plan),
+            "video_v4": str(case_video),
+            "source_admissibility": str(report_path),
+        },
+        "final_qa_summary": final_qa_summary,
+        "gate_result": {
+            "release_ready": True,
+            "reason": final_qa_summary["summary"],
+            "deterministic_only": True,
+            "human_review_recommended": True,
+        },
+    }
+    precise_report.write_text(
+        json.dumps(report_payload, ensure_ascii=False, indent=2),
+        encoding="utf-8",
+    )
+    return {
+        "report": str(precise_report),
+        "original": str(original_path),
+        "plan": str(case_plan),
+        "video": str(case_video),
+        "negative_profile": None,
+        "run_dir": str(run_dir),
+        "final_qa_pass": True,
+        "final_qa_warning": "",
+        "terminal_no_broll_delivery": False,
+        "adaptive_local_extract": True,
+    }
+
+
+def run_adaptive_extract(
+    job_id: str,
+    original_path: Path,
+    work_dir: Path,
+    row: Any,
+) -> dict[str, Any]:
+    """Use no-AI signed geometry first, escalating uncertain sources to AI."""
+
+    if not adaptive_geometry_extract_enabled():
+        return run_proven_extract(job_id, original_path, work_dir, row)
+    try:
+        return run_admission_geometry_extract(job_id, original_path, work_dir, row)
+    except Exception as exc:
+        if job_was_paused(job_id, exc):
+            raise
+        print(
+            "[adaptive-extract] signed local geometry was not sufficient; "
+            f"escalating to Flash/Pro review: {exc}",
+            flush=True,
+        )
+        update_job(
+            job_id,
+            {
+                "phase": "AI B-roll Review",
+                "progress": 10,
+                "error_message": None,
+            },
+        )
+        return run_proven_extract(job_id, original_path, work_dir, row)
+
+
 def run_proven_extract(
     job_id: str,
     original_path: Path,
@@ -7796,7 +8183,7 @@ def process_queued_job(job_id: str) -> None:
             work_dir,
         )
         admitted_source_identity = stable_broll_source_identity(original_path)
-        extract_summary = run_proven_extract(
+        extract_summary = run_adaptive_extract(
             job_id,
             original_path,
             work_dir,
@@ -7886,7 +8273,7 @@ def process_queued_job(job_id: str) -> None:
                     subtitle_track = ensured_track
         subtitle_track = subtitle_track_path_for_job(work_dir)
         has_subtitle_segments = _subtitle_track_has_segments(subtitle_track)
-        if has_subtitle_segments:
+        if has_subtitle_segments and speaker_review_ai_enabled():
             update_job(
                 job_id,
                 {
@@ -7979,7 +8366,7 @@ def process_queued_job(job_id: str) -> None:
             compose_proof = validate_standalone_broll_compose_debug(debug_json)
             if not compose_proof.get("ok"):
                 raise RuntimeError(str(compose_proof.get("reason") or "Standalone B-roll compose proof failed."))
-            if has_subtitle_segments:
+            if has_subtitle_segments and compose_speaker_track.exists():
                 speaker_proof = validate_authoritative_speaker_compose_debug(
                     debug_json,
                     compose_speaker_track,
