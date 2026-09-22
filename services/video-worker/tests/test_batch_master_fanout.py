@@ -155,6 +155,50 @@ def build_master(jobs_dir: Path, job_id: str = "job_master") -> dict[str, object
 
 
 class BatchMasterSnapshotTests(unittest.TestCase):
+    def test_adaptive_local_case_is_preserved_for_batch_variants(self) -> None:
+        """A deterministic local master must snapshot its actual case MP4."""
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            tmp = Path(tmp_dir)
+            jobs_dir = tmp / "jobs"
+            snapshot_dir = tmp / "batch_masters"
+            row = build_master(jobs_dir)
+            work_dir = Path(str(row["work_dir"]))
+            adaptive_dir = work_dir / "adaptive_local" / "job_master"
+            adaptive_video = write_file(
+                adaptive_dir / "job_master_admission_geometry_case.mp4",
+                b"adaptive-case",
+            )
+            write_file(
+                adaptive_video.with_suffix(".plan.json"),
+                b"{}",
+            )
+
+            with (
+                mock.patch.object(storage_cleanup, "JOBS_DIR", jobs_dir),
+                mock.patch.object(batch_master_snapshot, "JOBS_DIR", jobs_dir),
+                mock.patch.object(
+                    batch_master_snapshot,
+                    "BATCH_MASTER_SNAPSHOT_DIR",
+                    snapshot_dir,
+                ),
+            ):
+                snapshot = batch_master_snapshot.snapshot_batch_master(row)
+                stable_work_dir = batch_master_snapshot.batch_master_snapshot_work_dir(
+                    "job_master"
+                )
+
+            self.assertTrue(snapshot["ok"], snapshot)
+            self.assertIsNotNone(stable_work_dir)
+            snapshotted_video = (
+                stable_work_dir
+                / "adaptive_local"
+                / "job_master"
+                / adaptive_video.name
+            )
+            self.assertTrue(snapshotted_video.is_file())
+            self.assertEqual(snapshotted_video.read_bytes(), b"adaptive-case")
+
     def test_completed_master_survives_a_work_dir_reclaim(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             tmp = Path(tmp_dir)
@@ -727,6 +771,36 @@ class ReclaimVerdictTests(unittest.TestCase):
 
 
 class TerminalMasterArtifactResolutionTests(unittest.TestCase):
+    def test_adaptive_local_case_is_discoverable_after_live_parent_is_gone(self) -> None:
+        """A snapshot report may retain dead absolute paths; scan its mirror."""
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            work_dir = Path(tmp_dir) / "snapshot" / "files"
+            run_dir = work_dir / "adaptive_local" / "job_master"
+            case_video = write_file(
+                run_dir / "job_master_admission_geometry_case.mp4",
+                b"case",
+            )
+            case_plan = write_file(case_video.with_suffix(".plan.json"), b"{}")
+            write_file(
+                run_dir / "job_master_v1_precise_report.json",
+                json.dumps(
+                    {
+                        "artifacts": {
+                            "selected_video": "/deleted/live/job_master_admission_geometry_case.mp4",
+                            "selected_plan": "/deleted/live/job_master_admission_geometry_case.plan.json",
+                        }
+                    }
+                ).encode("utf-8"),
+            )
+
+            resolved_video, resolved_plan, _profile = pipeline.resolve_batch_case_artifacts(
+                work_dir
+            )
+
+            self.assertEqual(resolved_video, case_video)
+            self.assertEqual(resolved_plan, case_plan)
+
     def test_v7_terminal_master_is_discoverable_by_the_fanner(self) -> None:
         """A5: a terminal no-B-roll master must not fall off the glob ladder."""
 

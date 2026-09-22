@@ -35,6 +35,7 @@ PRESERVED_BATCH_MASTER_SUFFIXES = (
     "_hard_ad_master_remix.mp4",
 )
 PRESERVED_BATCH_MASTER_GLOBS = (
+    "*_admission_geometry_case.mp4",
     "*_full_video_case_v*.mp4",
     "*_full_video_plan_v*.json",
     "*.plan.json",

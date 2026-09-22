@@ -9584,6 +9584,7 @@ def resolve_batch_case_artifacts(parent_work_dir: Path) -> tuple[Path | None, Pa
         case_video = _newest_matching_artifact(
             parent_work_dir,
             (
+                "**/*_admission_geometry_case.mp4",
                 "**/*_full_video_case_v7*.mp4",
                 "**/*_full_video_case_v6*.mp4",
                 "**/*_full_video_case_v5*.mp4",
