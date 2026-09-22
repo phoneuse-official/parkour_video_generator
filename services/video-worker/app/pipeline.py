@@ -1463,6 +1463,22 @@ def _subtitle_track_has_segments(track_path: Path) -> bool:
     return bool(payload.get("segments"))
 
 
+def _should_validate_authoritative_speaker_compose(
+    subtitle_track: Path,
+    speaker_track: Path,
+) -> bool:
+    """Require speaker proof only when an authoritative track was supplied.
+
+    Speaker review is optional for the zero/low-AI remix path.  The compositor
+    may therefore receive subtitles without an explicit speaker track and use
+    its legacy deterministic character timing.  In that case there is no
+    authoritative speaker artifact to validate; treating its absence as a
+    corrupt proof makes every otherwise-valid batch variant fail after render.
+    """
+
+    return _subtitle_track_has_segments(subtitle_track) and speaker_track.is_file()
+
+
 def _subtitle_payload_references_frames(payload: dict[str, Any]) -> bool:
     for key in ("framesDir", "frames_dir", "frameDir", "frame_dir"):
         if str(payload.get(key) or "").strip():
@@ -8366,7 +8382,10 @@ def process_queued_job(job_id: str) -> None:
             compose_proof = validate_standalone_broll_compose_debug(debug_json)
             if not compose_proof.get("ok"):
                 raise RuntimeError(str(compose_proof.get("reason") or "Standalone B-roll compose proof failed."))
-            if has_subtitle_segments and compose_speaker_track.exists():
+            if _should_validate_authoritative_speaker_compose(
+                compose_subtitle_track,
+                compose_speaker_track,
+            ):
                 speaker_proof = validate_authoritative_speaker_compose_debug(
                     debug_json,
                     compose_speaker_track,
@@ -10263,7 +10282,10 @@ def render_batch_variant_job(variant_job_id: str) -> None:
         compose_proof = validate_standalone_broll_compose_debug(debug_json)
         if not compose_proof.get("ok"):
             raise RuntimeError(str(compose_proof.get("reason") or "Standalone B-roll compose proof failed."))
-        if _subtitle_track_has_segments(compose_subtitle_track):
+        if _should_validate_authoritative_speaker_compose(
+            compose_subtitle_track,
+            compose_speaker_track,
+        ):
             speaker_proof = validate_authoritative_speaker_compose_debug(
                 debug_json,
                 compose_speaker_track,
@@ -11195,7 +11217,10 @@ def run_fix_segments_job(
                     or "Standalone B-roll compose proof failed."
                 )
             )
-        if _subtitle_track_has_segments(subtitle_track):
+        if _should_validate_authoritative_speaker_compose(
+            subtitle_track,
+            speaker_track,
+        ):
             speaker_proof = validate_authoritative_speaker_compose_debug(
                 debug_json,
                 speaker_track,

@@ -852,6 +852,45 @@ class TerminalMasterArtifactResolutionTests(unittest.TestCase):
             self.assertEqual(resolved_plan, v7_plan)
 
 
+class SpeakerComposeProofRequirementTests(unittest.TestCase):
+    def test_subtitles_without_an_explicit_speaker_track_do_not_require_proof(self) -> None:
+        """Regression: zero-AI variants may use deterministic speaker timing."""
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir)
+            subtitles = write_file(
+                root / "subtitle_track.json",
+                b'{"segments":[{"start":0,"end":1,"text":"hello"}]}',
+            )
+            missing_speakers = root / "speaker_track.json"
+
+            self.assertFalse(
+                pipeline._should_validate_authoritative_speaker_compose(
+                    subtitles,
+                    missing_speakers,
+                )
+            )
+
+    def test_explicit_speaker_track_still_requires_authoritative_proof(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir)
+            subtitles = write_file(
+                root / "subtitle_track.json",
+                b'{"segments":[{"start":0,"end":1,"text":"hello"}]}',
+            )
+            speakers = write_file(
+                root / "speaker_track.json",
+                b'{"segments":[{"speaker":"peter","start":0,"end":1}]}',
+            )
+
+            self.assertTrue(
+                pipeline._should_validate_authoritative_speaker_compose(
+                    subtitles,
+                    speakers,
+                )
+            )
+
+
 class FanOutApiTests(unittest.TestCase):
     """B4: the fanner must be able to tell 'retry' from 'never going to work'."""
 
