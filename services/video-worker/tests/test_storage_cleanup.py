@@ -185,6 +185,33 @@ class StorageCleanupTests(unittest.TestCase):
             self.assertEqual(storage_cleanup.cleanup_after_job_completed("job_parent"), [])
         cleanup.assert_not_called()
 
+    def test_expired_failed_cleanup_removes_only_validated_scratch_roots(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            tmp = Path(tmp_dir)
+            jobs_dir = tmp / "jobs"
+            remote_dir = tmp / "remote_worker_uploads"
+            work_dir = jobs_dir / "job_failed"
+            work_file = write_file(work_dir / "partial-render.mp4", b"partial")
+            remote_file = write_file(remote_dir / "job_failed" / "upload.mp4", b"upload")
+            outside = write_file(tmp / "must-stay.txt", b"safe")
+            row = {
+                "id": "job_failed",
+                "status": "FAILED",
+                "work_dir": str(work_dir),
+            }
+
+            with (
+                mock.patch.object(storage_cleanup, "JOBS_DIR", jobs_dir),
+                mock.patch.object(storage_cleanup, "REMOTE_WORKER_UPLOADS_DIR", remote_dir),
+            ):
+                result = storage_cleanup.cleanup_expired_failed_job_cache(row)
+
+            self.assertTrue(result["ok"])
+            self.assertGreater(result["bytesRemoved"], 0)
+            self.assertFalse(work_file.exists())
+            self.assertFalse(remote_file.exists())
+            self.assertTrue(outside.exists())
+
     def test_pressure_reclaimer_does_nothing_above_free_space_threshold(self) -> None:
         usage = mock.Mock(total=1000, used=600, free=400)
         with (
@@ -291,7 +318,8 @@ class StorageCleanupTests(unittest.TestCase):
             )
 
         execute = connection.__enter__.return_value.execute
-        self.assertEqual(execute.call_args.args[1], (10, 3))
+        query_args = execute.call_args.args[1]
+        self.assertEqual(query_args[-2:], (10, 3))
         self.assertEqual(result["checked"], 3)
         self.assertEqual(result["lastRowId"], 13)
         self.assertEqual(len(result["details"]), 1)
@@ -331,6 +359,43 @@ class StorageCleanupTests(unittest.TestCase):
         self.assertTrue(result["wrapped"])
         self.assertEqual(result["checked"], 1)
         self.assertEqual(result["lastRowId"], 4)
+
+    def test_pressure_reclaimer_removes_expired_failed_scratch(self) -> None:
+        row = {
+            "id": "job_failed",
+            "status": "FAILED",
+            "_reclaim_rowid": 7,
+        }
+        usage = mock.Mock(total=1000, used=800, free=200)
+        connection = mock.MagicMock()
+        connection.__enter__.return_value.execute.return_value.fetchall.return_value = [row]
+        with (
+            mock.patch.object(storage_cleanup.shutil, "disk_usage", return_value=usage),
+            mock.patch.object(storage_cleanup, "connect", return_value=connection),
+            mock.patch.object(
+                storage_cleanup,
+                "job_dir_reclaim_verdict",
+                return_value={
+                    "jobId": "job_failed",
+                    "reclaimable": True,
+                    "reason": "growth root did not complete",
+                },
+            ),
+            mock.patch.object(
+                storage_cleanup,
+                "cleanup_expired_failed_job_cache",
+                return_value={"ok": True, "skipped": False, "bytesRemoved": 456},
+            ) as cleanup_failed,
+            mock.patch.object(storage_cleanup, "cleanup_completed_job_cache") as cleanup_completed,
+        ):
+            result = storage_cleanup.reclaim_job_workdirs_under_pressure(
+                min_free_percent=30.0
+            )
+
+        cleanup_failed.assert_called_once_with(row, dry_run=False)
+        cleanup_completed.assert_not_called()
+        self.assertEqual(result["reclaimed"], 1)
+        self.assertEqual(result["bytesRemoved"], 456)
 
 
 if __name__ == "__main__":

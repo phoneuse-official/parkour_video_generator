@@ -15,6 +15,7 @@ import subprocess
 import sys
 import threading
 import time
+import traceback
 import uuid
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
@@ -451,6 +452,22 @@ def _env_bool(name: str, default: bool) -> bool:
     if raw is None:
         return default
     return str(raw).strip().lower() not in {"0", "false", "no", "off"}
+
+
+QUEUE_MIN_FREE_DISK_BYTES_ENV = "CODEX_QUEUE_MIN_FREE_DISK_BYTES"
+QUEUE_MIN_FREE_DISK_BYTES_DEFAULT = 8 * 1024 * 1024 * 1024
+
+
+def queue_has_storage_capacity() -> bool:
+    """Refuse new claims before a render can consume the last disk space."""
+
+    minimum_free = _env_int(
+        QUEUE_MIN_FREE_DISK_BYTES_ENV,
+        QUEUE_MIN_FREE_DISK_BYTES_DEFAULT,
+        minimum=0,
+        maximum=1024 * 1024 * 1024 * 1024,
+    )
+    return int(shutil.disk_usage(JOBS_DIR).free) >= minimum_free
 
 
 def _variant_busy_process_cache_ttl_sec() -> float:
@@ -8747,6 +8764,10 @@ def recover_stale_queue_jobs_once() -> None:
 
 def pump_queue_once(lane: str = "any") -> bool:
     recover_stale_queue_jobs_once()
+    # Claiming changes the row to PROCESSING. Check capacity first so a full
+    # render volume cannot create another apparently-running 1% job.
+    if not queue_has_storage_capacity():
+        return False
     if lane == "variant":
         with VARIANT_CLAIM_LOCK:
             if not _variant_lane_may_claim():
@@ -8756,7 +8777,43 @@ def pump_queue_once(lane: str = "any") -> bool:
         claimed_job_id = claim_next_queued_job(lane)
     if claimed_job_id is None:
         return False
-    process_queued_job(claimed_job_id)
+    try:
+        process_queued_job(claimed_job_id)
+    except Exception as exc:
+        # process_queued_job owns failures after its render try begins. This
+        # catches startup/preamble failures (for example mkdir on a full
+        # volume), which previously escaped and left the claimed row frozen at
+        # 1% forever while queue_loop silently swallowed the exception.
+        STOP_REQUESTED_JOB_IDS.discard(claimed_job_id)
+        clear_current_job_context(claimed_job_id)
+        row = get_job_row(claimed_job_id)
+        if row is not None and str(row["status"] or "") == "PROCESSING":
+            if isinstance(exc, OSError) and exc.errno == 28:
+                update_job(
+                    claimed_job_id,
+                    {
+                        "status": "QUEUED",
+                        "phase": "Waiting for storage capacity",
+                        "progress": 0,
+                        "error_message": None,
+                    },
+                )
+            else:
+                message = str(exc).strip() or exc.__class__.__name__
+                update_job(
+                    claimed_job_id,
+                    {
+                        "status": "FAILED",
+                        "phase": "Worker startup failed",
+                        "progress": 100,
+                        "error_message": message,
+                    },
+                )
+                refund_failed_job_credits(
+                    claimed_job_id,
+                    "Refunded job that failed before render startup",
+                )
+        raise
     return True
 
 
@@ -10450,6 +10507,10 @@ def queue_loop(lane: str) -> None:
         try:
             did_work = pump_queue_once(lane)
         except Exception:
+            # A worker exception must be visible in the service journal. The
+            # old blanket swallow made production jobs look alive at 1% with
+            # no operator evidence explaining the failure.
+            traceback.print_exc()
             did_work = False
         if did_work:
             continue

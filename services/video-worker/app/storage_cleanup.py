@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import os
 import shutil
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
@@ -45,6 +45,7 @@ AUTO_COMPLETED_CLEANUP_ENV = "CODEX_AUTO_CLEAN_COMPLETED_CACHE"
 JOB_CACHE_RECLAIM_MIN_FREE_PERCENT = 30.0
 JOB_CACHE_RECLAIM_MAX_CANDIDATES = 200
 JOB_CACHE_RECLAIM_MAX_DETAILS = 40
+FAILED_JOB_CACHE_RETENTION_DAYS = 14
 
 
 def _env_int(name: str, default: int, minimum: int, maximum: int) -> int:
@@ -455,6 +456,50 @@ def cleanup_completed_job_cache(
     return result
 
 
+def cleanup_expired_failed_job_cache(
+    row: Any,
+    *,
+    dry_run: bool = False,
+) -> dict[str, Any]:
+    """Remove scratch data for an already-terminal failed attempt.
+
+    The database row and any master snapshot stay intact for diagnosis and
+    history. Only paths validated beneath the two worker scratch roots are
+    eligible.
+    """
+
+    job_id = str(_row_value(row, "id") or "").strip()
+    status = str(_row_value(row, "status") or "")
+    result: dict[str, Any] = {
+        "jobId": job_id,
+        "action": "cleanup_expired_failed_cache",
+        "ok": status == "FAILED",
+        "skipped": status != "FAILED",
+        "reason": "" if status == "FAILED" else "job is not failed",
+        "bytesRemoved": 0,
+        "filesRemoved": 0,
+        "dirsRemoved": 0,
+    }
+    if status != "FAILED":
+        return result
+
+    work_dir_value = str(_row_value(row, "work_dir") or "").strip()
+    work_dir = _safe_job_work_dir(Path(work_dir_value)) if work_dir_value else None
+    cleanup_roots: list[Path] = []
+    if work_dir is not None and work_dir.exists():
+        cleanup_roots.append(work_dir)
+    remote_dir = _safe_remote_job_dir(job_id)
+    if _inside(remote_dir, REMOTE_WORKER_UPLOADS_DIR) and remote_dir.exists():
+        cleanup_roots.append(remote_dir)
+
+    for cleanup_root in cleanup_roots:
+        result["bytesRemoved"] += _path_size(cleanup_root)
+        result["dirsRemoved"] += 1
+        if not dry_run:
+            shutil.rmtree(cleanup_root, ignore_errors=True)
+    return result
+
+
 def cleanup_after_job_completed(
     job_id: str,
     *,
@@ -577,13 +622,14 @@ def reclaim_job_workdirs_under_pressure(
     max_candidates: int = JOB_CACHE_RECLAIM_MAX_CANDIDATES,
     max_details: int = JOB_CACHE_RECLAIM_MAX_DETAILS,
 ) -> dict[str, Any]:
-    """Reclaim completed job caches without guessing whether inputs are live.
+    """Reclaim terminal job caches without guessing whether inputs are live.
 
     This is the repository-owned replacement for the operator-side janitor
     that deleted completed growth masters based on lagging child/fanout state.
     Every candidate is checked through ``job_dir_reclaim_verdict`` immediately
-    before cleanup.  The cleanup itself stays conservative: downloadable
-    finals and the complete batch-master input set remain preserved.
+    before cleanup. Completed cleanup stays conservative: downloadable finals
+    and the complete batch-master input set remain preserved. Failed scratch
+    is eligible only after its retention window expires.
     """
 
     threshold = float(min_free_percent)
@@ -629,17 +675,29 @@ def reclaim_job_workdirs_under_pressure(
     if total_bytes <= 0 or initial_free_percent >= threshold:
         return result
 
+    failed_retention_days = _env_int(
+        "CODEX_FAILED_JOB_CACHE_RETENTION_DAYS",
+        FAILED_JOB_CACHE_RETENTION_DAYS,
+        1,
+        365,
+    )
+    failed_cutoff = (
+        datetime.now(timezone.utc) - timedelta(days=failed_retention_days)
+    ).replace(microsecond=0).isoformat().replace("+00:00", "Z")
+
     def candidate_rows(start_after: int) -> list[Any]:
         with connect() as conn:
             return conn.execute(
                 """
                 SELECT rowid AS _reclaim_rowid, *
                   FROM jobs
-                 WHERE status = 'COMPLETED' AND rowid > ?
+                 WHERE (status = 'COMPLETED'
+                        OR (status = 'FAILED' AND updated_at < ?))
+                   AND rowid > ?
                  ORDER BY rowid ASC
                  LIMIT ?
                 """,
-                (start_after, candidate_limit),
+                (failed_cutoff, start_after, candidate_limit),
             ).fetchall()
 
     rows = candidate_rows(cursor)
@@ -673,11 +731,14 @@ def reclaim_job_workdirs_under_pressure(
                 result["detailsOmitted"] += 1
             continue
 
-        cleanup = cleanup_completed_job_cache(
-            row,
-            dry_run=dry_run,
-            ignore_root_grace=True,
-        )
+        if str(_row_value(row, "status") or "") == "FAILED":
+            cleanup = cleanup_expired_failed_job_cache(row, dry_run=dry_run)
+        else:
+            cleanup = cleanup_completed_job_cache(
+                row,
+                dry_run=dry_run,
+                ignore_root_grace=True,
+            )
         removed = int(cleanup.get("bytesRemoved") or 0)
         reclaimed = bool(cleanup.get("ok")) and not bool(cleanup.get("skipped"))
         if reclaimed:

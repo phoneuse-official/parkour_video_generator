@@ -45,7 +45,7 @@ def _write_cursor(value: int) -> None:
 def main() -> None:
     parser = argparse.ArgumentParser(
         description=(
-            "Reclaim completed video-worker caches under disk pressure while "
+            "Reclaim terminal video-worker caches under disk pressure while "
             "honoring the authoritative job-dir reclaim verdict."
         )
     )
