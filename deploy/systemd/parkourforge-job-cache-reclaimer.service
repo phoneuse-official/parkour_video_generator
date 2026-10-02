@@ -10,10 +10,11 @@ EnvironmentFile=-/opt/parkourforge/.env.local
 EnvironmentFile=/opt/parkourforge-current/deploy/systemd/parkourforge-runtime.env
 Environment=VIDEO_WORKER_RUNTIME_DIR=/data/parkourforge/runtime/video-worker
 ExecStart=/opt/parkourforge-current/.runtime/python/bin/python /opt/parkourforge-current/services/video-worker/scripts/reclaim_job_workdirs.py --min-free-percent 30
+ExecStart=/opt/parkourforge-current/.runtime/python/bin/python /opt/parkourforge-current/scripts/reclaim_render_space.py --render-dir /data/parkourforge/generated/history/remix-artifacts --db /data/parkourforge/generated/history/render-artifacts.sqlite --target-free-gb 150 --delivered-min-age-days 7 --include-delivered-worker-copies --worker-db /data/parkourforge/runtime/video-worker/codex_video.sqlite --worker-jobs-dir /data/parkourforge/runtime/video-worker/jobs
 UMask=0077
 Nice=15
 IOSchedulingClass=idle
 NoNewPrivileges=true
 ProtectSystem=full
 ProtectHome=read-only
-ReadWritePaths=-/data/parkourforge/runtime/video-worker/jobs -/data/parkourforge/runtime/video-worker/remote_worker_uploads
+ReadWritePaths=-/data/parkourforge/runtime/video-worker/jobs -/data/parkourforge/runtime/video-worker/remote_worker_uploads -/data/parkourforge/runtime/video-worker/codex_video.sqlite -/data/parkourforge/runtime/video-worker/codex_video.sqlite-wal -/data/parkourforge/runtime/video-worker/codex_video.sqlite-shm -/data/parkourforge/generated/history/remix-artifacts -/data/parkourforge/generated/history/render-artifacts.sqlite -/data/parkourforge/generated/history/render-artifacts.sqlite-wal -/data/parkourforge/generated/history/render-artifacts.sqlite-shm

@@ -38,7 +38,8 @@ class ReclaimRenderSpaceTests(unittest.TestCase):
                     qa_status TEXT NOT NULL,
                     superseded_by TEXT,
                     ready_to_post INTEGER NOT NULL DEFAULT 1,
-                    missing_since TEXT
+                    missing_since TEXT,
+                    metadata_json TEXT NOT NULL DEFAULT '{}'
                 );
                 CREATE TABLE render_artifact_download_receipts (
                     artifact_id TEXT NOT NULL,
@@ -55,6 +56,9 @@ class ReclaimRenderSpaceTests(unittest.TestCase):
         include_undelivered_pipeline: str | None = None,
         include_unregistered_exclusive_manifest: Path | None = None,
         unregistered_exclusive_manifest_sha256: str | None = None,
+        include_delivered_worker_copies: bool = False,
+        worker_db: Path | None = None,
+        worker_jobs_dir: Path | None = None,
         dry_run: bool = False,
     ) -> argparse.Namespace:
         return argparse.Namespace(
@@ -65,6 +69,9 @@ class ReclaimRenderSpaceTests(unittest.TestCase):
             include_undelivered_pipeline=include_undelivered_pipeline,
             include_unregistered_exclusive_manifest=include_unregistered_exclusive_manifest,
             unregistered_exclusive_manifest_sha256=unregistered_exclusive_manifest_sha256,
+            include_delivered_worker_copies=include_delivered_worker_copies,
+            worker_db=worker_db or reclaim_render_space.DEFAULT_WORKER_DB,
+            worker_jobs_dir=worker_jobs_dir or reclaim_render_space.DEFAULT_WORKER_JOBS_DIR,
             dry_run=dry_run,
         )
 
@@ -74,16 +81,40 @@ class ReclaimRenderSpaceTests(unittest.TestCase):
         artifact_id: str,
         pipeline: str,
         file_path: Path,
+        metadata: dict | None = None,
     ) -> None:
         with sqlite3.connect(database) as connection:
             connection.execute(
                 """
                 INSERT INTO render_artifacts (
                     id, pipeline, file_path, size_bytes, updated_at,
-                    availability, qa_status, superseded_by, ready_to_post
-                ) VALUES (?, ?, ?, ?, '2026-08-01T00:00:00Z', 'available', 'passed', NULL, 1)
+                    availability, qa_status, superseded_by, ready_to_post, metadata_json
+                ) VALUES (?, ?, ?, ?, '2026-08-01T00:00:00Z', 'available', 'passed', NULL, 1, ?)
                 """,
-                (artifact_id, pipeline, str(file_path), file_path.stat().st_size),
+                (
+                    artifact_id,
+                    pipeline,
+                    str(file_path),
+                    file_path.stat().st_size,
+                    json.dumps(metadata or {}),
+                ),
+            )
+
+    @staticmethod
+    def _worker_database(path: Path) -> None:
+        with sqlite3.connect(path) as connection:
+            connection.execute(
+                """
+                CREATE TABLE jobs (
+                    id TEXT PRIMARY KEY,
+                    status TEXT NOT NULL,
+                    parent_job_id TEXT,
+                    work_dir TEXT,
+                    original_path TEXT,
+                    final_path TEXT,
+                    preview_url TEXT
+                )
+                """
             )
 
     def test_default_refuses_undelivered_exclusive_render(self) -> None:
@@ -172,6 +203,140 @@ class ReclaimRenderSpaceTests(unittest.TestCase):
                         include_undelivered_pipeline="remix",
                     )
                 )
+
+    def test_delivered_worker_variant_copy_is_reclaimed_with_dry_run_parity(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="pf-reclaim-worker-copy-") as raw_root:
+            root = Path(raw_root).resolve()
+            render_dir = root / "renders"
+            jobs_dir = root / "jobs"
+            render_dir.mkdir()
+            jobs_dir.mkdir()
+            artifact_db = root / "render-artifacts.sqlite"
+            worker_db = root / "worker.sqlite"
+            self._database(artifact_db)
+            self._worker_database(worker_db)
+
+            payload = b"delivered-variant-video"
+            digest = hashlib.sha256(payload).hexdigest()
+            job_id = "job_parent_v1_abcdef"
+            artifact_path = render_dir / f"{digest}.mp4"
+            artifact_path.write_bytes(payload)
+            work_dir = jobs_dir / job_id
+            work_dir.mkdir()
+            final_path = work_dir / "final.mp4"
+            final_path.write_bytes(payload)
+            (work_dir / "temporary-cache.bin").write_bytes(b"cache")
+            self._insert_artifact(
+                artifact_db,
+                f"remix-version:{digest}",
+                "remix",
+                artifact_path,
+                metadata={"workerJobId": job_id},
+            )
+            with sqlite3.connect(artifact_db) as connection:
+                connection.execute(
+                    "INSERT INTO render_artifact_download_receipts (artifact_id, downloaded_at) VALUES (?, ?)",
+                    (f"remix-version:{digest}", "2026-01-01T00:00:00Z"),
+                )
+            with sqlite3.connect(worker_db) as connection:
+                connection.execute(
+                    """
+                    INSERT INTO jobs (id, status, parent_job_id, work_dir, original_path, final_path, preview_url)
+                    VALUES (?, 'COMPLETED', 'job_parent', ?, ?, ?, '/preview')
+                    """,
+                    (job_id, str(work_dir), str(work_dir / "source.mp4"), str(final_path)),
+                )
+
+            dry_run = reclaim_render_space.reclaim(
+                self._args(
+                    render_dir,
+                    artifact_db,
+                    include_delivered_worker_copies=True,
+                    worker_db=worker_db,
+                    worker_jobs_dir=jobs_dir,
+                    dry_run=True,
+                )
+            )
+            self.assertTrue(work_dir.is_dir())
+            self.assertTrue(artifact_path.is_file())
+
+            applied = reclaim_render_space.reclaim(
+                self._args(
+                    render_dir,
+                    artifact_db,
+                    include_delivered_worker_copies=True,
+                    worker_db=worker_db,
+                    worker_jobs_dir=jobs_dir,
+                )
+            )
+
+            self.assertEqual(dry_run["removed"], applied["removed"])
+            self.assertEqual(dry_run["bytesFreed"], applied["bytesFreed"])
+            self.assertEqual(applied["removed"]["deliveredWorkerCopy"], 1)
+            self.assertEqual(applied["removed"]["delivered"], 1)
+            self.assertFalse(work_dir.exists())
+            self.assertFalse(artifact_path.exists())
+            with sqlite3.connect(worker_db) as connection:
+                row = connection.execute(
+                    "SELECT work_dir, original_path, final_path, preview_url FROM jobs WHERE id = ?",
+                    (job_id,),
+                ).fetchone()
+            self.assertEqual(row, (None, None, None, None))
+
+    def test_delivered_worker_master_is_never_reclaimed(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="pf-reclaim-worker-master-") as raw_root:
+            root = Path(raw_root).resolve()
+            render_dir = root / "renders"
+            jobs_dir = root / "jobs"
+            render_dir.mkdir()
+            jobs_dir.mkdir()
+            artifact_db = root / "render-artifacts.sqlite"
+            worker_db = root / "worker.sqlite"
+            self._database(artifact_db)
+            self._worker_database(worker_db)
+            payload = b"master-video"
+            digest = hashlib.sha256(payload).hexdigest()
+            job_id = "job_master"
+            artifact_path = render_dir / f"{digest}.mp4"
+            artifact_path.write_bytes(payload)
+            work_dir = jobs_dir / job_id
+            work_dir.mkdir()
+            final_path = work_dir / "final.mp4"
+            final_path.write_bytes(payload)
+            self._insert_artifact(
+                artifact_db,
+                f"remix-version:{digest}",
+                "remix",
+                artifact_path,
+                metadata={"workerJobId": job_id},
+            )
+            with sqlite3.connect(artifact_db) as connection:
+                connection.execute(
+                    "INSERT INTO render_artifact_download_receipts (artifact_id, downloaded_at) VALUES (?, ?)",
+                    (f"remix-version:{digest}", "2026-01-01T00:00:00Z"),
+                )
+            with sqlite3.connect(worker_db) as connection:
+                connection.execute(
+                    """
+                    INSERT INTO jobs (id, status, parent_job_id, work_dir, final_path)
+                    VALUES (?, 'COMPLETED', NULL, ?, ?)
+                    """,
+                    (job_id, str(work_dir), str(final_path)),
+                )
+
+            result = reclaim_render_space.reclaim(
+                self._args(
+                    render_dir,
+                    artifact_db,
+                    include_delivered_worker_copies=True,
+                    worker_db=worker_db,
+                    worker_jobs_dir=jobs_dir,
+                )
+            )
+
+            self.assertEqual(result["removed"]["deliveredWorkerCopy"], 0)
+            self.assertGreater(result["skipped"]["workerCopyRejected"], 0)
+            self.assertTrue(work_dir.is_dir())
 
     def test_pinned_legacy_manifest_has_dry_run_apply_parity_without_creating_rows(self) -> None:
         with tempfile.TemporaryDirectory(prefix="pf-reclaim-legacy-") as raw_root:

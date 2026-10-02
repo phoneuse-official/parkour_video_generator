@@ -10,20 +10,26 @@ because it counts rows, not bytes.
 Tiers, always consumed in order, never skipping ahead:
 
   1. superseded  — a newer version already owns the variant (safe by definition)
-  2. delivered   — has a download receipt AND is older than --delivered-min-age-days
-  3. undelivered-exclusive — disabled by default; requires the exact explicit opt-in
+  2. delivered worker copy — optional; a completed child variant whose exact
+                             digest has an old download receipt. The redundant
+                             worker directory is removed before its library copy.
+  3. delivered   — has a download receipt AND is older than --delivered-min-age-days
+  4. undelivered-exclusive — disabled by default; requires the exact explicit opt-in
                               --include-undelivered-pipeline exclusive
-  4. legacy unregistered exclusive — disabled by default; accepts only the immutable
+  5. legacy unregistered exclusive — disabled by default; accepts only the immutable
                                       evidence manifest named below
-  5. (stop)      — everything else is refused; the script exits with what it freed
+  6. (stop)      — everything else is refused; the script exits with what it freed
                    and reports the shortfall rather than touching live work
 
-Nothing outside RENDER_DIR is considered, symlinks are never followed, and the
-registry row is marked `missing` (never deleted) so history and attribution
-survive the file going away.
+Artifact removal never considers anything outside RENDER_DIR. The optional
+worker-copy tier considers only a direct child of WORKER_JOBS_DIR whose job is
+a completed variant and whose final file matches the receipted artifact's byte
+size and SHA-256. Symlinks are never followed. Registry and worker rows are
+retained so history and attribution survive the files going away.
 
 Usage:
   reclaim_render_space.py --target-free-gb 40 [--dry-run] [--delivered-min-age-days 7]
+                          [--include-delivered-worker-copies]
                           [--include-undelivered-pipeline exclusive]
                           [--include-unregistered-exclusive-manifest /absolute/evidence.json
                            --unregistered-exclusive-manifest-sha256 450dfc...]
@@ -41,6 +47,8 @@ from pathlib import Path
 
 DEFAULT_RENDER_DIR = Path("/data/parkourforge/generated/renders")
 DEFAULT_DB = Path("/data/parkourforge/generated/history/render-artifacts.sqlite")
+DEFAULT_WORKER_DB = Path("/data/parkourforge/runtime/video-worker/codex_video.sqlite")
+DEFAULT_WORKER_JOBS_DIR = Path("/data/parkourforge/runtime/video-worker/jobs")
 DEFAULT_DELIVERED_MIN_AGE_DAYS = 7
 UNDELIVERED_PIPELINE_OPT_INS = frozenset({"exclusive"})
 KNOWN_LEGACY_UNREGISTERED_EXCLUSIVE_MANIFEST_SHA256 = (
@@ -66,6 +74,16 @@ def parse_args() -> argparse.Namespace:
                         help="Stop as soon as this much free space exists on the render filesystem.")
     parser.add_argument("--delivered-min-age-days", type=int, default=DEFAULT_DELIVERED_MIN_AGE_DAYS,
                         help="A delivered render must be at least this old before it is reclaimable.")
+    parser.add_argument(
+        "--include-delivered-worker-copies",
+        action="store_true",
+        help=(
+            "Before removing authoritative artifacts, reclaim completed Remix variant work dirs "
+            "whose exact output has a sufficiently old download receipt."
+        ),
+    )
+    parser.add_argument("--worker-db", type=Path, default=DEFAULT_WORKER_DB)
+    parser.add_argument("--worker-jobs-dir", type=Path, default=DEFAULT_WORKER_JOBS_DIR)
     parser.add_argument(
         "--include-undelivered-pipeline",
         choices=sorted(UNDELIVERED_PIPELINE_OPT_INS),
@@ -324,8 +342,192 @@ def candidates(
     return rows
 
 
+def delivered_worker_copy_candidates(
+    artifact_conn: sqlite3.Connection,
+    delivered_min_age_days: int,
+) -> list[dict]:
+    """Return receipted Remix artifacts that may have a duplicate worker copy.
+
+    The worker-side validation is deliberately deferred until immediately
+    before deletion. The registry metadata is only a lookup hint; it is never
+    sufficient evidence by itself.
+    """
+
+    artifact_conn.row_factory = sqlite3.Row
+    rows = artifact_conn.execute(
+        """
+        SELECT a.id AS artifact_id,
+               a.size_bytes AS artifact_size_bytes,
+               a.metadata_json,
+               MAX(r.downloaded_at) AS last_downloaded_at
+        FROM render_artifacts a
+        JOIN render_artifact_download_receipts r ON r.artifact_id = a.id
+        WHERE a.pipeline = 'remix'
+          AND a.qa_status != 'superseded'
+          AND (a.superseded_by IS NULL OR trim(a.superseded_by) = '')
+        GROUP BY a.id
+        HAVING julianday('now') - julianday(MAX(r.downloaded_at)) >= ?
+        ORDER BY last_downloaded_at ASC, a.id ASC
+        """,
+        (delivered_min_age_days,),
+    ).fetchall()
+    return [{"tier": "deliveredWorkerCopy", **dict(row)} for row in rows]
+
+
+def _path_tree_size(path: Path) -> int:
+    total = 0
+    for item in path.rglob("*"):
+        try:
+            if item.is_file() or item.is_symlink():
+                total += item.lstat().st_size
+        except OSError:
+            continue
+    return total
+
+
+def _worker_job_id(metadata_json: object) -> str:
+    try:
+        metadata = json.loads(str(metadata_json or "{}"))
+    except (TypeError, ValueError, json.JSONDecodeError):
+        return ""
+    if not isinstance(metadata, dict):
+        return ""
+    job_id = str(metadata.get("workerJobId") or "").strip()
+    if not job_id.startswith("job_") or any(
+        character not in "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-"
+        for character in job_id
+    ):
+        return ""
+    return job_id
+
+
+def _validated_worker_copy(
+    worker_conn: sqlite3.Connection,
+    worker_jobs_dir: Path,
+    row: dict,
+) -> tuple[dict | None, str]:
+    """Bind a receipt to the exact completed variant directory it represents."""
+
+    artifact_id = str(row.get("artifact_id") or "")
+    prefix = "remix-version:"
+    digest = artifact_id[len(prefix):] if artifact_id.startswith(prefix) else ""
+    if len(digest) != 64 or any(character not in "0123456789abcdef" for character in digest):
+        return None, "artifact id is not a content digest"
+
+    job_id = _worker_job_id(row.get("metadata_json"))
+    if not job_id:
+        return None, "artifact has no valid worker job id"
+    job_row = worker_conn.execute(
+        """
+        SELECT id, status, parent_job_id, work_dir, final_path
+        FROM jobs
+        WHERE id = ?
+        """,
+        (job_id,),
+    ).fetchone()
+    if job_row is None:
+        return None, "worker job is missing"
+    job = dict(job_row)
+    if str(job.get("status") or "") != "COMPLETED":
+        return None, "worker job is not completed"
+    if not str(job.get("parent_job_id") or "").strip():
+        return None, "worker job is a batch master"
+
+    raw_work_dir = Path(str(job.get("work_dir") or ""))
+    raw_final_path = Path(str(job.get("final_path") or ""))
+    if not raw_work_dir.is_absolute() or not raw_final_path.is_absolute():
+        return None, "worker paths are not absolute"
+    if raw_work_dir.is_symlink() or raw_final_path.is_symlink():
+        return None, "worker paths contain a symlink"
+    try:
+        work_dir = raw_work_dir.resolve(strict=True)
+        final_path = raw_final_path.resolve(strict=True)
+        jobs_dir = worker_jobs_dir.resolve(strict=True)
+    except OSError:
+        return None, "worker copy is already gone"
+    if raw_work_dir != work_dir or raw_final_path != final_path:
+        return None, "worker paths are not canonical"
+    if work_dir.parent != jobs_dir or work_dir.name != job_id:
+        return None, "worker directory is outside the jobs root"
+    if final_path.parent != work_dir and work_dir not in final_path.parents:
+        return None, "worker final is outside its work directory"
+    try:
+        final_stat = final_path.lstat()
+    except OSError:
+        return None, "worker final is already gone"
+    if not stat.S_ISREG(final_stat.st_mode):
+        return None, "worker final is not a regular file"
+    expected_size = int(row.get("artifact_size_bytes") or 0)
+    if expected_size <= 0 or final_stat.st_size != expected_size:
+        return None, "worker final size does not match the artifact"
+    if sha256_file(final_path) != digest:
+        return None, "worker final digest does not match the artifact"
+    return {
+        "jobId": job_id,
+        "workDir": work_dir,
+        "finalPath": final_path,
+        "bytes": _path_tree_size(work_dir),
+    }, ""
+
+
+def _reclaim_worker_copy(
+    worker_conn: sqlite3.Connection,
+    worker_jobs_dir: Path,
+    row: dict,
+    *,
+    dry_run: bool,
+) -> tuple[int, str]:
+    candidate, reason = _validated_worker_copy(worker_conn, worker_jobs_dir, row)
+    if candidate is None:
+        return 0, reason
+    bytes_removed = int(candidate["bytes"])
+    if dry_run:
+        return bytes_removed, ""
+
+    job_id = str(candidate["jobId"])
+    work_dir = Path(candidate["workDir"])
+    final_path = Path(candidate["finalPath"])
+    worker_conn.execute("BEGIN IMMEDIATE")
+    try:
+        current = worker_conn.execute(
+            "SELECT status, parent_job_id, work_dir, final_path FROM jobs WHERE id = ?",
+            (job_id,),
+        ).fetchone()
+        if current is None:
+            worker_conn.rollback()
+            return 0, "worker job disappeared before deletion"
+        if (
+            str(current["status"] or "") != "COMPLETED"
+            or not str(current["parent_job_id"] or "").strip()
+            or str(current["work_dir"] or "") != str(work_dir)
+            or str(current["final_path"] or "") != str(final_path)
+        ):
+            worker_conn.rollback()
+            return 0, "worker job changed before deletion"
+        shutil.rmtree(work_dir)
+        worker_conn.execute(
+            """
+            UPDATE jobs
+            SET work_dir = NULL,
+                original_path = NULL,
+                final_path = NULL,
+                preview_url = NULL
+            WHERE id = ?
+            """,
+            (job_id,),
+        )
+        worker_conn.commit()
+    except Exception:
+        worker_conn.rollback()
+        raise
+    return bytes_removed, ""
+
+
 def reclaim(args: argparse.Namespace) -> dict:
     include_undelivered_pipeline = getattr(args, "include_undelivered_pipeline", None)
+    include_delivered_worker_copies = bool(
+        getattr(args, "include_delivered_worker_copies", False)
+    )
     if (
         include_undelivered_pipeline is not None
         and include_undelivered_pipeline not in UNDELIVERED_PIPELINE_OPT_INS
@@ -350,6 +552,15 @@ def reclaim(args: argparse.Namespace) -> dict:
         if legacy_manifest_path is not None
         else []
     )
+    worker_db = Path(getattr(args, "worker_db", DEFAULT_WORKER_DB))
+    worker_jobs_dir = Path(
+        getattr(args, "worker_jobs_dir", DEFAULT_WORKER_JOBS_DIR)
+    )
+    if include_delivered_worker_copies:
+        if not worker_db.is_file():
+            raise RuntimeError(f"worker database is not a file: {worker_db}")
+        if not worker_jobs_dir.is_dir():
+            raise RuntimeError(f"worker jobs dir is not a directory: {worker_jobs_dir}")
     target_free = int(args.target_free_gb * 1024 ** 3)
 
     summary = {
@@ -359,10 +570,19 @@ def reclaim(args: argparse.Namespace) -> dict:
         "freeBytesBefore": free_bytes(render_dir),
         "removed": {"superseded": 0, "delivered": 0},
         "bytesFreed": 0,
-        "skipped": {"outsideRenderDir": 0, "symlink": 0, "alreadyGone": 0},
+        "skipped": {
+            "outsideRenderDir": 0,
+            "symlink": 0,
+            "alreadyGone": 0,
+            "workerCopyRejected": 0,
+        },
         "refusedLiveUndelivered": True,
         "shortfallBytes": 0,
     }
+    if include_delivered_worker_copies:
+        summary["includedDeliveredWorkerCopies"] = True
+        summary["removed"]["deliveredWorkerCopy"] = 0
+        summary["workerCopyRejectReasons"] = {}
     if include_undelivered_pipeline is not None:
         summary["includedUndeliveredPipeline"] = include_undelivered_pipeline
         summary["removed"]["undeliveredExclusive"] = 0
@@ -377,6 +597,7 @@ def reclaim(args: argparse.Namespace) -> dict:
 
     conn = sqlite3.connect(str(args.db), timeout=30)
     conn.execute("PRAGMA busy_timeout=30000")
+    worker_conn: sqlite3.Connection | None = None
     try:
         projected_free_bytes = summary["freeBytesBefore"]
         registered_candidates = candidates(
@@ -385,6 +606,15 @@ def reclaim(args: argparse.Namespace) -> dict:
             args.delivered_min_age_days,
             include_undelivered_pipeline,
         )
+        worker_candidates: list[dict] = []
+        if include_delivered_worker_copies:
+            worker_conn = sqlite3.connect(str(worker_db), timeout=30)
+            worker_conn.row_factory = sqlite3.Row
+            worker_conn.execute("PRAGMA busy_timeout=30000")
+            worker_candidates = delivered_worker_copy_candidates(
+                conn,
+                args.delivered_min_age_days,
+            )
         for row in legacy_candidates:
             registered_row = conn.execute(
                 "SELECT id FROM render_artifacts WHERE file_path = ? LIMIT 1",
@@ -396,12 +626,47 @@ def reclaim(args: argparse.Namespace) -> dict:
                     f"{row['file_path']}"
                 )
 
-        for row in [*registered_candidates, *legacy_candidates]:
+        superseded_candidates = [
+            row for row in registered_candidates if row["tier"] == "superseded"
+        ]
+        delivered_candidates = [
+            row for row in registered_candidates if row["tier"] == "delivered"
+        ]
+        other_candidates = [
+            row
+            for row in registered_candidates
+            if row["tier"] not in {"superseded", "delivered"}
+        ]
+        ordered_candidates = [
+            *superseded_candidates,
+            *worker_candidates,
+            *delivered_candidates,
+            *other_candidates,
+            *legacy_candidates,
+        ]
+        for row in ordered_candidates:
             # Dry-run and apply must select the same ordered rows. Use the
             # candidate byte ledger for both modes instead of observing a
             # changing filesystem only in apply mode.
             if projected_free_bytes >= target_free:
                 break
+            if row["tier"] == "deliveredWorkerCopy":
+                assert worker_conn is not None
+                size, reason = _reclaim_worker_copy(
+                    worker_conn,
+                    worker_jobs_dir,
+                    row,
+                    dry_run=bool(args.dry_run),
+                )
+                if size <= 0:
+                    summary["skipped"]["workerCopyRejected"] += 1
+                    reasons = summary["workerCopyRejectReasons"]
+                    reasons[reason or "unknown"] = int(reasons.get(reason or "unknown", 0)) + 1
+                    continue
+                summary["removed"]["deliveredWorkerCopy"] += 1
+                summary["bytesFreed"] += size
+                projected_free_bytes += size
+                continue
             candidate = Path(str(row["file_path"] or ""))
             if not candidate.is_absolute():
                 continue
@@ -450,6 +715,8 @@ def reclaim(args: argparse.Namespace) -> dict:
             summary["bytesFreed"] += size
             projected_free_bytes += size
     finally:
+        if worker_conn is not None:
+            worker_conn.close()
         conn.close()
 
     summary["freeBytesAfter"] = free_bytes(render_dir)
