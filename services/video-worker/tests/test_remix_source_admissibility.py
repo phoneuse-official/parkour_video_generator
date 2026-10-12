@@ -1578,6 +1578,83 @@ class RemixSourceAdmissibilityPipelineTests(unittest.TestCase):
                     require_source_admission=False,
                 )
 
+    def test_issue_free_final_qa_can_absorb_one_dense_audit_window(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            plan = Path(tmp_dir) / "plan.json"
+            plan.write_text(
+                json.dumps(
+                    {
+                        "source_admissibility": {
+                            "contentEndSec": 42.8,
+                            "requiredCleanBrollSec": 12.0,
+                            "cleanSegments": [{"start": 0.0, "end": 42.8}],
+                        },
+                        "frames": [
+                            {
+                                "time_sec": 0.0,
+                                "action": "keep_regions",
+                                "regions_norm": [
+                                    {"shape": "rect", "x": 0.1, "y": 0.1, "w": 0.8, "h": 0.3}
+                                ],
+                            },
+                            {"time_sec": 29.8, "action": "full_green", "regions_norm": []},
+                            {"time_sec": 42.8, "action": "full_green", "regions_norm": []},
+                        ],
+                    }
+                ),
+                encoding="utf-8",
+            )
+
+            with self.assertRaisesRegex(RuntimeError, "29.960s is required"):
+                pipeline.validate_case_plan_realizes_admitted_source_duration(
+                    plan,
+                    hard_ad_start_sec=42.8,
+                    enforce_release_target=True,
+                    require_source_admission=False,
+                )
+
+            retained = pipeline.validate_case_plan_realizes_admitted_source_duration(
+                plan,
+                hard_ad_start_sec=42.8,
+                enforce_release_target=True,
+                require_source_admission=False,
+                release_target_tolerance_sec=(
+                    pipeline._final_qa_release_target_tolerance_sec(
+                        {"pass": True, "issues": []}
+                    )
+                ),
+            )
+            self.assertEqual(retained, 29.8)
+
+            with self.assertRaisesRegex(RuntimeError, "29.900s is required"):
+                pipeline.validate_case_plan_realizes_admitted_source_duration(
+                    plan,
+                    hard_ad_start_sec=42.8,
+                    minimum_required_sec=29.9,
+                    require_source_admission=False,
+                    release_target_tolerance_sec=(
+                        pipeline.SOURCE_RELEASE_FINAL_QA_TOLERANCE_SEC
+                    ),
+                )
+
+    def test_release_tolerance_requires_real_issue_free_final_qa(self) -> None:
+        self.assertEqual(
+            pipeline._final_qa_release_target_tolerance_sec(
+                {"pass": True, "issues": []}
+            ),
+            pipeline.SOURCE_RELEASE_FINAL_QA_TOLERANCE_SEC,
+        )
+        for payload in (
+            {"pass": False, "issues": []},
+            {"pass": True, "issues": [{"type": "missing_material"}]},
+            {"pass": True, "issues": [], "fallback": True},
+            {"pass": True, "issues": [], "meta": {"execution_error": "timeout"}},
+        ):
+            self.assertEqual(
+                pipeline._final_qa_release_target_tolerance_sec(payload),
+                0.0,
+            )
+
     def test_qa_passes_when_only_intentional_missing_material_remains(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             plan = Path(tmp_dir) / "plan.json"

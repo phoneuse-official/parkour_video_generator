@@ -205,6 +205,11 @@ STALE_PROCESS_GROUP_CLEANUP_DONE = False
 LAST_STALE_CLEANUP_AT = 0.0
 STALE_CLEANUP_INTERVAL_SEC = 60.0
 NO_ACTIVE_PROCESS_REQUEUE_AFTER_SEC = 180.0
+# Dense safety review uses 160 ms findings. A clean post-selection render can
+# therefore land one review window below the heuristic 70% coverage target
+# after omitting an unsafe edge. Fresh, issue-free final QA may absorb exactly
+# that quantization window; the signed source-admission minimum remains strict.
+SOURCE_RELEASE_FINAL_QA_TOLERANCE_SEC = 0.160
 SUPPORTS_PROCESS_GROUPS = hasattr(os, "getpgid") and hasattr(os, "killpg")
 VARIANT_BUSY_PROCESS_CACHE: dict[str, Any] = {"checked_at": 0.0, "busy": False}
 
@@ -5345,6 +5350,7 @@ def validate_case_plan_realizes_admitted_source_duration(
     source_path: Path | None = None,
     source_admission_work_dir: Path | None = None,
     validate_retained_duration: bool = True,
+    release_target_tolerance_sec: float = 0.0,
 ) -> float:
     """Fail closed when the final rendered plan undershoots source admission.
 
@@ -5493,10 +5499,14 @@ def validate_case_plan_realizes_admitted_source_duration(
         else:
             merged_segments.append((segment_start, segment_end))
     candidate_clean_sec = sum(end - start for start, end in merged_segments)
-    target_clean_sec = max(required_clean_sec, float(minimum_required_sec or 0.0))
+    strict_target_clean_sec = max(
+        required_clean_sec,
+        float(minimum_required_sec or 0.0),
+    )
+    target_clean_sec = strict_target_clean_sec
     if enforce_release_target:
         target_clean_sec = max(
-            required_clean_sec,
+            strict_target_clean_sec,
             candidate_clean_sec * REMIX_SOURCE_RELEASE_COVERAGE_RATIO,
         )
     rows = [row for row in list(payload.get("frames") or []) if isinstance(row, dict)]
@@ -5520,13 +5530,41 @@ def validate_case_plan_realizes_admitted_source_duration(
                     for segment_start, segment_end in merged_segments
                 )
     retained_clean_sec = round(retained_clean_sec, 3)
-    if retained_clean_sec + 1e-6 < target_clean_sec:
+    bounded_release_tolerance_sec = min(
+        SOURCE_RELEASE_FINAL_QA_TOLERANCE_SEC,
+        max(0.0, float(release_target_tolerance_sec or 0.0)),
+    )
+    if (
+        retained_clean_sec + 1e-6 < strict_target_clean_sec
+        or retained_clean_sec + bounded_release_tolerance_sec + 1e-6
+        < target_clean_sec
+    ):
         raise RuntimeError(
             "Source suitability preflight could not be realized by the extraction plan: "
             f"only {retained_clean_sec:.3f}s of admitted B-roll remains; "
             f"{target_clean_sec:.3f}s is required."
         )
     return retained_clean_sec
+
+
+def _final_qa_release_target_tolerance_sec(
+    qa_payload: dict[str, Any],
+) -> float:
+    """Allow one audit window only after real, issue-free final pixel QA."""
+
+    meta = qa_payload.get("meta") if isinstance(qa_payload.get("meta"), dict) else {}
+    if (
+        qa_payload.get("pass") is not True
+        or list(qa_payload.get("issues") or [])
+        or qa_payload.get("fallback")
+        or qa_payload.get("timeout_fallback")
+        or qa_payload.get("fallback_reason")
+        or qa_payload.get("template_match_fallback")
+        or meta.get("timeout_fallback")
+        or meta.get("execution_error")
+    ):
+        return 0.0
+    return SOURCE_RELEASE_FINAL_QA_TOLERANCE_SEC
 
 
 def _dual_review_supports_advisory_middle_text(
@@ -6775,6 +6813,9 @@ def _post_selection_repair_and_reqa(
                 require_source_admission=require_source_admission,
                 source_path=original_path if require_source_admission else None,
                 source_admission_work_dir=(admission_root if require_source_admission else None),
+                release_target_tolerance_sec=(
+                    _final_qa_release_target_tolerance_sec(qa_payload)
+                ),
             )
             return plan_path, video_path, qa_path, qa_payload
         repair_prompt_path, repair_prompt = _run_post_selection_final_qa(
@@ -6813,6 +6854,9 @@ def _post_selection_repair_and_reqa(
             require_source_admission=require_source_admission,
             source_path=original_path if require_source_admission else None,
             source_admission_work_dir=(admission_root if require_source_admission else None),
+            release_target_tolerance_sec=(
+                _final_qa_release_target_tolerance_sec(qa_payload)
+            ),
         )
         return plan_path, video_path, qa_path, qa_payload
     plan_path, video_path = repaired_second
@@ -7044,6 +7088,9 @@ def _post_selection_repair_and_reqa(
         require_source_admission=require_source_admission,
         source_path=original_path if require_source_admission else None,
         source_admission_work_dir=(admission_root if require_source_admission else None),
+        release_target_tolerance_sec=(
+            _final_qa_release_target_tolerance_sec(qa_payload)
+        ),
     )
     return plan_path, video_path, qa_path, qa_payload
 
