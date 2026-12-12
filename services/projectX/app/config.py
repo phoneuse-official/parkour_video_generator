@@ -4,7 +4,7 @@ import os
 from pathlib import Path
 
 
-ROOT_DIR = Path(os.getenv("PROJECTX_ROOT_DIR", Path(__file__).resolve().parents[1]))
+ROOT_DIR = Path(os.getenv("PROJECTX_ROOT_DIR", "").strip() or Path(__file__).resolve().parents[1])
 APP_DIR = ROOT_DIR / "app"
 SCRIPTS_DIR = ROOT_DIR / "scripts"
 STATIC_DIR = ROOT_DIR / "static"

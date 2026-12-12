@@ -35,6 +35,12 @@ WEB_PORT="${PORT:-3000}"
 WORKER_PORT="${VIDEO_WORKER_PORT:-8789}"
 STUDIO_PORT="${PROJECTX_PORT:-8790}"
 
+if [ "$MODE" = "full" ]; then
+  HARD_AD_UPLOAD_TICKET_SECRET="${HARD_AD_UPLOAD_TICKET_SECRET:-$(node -p "require('node:crypto').randomBytes(32).toString('hex')")}"
+  export HARD_AD_UPLOAD_TICKET_SECRET
+  export HARD_AD_UPLOAD_ALLOWED_ORIGINS="${HARD_AD_UPLOAD_ALLOWED_ORIGINS:-http://127.0.0.1:$WEB_PORT,http://localhost:$WEB_PORT}"
+fi
+
 cleanup()
 {
   if [ -n "$WORKER_PID" ]; then

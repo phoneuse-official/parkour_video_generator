@@ -54,6 +54,12 @@ video in the browser. Add only the credentials needed for your workflow to
 Supply your own media with the rights you need and keep credentials and runtime
 outputs out of version control.
 
+`./start.sh full` generates a local upload signing secret and allows uploads
+from the web app's loopback origins when those settings are blank. If you start
+the web app and video worker separately, configure the same
+`HARD_AD_UPLOAD_TICKET_SECRET` for both processes and set
+`HARD_AD_UPLOAD_ALLOWED_ORIGINS` to the exact web origin on the worker.
+
 Run the main verification gate before shipping changes:
 
 ```bash
