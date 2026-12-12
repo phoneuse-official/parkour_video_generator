@@ -56,4 +56,28 @@ ${recordSettings} > web-settings
       rmSync(fixture, { recursive: true, force: true });
     }
   });
+
+  it("passes the root .env.local to the standalone Studio worker when present", () => {
+    const { scripts } = JSON.parse(readFileSync(path.join(repoRoot, "package.json"), "utf8"));
+    const fixture = mkdtempSync(path.join(os.tmpdir(), "parkourforge-studio-"));
+    try {
+      for (const directory of [".venv/bin", "services/projectX"]) {
+        mkdirSync(path.join(fixture, directory), { recursive: true });
+      }
+      writeFileSync(path.join(fixture, ".venv/bin/python"), '#!/bin/sh\nprintf "%s\\n" "$@"\n', {
+        mode: 0o755,
+      });
+      const launchArgs = () => execFileSync("sh", ["-c", scripts["projectx:dev"]], {
+        cwd: fixture,
+        env: { ...process.env, PROJECTX_PORT: "8798" },
+        encoding: "utf8",
+      }).trim().split("\n");
+      const defaultArgs = ["-m", "uvicorn", "app.main:app", "--host", "127.0.0.1", "--port", "8798"];
+      assert.deepEqual(launchArgs(), defaultArgs);
+      writeFileSync(path.join(fixture, ".env.local"), "GIPHY_API_KEY=fixture\n");
+      assert.deepEqual(launchArgs(), [...defaultArgs, "--env-file", "../../.env.local"]);
+    } finally {
+      rmSync(fixture, { recursive: true, force: true });
+    }
+  });
 });
