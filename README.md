@@ -1,22 +1,27 @@
 # ParkourForge
 
-ParkourForge is a combined Minecraft parkour video system built from the strongest parts of `Auto-Minecraft1` and `minicraft_parkour`.
+ParkourForge is a toolkit for producing short-form parkour and source-video remixes.
 
 The v1 architecture is intentionally hybrid:
 
 - `apps/web`: Next.js operator UI, Studio workflow, Remotion compositions, scripts, generated variants, and local render controls.
 - `services/video-worker`: Python FastAPI worker for proven FFmpeg/OpenCV source-video remix rendering.
+- `services/projectX`: Python FastAPI worker for Studio composition and asset search.
 - `packages/shared`: shared TypeScript schemas and job/asset contracts used by the web app and scripts.
 
 ## Local Development
 
+Install Node.js 24, pnpm 10.34.0 (or enable Corepack), Python 3.12, FFmpeg
+with `ffprobe`, and Ruby (used to read the YAML brand playbooks). From the
+repository root:
+
 ```bash
-pnpm install
+pnpm install --frozen-lockfile
 python3 -m venv .venv
 .venv/bin/pip install -r services/video-worker/requirements.txt
 .venv/bin/pip install -r services/projectX/requirements.txt
 cp .env.example .env.local
-pnpm run dev
+./start.sh full
 ```
 
 Then open:
@@ -43,7 +48,11 @@ PROJECTX_PORT=8798 pnpm run projectx:dev
 
 If this same repo already has a Next dev server running, stop that old terminal first.
 
-Copy `.env.example` to `.env.local` for local secrets. Do not commit generated media, API keys, runtime outputs, or local background MP4s.
+Use **Create** to start a remix from a source video or **Studio** to compose a
+video in the browser. Add only the credentials needed for your workflow to
+`.env.local`; GIF search via Giphy, for example, uses your own `GIPHY_API_KEY`.
+Supply your own media with the rights you need and keep credentials and runtime
+outputs out of version control.
 
 Run the main verification gate before shipping changes:
 
@@ -57,3 +66,10 @@ pnpm verify
 - [Secrets and assets](docs/SECRETS_AND_ASSETS.md)
 - [Unified product UX](docs/UNIFIED_PRODUCT_UX.md)
 - [Feature parity ledger](docs/FEATURE_PARITY_LEDGER.md)
+
+## License
+
+PhoneUse's original source code is available under the [MIT License](LICENSE).
+The license does not grant rights to third-party media, characters, brands, or
+vendored third-party material. Verify the applicable permissions before using
+or redistributing that material.

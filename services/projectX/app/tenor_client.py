@@ -3,6 +3,7 @@ from __future__ import annotations
 import urllib.parse
 import urllib.request
 import json
+import os
 import uuid
 from typing import Any
 
@@ -10,9 +11,6 @@ from .config import RUNTIME_DIR, UPLOADS_DIR
 
 TENOR_API_KEY_FILE = RUNTIME_DIR / "tenor_api_key.txt"
 GIPHY_API_KEY_FILE = RUNTIME_DIR / "giphy_api_key.txt"
-
-# Giphy fallback key — overridden by runtime/giphy_api_key.txt if present
-GIPHY_PUBLIC_BETA_KEY = "JKtQDfITFSACP9jbs07oEjnpxyOLd14h"
 
 GIPHY_SEARCH_URL = "https://api.giphy.com/v1/gifs/search"
 TENOR_SEARCH_URL = "https://tenor.googleapis.com/v2/search"
@@ -22,12 +20,15 @@ class TenorError(RuntimeError):
     pass
 
 
-def _giphy_key() -> str:
+def _giphy_key() -> str | None:
+    key = os.getenv("GIPHY_API_KEY", "").strip()
+    if key:
+        return key
     if GIPHY_API_KEY_FILE.exists():
         key = GIPHY_API_KEY_FILE.read_text(encoding="utf-8").strip()
         if key:
             return key
-    return GIPHY_PUBLIC_BETA_KEY
+    return None
 
 
 def _tenor_key() -> str | None:
@@ -41,6 +42,8 @@ def _tenor_key() -> str | None:
 def _search_giphy(query: str, *, count: int = 5) -> list[dict[str, Any]]:
     """Search Giphy. Returns asset-lead dicts with direct mp4 URLs."""
     key = _giphy_key()
+    if not key:
+        raise TenorError("No Giphy API key configured.")
     params = urllib.parse.urlencode({
         "q": query,
         "api_key": key,
